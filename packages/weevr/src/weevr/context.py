@@ -382,6 +382,7 @@ class Context:
         threads: list[str] | None = None,
         sample_rows: int = 100,
         orphan_warps: bool | None = None,
+        correlation_id: str | None = None,
     ) -> RunResult:
         """Run a config file in the specified mode.
 
@@ -398,6 +399,11 @@ class Context:
                 it for local and in-memory projects and skips it for remote
                 ones, where each read is a network call; ``True`` runs it on
                 any project; ``False`` never runs it.
+            correlation_id: An id from whatever started this run (a Fabric job
+                instance, an Airflow run id), recorded on
+                ``RunResult.correlation_id`` and as the ``weevr.correlation_id``
+                attribute of the run's root span, so the two runs can be
+                joined. Applies in every mode.
 
         Returns:
             A :class:`RunResult` describing the outcome. In ``"validate"``
@@ -407,6 +413,7 @@ class Context:
             even when the load fails.
 
         Raises:
+            TypeError: If *correlation_id* is given and is not a string.
             ValueError: If *mode* is invalid or both *tags* and *threads*
                 are provided.
             ConfigError: In ``"execute"``, ``"plan"`` and ``"preview"`` modes,
@@ -420,10 +427,14 @@ class Context:
 
         if tags is not None and threads is not None:
             raise ValueError("'tags' and 'threads' are mutually exclusive")
+        if correlation_id is not None and not isinstance(correlation_id, str):
+            raise TypeError(
+                f"'correlation_id' must be a string, got {type(correlation_id).__name__}"
+            )
 
         start_ns = time.monotonic_ns()
         if resolved_mode is ExecutionMode.VALIDATE:
-            result = self._with_project(self._validate(path))
+            result = self._with_project(self._validate(path), correlation_id)
             self._check_orphan_warps(result, orphan_warps)
             result.param_manifest = self._param_manifest(path)
             result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
@@ -444,7 +455,9 @@ class Context:
 
         try:
             if resolved_mode is ExecutionMode.EXECUTE:
-                result = self._run_execute(loaded, tags=tags, thread_names=threads)
+                result = self._run_execute(
+                    loaded, tags=tags, thread_names=threads, correlation_id=correlation_id
+                )
             elif resolved_mode is ExecutionMode.PLAN:
                 result = self._run_plan(loaded, tags=tags, thread_names=threads)
             else:
@@ -462,12 +475,13 @@ class Context:
                     duration_ms=duration_ms,
                     warnings=[str(exc)],
                     diagnostics=loaded.diagnostics,
-                )
+                ),
+                correlation_id,
             )
 
         result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
         result.diagnostics = [*loaded.diagnostics, *result.diagnostics]
-        return self._with_project(result)
+        return self._with_project(result, correlation_id)
 
     def _check_orphan_warps(self, result: RunResult, orphan_warps: bool | None) -> None:
         """Add a ``C315`` warning per unused ``.warp`` file to a validate result."""
@@ -495,15 +509,23 @@ class Context:
                 )
             )
 
-    def _run_attributes(self) -> dict[str, str | int | float | bool]:
+    def _run_attributes(
+        self, correlation_id: str | None = None
+    ) -> dict[str, str | int | float | bool]:
         """Attributes describing this run, set on its root span."""
-        return {"weevr.source_kind": self._project_root.kind}
+        attributes: dict[str, str | int | float | bool] = {
+            "weevr.source_kind": self._project_root.kind
+        }
+        if correlation_id is not None:
+            attributes["weevr.correlation_id"] = correlation_id
+        return attributes
 
-    def _with_project(self, result: RunResult) -> RunResult:
+    def _with_project(self, result: RunResult, correlation_id: str | None = None) -> RunResult:
         """Record the project root and identity the run used on its result."""
         result.project = self._project
         result.project_root = str(self._project_root)
         result.source_kind = self._project_root.kind
+        result.correlation_id = correlation_id
         return result
 
     def _check_standalone_column_sets(self, loaded: LoadedConfig, path: str | Path) -> None:
@@ -543,6 +565,7 @@ class Context:
         *,
         tags: list[str] | None = None,
         thread_names: list[str] | None = None,
+        correlation_id: str | None = None,
     ) -> RunResult:
         """Execute a resolved config and wrap the result."""
         if loaded.config_type == "thread":
@@ -552,7 +575,9 @@ class Context:
             from weevr.telemetry.collector import SpanCollector
             from weevr.telemetry.span import generate_trace_id
 
-            thread_collector = SpanCollector(generate_trace_id(), self._run_attributes())
+            thread_collector = SpanCollector(
+                generate_trace_id(), self._run_attributes(correlation_id)
+            )
             # Project column sets the thread renames with resolve here, where
             # a weave would resolve them; the thread resolves only its own.
             project_column_sets = used_project_registries(loaded.document).column_sets
@@ -634,7 +659,7 @@ class Context:
             # thread-scoped execution settings are unapplied in v1.x.)
             standalone_execution = resolve_effective_execution(None, model.execution)
             weave_collector = (
-                SpanCollector(generate_trace_id(), self._run_attributes())
+                SpanCollector(generate_trace_id(), self._run_attributes(correlation_id))
                 if standalone_execution.trace
                 else None
             )
@@ -716,7 +741,7 @@ class Context:
             params=self._params,
             log_level=baseline_level,
             document=loaded.document,
-            run_attributes=self._run_attributes(),
+            run_attributes=self._run_attributes(correlation_id),
         )
         result = RunResult(
             status=engine_result.status,

@@ -111,6 +111,8 @@ class RunResult:
         source_kind: The kind of source the project was loaded from —
             ``"local"``, ``"remote"`` or ``"in_memory"``; ``None`` when not
             populated.
+        correlation_id: The id the caller passed to ``Context.run`` to join
+            this run to the one that started it; ``None`` when none was given.
     """
 
     __slots__ = (
@@ -132,6 +134,7 @@ class RunResult:
         "project_root",
         "param_manifest",
         "source_kind",
+        "correlation_id",
     )
 
     def __init__(
@@ -155,6 +158,7 @@ class RunResult:
         project_root: str | None = None,
         param_manifest: ParamManifest | None = None,
         source_kind: str | None = None,
+        correlation_id: str | None = None,
     ) -> None:
         """Initialize a RunResult with execution outcome and telemetry."""
         self.status = status
@@ -177,6 +181,7 @@ class RunResult:
         self.project_root = project_root
         self.param_manifest = param_manifest
         self.source_kind = source_kind
+        self.correlation_id = correlation_id
 
     @property
     def validation_errors(self) -> list[str] | None:

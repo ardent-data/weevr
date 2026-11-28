@@ -3347,3 +3347,52 @@ class TestOrphanWarpValidation:
         assert any("orphan_warps=True" in w for w in skipped.warnings)
         forced = self._validate(ctx, orphan_warps=True)
         assert [d.code for d in forced.diagnostics if d.code == "C315"] == ["C315"]
+
+
+class TestCorrelationId:
+    """An orchestrator's run id travels onto the result and the root span."""
+
+    def test_recorded_in_every_mode_without_spark(self, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        plan = ctx.run("stub.weave", mode="plan", correlation_id="job-42")
+        assert plan.correlation_id == "job-42"
+        with patch.object(Context, "_source_existence_diagnostics", return_value=[]):
+            validate = ctx.run("stub.weave", mode="validate", correlation_id="job-42")
+        assert validate.correlation_id == "job-42"
+
+    def test_absent_means_none(self, tmp_path: Path) -> None:
+        ctx = Context(
+            spark=MagicMock(spec=SparkSession), project=str(_stub_execution_project(tmp_path))
+        )
+        assert ctx.run("stub.weave", mode="plan").correlation_id is None
+
+    def test_non_string_is_a_type_error(self, tmp_path: Path) -> None:
+        ctx = Context(
+            spark=MagicMock(spec=SparkSession), project=str(_stub_execution_project(tmp_path))
+        )
+        with pytest.raises(TypeError, match="correlation_id"):
+            ctx.run("stub.weave", mode="plan", correlation_id=42)  # type: ignore[arg-type]
+
+
+@pytest.mark.spark
+class TestCorrelationIdOnSpans:
+    """Execute runs carry the id on the root span; absent, the attribute is not set."""
+
+    @pytest.mark.parametrize("correlation_id", ["airflow-run-7", None])
+    def test_root_span_attribute(
+        self, spark: SparkSession, tmp_path: Path, id_val_src: str, correlation_id: str | None
+    ) -> None:
+        project = _project_dir(tmp_path)
+        _create_thread_yaml(project, "t_corr", id_val_src, str(tmp_path / "tgt_corr"))
+        result = Context(spark=spark, project=project).run(
+            "threads/t_corr.thread", correlation_id=correlation_id
+        )
+        assert result.status == "success"
+        assert result.correlation_id == correlation_id
+        assert result.telemetry is not None
+        attributes = result.telemetry.span.attributes
+        if correlation_id is None:
+            assert "weevr.correlation_id" not in attributes
+        else:
+            assert attributes["weevr.correlation_id"] == correlation_id
