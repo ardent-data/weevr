@@ -3305,3 +3305,45 @@ class TestWarpVisibility:
         result = ctx.run("stub.weave", mode="plan")
         assert result.warp_uses == {"stub": None}
         assert "stub: none" in result.summary()
+
+
+class TestOrphanWarpValidation:
+    """Validate warns C315 for unused warps; on by default only where reads are cheap."""
+
+    _WARP = 'kind: warp\nconfig_version: "2.0"\ncolumns:\n  - name: id\n    type: string\n'
+
+    def _validate(self, ctx: Context, **kwargs: Any) -> RunResult:
+        with patch.object(Context, "_source_existence_diagnostics", return_value=[]):
+            return ctx.run("stub.weave", mode="validate", **kwargs)
+
+    def _project(self, tmp_path: Path) -> Path:
+        project = _stub_execution_project(tmp_path)
+        write_document(project / "stray.warp", self._WARP)
+        return project
+
+    def test_local_validate_warns_by_default(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(self._project(tmp_path)))
+        result = self._validate(ctx)
+        [diag] = [d for d in result.diagnostics if d.code == "C315"]
+        assert diag.file is not None and diag.file.endswith("stray.warp")
+        assert result.status == "success"
+
+    def test_opt_out(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(self._project(tmp_path)))
+        result = self._validate(ctx, orphan_warps=False)
+        assert [d for d in result.diagnostics if d.code == "C315"] == []
+
+    def test_remote_skipped_by_default_and_forced_on(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from weevr.config import LocalSource
+
+        project = self._project(tmp_path)
+        source = LocalSource(project)
+        monkeypatch.setattr(LocalSource, "kind", property(lambda self: "remote"))
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=source)
+        skipped = self._validate(ctx)
+        assert [d for d in skipped.diagnostics if d.code == "C315"] == []
+        assert any("orphan_warps=True" in w for w in skipped.warnings)
+        forced = self._validate(ctx, orphan_warps=True)
+        assert [d.code for d in forced.diagnostics if d.code == "C315"] == ["C315"]

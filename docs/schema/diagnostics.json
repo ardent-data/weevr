@@ -412,6 +412,16 @@
       "docs_anchor": "c314"
     },
     {
+      "code": "C315",
+      "name": "orphan-warp",
+      "category": "config",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A .warp file in the project matches no thread's target and is named by no warp: entry.",
+      "docs_anchor": "c315"
+    },
+    {
       "code": "C316",
       "name": "remote-source-needs-engine",
       "category": "config",

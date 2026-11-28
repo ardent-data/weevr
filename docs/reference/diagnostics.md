@@ -291,6 +291,12 @@ A weave or thread entry gives a name but carries neither ref: nor an inline body
 A source, lookup source or column set gives a relative file path in a project loaded from memory,
 which has no folder to resolve it against.
 
+### C315
+
+`orphan-warp` · warning · stable
+
+A .warp file in the project matches no thread's target and is named by no warp: entry.
+
 ### C316
 
 `remote-source-needs-engine` · error · stable

@@ -78,3 +78,39 @@ class TestAutoWarpOnReadOnlySources:
         src = InMemorySource(parts_from_tree(root))
         weave = load_config(src.join("main.weave"), project_root=src)
         assert isinstance(weave, Weave)
+
+
+class TestOrphanWarps:
+    """``find_orphan_warps`` lists .warp files no thread in the project can use."""
+
+    def _project(self, tmp_path: Path) -> Path:
+        root = write_project(tmp_path / "p")
+        (root / "threads").mkdir()
+        (root / ".weevr").mkdir()
+        write_document(root / "threads" / "a.thread", thread_body(alias="gold.dim_customer"))
+        write_document(
+            root / "threads" / "b.thread", thread_body(target={"alias": "gold.b", "warp": "named"})
+        )
+        write_document(
+            root / "inline.weave",
+            weave_body([{"name": "c", **thread_body(alias="gold.inline_t")}]),
+        )
+        for name in ("threads/dim_customer.warp", "named.warp", "inline_t.warp", "stray.warp"):
+            write_document(root / name, _WARP.format(col="x"))
+        write_document(root / ".weevr" / "hidden.warp", _WARP.format(col="x"))
+        return root
+
+    @pytest.mark.parametrize("container", ["folder", "parts"])
+    def test_only_unmatched_warps_are_orphans(self, tmp_path: Path, container: str) -> None:
+        from weevr.config.warp import find_orphan_warps
+
+        root = self._project(tmp_path)
+        src = LocalSource(root) if container == "folder" else InMemorySource(parts_from_tree(root))
+        assert find_orphan_warps(src) == ["stray.warp"]
+
+    def test_unreadable_thread_is_skipped(self, tmp_path: Path) -> None:
+        from weevr.config.warp import find_orphan_warps
+
+        root = self._project(tmp_path)
+        (root / "threads" / "broken.thread").write_text("kind: thread\nsources: [\n")
+        assert find_orphan_warps(LocalSource(root)) == ["stray.warp"]

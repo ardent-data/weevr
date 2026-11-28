@@ -34,6 +34,80 @@ class WarpUse:
     file: str
 
 
+_DOCUMENT_SUFFIXES = (".thread", ".weave", ".loom", ".yaml", ".yml")
+
+
+def find_orphan_warps(root: ConfigSource) -> list[str]:
+    """List the ``.warp`` files under ``root`` that no thread in the project can use.
+
+    Every config document in the project is read (YAML only — no load,
+    params or references), and each ``target`` found in it — a thread's own,
+    or an inline thread's in a weave or loom — contributes the warp name it
+    would discover (alias, path or table, as :func:`target_warp_name`) and any
+    ``warp:`` it names. A ``.warp`` file whose name matches none is an orphan.
+    Dot-directories are skipped; a document that can't be read or parsed is
+    skipped. A target name built from ``${...}`` can't be matched, so a warp
+    for one is reported.
+
+    Args:
+        root: The project root.
+
+    Returns:
+        The orphan warp files, relative to ``root``, sorted.
+    """
+    import yaml
+
+    files = list(root.list_files())
+    used: set[str] = set()
+    for rel in files:
+        if not rel.lower().endswith(_DOCUMENT_SUFFIXES):
+            continue
+        try:
+            data = yaml.safe_load(root.join(rel).read_text())
+        except Exception:  # unreadable or invalid YAML: the load reports it
+            logger.debug("Orphan warp scan skipped %s", rel, exc_info=True)
+            continue
+        for target in _targets(data):
+            used.update(_target_warp_names(target))
+    return sorted(
+        rel
+        for rel in files
+        if rel.endswith(".warp") and rel.rsplit("/", 1)[-1][: -len(".warp")] not in used
+    )
+
+
+def _targets(data: object) -> list[dict[str, object]]:
+    """Every ``target`` mapping anywhere in a parsed document."""
+    found: list[dict[str, object]] = []
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            target = node.get("target")
+            if isinstance(target, dict):
+                found.append(target)
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
+def _target_warp_names(target: dict[str, object]) -> set[str]:
+    """The warp file stems a raw target can bind: its discovered name and a named ``warp:``."""
+    names: set[str] = set()
+    warp = target.get("warp")
+    if isinstance(warp, str):
+        names.add(warp.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".warp"))
+    alias, path, table = target.get("alias"), target.get("path"), target.get("table")
+    if isinstance(alias, str) and alias:
+        names.add(_derive_table_name(alias))
+    elif isinstance(path, str) and path.rstrip("/"):
+        names.add(path.rstrip("/").rsplit("/", 1)[-1])
+    elif isinstance(table, str) and table:
+        names.add(table)
+    return names
+
+
 def warp_use(thread: Thread, project_root: str | None = None) -> WarpUse | None:
     """Describe the warp a loaded thread uses, or ``None`` when it uses none.
 

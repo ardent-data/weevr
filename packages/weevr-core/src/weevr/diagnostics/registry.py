@@ -257,6 +257,11 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A source, lookup source or column set gives a relative file path in a project loaded "
         "from memory, which has no folder to resolve it against.",
     ),
+    _config_warning(
+        "C315",
+        "orphan-warp",
+        "A .warp file in the project matches no thread's target and is named by no warp: entry.",
+    ),
     _config(
         "C316",
         "remote-source-needs-engine",

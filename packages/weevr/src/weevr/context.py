@@ -381,6 +381,7 @@ class Context:
         tags: list[str] | None = None,
         threads: list[str] | None = None,
         sample_rows: int = 100,
+        orphan_warps: bool | None = None,
     ) -> RunResult:
         """Run a config file in the specified mode.
 
@@ -391,6 +392,12 @@ class Context:
             tags: Run only threads matching any of these tags.
             threads: Run only threads with these names.
             sample_rows: Maximum rows for preview mode (default 100).
+            orphan_warps: Validate mode only: whether to warn (``C315``) about
+                ``.warp`` files no thread in the project uses. The check reads
+                every config document in the project. ``None`` (default) runs
+                it for local and in-memory projects and skips it for remote
+                ones, where each read is a network call; ``True`` runs it on
+                any project; ``False`` never runs it.
 
         Returns:
             A :class:`RunResult` describing the outcome. In ``"validate"``
@@ -417,6 +424,7 @@ class Context:
         start_ns = time.monotonic_ns()
         if resolved_mode is ExecutionMode.VALIDATE:
             result = self._with_project(self._validate(path))
+            self._check_orphan_warps(result, orphan_warps)
             result.param_manifest = self._param_manifest(path)
             result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
             return result
@@ -460,6 +468,32 @@ class Context:
         result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
         result.diagnostics = [*loaded.diagnostics, *result.diagnostics]
         return self._with_project(result)
+
+    def _check_orphan_warps(self, result: RunResult, orphan_warps: bool | None) -> None:
+        """Add a ``C315`` warning per unused ``.warp`` file to a validate result."""
+        from weevr.config.warp import find_orphan_warps
+
+        root = self._project_root
+        if orphan_warps is False:
+            return
+        if orphan_warps is None and root.kind == "remote":
+            result.warnings.append(
+                "Orphan warp check skipped for a remote project (one read per config file); "
+                "pass orphan_warps=True to run it"
+            )
+            return
+        for rel in find_orphan_warps(root):
+            message = f"Warp file '{rel}' is not used by any thread in the project"
+            result.diagnostics.append(
+                diagnostic(
+                    "C315",
+                    message,
+                    file=str(root.join(rel)),
+                    hint="Name it from a thread's target.warp, rename it after a target, or "
+                    "delete it. A target named with ${...} can't be matched by this check.",
+                    origin=__name__,
+                )
+            )
 
     def _run_attributes(self) -> dict[str, str | int | float | bool]:
         """Attributes describing this run, set on its root span."""
