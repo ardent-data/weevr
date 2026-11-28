@@ -672,6 +672,16 @@
       "docs_anchor": "c492"
     },
     {
+      "code": "C493",
+      "name": "auto-warp-read-only-source",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread sets warp_mode: auto in a project loaded from a source the engine can't write to (remote or in memory).",
+      "docs_anchor": "c493"
+    },
+    {
       "code": "D100",
       "name": "plan-failed",
       "category": "config",

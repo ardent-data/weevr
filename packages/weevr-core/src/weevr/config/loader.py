@@ -524,6 +524,27 @@ def _assemble_document(
     ).with_scopes()
 
 
+def _auto_warp_read_only(thread: Thread, thread_dir: ConfigSource) -> ConfigError:
+    """The C493 error for ``warp_mode: auto`` in a project the engine can't write to."""
+    message = (
+        f"Thread '{thread.name}' sets warp_mode: auto, but its project is a {thread_dir.kind} "
+        "source the engine can't write the warp file to"
+    )
+    return ConfigError(
+        message,
+        diagnostics=[
+            diagnostic(
+                "C493",
+                message,
+                pointer="/target/warp_mode",
+                hint="Run the project from a writable local folder, or remove warp_mode: auto "
+                "(schema_drift: adaptive works without it).",
+                origin=__name__,
+            )
+        ],
+    )
+
+
 def bind_thread_warp(thread: Thread, thread_file: ConfigSource, root: ConfigSource) -> None:
     """Resolve a thread's warp from its file's directory and the project root.
 
@@ -541,11 +562,15 @@ def bind_thread_warp(thread: Thread, thread_file: ConfigSource, root: ConfigSour
         root: The project root.
 
     Raises:
-        ConfigError: If an explicit ``target.warp`` cannot be found.
+        ConfigError: If an explicit ``target.warp`` cannot be found, or the
+            thread asks for an auto-generated warp (``warp_mode: auto``) in a
+            project the engine can't write to (C493).
     """
     thread_dir = thread_file.parent
     found = None
     with attribute_errors(thread_file):
+        if thread.target.warp_mode == "auto" and not thread_dir.writable:
+            raise _auto_warp_read_only(thread, thread_dir)
         if isinstance(thread.target.warp, str):
             found = find_warp(thread.target.warp, thread_dir, root)
         elif thread.target.warp is None:

@@ -450,6 +450,13 @@ A thread declares an execution block, which is not applied at thread scope.
 
 A weave sets trace: true under a loom whose effective trace is false.
 
+### C493
+
+`auto-warp-read-only-source` · error · stable
+
+A thread sets warp_mode: auto in a project loaded from a source the engine can't write to (remote or
+in memory).
+
 ## D1xx — Plan and dependencies
 
 ### D100

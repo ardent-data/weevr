@@ -98,3 +98,40 @@ class TestRemoteListing:
         write_document(root / "main.loom", 'config_version: "2.0"\n')
         remote = RemoteSource(_file_uri(root), spark)
         assert discover_documents(remote) == discover_documents(root)
+
+
+class TestRemoteWarps:
+    """Warps resolve from a remote project, and auto warps there fail at load (C493)."""
+
+    def _tree(self, root: Path, target: dict[str, str]) -> Path:
+        from documents import thread_body, write_document, write_project
+
+        write_project(root)
+        (root / "threads").mkdir()
+        write_document(root / "threads" / "a.thread", thread_body(target=target))
+        write_document(
+            root / "threads" / "dim_customer.warp",
+            'kind: warp\nconfig_version: "2.0"\ncolumns:\n  - name: remote\n    type: string\n',
+        )
+        return root
+
+    def test_discovered_warp_from_remote(self, spark, tmp_path: Path) -> None:
+        from weevr.config import load_config
+
+        root = self._tree(tmp_path / "p", {"alias": "gold.dim_customer"})
+        src = RemoteSource(_file_uri(root), spark)
+        thread = load_config(src.join("threads/a.thread"), project_root=src)
+        binding = thread.warp_binding  # type: ignore[union-attr]
+        assert binding is not None and binding.warp is not None
+        assert binding.warp.columns[0].name == "remote"
+        assert binding.warp_file == _file_uri(root / "threads" / "dim_customer.warp")
+
+    def test_auto_warp_on_remote_is_c493(self, spark, tmp_path: Path) -> None:
+        from weevr.config import load_config
+        from weevr.errors import ConfigError
+
+        root = self._tree(tmp_path / "p", {"alias": "gold.dim_customer", "warp_mode": "auto"})
+        src = RemoteSource(_file_uri(root), spark)
+        with pytest.raises(ConfigError) as exc_info:
+            load_config(src.join("threads/a.thread"), project_root=src)
+        assert "C493" in [d.code for d in exc_info.value.diagnostics]

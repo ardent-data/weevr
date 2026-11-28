@@ -390,6 +390,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "weave-trace-ineffective",
         "A weave sets trace: true under a loom whose effective trace is false.",
     ),
+    _config(
+        "C493",
+        "auto-warp-read-only-source",
+        "A thread sets warp_mode: auto in a project loaded from a source the engine can't "
+        "write to (remote or in memory).",
+    ),
     # P101–P149 — variables and parameters (config/resolver.py)
     _config(
         "P101",
