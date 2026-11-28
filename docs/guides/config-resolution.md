@@ -394,7 +394,7 @@ weave models by name.
 | `config/onelake.py` | Spark-free OneLake path construction shared by the runtime and the planner |
 | `config/fabric.py` | Engine wheel. Builds `${fabric.*}` context from Fabric runtime variables |
 | `config/paths.py` | Engine wheel. OneLake path utilities, including translating `/lakehouse/` FUSE mount paths to `abfss://` URIs |
-| `config/locations.py` | Filesystem-agnostic location abstraction; routes local paths through pathlib and remote URIs through Hadoop FileSystem |
+| `config/sources.py` | Filesystem-agnostic location abstraction; routes local paths through pathlib and remote URIs through Hadoop FileSystem |
 | `config/warp.py` | Warp schema contract discovery and drift baseline resolution |
 | `config/loader.py` | The shared load: runs every stage for one file; `load_resolved()` |
 | `config/__init__.py` | `load_config()` and `load_resolved()` — the public entry points |

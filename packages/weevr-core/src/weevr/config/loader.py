@@ -41,13 +41,6 @@ from weevr.config.inheritance import (
     layer_declarations,
 )
 from weevr.config.interpolation import check_fabric_context
-from weevr.config.locations import (
-    ConfigLocation,
-    LocalConfigLocation,
-    RemoteConfigLocation,
-    location_like,
-    make_location,
-)
 from weevr.config.macros import expand_foreach, reject_foreach_in_with
 from weevr.config.param_provenance import ParamProvenance, RegistryDeclaration
 from weevr.config.params import ScopePositions
@@ -58,6 +51,12 @@ from weevr.config.resolver import (
 )
 from weevr.config.root import PROJECT_FILE, find_project_root, read_project
 from weevr.config.scoping import WalkState, param_use_diagnostics, resolve_config_variables
+from weevr.config.sources import (
+    ConfigSource,
+    LocalSource,
+    RemoteSource,
+    make_source,
+)
 from weevr.config.validation import (
     dimension_override_diagnostics,
     execution_scope_diagnostics,
@@ -112,8 +111,8 @@ class ResolvedConfig:
             config sees is declared, the project's included.
     """
 
-    location: ConfigLocation
-    project_root: ConfigLocation
+    location: ConfigSource
+    project_root: ConfigSource
     config_type: str
     config_name: str
     data: dict[str, Any]
@@ -128,10 +127,10 @@ class ResolvedConfig:
 
 
 def resolve_project_root(
-    location: ConfigLocation,
-    project_root: ConfigLocation | None,
+    location: ConfigSource,
+    project_root: ConfigSource | None,
     project: Project | None = None,
-) -> tuple[ConfigLocation, Project | None]:
+) -> tuple[ConfigSource, Project | None]:
     """The root a load of ``location`` resolves against, and its project.
 
     With no ``project_root``, the nearest folder above the file holding
@@ -160,10 +159,10 @@ def resolve_project_root(
 
 
 def resolve_config(
-    location: ConfigLocation,
+    location: ConfigSource,
     *,
     runtime_params: dict[str, Any] | None = None,
-    project_root: ConfigLocation | None = None,
+    project_root: ConfigSource | None = None,
     fabric_context: dict[str, Any] | None = None,
     require_typed_extension: bool = False,
     project: Project | None = None,
@@ -380,7 +379,7 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
         resolved.config_name,
         prepare=lambda child_dict: resolve_source_paths(child_dict, root),
         warnings=lookup_warnings,
-        bind=lambda thread, source: bind_thread_warp(thread, location_like(source, root), root),
+        bind=lambda thread, source: bind_thread_warp(thread, root.sibling(source), root),
         outer=project_scope,
     )
 
@@ -526,7 +525,7 @@ def _assemble_document(
     ).with_scopes()
 
 
-def bind_thread_warp(thread: Thread, thread_file: ConfigLocation, root: ConfigLocation) -> None:
+def bind_thread_warp(thread: Thread, thread_file: ConfigSource, root: ConfigSource) -> None:
     """Resolve a thread's warp from its file's directory and the project root.
 
     An explicit ``target.warp`` is searched by name; with no ``target.warp``
@@ -557,16 +556,16 @@ def bind_thread_warp(thread: Thread, thread_file: ConfigLocation, root: ConfigLo
             warp=found[0] if found else None,
             warp_file=str(found[1]) if found else None,
             thread_dir=str(thread_dir),
-            writable=isinstance(thread_dir, LocalConfigLocation),
+            writable=thread_dir.writable,
         )
     )
 
 
 def load_resolved_config(
-    location: ConfigLocation,
+    location: ConfigSource,
     *,
     runtime_params: dict[str, Any] | None = None,
-    project_root: ConfigLocation | None = None,
+    project_root: ConfigSource | None = None,
     fabric_context: dict[str, Any] | None = None,
     project: Project | None = None,
     strict_params: bool | None = None,
@@ -611,10 +610,10 @@ def load_resolved_config(
 
 
 def collect_resolved_config(
-    location: ConfigLocation,
+    location: ConfigSource,
     *,
     runtime_params: dict[str, Any] | None = None,
-    project_root: ConfigLocation | None = None,
+    project_root: ConfigSource | None = None,
     fabric_context: dict[str, Any] | None = None,
     project: Project | None = None,
     strict_params: bool | None = None,
@@ -664,9 +663,9 @@ def collect_resolved_config(
 
 
 def load_resolved(
-    path: str | Path | ConfigLocation,
+    path: str | Path | ConfigSource,
     runtime_params: dict[str, Any] | None = None,
-    project_root: Path | ConfigLocation | None = None,
+    project_root: Path | ConfigSource | None = None,
     *,
     strict_params: bool | None = None,
     fabric_context: dict[str, Any] | None = None,
@@ -683,7 +682,7 @@ def load_resolved(
 
     Args:
         path: The config file. Local paths are wrapped automatically; remote
-            URIs must be supplied as a :class:`RemoteConfigLocation`.
+            URIs must be supplied as a :class:`RemoteSource`.
         runtime_params: Optional runtime parameter overrides.
         project_root: The project directory. Child references, relative
             file-Source paths, and ``qualified_key`` resolve against it. When
@@ -722,12 +721,12 @@ def load_resolved(
     # wheel's weevr.engine package, which needs weevr.config fully imported.
     from weevr.result import LoadedConfig, with_derived_load_warnings
 
-    if project_root is None or isinstance(project_root, ConfigLocation):
+    if project_root is None or isinstance(project_root, ConfigSource):
         root = project_root
     else:
-        root = LocalConfigLocation(Path(project_root))
+        root = LocalSource(Path(project_root))
     document, warnings = load_resolved_config(
-        make_location(path),
+        make_source(path),
         runtime_params=runtime_params,
         project_root=root,
         fabric_context=fabric_context,
@@ -746,9 +745,9 @@ _CONNECTIONS: TypeAdapter[dict[str, OneLakeConnection]] = TypeAdapter(dict[str, 
 
 def _project_layers(
     project: Project | None,
-    project_file: ConfigLocation | None,
+    project_file: ConfigSource | None,
     walk: WalkState,
-    root: ConfigLocation,
+    root: ConfigSource,
 ) -> tuple[
     CascadeTier | None,
     ScopeRegistries | None,
@@ -911,7 +910,7 @@ def check_dimension_overrides(
     config_type: str,
     resolved: dict[str, Any],
     children: list[ResolvedChild],
-    location: ConfigLocation,
+    location: ConfigSource,
 ) -> None:
     """Reject forbidden write/keys fields on dimension threads, from pre-cascade dicts.
 
@@ -999,21 +998,19 @@ def _pre_cascade_threads(
     return [(resolved, enclosing, ())]
 
 
-def compute_qualified_key(file_path: ConfigLocation, project_root: ConfigLocation) -> str:
+def compute_qualified_key(file_path: ConfigSource, project_root: ConfigSource) -> str:
     """Return ``file_path`` expressed relative to ``project_root``.
 
     Falls back to the absolute string when the file lies outside the
     project root.
     """
-    if isinstance(file_path, LocalConfigLocation) and isinstance(project_root, LocalConfigLocation):
+    if isinstance(file_path, LocalSource) and isinstance(project_root, LocalSource):
         try:
             rel = file_path.path.resolve().relative_to(project_root.path.resolve())
             return str(rel)
         except (OSError, ValueError):
             return str(file_path)
-    if isinstance(file_path, RemoteConfigLocation) and isinstance(
-        project_root, RemoteConfigLocation
-    ):
+    if isinstance(file_path, RemoteSource) and isinstance(project_root, RemoteSource):
         file_str = str(file_path)
         root_str = str(project_root).rstrip("/")
         if file_str.startswith(root_str + "/"):
@@ -1024,7 +1021,7 @@ def compute_qualified_key(file_path: ConfigLocation, project_root: ConfigLocatio
 
 def resolve_source_paths(
     config_dict: dict[str, Any],
-    project_root: ConfigLocation | Path | str,
+    project_root: ConfigSource | Path | str,
 ) -> None:
     """Resolve relative source file paths against the project root.
 
@@ -1038,18 +1035,18 @@ def resolve_source_paths(
         config_dict: Thread, weave, or loom configuration dict
             (pre-hydration).
         project_root: Resolved project root. Accepts a
-            :class:`ConfigLocation`, :class:`pathlib.Path`, or string
+            :class:`ConfigSource`, :class:`pathlib.Path`, or string
             for backward compatibility with internal callers.
     """
-    # Normalize legacy Path/str inputs into ConfigLocation form so the
+    # Normalize legacy Path/str inputs into ConfigSource form so the
     # join logic only has one branch. Strings that look like URIs are
     # left as plain strings — only the local Path branch needs the FUSE
     # post-processing below.
-    if isinstance(project_root, ConfigLocation):
-        location: ConfigLocation | None = project_root
+    if isinstance(project_root, ConfigSource):
+        location: ConfigSource | None = project_root
         legacy_str_root: str | None = None
     elif isinstance(project_root, Path):
-        location = LocalConfigLocation(project_root)
+        location = LocalSource(project_root)
         legacy_str_root = None
     else:
         # Plain string — preserve the original abfss-style concat path
@@ -1095,9 +1092,7 @@ def resolve_source_paths(
             # Python file I/O but not for Spark reads which bypass the
             # FUSE mount. Strip the mount prefix so Spark gets a
             # lakehouse-relative path (e.g. "Files/project.weevr/...").
-            if isinstance(location, LocalConfigLocation) and resolved.startswith(
-                "/lakehouse/default/"
-            ):
+            if isinstance(location, LocalSource) and resolved.startswith("/lakehouse/default/"):
                 resolved = resolved[len("/lakehouse/default/") :]
             source_cfg["path"] = resolved
         else:

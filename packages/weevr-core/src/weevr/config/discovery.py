@@ -10,9 +10,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from weevr.config.locations import LocalConfigLocation
 from weevr.config.parser import TYPED_EXTENSIONS, declared_kind
 from weevr.config.root import project_root_not_found
+from weevr.config.sources import LocalSource
 
 _YAML_SUFFIXES = frozenset({".yaml", ".yml"})
 _IGNORED_FILES = frozenset({".platform"})
@@ -32,7 +32,7 @@ class DiscoveredDocument:
     kind: str | None
 
 
-def discover_documents(root: str | Path | LocalConfigLocation) -> tuple[DiscoveredDocument, ...]:
+def discover_documents(root: str | Path | LocalSource) -> tuple[DiscoveredDocument, ...]:
     """List the documents under ``root``, sorted by path.
 
     A document is a ``.thread``, ``.weave``, ``.loom`` or ``.warp`` file, or a
@@ -58,7 +58,7 @@ def discover_documents(root: str | Path | LocalConfigLocation) -> tuple[Discover
     base = Path(os.fspath(root))
     if not base.is_dir():
         raise project_root_not_found(
-            [LocalConfigLocation(base)],
+            [LocalSource(base)],
             hint="Pass an existing local project directory.",
         )
     found: list[DiscoveredDocument] = []
@@ -72,7 +72,7 @@ def discover_documents(root: str | Path | LocalConfigLocation) -> tuple[Discover
             if not typed and suffix not in _YAML_SUFFIXES:
                 continue
             file_path = Path(dirpath) / filename
-            kind = declared_kind(LocalConfigLocation(file_path))
+            kind = declared_kind(LocalSource(file_path))
             if kind is None and not typed:
                 continue
             found.append(DiscoveredDocument(file_path.relative_to(base).as_posix(), kind))

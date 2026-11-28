@@ -170,8 +170,8 @@ def test_resolve_run_store_without_pyspark() -> None:
         project = importlib.import_module("weevr.model.project").Project.model_validate(
             {"config_version": "2.0", "id": "8f9d2c4e-1b3a-4c5d-9e6f-7a8b9c0d1e2f", "name": "s"}
         )
-        locations = importlib.import_module("weevr.config.locations")
-        root = locations.LocalConfigLocation(Path("/work/s"))
+        locations = importlib.import_module("weevr.config.sources")
+        root = locations.LocalSource(Path("/work/s"))
         store = run_store.resolve_run_store(project, root)
         assert store.base == "/work/s/.weevr/run_store"
 
@@ -276,10 +276,10 @@ def _tree_summary(root: Path) -> dict[str, object]:
     (``tests/integration/test_dual_install_modes.py``).
     """
     loader = importlib.import_module("weevr.config.loader")
-    locations = importlib.import_module("weevr.config.locations")
+    locations = importlib.import_module("weevr.config.sources")
     document, warnings = loader.load_resolved_config(
-        locations.LocalConfigLocation(root / "forms.loom"),
-        project_root=locations.LocalConfigLocation(root),
+        locations.LocalSource(root / "forms.loom"),
+        project_root=locations.LocalSource(root),
     )
 
     def registries(scope: object) -> dict[str, object]:

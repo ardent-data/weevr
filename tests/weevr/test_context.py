@@ -51,12 +51,12 @@ class TestContextValidation:
 
     def test_direct_path_resolution(self, tmp_path: Path) -> None:
         """Direct .weevr path resolves correctly."""
-        from weevr.config.locations import LocalConfigLocation
+        from weevr.config.sources import LocalSource
 
         mock_spark = MagicMock(spec=SparkSession)
         project_dir = write_project(tmp_path / "myproject.weevr")
         ctx = Context(spark=mock_spark, project=str(project_dir))
-        assert isinstance(ctx.project_root, LocalConfigLocation)
+        assert isinstance(ctx.project_root, LocalSource)
         assert str(ctx.project_root) == str(project_dir)
 
     def test_directory_without_weevr_suffix(self, tmp_path: Path) -> None:
@@ -103,7 +103,7 @@ class TestContextValidation:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A cwd folder named like the project doesn't shadow the workspace + lakehouse tier."""
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.sources import RemoteSource
 
         write_project(tmp_path / "myproject")
         monkeypatch.chdir(tmp_path)
@@ -113,11 +113,11 @@ class TestContextValidation:
             workspace="ws-id",
             lakehouse="lh-id",
         )
-        assert isinstance(ctx.project_root, RemoteConfigLocation)
+        assert isinstance(ctx.project_root, RemoteSource)
 
     def test_onelake_resolution(self, remote_project: list[str]) -> None:
         """Workspace + lakehouse produces ABFS path, then probes it for weevr.yaml."""
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.sources import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -127,7 +127,7 @@ class TestContextValidation:
             lakehouse="lh-id",
         )
         expected = "abfss://ws-id@onelake.dfs.fabric.microsoft.com/lh-id/Files/myproject.weevr"
-        assert isinstance(ctx.project_root, RemoteConfigLocation)
+        assert isinstance(ctx.project_root, RemoteSource)
         # Critical: double slash after the scheme is preserved (regression
         # for the original abfss:/ bug).
         assert str(ctx.project_root) == expected
@@ -136,7 +136,7 @@ class TestContextValidation:
 
     def test_onelake_resolution_with_weevr_suffix(self, remote_project: list[str]) -> None:
         """Workspace + lakehouse strips .weevr suffix to avoid double extension."""
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.sources import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -146,14 +146,14 @@ class TestContextValidation:
             lakehouse="lh-id",
         )
         expected = "abfss://ws-id@onelake.dfs.fabric.microsoft.com/lh-id/Files/myproject.weevr"
-        assert isinstance(ctx.project_root, RemoteConfigLocation)
+        assert isinstance(ctx.project_root, RemoteSource)
         assert str(ctx.project_root) == expected
 
     def test_onelake_without_weevr_yaml_fails(self) -> None:
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.sources import RemoteSource
 
         with (
-            patch.object(RemoteConfigLocation, "exists", return_value=False),
+            patch.object(RemoteSource, "exists", return_value=False),
             pytest.raises(ConfigError) as exc_info,
         ):
             Context(
@@ -171,13 +171,13 @@ class TestContextValidation:
     @pytest.mark.parametrize("project", ["myproject", "myproject.weevr"])
     def test_default_lakehouse(self, project: str) -> None:
         """Default lakehouse resolution takes a simple name, with or without the suffix."""
-        from weevr.config.locations import LocalConfigLocation
+        from weevr.config.sources import LocalSource
 
         mock_spark = MagicMock(spec=SparkSession)
         expected = Path("/lakehouse/default/Files/myproject.weevr")
         with _default_lakehouse_project(expected):
             ctx = Context(spark=mock_spark, project=project)
-        assert isinstance(ctx.project_root, LocalConfigLocation)
+        assert isinstance(ctx.project_root, LocalSource)
         assert str(ctx.project_root) == str(expected)
 
     def test_missing_project_raises(self) -> None:
@@ -211,21 +211,21 @@ class TestContextValidation:
 @contextmanager
 def _default_lakehouse_project(root: Path) -> Iterator[None]:
     """Make ``root``'s weevr.yaml readable without a real default lakehouse."""
-    from weevr.config.locations import LocalConfigLocation
+    from weevr.config.sources import LocalSource
 
     marker = root / "weevr.yaml"
-    real_exists = LocalConfigLocation.exists
-    real_read = LocalConfigLocation.read_text
+    real_exists = LocalSource.exists
+    real_read = LocalSource.read_text
 
-    def _exists(self: LocalConfigLocation) -> bool:
+    def _exists(self: LocalSource) -> bool:
         return self.path == marker or real_exists(self)
 
-    def _read(self: LocalConfigLocation) -> str:
+    def _read(self: LocalSource) -> str:
         return project_yaml() if self.path == marker else real_read(self)
 
     with (
-        patch.object(LocalConfigLocation, "exists", _exists),
-        patch.object(LocalConfigLocation, "read_text", _read),
+        patch.object(LocalSource, "exists", _exists),
+        patch.object(LocalSource, "read_text", _read),
     ):
         yield
 
@@ -233,17 +233,17 @@ def _default_lakehouse_project(root: Path) -> Iterator[None]:
 @pytest.fixture
 def remote_project() -> Iterator[list[str]]:
     """Give every remote project directory a weevr.yaml; yields the paths read."""
-    from weevr.config.locations import RemoteConfigLocation
+    from weevr.config.sources import RemoteSource
 
     read: list[str] = []
 
-    def _read(self: RemoteConfigLocation) -> str:
+    def _read(self: RemoteSource) -> str:
         read.append(str(self))
         return project_yaml()
 
     with (
-        patch.object(RemoteConfigLocation, "exists", return_value=True),
-        patch.object(RemoteConfigLocation, "read_text", _read),
+        patch.object(RemoteSource, "exists", return_value=True),
+        patch.object(RemoteSource, "read_text", _read),
     ):
         yield read
 
@@ -251,7 +251,7 @@ def remote_project() -> Iterator[list[str]]:
 class TestRemoteConfigPathRegression:
     """Regression tests for the abfss:// double-slash bug in Tier 2 resolution.
 
-    Before the ConfigLocation refactor, ``Context._project_root`` was an
+    Before the ConfigSource refactor, ``Context._project_root`` was an
     ``abfss://`` string but every downstream call site funneled it through
     ``Path()``, which collapses ``abfss://`` to ``abfss:/`` and routes the
     read through Python's built-in ``open()``. This test pins both the
@@ -269,7 +269,7 @@ class TestRemoteConfigPathRegression:
         The returned location's string form must contain ``abfss://`` (two
         slashes), not ``abfss:/`` — the original symptom of the bug.
         """
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.sources import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -281,20 +281,20 @@ class TestRemoteConfigPathRegression:
 
         resolved = ctx._resolve_config_path("silver.loom")
 
-        assert isinstance(resolved, RemoteConfigLocation)
+        assert isinstance(resolved, RemoteSource)
         # The literal substring "abfss://" must appear — single-slash
         # mangling would show as "abfss:/4" or similar.
         assert "abfss://" in str(resolved)
         assert str(resolved) == self.URI_PROJECT + "/silver.loom"
 
     def test_load_routes_through_remote_location(self, remote_project: list[str]) -> None:
-        """Tier 2 Context.load feeds parse_yaml a RemoteConfigLocation, not a Path.
+        """Tier 2 Context.load feeds parse_yaml a RemoteSource, not a Path.
 
-        We patch ``RemoteConfigLocation.read_text`` to return a minimal loom
+        We patch ``RemoteSource.read_text`` to return a minimal loom
         YAML and assert the pipeline walks to the qualified-key step
         without falling through ``open()``.
         """
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.sources import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -307,8 +307,8 @@ class TestRemoteConfigPathRegression:
         loom_yaml = "kind: loom\nconfig_version: '2.0'\nname: silver\nweaves: []\n"
 
         with (
-            patch.object(RemoteConfigLocation, "read_text", return_value=loom_yaml),
-            patch.object(RemoteConfigLocation, "exists", return_value=True),
+            patch.object(RemoteSource, "read_text", return_value=loom_yaml),
+            patch.object(RemoteSource, "exists", return_value=True),
         ):
             resolved = ctx.load("silver.loom")
 

@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from weevr.config.document_load import load_document
-from weevr.config.locations import ConfigLocation, LocalConfigLocation
+from weevr.config.sources import ConfigSource, LocalSource
 from weevr.diagnostics import diagnostic
 from weevr.errors import ConfigError
 from weevr.model.target import Target
@@ -17,8 +17,8 @@ logger = logging.getLogger(__name__)
 
 def resolve_warp(
     warp_ref: str | bool | None,
-    thread_dir: ConfigLocation | Path,
-    config_root: ConfigLocation | Path,
+    thread_dir: ConfigSource | Path,
+    config_root: ConfigSource | Path,
     target_alias: str | None = None,
 ) -> WarpConfig | None:
     """Resolve a warp config from a reference, auto-discovery, or opt-out.
@@ -43,10 +43,10 @@ def resolve_warp(
 
 def find_warp(
     warp_ref: str | bool | None,
-    thread_dir: ConfigLocation | Path,
-    config_root: ConfigLocation | Path,
+    thread_dir: ConfigSource | Path,
+    config_root: ConfigSource | Path,
     target_alias: str | None = None,
-) -> tuple[WarpConfig, ConfigLocation] | None:
+) -> tuple[WarpConfig, ConfigSource] | None:
     """Resolve a warp and return it with the location of its file.
 
     Same rules as :func:`resolve_warp`.
@@ -83,9 +83,9 @@ def find_warp(
 
 def discover_warp(
     target: Target,
-    thread_dir: ConfigLocation | Path,
-    config_root: ConfigLocation | Path,
-) -> tuple[WarpConfig, ConfigLocation] | None:
+    thread_dir: ConfigSource | Path,
+    config_root: ConfigSource | Path,
+) -> tuple[WarpConfig, ConfigSource] | None:
     """Find a warp named after a target, for a thread with no ``target.warp``.
 
     Looks for ``<target name>.warp`` in the thread's directory, then the
@@ -126,14 +126,14 @@ def target_warp_name(target: Target) -> str | None:
     return target.table
 
 
-def _as_location(loc: ConfigLocation | Path) -> ConfigLocation:
-    """Wrap a local path; pass a ConfigLocation through."""
-    return loc if isinstance(loc, ConfigLocation) else LocalConfigLocation(Path(loc))
+def _as_location(loc: ConfigSource | Path) -> ConfigSource:
+    """Wrap a local path; pass a ConfigSource through."""
+    return loc if isinstance(loc, ConfigSource) else LocalSource(Path(loc))
 
 
 def _resolve_named(
-    name: str, thread_dir: ConfigLocation, config_root: ConfigLocation
-) -> tuple[WarpConfig, ConfigLocation]:
+    name: str, thread_dir: ConfigSource, config_root: ConfigSource
+) -> tuple[WarpConfig, ConfigSource]:
     """Resolve an explicitly named warp reference.
 
     Search order:
@@ -156,7 +156,7 @@ def _resolve_named(
     filename = name if has_extension else f"{name}.warp"
     has_separator = "/" in name or "\\" in name
 
-    candidates: list[ConfigLocation] = []
+    candidates: list[ConfigSource] = []
 
     if not has_separator:
         # Try thread directory first
@@ -184,8 +184,8 @@ def _resolve_named(
 
 
 def _auto_discover(
-    table_name: str, thread_dir: ConfigLocation, config_root: ConfigLocation
-) -> tuple[WarpConfig, ConfigLocation] | None:
+    table_name: str, thread_dir: ConfigSource, config_root: ConfigSource
+) -> tuple[WarpConfig, ConfigSource] | None:
     """Auto-discover a .warp file matching the table name.
 
     Search order:
@@ -228,7 +228,7 @@ def _derive_table_name(target_alias: str) -> str:
     return target_alias
 
 
-def _load_warp(location: ConfigLocation) -> WarpConfig:
+def _load_warp(location: ConfigSource) -> WarpConfig:
     """Load and validate a warp config from a file location.
 
     Args:

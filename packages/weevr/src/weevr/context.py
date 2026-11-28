@@ -16,7 +16,6 @@ from weevr.config.collect import diagnostics_of
 from weevr.config.document import ScopeRegistries, registry_as_dict
 from weevr.config.inheritance import merge_connections
 from weevr.config.loader import collect_resolved_config, load_resolved_config
-from weevr.config.locations import ConfigLocation, LocalConfigLocation, RemoteConfigLocation
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ParamManifest
 from weevr.config.onelake import resolve_connection_path
@@ -24,6 +23,7 @@ from weevr.config.parser import TYPED_EXTENSIONS, declared_kind
 from weevr.config.root import PROJECT_FILE, project_root_not_found, read_project
 from weevr.config.run_store import RunStoreLocation, resolve_run_store
 from weevr.config.scoping import resolve_project_connections
+from weevr.config.sources import ConfigSource, LocalSource, RemoteSource
 from weevr.config.validation import (
     in_thread,
     partition_diagnostics,
@@ -169,7 +169,7 @@ class Context:
         project: str | Path,
         workspace: str | None,
         lakehouse: str | None,
-    ) -> tuple[ConfigLocation, Project]:
+    ) -> tuple[ConfigSource, Project]:
         """Resolve the project directory and load its ``weevr.yaml``.
 
         The directory comes from three tiers: a direct path (absolute, or an
@@ -185,8 +185,8 @@ class Context:
 
         Returns:
             The project root and its project document. Tier 1 and Tier 3
-            give a :class:`LocalConfigLocation`; Tier 2 a
-            :class:`RemoteConfigLocation` bound to ``self._spark``.
+            give a :class:`LocalSource`; Tier 2 a
+            :class:`RemoteSource` bound to ``self._spark``.
 
         Raises:
             ConfigError: No ``weevr.yaml`` at the resolved directory (C209,
@@ -203,7 +203,7 @@ class Context:
         project: str | Path,
         workspace: str | None,
         lakehouse: str | None,
-    ) -> tuple[ConfigLocation, str | None]:
+    ) -> tuple[ConfigSource, str | None]:
         """The project directory named by ``project``, before ``weevr.yaml`` is probed.
 
         Returns:
@@ -218,7 +218,7 @@ class Context:
             workspace is None and lakehouse is None and os.path.isdir(project_str)
         )
         if direct:
-            return LocalConfigLocation(Path(project_str)), None
+            return LocalSource(Path(project_str)), None
 
         # Normalize: strip .weevr suffix if already present so Tier 1/2
         # don't produce a double extension (e.g. "my_project.weevr.weevr").
@@ -230,11 +230,11 @@ class Context:
                 f"abfss://{workspace}@onelake.dfs.fabric.microsoft.com"
                 f"/{lakehouse}/Files/{base_name}.weevr"
             )
-            return RemoteConfigLocation(uri, self._spark), None
+            return RemoteSource(uri, self._spark), None
 
         # Tier 1: Default lakehouse
         return (
-            LocalConfigLocation(Path(f"{_DEFAULT_LAKEHOUSE_FILES}{base_name}.weevr")),
+            LocalSource(Path(f"{_DEFAULT_LAKEHOUSE_FILES}{base_name}.weevr")),
             "Add a weevr.yaml to that default lakehouse folder, or pass workspace "
             "and lakehouse, or a direct project path.",
         )
@@ -255,12 +255,12 @@ class Context:
         return self._log_level
 
     @property
-    def project_root(self) -> ConfigLocation:
-        """Resolved project root as a :class:`ConfigLocation`.
+    def project_root(self) -> ConfigSource:
+        """Resolved project root as a :class:`ConfigSource`.
 
-        Returns a :class:`LocalConfigLocation` when the project is on the
+        Returns a :class:`LocalSource` when the project is on the
         local filesystem (Tier 1 default lakehouse or Tier 3 direct path)
-        and a :class:`RemoteConfigLocation` when the project is qualified
+        and a :class:`RemoteSource` when the project is qualified
         by ``workspace`` and ``lakehouse`` (Tier 2 OneLake).
         """
         return self._project_root
@@ -1238,14 +1238,14 @@ class Context:
     # Config assembly
     # ------------------------------------------------------------------
 
-    def _resolve_config_path(self, path: str | Path) -> ConfigLocation:
+    def _resolve_config_path(self, path: str | Path) -> ConfigSource:
         """Resolve a config path relative to the project root.
 
         Args:
             path: Config file path, relative to the project root.
 
         Returns:
-            A :class:`ConfigLocation` for the config file.
+            A :class:`ConfigSource` for the config file.
         """
         p = Path(path)
         if p.is_absolute():
@@ -1253,7 +1253,7 @@ class Context:
             # filesystem path overrides the project root entirely — even in
             # a Tier 2 OneLake context — because there is no sensible way
             # to interpret a host-filesystem path against an abfss URI.
-            return LocalConfigLocation(p)
+            return LocalSource(p)
         return self._project_root.join(str(path))
 
     def _load(self, path: str | Path) -> LoadedConfig:
@@ -1329,7 +1329,7 @@ class Context:
         return loaded, errors
 
 
-def _display_kind(location: ConfigLocation) -> str:
+def _display_kind(location: ConfigSource) -> str:
     """The kind of a document that failed to load: declared, else by typed extension."""
     return declared_kind(location) or TYPED_EXTENSIONS.get(location.suffix.lower(), "")
 

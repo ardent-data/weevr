@@ -27,7 +27,7 @@ from weevr.config import load_resolved
 from weevr.config.interpolation import resolve_variables
 from weevr.config.interpolation_errors import NAMESPACES
 from weevr.config.loader import resolve_config
-from weevr.config.locations import LocalConfigLocation
+from weevr.config.sources import LocalSource
 from weevr.diagnostics import Diagnostic
 from weevr.errors import VariableResolutionError
 
@@ -166,9 +166,9 @@ class TestIndependentNamespaces:
     def test_fabric_reads_only_the_fabric_context(self, tmp_path: Path) -> None:
         path = write_document(tmp_path / "t.thread", thread_body("out.${fabric.workspace_id}"))
         resolved = resolve_config(
-            LocalConfigLocation(path),
+            LocalSource(path),
             runtime_params={"workspace_id": "from-param"},
-            project_root=LocalConfigLocation(tmp_path),
+            project_root=LocalSource(tmp_path),
             fabric_context={"fabric.workspace_id": "ws"},
         )
         assert resolved.data["target"]["alias"] == "out.ws"

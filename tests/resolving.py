@@ -11,10 +11,10 @@ import pytest
 from weevr.config import load_resolved
 from weevr.config.document import ResolvedDocument
 from weevr.config.loader import collect_resolved_config
-from weevr.config.locations import ConfigLocation, LocalConfigLocation
 from weevr.config.params import ScopePositions
 from weevr.config.resolver import ResolvedChild, resolve_references
 from weevr.config.scoping import WalkState, resolve_config_variables
+from weevr.config.sources import ConfigSource, LocalSource
 from weevr.diagnostics import Diagnostic
 from weevr.errors import ConfigError
 
@@ -22,7 +22,7 @@ from weevr.errors import ConfigError
 def resolve_tree(
     config: dict[str, Any],
     config_type: str,
-    project_root: ConfigLocation | Path,
+    project_root: ConfigSource | Path,
     runtime_params: dict[str, Any] | None = None,
     *,
     visited: dict[str, None] | None = None,
@@ -81,9 +81,9 @@ def collected_at(
         The document (``None`` on error), the errors, and the warnings.
     """
     return collect_resolved_config(
-        LocalConfigLocation(path),
+        LocalSource(path),
         runtime_params=runtime,
-        project_root=LocalConfigLocation(path.parent),
+        project_root=LocalSource(path.parent),
         **kwargs,
     )
 

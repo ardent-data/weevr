@@ -478,15 +478,15 @@ class TestReferenceResolution:
             resolve_ref_path("../escape.thread", project_root)
 
     def test_resolve_ref_path_accepts_config_location(self, tmp_path):
-        """resolve_ref_path accepts a LocalConfigLocation directly."""
-        from weevr.config.locations import LocalConfigLocation
+        """resolve_ref_path accepts a LocalSource directly."""
         from weevr.config.resolver import resolve_ref_path
+        from weevr.config.sources import LocalSource
 
         thread_file = tmp_path / "dim.thread"
         write_document(thread_file, 'config_version: "2.0"\n')
-        loc = LocalConfigLocation(tmp_path)
+        loc = LocalSource(tmp_path)
         result = resolve_ref_path("dim.thread", loc)
-        assert isinstance(result, LocalConfigLocation)
+        assert isinstance(result, LocalSource)
         assert str(result) == str(thread_file)
 
     def test_resolve_references_loom_to_weave_to_thread(self, tmp_path):

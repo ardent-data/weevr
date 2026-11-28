@@ -1,18 +1,19 @@
-"""Filesystem-agnostic config location abstraction.
+"""Config sources: where a project's document bytes come from.
 
 Config files in weevr can live on the local filesystem or on a remote
 Hadoop-supported URI such as ``abfss://``. The :mod:`pathlib` API only
-supports the local case, so this module introduces :class:`ConfigLocation`,
-a small abstraction with two implementations:
+supports the local case, so this module introduces :class:`ConfigSource`,
+a small read abstraction with these implementations:
 
-- :class:`LocalConfigLocation` wraps a :class:`pathlib.Path` and delegates to
+- :class:`LocalSource` wraps a :class:`pathlib.Path` and delegates to
   the local filesystem.
-- :class:`RemoteConfigLocation` holds a URI string and an active
+- :class:`RemoteSource` holds a URI string and an active
   :class:`SparkSession` and routes operations through the JVM Hadoop
   ``FileSystem`` API.
 
-Callers should obtain a :class:`ConfigLocation` from :func:`make_location`
-and pass it through the config-loading pipeline.
+Callers should obtain a :class:`ConfigSource` from :func:`make_source`
+and pass it through the config-loading pipeline. Sources serve documents
+only, never data.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
 
-class ConfigLocation(ABC):
+class ConfigSource(ABC):
     """Abstract reference to a config file or directory.
 
     Implementations encapsulate a single addressing scheme (local filesystem
@@ -39,7 +40,7 @@ class ConfigLocation(ABC):
     """
 
     @abstractmethod
-    def join(self, rel: str) -> ConfigLocation:
+    def join(self, rel: str) -> ConfigSource:
         """Resolve ``rel`` against this location and return a new location.
 
         ``rel`` must be a relative path. Implementations normalize ``..``
@@ -60,7 +61,7 @@ class ConfigLocation(ABC):
         """
 
     @abstractmethod
-    def is_relative_to(self, other: ConfigLocation) -> bool:
+    def is_relative_to(self, other: ConfigSource) -> bool:
         """Return whether this location is contained within ``other``."""
 
     @property
@@ -80,8 +81,30 @@ class ConfigLocation(ABC):
 
     @property
     @abstractmethod
-    def parent(self) -> ConfigLocation:
+    def parent(self) -> ConfigSource:
         """The location one level up."""
+
+    @property
+    @abstractmethod
+    def kind(self) -> str:
+        """The source kind: ``"local"``, ``"remote"`` or ``"in_memory"``."""
+
+    @property
+    def writable(self) -> bool:
+        """Whether the engine may write files here (only local trees are)."""
+        return False
+
+    @abstractmethod
+    def sibling(self, path_or_uri: str) -> ConfigSource:
+        """Return a source of this kind for another path or URI.
+
+        Lets code that only kept a source's string form (for example a child
+        config's source path) get a usable source back without a SparkSession
+        of its own.
+
+        Args:
+            path_or_uri: The path or URI to wrap, in this source's form.
+        """
 
     @abstractmethod
     def __str__(self) -> str:
@@ -101,8 +124,8 @@ class ConfigLocation(ABC):
 # ---------------------------------------------------------------------------
 
 
-class LocalConfigLocation(ConfigLocation):
-    """A :class:`ConfigLocation` backed by a local filesystem path."""
+class LocalSource(ConfigSource):
+    """A :class:`ConfigSource` backed by a local filesystem path."""
 
     def __init__(self, path: Path) -> None:
         """Wrap an absolute or relative :class:`Path`.
@@ -118,21 +141,21 @@ class LocalConfigLocation(ConfigLocation):
         """The underlying :class:`pathlib.Path`."""
         return self._path
 
-    def join(self, rel: str) -> ConfigLocation:
+    def join(self, rel: str) -> ConfigSource:
         """Join ``rel`` to the underlying path.
 
         Args:
             rel: Relative path to append.
 
         Returns:
-            A new :class:`LocalConfigLocation`.
+            A new :class:`LocalSource`.
 
         Raises:
             ValueError: If ``rel`` is an absolute path.
         """
         if Path(rel).is_absolute():
             raise _absolute_join(rel, "path")
-        return LocalConfigLocation(self._path / rel)
+        return LocalSource(self._path / rel)
 
     def exists(self) -> bool:
         """Return whether the path exists on the local filesystem."""
@@ -142,14 +165,14 @@ class LocalConfigLocation(ConfigLocation):
         """Read the file as UTF-8 text."""
         return self._path.read_text(encoding="utf-8")
 
-    def is_relative_to(self, other: ConfigLocation) -> bool:
+    def is_relative_to(self, other: ConfigSource) -> bool:
         """Return whether this path is contained within ``other``.
 
         Both sides are resolved to absolute paths before comparison so
         relative segments such as ``..`` are honored. Comparing across
         location types always returns ``False``.
         """
-        if not isinstance(other, LocalConfigLocation):
+        if not isinstance(other, LocalSource):
             return False
         try:
             return self._path.resolve().is_relative_to(other._path.resolve())
@@ -172,9 +195,23 @@ class LocalConfigLocation(ConfigLocation):
         return self._path.suffix
 
     @property
-    def parent(self) -> ConfigLocation:
-        """The parent directory as a :class:`LocalConfigLocation`."""
-        return LocalConfigLocation(self._path.parent)
+    def parent(self) -> ConfigSource:
+        """The parent directory as a :class:`LocalSource`."""
+        return LocalSource(self._path.parent)
+
+    @property
+    def kind(self) -> str:
+        """Always ``"local"``."""
+        return "local"
+
+    @property
+    def writable(self) -> bool:
+        """Local trees are writable (``warp_mode: auto`` writes beside the thread)."""
+        return True
+
+    def sibling(self, path_or_uri: str) -> ConfigSource:
+        """Return a :class:`LocalSource` for ``path_or_uri``."""
+        return LocalSource(Path(path_or_uri))
 
     def __str__(self) -> str:
         """Return the underlying path as a string."""
@@ -182,11 +219,11 @@ class LocalConfigLocation(ConfigLocation):
 
     def __repr__(self) -> str:
         """Developer-friendly representation."""
-        return f"LocalConfigLocation({self._path!r})"
+        return f"LocalSource({self._path!r})"
 
     def __eq__(self, other: object) -> bool:
         """Two locations are equal when their underlying paths are equal."""
-        if not isinstance(other, LocalConfigLocation):
+        if not isinstance(other, LocalSource):
             return NotImplemented
         return self._path == other._path
 
@@ -279,8 +316,8 @@ def _normalize_uri_path(rest: str) -> str:
     return normalized
 
 
-class RemoteConfigLocation(ConfigLocation):
-    """A :class:`ConfigLocation` backed by a Hadoop-accessible URI.
+class RemoteSource(ConfigSource):
+    """A :class:`ConfigSource` backed by a Hadoop-accessible URI.
 
     Operations route through the JVM ``org.apache.hadoop.fs.FileSystem`` API
     available on the active :class:`SparkSession`. The implementation works
@@ -302,7 +339,7 @@ class RemoteConfigLocation(ConfigLocation):
             ValueError: If ``uri`` does not contain ``://``.
         """
         if "://" not in uri:
-            raise ValueError(f"RemoteConfigLocation requires a URI, got: {uri!r}")
+            raise ValueError(f"RemoteSource requires a URI, got: {uri!r}")
         self._uri = uri
         self._spark = spark
 
@@ -311,16 +348,16 @@ class RemoteConfigLocation(ConfigLocation):
         """The underlying URI string."""
         return self._uri
 
-    def with_path(self, uri: str) -> RemoteConfigLocation:
+    def with_path(self, uri: str) -> RemoteSource:
         """Return a location for another URI on the same session.
 
         Args:
             uri: A fully qualified URI.
 
         Returns:
-            A new :class:`RemoteConfigLocation` sharing this session.
+            A new :class:`RemoteSource` sharing this session.
         """
-        return RemoteConfigLocation(uri, self._spark)
+        return RemoteSource(uri, self._spark)
 
     # -- JVM helpers --------------------------------------------------------
 
@@ -339,16 +376,16 @@ class RemoteConfigLocation(ConfigLocation):
         hadoop_conf = self._spark._jsc.hadoopConfiguration()  # type: ignore[attr-defined]
         return hpath.getFileSystem(hadoop_conf)
 
-    # -- ConfigLocation surface --------------------------------------------
+    # -- ConfigSource surface --------------------------------------------
 
-    def join(self, rel: str) -> ConfigLocation:
+    def join(self, rel: str) -> ConfigSource:
         """Join ``rel`` to this URI, normalizing ``.`` and ``..`` segments.
 
         Args:
             rel: Relative path to append.
 
         Returns:
-            A new :class:`RemoteConfigLocation`.
+            A new :class:`RemoteSource`.
 
         Raises:
             ValueError: If ``rel`` is absolute, contains its own scheme, or
@@ -362,7 +399,7 @@ class RemoteConfigLocation(ConfigLocation):
         scheme, rest = _split_scheme(self._uri)
         joined = rest.rstrip("/") + "/" + rel.lstrip("/")
         normalized = _normalize_uri_path(joined)
-        return RemoteConfigLocation(scheme + normalized, self._spark)
+        return RemoteSource(scheme + normalized, self._spark)
 
     def exists(self) -> bool:
         """Return whether the underlying URI exists.
@@ -408,13 +445,13 @@ class RemoteConfigLocation(ConfigLocation):
 
         return bytes(bytes_obj).decode("utf-8")
 
-    def is_relative_to(self, other: ConfigLocation) -> bool:
+    def is_relative_to(self, other: ConfigSource) -> bool:
         """Return whether this URI lies within ``other``.
 
         Comparison is a normalized prefix match on the URI string. Comparing
         across location types always returns ``False``.
         """
-        if not isinstance(other, RemoteConfigLocation):
+        if not isinstance(other, RemoteSource):
             return False
         self_scheme, self_rest = _split_scheme(self._uri)
         other_scheme, other_rest = _split_scheme(other._uri)
@@ -450,7 +487,7 @@ class RemoteConfigLocation(ConfigLocation):
         return "" if dot <= 0 else n[dot:]
 
     @property
-    def parent(self) -> ConfigLocation:
+    def parent(self) -> ConfigSource:
         """The URI one level up.
 
         Returns the same location when already at the authority root.
@@ -458,9 +495,18 @@ class RemoteConfigLocation(ConfigLocation):
         scheme, rest = _split_scheme(self._uri)
         rest = rest.rstrip("/")
         if "/" not in rest:
-            return RemoteConfigLocation(self._uri, self._spark)
+            return RemoteSource(self._uri, self._spark)
         parent_rest = rest.rsplit("/", 1)[0]
-        return RemoteConfigLocation(scheme + parent_rest, self._spark)
+        return RemoteSource(scheme + parent_rest, self._spark)
+
+    @property
+    def kind(self) -> str:
+        """Always ``"remote"``."""
+        return "remote"
+
+    def sibling(self, path_or_uri: str) -> ConfigSource:
+        """Return a :class:`RemoteSource` for ``path_or_uri`` on this session."""
+        return self.with_path(path_or_uri)
 
     def __str__(self) -> str:
         """Return the underlying URI."""
@@ -468,11 +514,11 @@ class RemoteConfigLocation(ConfigLocation):
 
     def __repr__(self) -> str:
         """Developer-friendly representation."""
-        return f"RemoteConfigLocation({self._uri!r})"
+        return f"RemoteSource({self._uri!r})"
 
     def __eq__(self, other: object) -> bool:
         """Two remote locations are equal when their URIs match."""
-        if not isinstance(other, RemoteConfigLocation):
+        if not isinstance(other, RemoteSource):
             return NotImplemented
         return self._uri == other._uri
 
@@ -486,55 +532,34 @@ class RemoteConfigLocation(ConfigLocation):
 # ---------------------------------------------------------------------------
 
 
-def make_location(
-    path_or_uri: str | Path | ConfigLocation,
+def make_source(
+    path_or_uri: str | Path | ConfigSource,
     spark: SparkSession | None = None,
-) -> ConfigLocation:
-    """Construct a :class:`ConfigLocation` from a path, URI, or existing location.
+) -> ConfigSource:
+    """Construct a :class:`ConfigSource` from a path, URI, or existing location.
 
     A string containing ``://`` is treated as a remote URI and requires a
     ``spark`` session. Anything else is treated as a local filesystem path.
-    Existing :class:`ConfigLocation` inputs are returned unchanged.
+    Existing :class:`ConfigSource` inputs are returned unchanged.
 
     Args:
         path_or_uri: A local path, a URI string, or an existing
-            :class:`ConfigLocation`.
+            :class:`ConfigSource`.
         spark: Active :class:`SparkSession`. Required when ``path_or_uri``
             is a remote URI.
 
     Returns:
-        A :class:`ConfigLocation` instance.
+        A :class:`ConfigSource` instance.
 
     Raises:
         ValueError: If a remote URI is supplied without a ``spark`` session.
     """
-    if isinstance(path_or_uri, ConfigLocation):
+    if isinstance(path_or_uri, ConfigSource):
         return path_or_uri
 
     s = str(path_or_uri)
     if "://" in s:
         if spark is None:
             raise ValueError(f"Remote config location '{s}' requires an active SparkSession")
-        return RemoteConfigLocation(s, spark)
-    return LocalConfigLocation(Path(s))
-
-
-def location_like(path_or_uri: str, like: ConfigLocation) -> ConfigLocation:
-    """Build a location of the same kind as ``like`` for a path or URI.
-
-    Lets code that only kept a location's string form (for example a child
-    config's source path) get a usable location back without a SparkSession
-    of its own.
-
-    Args:
-        path_or_uri: The path or URI to wrap.
-        like: An existing location whose kind (and, for remote locations,
-            session) is reused.
-
-    Returns:
-        A :class:`RemoteConfigLocation` when ``like`` is remote, else a
-        :class:`LocalConfigLocation`.
-    """
-    if isinstance(like, RemoteConfigLocation):
-        return like.with_path(path_or_uri)
-    return LocalConfigLocation(Path(path_or_uri))
+        return RemoteSource(s, spark)
+    return LocalSource(Path(s))

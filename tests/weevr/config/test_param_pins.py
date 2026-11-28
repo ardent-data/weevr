@@ -20,9 +20,9 @@ import pytest
 from documents import loom_body, string_specs, thread_body, weave_body, write_named
 from resolving import load_at
 from weevr.config.loader import collect_resolved_config
-from weevr.config.locations import LocalConfigLocation
 from weevr.config.params import Binding, ParamScope
 from weevr.config.scoping import ChildEntry, WalkState, enter_child
+from weevr.config.sources import LocalSource
 from weevr.errors import ConfigError, ConfigSchemaError
 from weevr.model.loom import Loom, WeaveEntry
 
@@ -285,7 +285,7 @@ class TestUnconsumedPinWhenSubtreeFails:
         write_named(tmp_path, "w.weave", weave_body([{"ref": "t.thread"}]))
         path = _loom(tmp_path, [{"ref": "w.weave", "params": {"x": "pin"}}])
         _, warnings, errors = collect_resolved_config(
-            LocalConfigLocation(path), project_root=LocalConfigLocation(tmp_path)
+            LocalSource(path), project_root=LocalSource(tmp_path)
         )
         assert [d.code for d in errors] == ["P101"]
         assert [d.code for d in warnings if d.code == "P123"] == []

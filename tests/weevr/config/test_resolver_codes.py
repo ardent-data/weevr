@@ -16,10 +16,10 @@ from weevr.config.audit_templates import resolve_template_columns
 from weevr.config.inheritance import check_defaults_shape
 from weevr.config.interpolation import resolve_variables
 from weevr.config.loader import resolve_config
-from weevr.config.locations import LocalConfigLocation
 from weevr.config.macros import expand_foreach, reject_foreach_in_with
 from weevr.config.params import ParamScope
 from weevr.config.resolver import resolve_ref_path
+from weevr.config.sources import LocalSource
 from weevr.diagnostics import Diagnostic, Severity
 from weevr.errors import (
     ConfigError,
@@ -166,7 +166,7 @@ class TestReferences:
         config = yaml.safe_load(weave.read_text())
         with (
             pytest.raises(ReferenceResolutionError) as exc,
-            attribute_errors(LocalConfigLocation(weave)),
+            attribute_errors(LocalSource(weave)),
         ):
             resolve_tree(config, "weave", tmp_path)
         diag = _only(exc.value)
@@ -446,7 +446,7 @@ class TestEnvelopeAndRegistries:
     def test_unsupported_extension_at_load(self, tmp_path):
         path = _write(tmp_path / "t.yaml", THREAD_BODY, kind="thread")
         with pytest.raises(ConfigError) as exc:
-            resolve_config(LocalConfigLocation(path), require_typed_extension=True)
+            resolve_config(LocalSource(path), require_typed_extension=True)
         diag = _only(exc.value)
         assert diag.code == "C007"
         assert diag.file == str(path)

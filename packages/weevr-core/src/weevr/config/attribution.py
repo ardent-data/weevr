@@ -5,13 +5,13 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 from weevr.config.collect import recorded
-from weevr.config.locations import ConfigLocation
+from weevr.config.sources import ConfigSource
 from weevr.diagnostics.positions import Segments, fill_lines, json_pointer, parse_pointer
 from weevr.errors.exceptions import ConfigError
 
 
 @contextmanager
-def attribute_errors(location: ConfigLocation | str, at: Segments = ()) -> Iterator[None]:
+def attribute_errors(location: ConfigSource | str, at: Segments = ()) -> Iterator[None]:
     """Name ``location`` on any ``ConfigError`` raised inside the block.
 
     Only errors and diagnostics that don't already name a file are updated,

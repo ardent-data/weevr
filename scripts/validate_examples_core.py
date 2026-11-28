@@ -27,7 +27,7 @@ from typing import Any
 import yaml
 
 from weevr.config import find_project_root, load_config
-from weevr.config.locations import make_location
+from weevr.config.sources import make_source
 from weevr.config.warp import resolve_warp
 from weevr.model import Thread
 from weevr.model.warp import WarpConfig
@@ -58,7 +58,7 @@ def project_root(path: Path) -> Path:
     The nearest folder above the example holding ``weevr.yaml``, as a load
     without an explicit root finds it.
     """
-    root = find_project_root(make_location(path))
+    root = find_project_root(make_source(path))
     if root is None:
         raise FileNotFoundError(f"No weevr.yaml above example {rel(path)}")
     return Path(str(root))

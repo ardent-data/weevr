@@ -20,11 +20,11 @@ from weevr.model.project import Project
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
-    from weevr.config.locations import ConfigLocation
+    from weevr.config.sources import ConfigSource
 
 
 def load_document(
-    location: ConfigLocation, *, require_typed_extension: bool = False
+    location: ConfigSource, *, require_typed_extension: bool = False
 ) -> tuple[str, BaseModel]:
     """Read and validate one document, in the order every load shares.
 
@@ -59,7 +59,7 @@ def load_document(
         return kind, model
 
 
-def _untyped_extension(location: ConfigLocation) -> ConfigError:
+def _untyped_extension(location: ConfigSource) -> ConfigError:
     """C007 for a ``.yaml``/``.yml`` file where a typed extension is required."""
     message = f"Unsupported extension '{location.suffix}'. Expected .thread, .weave, or .loom"
     return ConfigError(

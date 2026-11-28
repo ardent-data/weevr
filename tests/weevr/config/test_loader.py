@@ -454,7 +454,7 @@ class TestResolvedChildren:
 
     def test_children_keep_their_authored_dicts(self, tmp_path: Path) -> None:
         from weevr.config.loader import resolve_config
-        from weevr.config.locations import LocalConfigLocation
+        from weevr.config.sources import LocalSource
 
         self._write(
             tmp_path,
@@ -471,7 +471,7 @@ class TestResolvedChildren:
                 ),
             },
         )
-        resolved = resolve_config(LocalConfigLocation(tmp_path / "w.weave"))
+        resolved = resolve_config(LocalSource(tmp_path / "w.weave"))
         by_file, inline = resolved.children
 
         assert by_file.authored is not None
@@ -486,7 +486,7 @@ class TestResolvedChildren:
 
     def test_threads_of_an_inline_weave_keep_their_authored_dicts(self, tmp_path: Path) -> None:
         from weevr.config.loader import resolve_config
-        from weevr.config.locations import LocalConfigLocation
+        from weevr.config.sources import LocalSource
 
         self._write(
             tmp_path,
@@ -503,7 +503,7 @@ class TestResolvedChildren:
                 ),
             },
         )
-        resolved = resolve_config(LocalConfigLocation(tmp_path / "l.loom"))
+        resolved = resolve_config(LocalSource(tmp_path / "l.loom"))
         (weave,) = resolved.children
         (thread,) = weave.children
         assert weave.source_path is None
@@ -513,12 +513,10 @@ class TestResolvedChildren:
 
     def test_a_standalone_thread_keeps_its_authored_dict(self, tmp_path: Path) -> None:
         from weevr.config.loader import resolve_config
-        from weevr.config.locations import LocalConfigLocation
+        from weevr.config.sources import LocalSource
 
         self._write(tmp_path, {"t.thread": self._TEMPLATE})
-        resolved = resolve_config(
-            LocalConfigLocation(tmp_path / "t.thread"), runtime_params={"table": "B"}
-        )
+        resolved = resolve_config(LocalSource(tmp_path / "t.thread"), runtime_params={"table": "B"})
         assert resolved.children == []
         assert resolved.authored is not None
         assert resolved.authored["target"]["alias"] == "out.${param.table}"
@@ -526,12 +524,12 @@ class TestResolvedChildren:
 
     def test_no_child_dict_carries_underscore_keys(self, tmp_path: Path) -> None:
         from weevr.config.loader import resolve_config
-        from weevr.config.locations import LocalConfigLocation
+        from weevr.config.sources import LocalSource
 
         root = Path(__file__).parents[1] / "fixtures" / "load_parity" / "forms.weevr"
         project = tmp_path / "forms.weevr"
         shutil.copytree(root, project)
-        resolved = resolve_config(LocalConfigLocation(project / "forms.loom"))
+        resolved = resolve_config(LocalSource(project / "forms.loom"))
 
         def walk(children: list) -> list[dict]:
             return [d for c in children for d in [c.data, *walk(c.children)]]

@@ -24,10 +24,10 @@ from documents import (
 )
 from resolving import leaf_node, load_at, load_failure, with_code
 from weevr.config import load_resolved, param_manifest
-from weevr.config.locations import LocalConfigLocation
 from weevr.config.param_provenance import ParamDeclaration, ParamProvenance
 from weevr.config.project import RESERVED_PROJECT_BLOCKS
 from weevr.config.root import read_project
+from weevr.config.sources import LocalSource
 
 
 def _region(**fields: Any) -> dict[str, Any]:
@@ -51,7 +51,7 @@ class TestProjectDocument:
 
     def test_params_and_strict_params_load(self, tmp_path: Path) -> None:
         write_project(tmp_path, params=_region(default="emea"), strict_params=True)
-        project = read_project(LocalConfigLocation(tmp_path))
+        project = read_project(LocalSource(tmp_path))
         assert project is not None
         assert project.strict_params is True
         assert project.params is not None

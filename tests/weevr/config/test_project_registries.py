@@ -26,8 +26,8 @@ from documents import (
 )
 from resolving import collected_at, leaf_node, load_at, load_failure, with_code
 from weevr.config.document import ResolvedDocument
-from weevr.config.locations import LocalConfigLocation
 from weevr.config.root import read_project
+from weevr.config.sources import LocalSource
 
 
 def _tree(
@@ -79,7 +79,7 @@ class TestProjectDocument:
             lookups={"dim": delta_lookup("ref.dim", materialize=True)},
             column_sets={"cs": delta_column_set("ref.map")},
         )
-        project = read_project(LocalConfigLocation(tmp_path))
+        project = read_project(LocalSource(tmp_path))
         assert project is not None
         assert project.lookups is not None
         assert project.lookups["dim"].materialize is True

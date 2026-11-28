@@ -10,8 +10,8 @@ import pytest
 
 from documents import write_document
 from weevr.config import find_project_root, load_config, load_resolved
-from weevr.config.locations import LocalConfigLocation, RemoteConfigLocation, make_location
 from weevr.config.root import read_project
+from weevr.config.sources import LocalSource, RemoteSource, make_source
 from weevr.errors import ConfigError
 from weevr.model import Thread
 
@@ -48,14 +48,14 @@ class TestFindProjectRoot:
 
     def test_root_itself(self, tmp_path: Path) -> None:
         root = _project(tmp_path / "proj")
-        found = find_project_root(make_location(root))
+        found = find_project_root(make_source(root))
         assert found is not None
         assert Path(str(found)) == root
 
     def test_from_a_nested_file(self, tmp_path: Path) -> None:
         root = _project(tmp_path / "proj")
         thread = _thread(root / "threads" / "silver" / "t.thread")
-        found = find_project_root(make_location(thread))
+        found = find_project_root(make_source(thread))
         assert found is not None
         assert Path(str(found)) == root
 
@@ -63,13 +63,13 @@ class TestFindProjectRoot:
         _project(tmp_path / "outer")
         inner = _project(tmp_path / "outer" / "inner")
         thread = _thread(inner / "threads" / "t.thread")
-        found = find_project_root(make_location(thread))
+        found = find_project_root(make_source(thread))
         assert found is not None
         assert Path(str(found)) == inner
 
     def test_none_when_absent(self, tmp_path: Path) -> None:
         thread = _thread(tmp_path / "loose" / "t.thread")
-        assert find_project_root(make_location(thread)) is None
+        assert find_project_root(make_source(thread)) is None
 
     def test_relative_location_walks_real_ancestors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -77,7 +77,7 @@ class TestFindProjectRoot:
         root = _project(tmp_path / "proj")
         _thread(root / "threads" / "t.thread")
         monkeypatch.chdir(root / "threads")
-        found = find_project_root(LocalConfigLocation(Path("t.thread")))
+        found = find_project_root(LocalSource(Path("t.thread")))
         assert found is not None
         assert Path(str(found)) == root
 
@@ -85,14 +85,14 @@ class TestFindProjectRoot:
         """A remote walk probes up to the lakehouse ``Files`` folder, never above it."""
         probed: list[str] = []
 
-        def _exists(self: RemoteConfigLocation) -> bool:
+        def _exists(self: RemoteSource) -> bool:
             probed.append(str(self))
             return False
 
         base = "abfss://ws@onelake.dfs.fabric.microsoft.com/lh"
-        start = RemoteConfigLocation(f"{base}/Files/proj/threads/t.thread", MagicMock())
+        start = RemoteSource(f"{base}/Files/proj/threads/t.thread", MagicMock())
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(RemoteConfigLocation, "exists", _exists)
+            mp.setattr(RemoteSource, "exists", _exists)
             assert find_project_root(start) is None
         assert probed[-1] == f"{base}/Files/weevr.yaml"
         assert all(p.startswith(f"{base}/Files/") for p in probed)
@@ -100,12 +100,12 @@ class TestFindProjectRoot:
     def test_remote_root_found(self) -> None:
         base = "abfss://ws@onelake.dfs.fabric.microsoft.com/lh/Files/proj"
 
-        def _exists(self: RemoteConfigLocation) -> bool:
+        def _exists(self: RemoteSource) -> bool:
             return str(self) == f"{base}/weevr.yaml"
 
-        start = RemoteConfigLocation(f"{base}/threads/t.thread", MagicMock())
+        start = RemoteSource(f"{base}/threads/t.thread", MagicMock())
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(RemoteConfigLocation, "exists", _exists)
+            mp.setattr(RemoteSource, "exists", _exists)
             found = find_project_root(start)
         assert str(found) == base
 
@@ -114,17 +114,17 @@ class TestReadProject:
     """``read_project`` loads a root's ``weevr.yaml``, or ``None`` when it has none."""
 
     def test_reads(self, tmp_path: Path) -> None:
-        project = read_project(make_location(_project(tmp_path / "p")))
+        project = read_project(make_source(_project(tmp_path / "p")))
         assert project is not None
         assert project.id == UUID(PROJECT_ID)
 
     def test_absent(self, tmp_path: Path) -> None:
-        assert read_project(make_location(tmp_path)) is None
+        assert read_project(make_source(tmp_path)) is None
 
     def test_wrong_kind(self, tmp_path: Path) -> None:
         write_document(tmp_path / "weevr.yaml", THREAD, kind="thread")
         with pytest.raises(ConfigError) as exc_info:
-            read_project(make_location(tmp_path))
+            read_project(make_source(tmp_path))
         assert [d.code for d in exc_info.value.diagnostics] == ["C207"]
 
 
