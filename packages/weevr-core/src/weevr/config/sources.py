@@ -7,9 +7,9 @@ a small read abstraction with these implementations:
 
 - :class:`LocalSource` wraps a :class:`pathlib.Path` and delegates to
   the local filesystem.
-- :class:`RemoteSource` holds a URI string and an active
-  :class:`SparkSession` and routes operations through the JVM Hadoop
-  ``FileSystem`` API.
+- :class:`UriSource` holds the addressing every URI source shares; the
+  engine package's :class:`~weevr.config.remote.RemoteSource` subclasses
+  it and reads through the JVM Hadoop ``FileSystem`` API.
 
 Callers should obtain a :class:`ConfigSource` from :func:`make_source`
 and pass it through the config-loading pipeline. Sources serve documents
@@ -18,16 +18,11 @@ only, never data.
 
 from __future__ import annotations
 
-import contextlib
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
 
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ConfigLocationError
-
-if TYPE_CHECKING:
-    from pyspark.sql import SparkSession
 
 
 class ConfigSource(ABC):
@@ -316,67 +311,42 @@ def _normalize_uri_path(rest: str) -> str:
     return normalized
 
 
-class RemoteSource(ConfigSource):
-    """A :class:`ConfigSource` backed by a Hadoop-accessible URI.
+class UriSource(ConfigSource):
+    """A :class:`ConfigSource` addressed by a URI such as ``abfss://…``.
 
-    Operations route through the JVM ``org.apache.hadoop.fs.FileSystem`` API
-    available on the active :class:`SparkSession`. The implementation works
-    for any scheme that Spark's Hadoop client can resolve, including
-    ``abfss://``, ``wasbs://``, ``s3a://``, ``gs://``, and ``file://``.
+    Holds the URI addressing every URI source shares — joining, ``.`` and
+    ``..`` normalization, parent, name and containment — as string logic, so
+    Spark-free code can reason about remote projects. Reading is left to
+    subclasses: the engine package's
+    :class:`~weevr.config.remote.RemoteSource` reads through Hadoop.
     """
 
-    def __init__(self, uri: str, spark: SparkSession) -> None:
-        """Construct a remote location.
+    def __init__(self, uri: str) -> None:
+        """Wrap a fully qualified URI.
 
         Args:
-            uri: A fully qualified URI such as
+            uri: A URI such as
                 ``abfss://workspace@onelake.dfs.fabric.microsoft.com/lh/Files/proj``.
-            spark: Active :class:`SparkSession`. Used only to access
-                ``_jvm`` and ``_jsc``; the session is not stored in any
-                long-lived state outside this object.
 
         Raises:
             ValueError: If ``uri`` does not contain ``://``.
         """
         if "://" not in uri:
-            raise ValueError(f"RemoteSource requires a URI, got: {uri!r}")
+            raise ValueError(f"{type(self).__name__} requires a URI, got: {uri!r}")
         self._uri = uri
-        self._spark = spark
 
     @property
     def uri(self) -> str:
         """The underlying URI string."""
         return self._uri
 
-    def with_path(self, uri: str) -> RemoteSource:
-        """Return a location for another URI on the same session.
+    @abstractmethod
+    def with_path(self, uri: str) -> UriSource:
+        """Return a source of this type for another URI.
 
         Args:
             uri: A fully qualified URI.
-
-        Returns:
-            A new :class:`RemoteSource` sharing this session.
         """
-        return RemoteSource(uri, self._spark)
-
-    # -- JVM helpers --------------------------------------------------------
-
-    def _jvm(self) -> Any:
-        """Return the active ``spark._jvm`` handle (Py4J dynamic proxy)."""
-        return self._spark._jvm  # type: ignore[attr-defined]
-
-    def _hadoop_path(self) -> Any:
-        """Construct a JVM ``org.apache.hadoop.fs.Path`` for this URI."""
-        jvm = self._jvm()
-        return jvm.org.apache.hadoop.fs.Path(self._uri)
-
-    def _filesystem(self) -> Any:
-        """Resolve the JVM ``FileSystem`` for this URI."""
-        hpath = self._hadoop_path()
-        hadoop_conf = self._spark._jsc.hadoopConfiguration()  # type: ignore[attr-defined]
-        return hpath.getFileSystem(hadoop_conf)
-
-    # -- ConfigSource surface --------------------------------------------
 
     def join(self, rel: str) -> ConfigSource:
         """Join ``rel`` to this URI, normalizing ``.`` and ``..`` segments.
@@ -385,7 +355,7 @@ class RemoteSource(ConfigSource):
             rel: Relative path to append.
 
         Returns:
-            A new :class:`RemoteSource`.
+            A new source of this type.
 
         Raises:
             ValueError: If ``rel`` is absolute, contains its own scheme, or
@@ -399,59 +369,15 @@ class RemoteSource(ConfigSource):
         scheme, rest = _split_scheme(self._uri)
         joined = rest.rstrip("/") + "/" + rel.lstrip("/")
         normalized = _normalize_uri_path(joined)
-        return RemoteSource(scheme + normalized, self._spark)
-
-    def exists(self) -> bool:
-        """Return whether the underlying URI exists.
-
-        Wraps ``FileSystem.exists``. JVM exceptions are propagated as
-        :class:`OSError` so callers can handle filesystem errors uniformly.
-        """
-        try:
-            return bool(self._filesystem().exists(self._hadoop_path()))
-        except Exception as exc:  # Py4JJavaError or similar
-            raise OSError(f"Failed to check existence of {self._uri}: {exc}") from exc
-
-    def read_text(self) -> str:
-        """Read the file as UTF-8 text via Hadoop ``FileSystem.open``.
-
-        Raises:
-            FileNotFoundError: If the underlying file does not exist.
-            OSError: For any other I/O failure.
-        """
-        jvm = self._jvm()
-        try:
-            fs = self._filesystem()
-            hpath = self._hadoop_path()
-            if not fs.exists(hpath):
-                raise FileNotFoundError(self._uri)
-            stream = fs.open(hpath)
-        except FileNotFoundError:
-            raise
-        except Exception as exc:  # Py4JJavaError, etc.
-            msg = str(exc)
-            if "FileNotFoundException" in msg or "does not exist" in msg.lower():
-                raise FileNotFoundError(self._uri) from exc
-            raise OSError(f"Failed to open {self._uri}: {exc}") from exc
-
-        try:
-            try:
-                bytes_obj = jvm.org.apache.commons.io.IOUtils.toByteArray(stream)
-            except Exception as exc:  # commons-io missing or read failed
-                raise OSError(f"Failed to read {self._uri}: {exc}") from exc
-        finally:
-            with contextlib.suppress(Exception):
-                stream.close()
-
-        return bytes(bytes_obj).decode("utf-8")
+        return self.with_path(scheme + normalized)
 
     def is_relative_to(self, other: ConfigSource) -> bool:
         """Return whether this URI lies within ``other``.
 
         Comparison is a normalized prefix match on the URI string. Comparing
-        across location types always returns ``False``.
+        with a non-URI source always returns ``False``.
         """
-        if not isinstance(other, RemoteSource):
+        if not isinstance(other, UriSource):
             return False
         self_scheme, self_rest = _split_scheme(self._uri)
         other_scheme, other_rest = _split_scheme(other._uri)
@@ -495,9 +421,9 @@ class RemoteSource(ConfigSource):
         scheme, rest = _split_scheme(self._uri)
         rest = rest.rstrip("/")
         if "/" not in rest:
-            return RemoteSource(self._uri, self._spark)
+            return self.with_path(self._uri)
         parent_rest = rest.rsplit("/", 1)[0]
-        return RemoteSource(scheme + parent_rest, self._spark)
+        return self.with_path(scheme + parent_rest)
 
     @property
     def kind(self) -> str:
@@ -505,7 +431,7 @@ class RemoteSource(ConfigSource):
         return "remote"
 
     def sibling(self, path_or_uri: str) -> ConfigSource:
-        """Return a :class:`RemoteSource` for ``path_or_uri`` on this session."""
+        """Return a source of this type for ``path_or_uri``."""
         return self.with_path(path_or_uri)
 
     def __str__(self) -> str:
@@ -514,13 +440,13 @@ class RemoteSource(ConfigSource):
 
     def __repr__(self) -> str:
         """Developer-friendly representation."""
-        return f"RemoteSource({self._uri!r})"
+        return f"{type(self).__name__}({self._uri!r})"
 
     def __eq__(self, other: object) -> bool:
-        """Two remote locations are equal when their URIs match."""
-        if not isinstance(other, RemoteSource):
+        """Two URI sources are equal when their types and URIs match."""
+        if not isinstance(other, UriSource):
             return NotImplemented
-        return self._uri == other._uri
+        return type(self) is type(other) and self._uri == other._uri
 
     def __hash__(self) -> int:
         """Hash by URI."""
@@ -532,34 +458,36 @@ class RemoteSource(ConfigSource):
 # ---------------------------------------------------------------------------
 
 
-def make_source(
-    path_or_uri: str | Path | ConfigSource,
-    spark: SparkSession | None = None,
-) -> ConfigSource:
-    """Construct a :class:`ConfigSource` from a path, URI, or existing location.
+def make_source(path_or_uri: str | Path | ConfigSource) -> ConfigSource:
+    """Construct a local :class:`ConfigSource` from a path, or pass a source through.
 
-    A string containing ``://`` is treated as a remote URI and requires a
-    ``spark`` session. Anything else is treated as a local filesystem path.
-    Existing :class:`ConfigSource` inputs are returned unchanged.
+    The core package reads local trees only: a URI raises ``C316``. Build a
+    remote source with the engine package's
+    :func:`weevr.config.remote.make_source` (which takes a SparkSession), or
+    pass a :class:`ConfigSource` you built.
 
     Args:
-        path_or_uri: A local path, a URI string, or an existing
-            :class:`ConfigSource`.
-        spark: Active :class:`SparkSession`. Required when ``path_or_uri``
-            is a remote URI.
+        path_or_uri: A local path, or an existing :class:`ConfigSource`.
 
     Returns:
         A :class:`ConfigSource` instance.
 
     Raises:
-        ValueError: If a remote URI is supplied without a ``spark`` session.
+        ConfigLocationError: ``path_or_uri`` is a URI string (C316).
     """
     if isinstance(path_or_uri, ConfigSource):
         return path_or_uri
 
     s = str(path_or_uri)
     if "://" in s:
-        if spark is None:
-            raise ValueError(f"Remote config location '{s}' requires an active SparkSession")
-        return RemoteSource(s, spark)
+        raise ConfigLocationError.from_diagnostic(
+            diagnostic(
+                "C316",
+                f"Remote config location '{s}' needs the engine package to be read",
+                hint=(
+                    "Build it with weevr.config.remote.make_source(uri, spark=...) "
+                    "and pass the source instead of the string."
+                ),
+            )
+        )
     return LocalSource(Path(s))

@@ -9,13 +9,14 @@ from uuid import UUID
 
 import pytest
 
+from weevr.config.remote import RemoteSource
 from weevr.config.run_store import (
     RUN_STORE_TABLES,
     RunStoreLocation,
     TableLocation,
     resolve_run_store,
 )
-from weevr.config.sources import ConfigSource, LocalSource, RemoteSource
+from weevr.config.sources import ConfigSource, LocalSource
 from weevr.errors.exceptions import ConfigLocationError
 from weevr.model.connection import OneLakeConnection
 from weevr.model.project import Project, RunStore

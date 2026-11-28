@@ -276,6 +276,12 @@ A reference names a scheme (scheme://) where a project-relative path belongs.
 
 A weave or thread entry gives a name but carries neither ref: nor an inline body.
 
+### C316
+
+`remote-source-needs-engine` · error · stable
+
+A remote config URI was given where only the core package is used to read it.
+
 ### C350
 
 `duplicate-weave-name` · error · stable

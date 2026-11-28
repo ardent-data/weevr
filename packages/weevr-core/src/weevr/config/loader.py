@@ -54,7 +54,7 @@ from weevr.config.scoping import WalkState, param_use_diagnostics, resolve_confi
 from weevr.config.sources import (
     ConfigSource,
     LocalSource,
-    RemoteSource,
+    UriSource,
     make_source,
 )
 from weevr.config.validation import (
@@ -682,7 +682,7 @@ def load_resolved(
 
     Args:
         path: The config file. Local paths are wrapped automatically; remote
-            URIs must be supplied as a :class:`RemoteSource`.
+            URIs must be supplied as a :class:`~weevr.config.remote.RemoteSource`.
         runtime_params: Optional runtime parameter overrides.
         project_root: The project directory. Child references, relative
             file-Source paths, and ``qualified_key`` resolve against it. When
@@ -1010,7 +1010,7 @@ def compute_qualified_key(file_path: ConfigSource, project_root: ConfigSource) -
             return str(rel)
         except (OSError, ValueError):
             return str(file_path)
-    if isinstance(file_path, RemoteSource) and isinstance(project_root, RemoteSource):
+    if isinstance(file_path, UriSource) and isinstance(project_root, UriSource):
         file_str = str(file_path)
         root_str = str(project_root).rstrip("/")
         if file_str.startswith(root_str + "/"):

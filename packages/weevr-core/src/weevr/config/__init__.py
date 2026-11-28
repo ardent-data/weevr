@@ -29,7 +29,7 @@ from weevr.config.run_store import (
     TableLocation,
     resolve_run_store,
 )
-from weevr.config.sources import ConfigSource, LocalSource, make_source
+from weevr.config.sources import ConfigSource, LocalSource, UriSource, make_source
 from weevr.config.validation import render_diagnostics
 from weevr.model import Loom, Thread, Weave
 
@@ -54,6 +54,7 @@ __all__ = [
     "RunStoreLocation",
     "ScopeRegistries",
     "TableLocation",
+    "UriSource",
     "discover_documents",
     "find_project_root",
     "load_config",
@@ -97,7 +98,7 @@ def load_config(
     Args:
         path: Path or :class:`ConfigSource` for the config file (thread,
             weave, or loom). Local paths are wrapped automatically; remote
-            URIs must be supplied as a :class:`RemoteSource` so the
+            URIs must be supplied as a :class:`~weevr.config.remote.RemoteSource` so the
             caller can attach a SparkSession.
         runtime_params: Optional runtime parameter overrides.
         project_root: The project directory. Child references, relative

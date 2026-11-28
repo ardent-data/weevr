@@ -244,6 +244,11 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "name-only-entry",
         "A weave or thread entry gives a name but carries neither ref: nor an inline body.",
     ),
+    _config(
+        "C316",
+        "remote-source-needs-engine",
+        "A remote config URI was given where only the core package is used to read it.",
+    ),
     # C350–C359 — loom entries
     _config(
         "C350",

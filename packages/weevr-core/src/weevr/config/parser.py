@@ -17,7 +17,7 @@ def parse_yaml(path: str | Path | ConfigSource) -> dict[str, Any]:
         path: A local path, a URI string, or a :class:`ConfigSource`. Local
             path inputs are wrapped in a :class:`LocalSource`
             automatically. Remote URIs require the caller to construct a
-            :class:`RemoteSource` themselves so they can supply the
+            :class:`~weevr.config.remote.RemoteSource` themselves so they can supply the
             active SparkSession.
 
     Returns:

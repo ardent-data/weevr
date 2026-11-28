@@ -57,7 +57,7 @@ from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
-from weevr.config.sources import ConfigSource, LocalSource, RemoteSource
+from weevr.config.sources import ConfigSource, LocalSource, UriSource
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ConfigLocationError
 from weevr.model.connection import OneLakeConnection
@@ -234,7 +234,7 @@ def _container_base(root: ConfigSource | None) -> str | None:
         if f"{path}/".startswith(_DEFAULT_LAKEHOUSE_FILES):
             return DEFAULT_LAKEHOUSE
         return f"{path}/{_LOCAL_STORE}"
-    if isinstance(root, RemoteSource):
+    if isinstance(root, UriSource):
         return _onelake_item(root.uri)
     return None
 

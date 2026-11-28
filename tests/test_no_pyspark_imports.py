@@ -8,7 +8,8 @@ that rejects a specific import namespace:
   external tooling (CLI, docs generation) consume ``weevr.config`` without
   paying for Spark.
 - **No-engine-wheel lock** (Phase B of R-001): rejects every
-  ``weevr.operations*`` import and asserts that the core wheel
+  ``weevr.operations*`` import, and the engine's ``weevr.config.remote``
+  (the Hadoop reads that live beside core's config modules), and asserts that the core wheel
   (``weevr-core``) validates configuration without the engine wheel
   installed. Locks in the core/engine layer-direction invariant.
 
@@ -43,10 +44,10 @@ class _PysparkBlocker(MetaPathFinder):
 
 
 class _OperationsBlocker(MetaPathFinder):
-    """Reject every ``weevr.operations*`` module name with ImportError.
+    """Reject engine-wheel module names with ImportError.
 
-    Simulates a ``weevr-core``-only install where the engine wheel
-    (which owns ``weevr/operations/``) is absent.
+    Simulates a ``weevr-core``-only install where the engine wheel (which
+    owns ``weevr/operations/`` and ``weevr/config/remote.py``) is absent.
     """
 
     def find_spec(
@@ -55,7 +56,9 @@ class _OperationsBlocker(MetaPathFinder):
         _path: object = None,
         _target: object = None,
     ) -> ModuleSpec | None:
-        if fullname == "weevr.operations" or fullname.startswith("weevr.operations."):
+        if fullname in ("weevr.operations", "weevr.config.remote") or fullname.startswith(
+            "weevr.operations."
+        ):
             raise ImportError(
                 f"weevr.operations import blocked by core-only lock test: {fullname!r}",
             )
@@ -161,6 +164,22 @@ def test_import_diagnostics_without_engine_wheel() -> None:
     with _block_engine_wheel():
         diagnostics = importlib.import_module("weevr.diagnostics")
         assert hasattr(diagnostics, "diagnostic")
+
+
+def test_core_wheel_holds_no_jvm_code() -> None:
+    """Remote reads live in the engine package; core sources are pure addressing."""
+    core = Path(__file__).parent.parent / "packages" / "weevr-core" / "src"
+    offenders = [str(p) for p in core.rglob("*.py") if "_jvm" in p.read_text(encoding="utf-8")]
+    assert offenders == []
+
+
+def test_config_sources_without_engine_wheel() -> None:
+    """Core sources import and address URIs in a core-only install."""
+    with _block_engine_wheel():
+        sources = importlib.import_module("weevr.config.sources")
+        assert sources.UriSource.__abstractmethods__ >= {"with_path", "exists", "read_text"}
+        with pytest.raises(ImportError):
+            importlib.import_module("weevr.config.remote")
 
 
 def test_resolve_run_store_without_pyspark() -> None:

@@ -5,10 +5,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from weevr.config.remote import RemoteSource
+from weevr.config.remote import make_source as make_engine_source
 from weevr.config.sources import (
     ConfigSource,
     LocalSource,
-    RemoteSource,
+    UriSource,
     _normalize_uri_path,
     _split_scheme,
     make_source,
@@ -399,15 +401,25 @@ class TestMakeSource:
         loc = make_source(tmp_path / "x.thread")
         assert isinstance(loc, LocalSource)
 
-    def test_remote_uri_requires_spark(self) -> None:
-        with pytest.raises(ValueError, match="requires an active SparkSession"):
-            make_source("abfss://ws@host/lh/Files/proj/x.loom")
+    def test_core_rejects_remote_uri_with_c316(self) -> None:
+        from weevr.errors import ConfigLocationError
 
-    def test_remote_uri_with_spark(self) -> None:
+        with pytest.raises(ConfigLocationError) as exc_info:
+            make_source("abfss://ws@host/lh/Files/proj/x.loom")
+        assert [d.code for d in exc_info.value.diagnostics] == ["C316"]
+
+    def test_engine_remote_uri_requires_spark(self) -> None:
+        with pytest.raises(ValueError, match="requires an active SparkSession"):
+            make_engine_source("abfss://ws@host/lh/Files/proj/x.loom")
+
+    def test_engine_remote_uri_with_spark(self) -> None:
         spark = MagicMock()
-        loc = make_source("abfss://ws@host/lh/Files/proj/x.loom", spark)
+        loc = make_engine_source("abfss://ws@host/lh/Files/proj/x.loom", spark)
         assert isinstance(loc, RemoteSource)
         assert "abfss://" in str(loc)
+
+    def test_engine_factory_keeps_local_paths_local(self, tmp_path: Path) -> None:
+        assert isinstance(make_engine_source(tmp_path), LocalSource)
 
     def test_passthrough_existing_location(self, tmp_path: Path) -> None:
         original = LocalSource(tmp_path)
@@ -415,7 +427,43 @@ class TestMakeSource:
 
     def test_iso_concrete_classes_implement_abc(self) -> None:
         assert issubclass(LocalSource, ConfigSource)
-        assert issubclass(RemoteSource, ConfigSource)
+        assert issubclass(RemoteSource, UriSource)
+        assert issubclass(UriSource, ConfigSource)
+
+
+class _StringUriSource(UriSource):
+    """A URI source with no I/O, to test the core addressing without Spark."""
+
+    def with_path(self, uri: str) -> UriSource:
+        return _StringUriSource(uri)
+
+    def exists(self) -> bool:
+        return False
+
+    def read_text(self) -> str:
+        raise FileNotFoundError(self.uri)
+
+
+class TestUriSourceAddressing:
+    """URI addressing lives in the core package and needs no session."""
+
+    def test_join_normalizes_and_keeps_type(self) -> None:
+        root = _StringUriSource("abfss://ws@host/lh/Files/p.weevr")
+        joined = root.join("threads/../looms/x.loom")
+        assert isinstance(joined, _StringUriSource)
+        assert joined.uri == "abfss://ws@host/lh/Files/p.weevr/looms/x.loom"
+
+    def test_parent_name_and_containment(self) -> None:
+        f = _StringUriSource("abfss://ws@host/lh/Files/p.weevr/a/b.thread")
+        assert f.name == "b.thread" and f.stem == "b" and f.suffix == ".thread"
+        assert f.parent.uri == "abfss://ws@host/lh/Files/p.weevr/a"  # type: ignore[attr-defined]
+        assert f.is_relative_to(_StringUriSource("abfss://ws@host/lh/Files/p.weevr"))
+        assert f.kind == "remote" and f.writable is False
+
+    def test_equality_needs_the_same_type(self) -> None:
+        uri = "abfss://ws@host/lh/Files/p"
+        assert _StringUriSource(uri) == _StringUriSource(uri)
+        assert _StringUriSource(uri) != RemoteSource(uri, object())  # type: ignore[arg-type]
 
 
 class TestSibling:
@@ -469,7 +517,7 @@ class TestLocationDiagnostics:
     def test_remote_absolute_join(self):
         from unittest.mock import MagicMock
 
-        from weevr.config.sources import RemoteSource
+        from weevr.config.remote import RemoteSource
         from weevr.errors import ConfigLocationError
 
         root = RemoteSource("abfss://ws@onelake.dfs.fabric.microsoft.com/p", MagicMock())
@@ -481,7 +529,7 @@ class TestLocationDiagnostics:
     def test_traversal_out_of_authority(self):
         from unittest.mock import MagicMock
 
-        from weevr.config.sources import RemoteSource
+        from weevr.config.remote import RemoteSource
         from weevr.errors import ConfigLocationError
 
         root = RemoteSource("abfss://ws@onelake.dfs.fabric.microsoft.com/p", MagicMock())

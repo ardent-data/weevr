@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 
 from weevr.config.document_load import load_document
-from weevr.config.sources import ConfigSource, LocalSource, RemoteSource
+from weevr.config.sources import ConfigSource, LocalSource, UriSource
 from weevr.diagnostics import diagnostic
 from weevr.errors import ConfigError
 from weevr.model.project import Project
@@ -53,7 +53,7 @@ def find_project_root(location: ConfigSource) -> ConfigSource | None:
     while True:
         if current.join(PROJECT_FILE).exists():
             return current
-        if isinstance(current, RemoteSource) and current.name == _REMOTE_WALK_BOUNDARY:
+        if isinstance(current, UriSource) and current.name == _REMOTE_WALK_BOUNDARY:
             return None
         parent = current.parent
         if parent == current:

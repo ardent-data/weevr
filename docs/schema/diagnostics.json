@@ -392,6 +392,16 @@
       "docs_anchor": "c313"
     },
     {
+      "code": "C316",
+      "name": "remote-source-needs-engine",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A remote config URI was given where only the core package is used to read it.",
+      "docs_anchor": "c316"
+    },
+    {
       "code": "C350",
       "name": "duplicate-weave-name",
       "category": "config",

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from weevr.config.sources import RemoteSource, make_source
+from weevr.config.remote import RemoteSource, make_source
 
 pytestmark = pytest.mark.spark
 

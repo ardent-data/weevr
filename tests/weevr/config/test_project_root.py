@@ -10,8 +10,9 @@ import pytest
 
 from documents import write_document
 from weevr.config import find_project_root, load_config, load_resolved
+from weevr.config.remote import RemoteSource
 from weevr.config.root import read_project
-from weevr.config.sources import LocalSource, RemoteSource, make_source
+from weevr.config.sources import LocalSource, make_source
 from weevr.errors import ConfigError
 from weevr.model import Thread
 

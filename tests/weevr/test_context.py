@@ -103,7 +103,7 @@ class TestContextValidation:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A cwd folder named like the project doesn't shadow the workspace + lakehouse tier."""
-        from weevr.config.sources import RemoteSource
+        from weevr.config.remote import RemoteSource
 
         write_project(tmp_path / "myproject")
         monkeypatch.chdir(tmp_path)
@@ -117,7 +117,7 @@ class TestContextValidation:
 
     def test_onelake_resolution(self, remote_project: list[str]) -> None:
         """Workspace + lakehouse produces ABFS path, then probes it for weevr.yaml."""
-        from weevr.config.sources import RemoteSource
+        from weevr.config.remote import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -136,7 +136,7 @@ class TestContextValidation:
 
     def test_onelake_resolution_with_weevr_suffix(self, remote_project: list[str]) -> None:
         """Workspace + lakehouse strips .weevr suffix to avoid double extension."""
-        from weevr.config.sources import RemoteSource
+        from weevr.config.remote import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -150,7 +150,7 @@ class TestContextValidation:
         assert str(ctx.project_root) == expected
 
     def test_onelake_without_weevr_yaml_fails(self) -> None:
-        from weevr.config.sources import RemoteSource
+        from weevr.config.remote import RemoteSource
 
         with (
             patch.object(RemoteSource, "exists", return_value=False),
@@ -233,7 +233,7 @@ def _default_lakehouse_project(root: Path) -> Iterator[None]:
 @pytest.fixture
 def remote_project() -> Iterator[list[str]]:
     """Give every remote project directory a weevr.yaml; yields the paths read."""
-    from weevr.config.sources import RemoteSource
+    from weevr.config.remote import RemoteSource
 
     read: list[str] = []
 
@@ -269,7 +269,7 @@ class TestRemoteConfigPathRegression:
         The returned location's string form must contain ``abfss://`` (two
         slashes), not ``abfss:/`` — the original symptom of the bug.
         """
-        from weevr.config.sources import RemoteSource
+        from weevr.config.remote import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -294,7 +294,7 @@ class TestRemoteConfigPathRegression:
         YAML and assert the pipeline walks to the qualified-key step
         without falling through ``open()``.
         """
-        from weevr.config.sources import RemoteSource
+        from weevr.config.remote import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
