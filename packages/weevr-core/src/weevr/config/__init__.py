@@ -29,7 +29,13 @@ from weevr.config.run_store import (
     TableLocation,
     resolve_run_store,
 )
-from weevr.config.sources import ConfigSource, LocalSource, UriSource, make_source
+from weevr.config.sources import (
+    ConfigSource,
+    InMemorySource,
+    LocalSource,
+    UriSource,
+    make_source,
+)
 from weevr.config.validation import render_diagnostics
 from weevr.model import Loom, Thread, Weave
 
@@ -40,6 +46,7 @@ __all__ = [
     "ConfigSource",
     "DiscoveredDocument",
     "EntryMeta",
+    "InMemorySource",
     "LocalSource",
     "ManifestParam",
     "ParamDeclaration",

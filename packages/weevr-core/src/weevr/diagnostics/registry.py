@@ -105,6 +105,13 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "unsupported-extension",
         "The file extension is not one weevr loads (.thread, .weave, .loom, .warp, .yaml, .yml).",
     ),
+    _config(
+        "C008",
+        "item-definition-invalid",
+        "A Fabric item definition part is malformed: no path or payload, a payload type other "
+        "than InlineBase64, a payload that is not base64, or a path that is absolute, escapes "
+        "the item, or repeats.",
+    ),
     # C1xx — schema shape
     _config(
         "C100",
@@ -243,6 +250,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "C313",
         "name-only-entry",
         "A weave or thread entry gives a name but carries neither ref: nor an inline body.",
+    ),
+    _config(
+        "C314",
+        "relative-data-path-in-memory",
+        "A source, lookup source or column set gives a relative file path in a project loaded "
+        "from memory, which has no folder to resolve it against.",
     ),
     _config(
         "C316",

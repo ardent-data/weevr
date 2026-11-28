@@ -18,13 +18,16 @@ only, never data.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from weevr.diagnostics import diagnostic
-from weevr.errors.exceptions import ConfigLocationError
+from weevr.errors.exceptions import ConfigError, ConfigLocationError
 
 
 class ConfigSource(ABC):
@@ -471,6 +474,248 @@ class UriSource(ConfigSource):
     def __hash__(self) -> int:
         """Hash by URI."""
         return hash(("remote", self._uri))
+
+
+# ---------------------------------------------------------------------------
+# In-memory implementation
+# ---------------------------------------------------------------------------
+
+_MEMORY_PREFIX = "memory:/"
+_INLINE_BASE64 = "InlineBase64"
+
+
+def _normalize_part_path(rel: str, base: str = "") -> str:
+    """Join ``rel`` to the part directory ``base`` and resolve ``.`` and ``..``.
+
+    Raises:
+        ConfigLocationError: ``rel`` is absolute or a URI (C311), or walks
+            above the project root (C303).
+    """
+    if "://" in rel:
+        raise _absolute_join(rel, "URI")
+    if rel.startswith("/") or "\\" in rel or (len(rel) > 1 and rel[1] == ":"):
+        raise _absolute_join(rel, "path")
+    out: list[str] = [seg for seg in base.split("/") if seg]
+    for seg in rel.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if not out:
+                raise ConfigLocationError.from_diagnostic(
+                    diagnostic("C303", f"Path traversal escapes the project root: {rel!r}")
+                )
+            out.pop()
+            continue
+        out.append(seg)
+    return "/".join(out)
+
+
+def _definition_error(message: str, part_path: str | None) -> ConfigError:
+    """The C008 error for one malformed item-definition part."""
+    return ConfigError(
+        message,
+        diagnostics=[
+            diagnostic(
+                "C008",
+                message,
+                file=part_path,
+                hint="Pass the parts of a getItemDefinition response: path, base64 payload, "
+                "payloadType InlineBase64.",
+            )
+        ],
+    )
+
+
+class InMemorySource(ConfigSource):
+    """A :class:`ConfigSource` over an in-memory part map.
+
+    Holds a project as ``{relative_path: bytes}`` — the decoded parts of a
+    Fabric item definition, or a fixture built in a test. Reads are dict
+    lookups; nothing is written to disk, and the source is read-only.
+    Its string form is ``memory:/<relative path>``.
+    """
+
+    def __init__(self, parts: Mapping[str, bytes], *, _path: str = "") -> None:
+        """Wrap a part map, rooted at the project.
+
+        Args:
+            parts: File contents keyed by ``/``-separated path relative to the
+                project root. The map is copied.
+        """
+        if isinstance(parts, _SharedParts):
+            self._parts = parts
+        else:
+            self._parts = _SharedParts(
+                {_normalize_part_path(key): bytes(value) for key, value in parts.items()}
+            )
+        self._path = _path
+
+    @classmethod
+    def from_item_definition(cls, parts: Sequence[Mapping[str, Any]]) -> InMemorySource:
+        """Build a source from the ``definition.parts`` of a Fabric item.
+
+        Decodes Fabric's documented part shape — ``path``, a base64
+        ``payload``, ``payloadType: InlineBase64``. The caller fetched the
+        definition; this makes no network calls.
+
+        Args:
+            parts: The ``definition.parts`` list.
+
+        Returns:
+            A source rooted at the item definition.
+
+        Raises:
+            ConfigError: A part is malformed (C008): not a mapping, missing
+                ``path`` or ``payload``, another ``payloadType``, a payload that
+                is not base64, an absolute or escaping path, or a duplicate path.
+        """
+        decoded: dict[str, bytes] = {}
+        for part in parts:
+            if not isinstance(part, Mapping):
+                raise _definition_error("Item definition part is not a mapping", None)
+            path = part.get("path")
+            if not isinstance(path, str) or not path:
+                raise _definition_error("Item definition part has no 'path'", None)
+            payload = part.get("payload")
+            if not isinstance(payload, str):
+                raise _definition_error(f"Item definition part '{path}' has no 'payload'", path)
+            payload_type = part.get("payloadType", _INLINE_BASE64)
+            if payload_type != _INLINE_BASE64:
+                raise _definition_error(
+                    f"Item definition part '{path}' has payloadType '{payload_type}'; "
+                    f"only '{_INLINE_BASE64}' is supported",
+                    path,
+                )
+            try:
+                key = _normalize_part_path(path)
+            except ConfigLocationError as exc:
+                raise _definition_error(
+                    f"Item definition part path '{path}' is not relative to the item", path
+                ) from exc
+            if key in decoded:
+                raise _definition_error(f"Item definition has two parts at '{path}'", path)
+            try:
+                decoded[key] = base64.b64decode(payload, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise _definition_error(
+                    f"Item definition part '{path}' payload is not base64", path
+                ) from exc
+        return cls(decoded)
+
+    @property
+    def relative_path(self) -> str:
+        """The path relative to the project root (``""`` at the root)."""
+        return self._path
+
+    def _at(self, path: str) -> InMemorySource:
+        return InMemorySource(self._parts, _path=path)
+
+    def join(self, rel: str) -> ConfigSource:
+        """Join ``rel``, resolving ``.`` and ``..``.
+
+        Raises:
+            ConfigLocationError: ``rel`` is absolute (C311) or escapes the
+                project root (C303).
+        """
+        return self._at(_normalize_part_path(rel, self._path))
+
+    def exists(self) -> bool:
+        """Whether a part or a folder of parts is at this path."""
+        if self._path in self._parts:
+            return True
+        prefix = f"{self._path}/" if self._path else ""
+        return any(key.startswith(prefix) for key in self._parts)
+
+    def read_text(self) -> str:
+        """Decode the part as UTF-8.
+
+        Raises:
+            FileNotFoundError: No part at this path.
+        """
+        data = self._parts.get(self._path)
+        if data is None:
+            raise FileNotFoundError(str(self))
+        return data.decode("utf-8")
+
+    def list_files(self) -> Iterator[str]:
+        """Yield the parts under this path, skipping dot-directories."""
+        prefix = f"{self._path}/" if self._path else ""
+        for key in sorted(self._parts):
+            if not key.startswith(prefix):
+                continue
+            rel = key[len(prefix) :]
+            if any(seg.startswith(".") for seg in rel.split("/")[:-1]):
+                continue
+            yield rel
+
+    def is_relative_to(self, other: ConfigSource) -> bool:
+        """Whether this path is inside ``other`` in the same part map."""
+        if not isinstance(other, InMemorySource) or other._parts is not self._parts:
+            return False
+        return (
+            not other._path or self._path == other._path or self._path.startswith(other._path + "/")
+        )
+
+    @property
+    def name(self) -> str:
+        """The final path segment."""
+        return self._path.rsplit("/", 1)[-1]
+
+    @property
+    def stem(self) -> str:
+        """The final segment without its extension."""
+        n = self.name
+        dot = n.rfind(".")
+        return n if dot <= 0 else n[:dot]
+
+    @property
+    def suffix(self) -> str:
+        """The extension including the leading dot, or empty string."""
+        n = self.name
+        dot = n.rfind(".")
+        return "" if dot <= 0 else n[dot:]
+
+    @property
+    def parent(self) -> ConfigSource:
+        """The folder one level up; the root is its own parent."""
+        return self._at(self._path.rsplit("/", 1)[0] if "/" in self._path else "")
+
+    @property
+    def kind(self) -> str:
+        """Always ``"in_memory"``."""
+        return "in_memory"
+
+    def sibling(self, path_or_uri: str) -> ConfigSource:
+        """Return the source at another ``memory:/`` path in the same part map.
+
+        Raises:
+            ValueError: ``path_or_uri`` is not a ``memory:/`` path.
+        """
+        if not path_or_uri.startswith(_MEMORY_PREFIX):
+            raise ValueError(f"Not an in-memory path: {path_or_uri!r}")
+        return self._at(_normalize_part_path(path_or_uri[len(_MEMORY_PREFIX) :]))
+
+    def __str__(self) -> str:
+        """Return ``memory:/<relative path>``."""
+        return _MEMORY_PREFIX + self._path
+
+    def __repr__(self) -> str:
+        """Developer-friendly representation."""
+        return f"InMemorySource({str(self)!r}, parts={len(self._parts)})"
+
+    def __eq__(self, other: object) -> bool:
+        """Equal when both share a part map and a path."""
+        if not isinstance(other, InMemorySource):
+            return NotImplemented
+        return self._parts is other._parts and self._path == other._path
+
+    def __hash__(self) -> int:
+        """Hash by part map identity and path."""
+        return hash(("in_memory", id(self._parts), self._path))
+
+
+class _SharedParts(dict[str, bytes]):
+    """The part map one in-memory project's sources share (identity marks the project)."""
 
 
 # ---------------------------------------------------------------------------

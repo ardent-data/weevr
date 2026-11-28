@@ -54,7 +54,6 @@ from weevr.config.scoping import WalkState, param_use_diagnostics, resolve_confi
 from weevr.config.sources import (
     ConfigSource,
     LocalSource,
-    UriSource,
     make_source,
 )
 from weevr.config.validation import (
@@ -1010,13 +1009,33 @@ def compute_qualified_key(file_path: ConfigSource, project_root: ConfigSource) -
             return str(rel)
         except (OSError, ValueError):
             return str(file_path)
-    if isinstance(file_path, UriSource) and isinstance(project_root, UriSource):
+    if type(file_path) is type(project_root) and not isinstance(file_path, LocalSource):
         file_str = str(file_path)
         root_str = str(project_root).rstrip("/")
         if file_str.startswith(root_str + "/"):
             return file_str[len(root_str) + 1 :]
         return file_str
     return str(file_path)
+
+
+def _relative_data_path_in_memory(path: str) -> ConfigError:
+    """The C314 error for a relative data path in a project loaded from memory."""
+    message = (
+        f"Relative file path '{path}' can't be resolved: the project was loaded from memory "
+        "and has no folder"
+    )
+    return ConfigError(
+        message,
+        diagnostics=[
+            diagnostic(
+                "C314",
+                message,
+                hint="Give an absolute path or URI, or read the data through an alias or a "
+                "connection.",
+                origin=__name__,
+            )
+        ],
+    )
 
 
 def resolve_source_paths(
@@ -1086,6 +1105,8 @@ def resolve_source_paths(
             continue
 
         if location is not None:
+            if location.kind == "in_memory":
+                raise _relative_data_path_in_memory(path)
             joined = location.join(path)
             resolved = str(joined)
             # Fabric mount paths (/lakehouse/default/...) are valid for

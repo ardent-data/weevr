@@ -75,6 +75,14 @@ The top level of the config is not a mapping.
 
 The file extension is not one weevr loads (.thread, .weave, .loom, .warp, .yaml, .yml).
 
+### C008
+
+`item-definition-invalid` · error · stable
+
+A Fabric item definition part is malformed: no path or payload, a payload type other than
+InlineBase64, a payload that is not base64, or a path that is absolute, escapes the item, or
+repeats.
+
 ## C1xx — Schema shape
 
 ### C100
@@ -275,6 +283,13 @@ A reference names a scheme (scheme://) where a project-relative path belongs.
 `name-only-entry` · error · stable
 
 A weave or thread entry gives a name but carries neither ref: nor an inline body.
+
+### C314
+
+`relative-data-path-in-memory` · error · stable
+
+A source, lookup source or column set gives a relative file path in a project loaded from memory,
+which has no folder to resolve it against.
 
 ### C316
 

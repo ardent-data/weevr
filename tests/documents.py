@@ -192,3 +192,22 @@ def string_spec(name: str, **fields: Any) -> dict[str, Any]:
 def string_specs(**specs: dict[str, Any]) -> dict[str, Any]:
     """A ``params:`` block of ``string`` specs, each name's fields over its spec."""
     return {name: string_spec(name, **fields) for name, fields in specs.items()}
+
+
+def parts_from_tree(root: Path) -> dict[str, bytes]:
+    """Read every file under ``root`` into a part map, keyed by ``/`` relative path."""
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def item_definition(parts: Mapping[str, bytes]) -> list[dict[str, str]]:
+    """Encode a part map the way Fabric's ``getItemDefinition`` returns it."""
+    import base64
+
+    return [
+        {
+            "path": path,
+            "payload": base64.b64encode(data).decode("ascii"),
+            "payloadType": "InlineBase64",
+        }
+        for path, data in parts.items()
+    ]
