@@ -741,6 +741,7 @@ def execute_loom(
     params: dict[str, Any] | None = None,
     log_level: LogLevel | None = None,
     document: ResolvedDocument | None = None,
+    run_attributes: Mapping[str, str | int | float | bool] | None = None,
 ) -> LoomResult:
     """Execute weaves sequentially in declared order.
 
@@ -763,6 +764,8 @@ def execute_loom(
         document: The loom's resolved config tree, the source of each weave's
             and thread's effective lookups, column sets and variables. Built
             from ``loom``, ``weaves`` and ``threads`` when omitted.
+        run_attributes: Attributes describing the whole run, set on the
+            loom span (for example ``weevr.source_kind``).
 
     Returns:
         :class:`~weevr.engine.result.LoomResult` with aggregate status and
@@ -787,7 +790,7 @@ def execute_loom(
     loom_span_id = None
     if loom_trace:
         trace_id = generate_trace_id()
-        collector = SpanCollector(trace_id)
+        collector = SpanCollector(trace_id, run_attributes)
         loom_span_builder = collector.start_span(f"loom:{loom_span_label}")
         loom_span_id = loom_span_builder.span_id
 

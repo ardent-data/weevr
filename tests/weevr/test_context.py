@@ -3181,3 +3181,89 @@ class TestLoadProvenance:
         spark.conf.get.side_effect = lambda key: ""
         loaded = Context(spark, str(project), params={"r": "v"}).load("t.thread")
         assert loaded.document.provenance.params["r"].source == "runtime"
+
+
+class TestContextFromSource:
+    """A ConfigSource is a project root as given; string and path tiers are unchanged."""
+
+    def _source(self, tmp_path: Path):
+        from documents import parts_from_tree
+        from weevr.config import InMemorySource
+
+        return InMemorySource(parts_from_tree(_stub_execution_project(tmp_path)))
+
+    def test_source_is_the_project_root(self, tmp_path: Path) -> None:
+        source = self._source(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=source)
+        assert ctx.project_root is source
+        assert str(ctx.project.id) == TEST_PROJECT_ID
+
+    def test_source_without_weevr_yaml_is_c209(self) -> None:
+        from weevr.config import InMemorySource
+
+        with pytest.raises(ConfigError) as exc_info:
+            Context(spark=MagicMock(spec=SparkSession), project=InMemorySource({"a.thread": b""}))
+        assert "C209" in [d.code for d in exc_info.value.diagnostics]
+
+    @pytest.mark.parametrize(("workspace", "lakehouse"), [("ws", None), (None, "lh")])
+    def test_source_with_onelake_names_is_a_type_error(
+        self, tmp_path: Path, workspace: str | None, lakehouse: str | None
+    ) -> None:
+        with pytest.raises(TypeError, match="workspace"):
+            Context(
+                spark=MagicMock(spec=SparkSession),
+                project=self._source(tmp_path),
+                workspace=workspace,
+                lakehouse=lakehouse,
+            )
+
+    def test_plan_from_memory_records_source_kind(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=self._source(tmp_path))
+        result = ctx.run("stub.weave", mode="plan")
+        assert result.status == "success"
+        assert result.source_kind == "in_memory"
+        assert result.project_root == "memory:/"
+
+    def test_folder_run_records_local_kind(self, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        assert ctx.run("stub.weave", mode="plan").source_kind == "local"
+
+    def test_in_memory_project_has_no_run_store(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=self._source(tmp_path))
+        assert ctx.run_store is None
+
+
+@pytest.mark.spark
+class TestContextExecuteFromSource:
+    """A project held in memory executes; every root span says where it loaded from."""
+
+    def _source(self, tmp_path: Path, src: str, tgt: str):
+        from documents import parts_from_tree
+        from weevr.config import InMemorySource
+
+        project = _project_dir(tmp_path)
+        _create_thread_yaml(project, "t_mem", src, tgt)
+        _create_weave_yaml(project, "w_mem", ["t_mem"])
+        _create_loom_yaml(project, "l_mem", ["w_mem"])
+        return InMemorySource(parts_from_tree(project))
+
+    @pytest.mark.parametrize(
+        "ref", ["threads/t_mem.thread", "weaves/w_mem.weave", "looms/l_mem.loom"]
+    )
+    def test_execute_from_memory(
+        self, spark: SparkSession, tmp_path: Path, id_val_src: str, ref: str
+    ) -> None:
+        source = self._source(tmp_path, id_val_src, str(tmp_path / "tgt_mem"))
+        ctx = Context(spark=spark, project=source)
+        result = ctx.run(ref)
+        assert result.status == "success", result.summary()
+        assert result.source_kind == "in_memory"
+        assert result.telemetry is not None
+        assert result.telemetry.span.attributes["weevr.source_kind"] == "in_memory"
+
+    def test_validate_from_memory(self, spark: SparkSession, tmp_path: Path, id_val_src: str):
+        source = self._source(tmp_path, id_val_src, str(tmp_path / "tgt_mem_v"))
+        result = Context(spark=spark, project=source).run("looms/l_mem.loom", mode="validate")
+        assert result.status == "success", result.summary()
+        assert result.source_kind == "in_memory"

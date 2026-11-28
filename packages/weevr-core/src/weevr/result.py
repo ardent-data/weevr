@@ -107,6 +107,9 @@ class RunResult:
             even when the load fails, as on a missing required param;
             ``None`` outside validate mode or when a document cannot be
             read.
+        source_kind: The kind of source the project was loaded from —
+            ``"local"``, ``"remote"`` or ``"in_memory"``; ``None`` when not
+            populated.
     """
 
     __slots__ = (
@@ -127,6 +130,7 @@ class RunResult:
         "project",
         "project_root",
         "param_manifest",
+        "source_kind",
     )
 
     def __init__(
@@ -149,6 +153,7 @@ class RunResult:
         project: Project | None = None,
         project_root: str | None = None,
         param_manifest: ParamManifest | None = None,
+        source_kind: str | None = None,
     ) -> None:
         """Initialize a RunResult with execution outcome and telemetry."""
         self.status = status
@@ -170,6 +175,7 @@ class RunResult:
         self.project = project
         self.project_root = project_root
         self.param_manifest = param_manifest
+        self.source_kind = source_kind
 
     @property
     def validation_errors(self) -> list[str] | None:

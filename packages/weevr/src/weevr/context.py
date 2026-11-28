@@ -86,7 +86,11 @@ class Context:
 
     Args:
         spark: Active SparkSession (required).
-        project: Project identifier. Accepts three forms:
+        project: Project identifier. Accepts four forms:
+
+            - **A config source** (e.g. ``InMemorySource(parts)``): the
+              project root as given. ``workspace`` and ``lakehouse`` must not
+              be passed with it.
 
             - **Direct path** (e.g., ``"/path/to/sales"``): an absolute path,
               or a relative path to an existing directory, used as-is.
@@ -124,7 +128,7 @@ class Context:
     def __init__(
         self,
         spark: SparkSession,
-        project: str | Path,
+        project: str | Path | ConfigSource,
         *,
         params: dict[str, Any] | None = None,
         log_level: str | None = None,
@@ -167,7 +171,7 @@ class Context:
 
     def _resolve_project_path(
         self,
-        project: str | Path,
+        project: str | Path | ConfigSource,
         workspace: str | None,
         lakehouse: str | None,
     ) -> tuple[ConfigSource, Project]:
@@ -201,7 +205,7 @@ class Context:
 
     def _project_directory(
         self,
-        project: str | Path,
+        project: str | Path | ConfigSource,
         workspace: str | None,
         lakehouse: str | None,
     ) -> tuple[ConfigSource, str | None]:
@@ -210,7 +214,18 @@ class Context:
         Returns:
             The directory, and the hint for a missing ``weevr.yaml`` there —
             set only when the default-lakehouse tier produced the directory.
+
+        Raises:
+            TypeError: ``project`` is a source and ``workspace`` or
+                ``lakehouse`` is given too.
         """
+        if isinstance(project, ConfigSource):
+            if workspace is not None or lakehouse is not None:
+                raise TypeError(
+                    "Pass either a config source or workspace and lakehouse, not both: "
+                    "a config source is the project root as given"
+                )
+            return project, None
         project_str = str(project)
 
         # Tier 3: Direct path — absolute, or an existing relative directory when no
@@ -446,10 +461,15 @@ class Context:
         result.diagnostics = [*loaded.diagnostics, *result.diagnostics]
         return self._with_project(result)
 
+    def _run_attributes(self) -> dict[str, str | int | float | bool]:
+        """Attributes describing this run, set on its root span."""
+        return {"weevr.source_kind": self._project_root.kind}
+
     def _with_project(self, result: RunResult) -> RunResult:
         """Record the project root and identity the run used on its result."""
         result.project = self._project
         result.project_root = str(self._project_root)
+        result.source_kind = self._project_root.kind
         return result
 
     def _check_standalone_column_sets(self, loaded: LoadedConfig, path: str | Path) -> None:
@@ -498,7 +518,7 @@ class Context:
             from weevr.telemetry.collector import SpanCollector
             from weevr.telemetry.span import generate_trace_id
 
-            thread_collector = SpanCollector(generate_trace_id())
+            thread_collector = SpanCollector(generate_trace_id(), self._run_attributes())
             # Project column sets the thread renames with resolve here, where
             # a weave would resolve them; the thread resolves only its own.
             project_column_sets = used_project_registries(loaded.document).column_sets
@@ -580,7 +600,9 @@ class Context:
             # thread-scoped execution settings are unapplied in v1.x.)
             standalone_execution = resolve_effective_execution(None, model.execution)
             weave_collector = (
-                SpanCollector(generate_trace_id()) if standalone_execution.trace else None
+                SpanCollector(generate_trace_id(), self._run_attributes())
+                if standalone_execution.trace
+                else None
             )
 
             scope = loaded.document.effective
@@ -660,6 +682,7 @@ class Context:
             params=self._params,
             log_level=baseline_level,
             document=loaded.document,
+            run_attributes=self._run_attributes(),
         )
         result = RunResult(
             status=engine_result.status,
