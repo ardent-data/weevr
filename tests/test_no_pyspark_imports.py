@@ -349,3 +349,46 @@ def test_full_project_tree_without_engine_wheel(tmp_path: Path) -> None:
     with_engine = _tree_summary(root)
     with _block_engine_wheel():
         assert _tree_summary(root) == with_engine
+
+
+def _parts_project() -> dict[str, bytes]:
+    """A two-thread weave held in memory, built from the lock fixture."""
+    thread = FIXTURE_PATH.read_bytes()
+    project = (
+        b'kind: project\nconfig_version: "2.0"\n'
+        b"id: 8f9d2c4e-1b3a-4c5d-9e6f-7a8b9c0d1e2f\nname: lock\n"
+    )
+    weave = b'kind: weave\nconfig_version: "2.0"\nthreads:\n  - ref: threads/lock_thread.thread\n'
+    return {"weevr.yaml": project, "threads/lock_thread.thread": thread, "main.weave": weave}
+
+
+@pytest.mark.parametrize("blocker", [_block_pyspark, _block_engine_wheel])
+def test_validate_in_memory_project_without_spark(blocker) -> None:
+    """A part map loads with PySpark blocked and without the engine wheel.
+
+    ``load_resolved`` and plans are checked in a real core-only venv
+    (``tests/integration/test_dual_install_modes.py``): in a full install
+    ``weevr.result`` imports the Spark-bound engine package.
+    """
+    with blocker():
+        config = importlib.import_module("weevr.config")
+        source = config.InMemorySource(_parts_project())
+        weave = config.load_config(source.join("main.weave"), project_root=source)
+        assert getattr(weave, "threads", None)
+
+
+@pytest.mark.parametrize("blocker", [_block_pyspark, _block_engine_wheel])
+def test_in_memory_errors_name_part_paths(blocker) -> None:
+    """Diagnostics for a broken part map name the part path, not a disk path."""
+    with blocker():
+        config = importlib.import_module("weevr.config")
+        errors = importlib.import_module("weevr.errors")
+        parts = _parts_project()
+        parts["threads/lock_thread.thread"] = b'kind: thread\nconfig_version: "2.0"\nsources: [\n'
+        source = config.InMemorySource(parts)
+        with pytest.raises(errors.ConfigError) as exc_info:
+            config.load_config(source.join("main.weave"), project_root=source)
+        [diag] = exc_info.value.diagnostics
+        assert diag.code == "C005"
+        assert diag.file == "memory:/threads/lock_thread.thread"
+        assert "memory:/threads/lock_thread.thread" in str(exc_info.value)

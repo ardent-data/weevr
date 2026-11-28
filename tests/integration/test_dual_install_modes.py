@@ -290,10 +290,23 @@ import json
 import sys
 from pathlib import Path
 
-from weevr.config import load_resolved
+from weevr.config import InMemorySource, load_resolved
 
 root = Path(sys.argv[1])
-loaded = load_resolved(root / "forms.loom", project_root=root)
+in_memory = len(sys.argv) > 2 and sys.argv[2] == "memory"
+if in_memory:
+    # A relative data path has no folder in memory (C314): give each the absolute path
+    # the folder load resolves it to, so both loads describe the same data.
+    data_dir = f"path: {root}/data/".encode()
+    parts = {
+        p.relative_to(root).as_posix(): p.read_bytes().replace(b"path: data/", data_dir)
+        for p in root.rglob("*")
+        if p.is_file()
+    }
+    source = InMemorySource(parts)
+    loaded = load_resolved(source.join("forms.loom"), project_root=source)
+else:
+    loaded = load_resolved(root / "forms.loom", project_root=root)
 
 
 def registries(scope):
@@ -324,7 +337,10 @@ summary = {
     "issues": [[i.weave_name, i.message] for i in loaded.validate_plans()],
     "pyspark_loaded": "pyspark" in sys.modules,
 }
-print(json.dumps(summary, sort_keys=True).replace(str(root), "<root>"))
+text = json.dumps(summary, sort_keys=True)
+if in_memory:
+    text = text.replace('"memory:/"', '"<root>"').replace("memory:/", "<root>/")
+print(text.replace(str(root), "<root>"))
 """
 
 _AUDIT_CHAIN = """\
@@ -408,6 +424,37 @@ def test_core_only_install_loads_a_whole_project(
     full.pop("pyspark_loaded")
     assert core_only == full
     assert len(core_only["plans"]) == 3  # type: ignore[arg-type]
+
+
+@pytest.mark.install_smoke
+def test_core_only_install_loads_a_project_from_parts(
+    wheels: tuple[Path, Path],
+    tmp_path: Path,
+    python_version: str,
+) -> None:
+    """The same project held in memory loads identically in a core-only install."""
+    import json
+
+    _, core = wheels
+    python = _make_venv(tmp_path / "core_only_parts", python_version)
+    _pip_install(python, str(core))
+    project = tmp_path / "forms.weevr"
+    shutil.copytree(FORMS_PROJECT, project)
+
+    def summary(mode: str) -> dict[str, object]:
+        result = subprocess.run(
+            [str(python), "-c", _PROJECT_SUMMARY, str(project), mode],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
+        return json.loads(result.stdout)
+
+    from_parts = summary("memory")
+    assert from_parts.pop("pyspark_loaded") is False
+    from_folder = summary("folder")
+    from_folder.pop("pyspark_loaded")
+    assert from_parts == from_folder
 
 
 @pytest.mark.install_smoke
