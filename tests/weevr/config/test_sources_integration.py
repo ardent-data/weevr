@@ -69,3 +69,32 @@ class TestRemoteConfigLocationFileUri:
         loc = make_source(_file_uri(f), spark)
         assert isinstance(loc, RemoteSource)
         assert loc.read_text() == "hello: world\n"
+
+
+class TestRemoteListing:
+    """Remote sources list their files through Hadoop, like a local tree."""
+
+    def _tree(self, root: Path) -> Path:
+        (root / "threads").mkdir(parents=True)
+        (root / ".weevr").mkdir()
+        (root / "threads" / "a.thread").write_text("x", encoding="utf-8")
+        (root / ".weevr" / "skip.thread").write_text("x", encoding="utf-8")
+        (root / "weevr.yaml").write_text("x", encoding="utf-8")
+        return root
+
+    def test_list_files_matches_local(self, spark, tmp_path: Path) -> None:
+        from weevr.config.sources import LocalSource
+
+        root = self._tree(tmp_path / "p")
+        remote = RemoteSource(_file_uri(root), spark)
+        assert sorted(remote.list_files()) == sorted(LocalSource(root).list_files())
+        assert sorted(remote.list_files()) == ["threads/a.thread", "weevr.yaml"]
+
+    def test_discovery_matches_local(self, spark, tmp_path: Path) -> None:
+        from documents import write_document, write_project
+        from weevr.config import discover_documents
+
+        root = write_project(tmp_path / "p")
+        write_document(root / "main.loom", 'config_version: "2.0"\n')
+        remote = RemoteSource(_file_uri(root), spark)
+        assert discover_documents(remote) == discover_documents(root)

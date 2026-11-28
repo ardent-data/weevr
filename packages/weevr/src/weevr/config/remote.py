@@ -8,6 +8,7 @@ the reads.
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -113,6 +114,35 @@ class RemoteSource(UriSource):
                 stream.close()
 
         return bytes(bytes_obj).decode("utf-8")
+
+    def list_files(self) -> Iterator[str]:
+        """List files under this URI through Hadoop, skipping dot-directories.
+
+        Raises:
+            OSError: The listing failed.
+        """
+        return _list_remote(self)
+
+
+def _list_remote(source: RemoteSource) -> Iterator[str]:
+    """Yield ``source``'s files relative to it, through Hadoop's recursive listing."""
+    try:
+        fs = source._filesystem()
+        root = source._hadoop_path()
+        root_path = str(root.toUri().getPath()).rstrip("/")
+        files = fs.listFiles(root, True)
+        found: list[str] = []
+        while files.hasNext():
+            path = str(files.next().getPath().toUri().getPath())
+            if not path.startswith(root_path + "/"):
+                continue
+            rel = path[len(root_path) + 1 :]
+            if any(part.startswith(".") for part in rel.split("/")[:-1]):
+                continue
+            found.append(rel)
+    except Exception as exc:  # Py4JJavaError or similar
+        raise OSError(f"Failed to list {source.uri}: {exc}") from exc
+    yield from found
 
 
 def make_source(

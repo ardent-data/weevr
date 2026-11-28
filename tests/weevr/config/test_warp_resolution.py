@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -242,6 +243,10 @@ class _MemoryLocation(ConfigSource):
     @property
     def parent(self) -> ConfigSource:
         return _MemoryLocation(self._files, self._path.rsplit("/", 1)[0])
+
+    def list_files(self) -> Iterator[str]:
+        prefix = self._path + "/"
+        return (k[len(prefix) :] for k in self._files if k.startswith(prefix))
 
     @property
     def kind(self) -> str:

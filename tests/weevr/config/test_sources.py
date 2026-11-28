@@ -1,5 +1,6 @@
 """Unit tests for the ConfigSource abstraction."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -442,6 +443,9 @@ class _StringUriSource(UriSource):
 
     def read_text(self) -> str:
         raise FileNotFoundError(self.uri)
+
+    def list_files(self) -> Iterator[str]:
+        return iter(())
 
 
 class TestUriSourceAddressing:

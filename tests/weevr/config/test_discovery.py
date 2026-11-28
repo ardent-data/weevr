@@ -71,3 +71,33 @@ def test_missing_root_raises_instead_of_listing_nothing(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as exc_info:
         discover_documents(tmp_path / "missing")
     assert [d.code for d in exc_info.value.diagnostics] == ["C209"]
+
+
+def test_local_source_lists_files_skipping_dot_dirs(tmp_path: Path):
+    from weevr.config import LocalSource
+
+    root = _project(tmp_path)
+    (root / ".weevr").mkdir()
+    (root / ".weevr" / "x.thread").write_text(THREAD)
+    (root / ".platform").write_text("{}")
+    assert sorted(LocalSource(root).list_files()) == [
+        ".platform",
+        "main.loom",
+        "threads/a.thread",
+        "weevr.yaml",
+    ]
+
+
+def test_discovers_from_a_source(tmp_path: Path):
+    from weevr.config import LocalSource
+
+    root = _project(tmp_path)
+    assert discover_documents(LocalSource(root)) == discover_documents(root)
+
+
+def test_missing_source_root_is_c209(tmp_path: Path):
+    from weevr.config import LocalSource
+
+    with pytest.raises(ConfigError) as exc_info:
+        discover_documents(LocalSource(tmp_path / "absent"))
+    assert "C209" in [d.code for d in exc_info.value.diagnostics]

@@ -18,7 +18,9 @@ only, never data.
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from pathlib import Path
 
 from weevr.diagnostics import diagnostic
@@ -53,6 +55,17 @@ class ConfigSource(ABC):
         Raises:
             FileNotFoundError: If the file does not exist.
             OSError: For any other I/O failure.
+        """
+
+    @abstractmethod
+    def list_files(self) -> Iterator[str]:
+        """Yield every file under this source, relative to it.
+
+        Paths use ``/`` separators. Files inside a directory whose name starts
+        with ``.`` (``.weevr/``, ``.git/``) are skipped; order is unspecified.
+
+        Raises:
+            OSError: The listing failed.
         """
 
     @abstractmethod
@@ -159,6 +172,13 @@ class LocalSource(ConfigSource):
     def read_text(self) -> str:
         """Read the file as UTF-8 text."""
         return self._path.read_text(encoding="utf-8")
+
+    def list_files(self) -> Iterator[str]:
+        """Walk the directory tree, skipping dot-directories."""
+        for dirpath, dirnames, filenames in os.walk(self._path):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for filename in filenames:
+                yield (Path(dirpath) / filename).relative_to(self._path).as_posix()
 
     def is_relative_to(self, other: ConfigSource) -> bool:
         """Return whether this path is contained within ``other``.
