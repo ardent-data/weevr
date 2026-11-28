@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 from weevr.config.document_load import load_document
 from weevr.config.sources import ConfigSource, LocalSource
@@ -12,7 +14,48 @@ from weevr.errors import ConfigError
 from weevr.model.target import Target
 from weevr.model.warp import EffectiveWarp, WarpColumn, WarpConfig
 
+if TYPE_CHECKING:
+    from weevr.model.thread import Thread
+
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class WarpUse:
+    """Which warp a thread uses, and how it was found.
+
+    Attributes:
+        how: ``"explicit"`` when the thread's ``target.warp`` names it,
+            ``"auto"`` when it was discovered by the target's name.
+        file: The warp file, relative to the project root when inside it.
+    """
+
+    how: Literal["explicit", "auto"]
+    file: str
+
+
+def warp_use(thread: Thread, project_root: str | None = None) -> WarpUse | None:
+    """Describe the warp a loaded thread uses, or ``None`` when it uses none.
+
+    Args:
+        thread: A thread loaded through the config loader (it carries a warp
+            binding).
+        project_root: The project root's string form; a warp file under it is
+            reported relative to it.
+
+    Returns:
+        The warp's origin and file, or ``None``.
+    """
+    binding = thread.warp_binding
+    if binding is None or binding.warp is None or binding.warp_file is None:
+        return None
+    file = binding.warp_file
+    if project_root:
+        prefix = project_root.rstrip("/") + "/"
+        if file.startswith(prefix):
+            file = file[len(prefix) :]
+    how: Literal["explicit", "auto"] = "explicit" if isinstance(thread.target.warp, str) else "auto"
+    return WarpUse(how, file)
 
 
 def resolve_warp(

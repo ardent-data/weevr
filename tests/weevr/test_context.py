@@ -3267,3 +3267,41 @@ class TestContextExecuteFromSource:
         result = Context(spark=spark, project=source).run("looms/l_mem.loom", mode="validate")
         assert result.status == "success", result.summary()
         assert result.source_kind == "in_memory"
+
+
+class TestWarpVisibility:
+    """Plan and validate show each thread's warp and how it was found."""
+
+    _WARP = 'kind: warp\nconfig_version: "2.0"\ncolumns:\n  - name: id\n    type: string\n'
+
+    def _project(self, tmp_path: Path, thread_extra: str = "") -> Path:
+        project = _stub_execution_project(tmp_path, thread_extra=thread_extra)
+        write_document(project / "threads" / "out.warp", self._WARP)
+        write_document(project / "named.warp", self._WARP)
+        return project
+
+    def test_plan_shows_auto_discovered_warp(self, tmp_path: Path) -> None:
+        from weevr.config.warp import WarpUse
+
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(self._project(tmp_path)))
+        result = ctx.run("stub.weave", mode="plan")
+        assert result.warp_uses == {"stub": WarpUse("auto", "threads/out.warp")}
+        assert "Warps:" in result.summary()
+        assert "stub: auto threads/out.warp" in result.summary()
+
+    def test_plan_shows_explicit_warp(self, tmp_path: Path) -> None:
+        from weevr.config.warp import WarpUse
+
+        project = self._project(tmp_path)
+        thread = project / "threads" / "stub.thread"
+        thread.write_text(thread.read_text().replace("alias: out\n", "alias: out\n  warp: named\n"))
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        result = ctx.run("stub.weave", mode="plan")
+        assert result.warp_uses == {"stub": WarpUse("explicit", "named.warp")}
+
+    def test_thread_without_warp_shows_none(self, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        result = ctx.run("stub.weave", mode="plan")
+        assert result.warp_uses == {"stub": None}
+        assert "stub: none" in result.summary()
