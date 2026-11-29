@@ -3694,10 +3694,14 @@ every file a test can read (<code>scripts/input_fingerprint.py</code>), and when
 run of the same fingerprint passed in the last 14 days, it reuses that run: the
 <code>spark-tests</code> check is green and its summary links the run it reused. A merge of
 an up-to-date pull request, and the release commit after it, usually reuse the
-pull request's run. To force a full run, start Spark Tests by hand with <code>fresh</code>
-set, from the Actions tab or with:</p>
+pull request's run. A run is reused only when its record names the same
+fingerprint and the head commit of the run that wrote it; a record that doesn't
+match is skipped, and its reason is in the summary. To force a full run, start
+Spark Tests by hand with <code>fresh</code> set, from the Actions tab or with:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>gh<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>spark-tests.yaml<span class="w"> </span>-f<span class="w"> </span><span class="nv">fresh</span><span class="o">=</span><span class="nb">true</span><span class="w"> </span>--ref<span class="w"> </span>&lt;branch&gt;
 </code></pre></div>
+<p>A new push to a pull request cancels that pull request's runs still in
+progress. Pushes to <code>main</code> and <code>1.x</code> are never cancelled.</p>
 <p>Build the Runtime 2.0 stack in its own environment, so it doesn't replace the
 default one:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="nv">UV_PROJECT_ENVIRONMENT</span><span class="o">=</span>.venv-rt2<span class="w"> </span>uv<span class="w"> </span>sync<span class="w"> </span>--no-dev<span class="w"> </span>--group<span class="w"> </span>rt2<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.13
