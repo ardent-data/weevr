@@ -1,0 +1,3 @@
+# Check text files out with LF endings on every platform, so a clone with
+# core.autocrlf=true hashes the same bytes as CI (scripts/input_fingerprint.py).
+* text=auto eol=lf
