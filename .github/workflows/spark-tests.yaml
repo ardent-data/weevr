@@ -347,7 +347,9 @@ jobs:
         env:
           FINGERPRINT: ${{ needs.fingerprint.outputs.fingerprint }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          SHA: ${{ github.sha }}
+          # The run's head SHA (a PR's head, not the merge commit GitHub tests),
+          # so a later lookup can match the record to the run that wrote it.
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT: ${{ github.event_name }}
           COVERAGE: ${{ steps.coverage.outputs.total }}
         run: |
