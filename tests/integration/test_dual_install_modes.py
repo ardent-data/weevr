@@ -451,7 +451,8 @@ def test_core_only_install_loads_a_project_from_parts(
         return json.loads(result.stdout)
 
     from_parts = summary("memory")
-    assert from_parts.pop("pyspark_loaded") is False
+    pyspark_loaded = from_parts.pop("pyspark_loaded")
+    assert pyspark_loaded is False
     from_folder = summary("folder")
     from_folder.pop("pyspark_loaded")
     assert from_parts == from_folder

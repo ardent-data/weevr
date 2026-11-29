@@ -54,6 +54,14 @@ class RemoteSource(UriSource):
         """
         return RemoteSource(uri, self._spark)
 
+    def __eq__(self, other: object) -> bool:
+        """Equal by type and URI; the session is not part of a source's identity."""
+        return super().__eq__(other)
+
+    def __hash__(self) -> int:
+        """Hash by URI, consistent with :meth:`__eq__`."""
+        return super().__hash__()
+
     # -- JVM helpers --------------------------------------------------------
 
     def _jvm(self) -> Any:
