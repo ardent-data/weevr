@@ -24,12 +24,14 @@ Usage:
     python scripts/spark_reuse.py record OUT --fingerprint FP --run-url URL
         --sha SHA --event EVENT --coverage PCT    (one line)
 
+A record's ``--sha`` is the run's head SHA: the pull request's head on
+``pull_request`` runs, not the merge commit GitHub tests.
+
 ``lookup`` prints ``key=value`` lines for ``$GITHUB_OUTPUT``: ``reuse_url``,
 ``reuse_run_id`` and ``reason`` (``found``, ``no-record``, ``forced`` or
 ``lookup-error: <cause>``; ``no-record`` notes how many records were skipped
-and why). The ``--sha`` of a record is the run's head SHA: the pull request's
-head on ``pull_request`` runs, not the merge commit GitHub tests. It reads ``GITHUB_REPOSITORY`` and
-``GITHUB_REPOSITORY_ID`` and calls the API through ``gh api``.
+and why). It reads ``GITHUB_REPOSITORY`` and ``GITHUB_REPOSITORY_ID`` and calls
+the API through ``gh api``.
 
 Only the standard library is used.
 """
@@ -51,6 +53,8 @@ from typing import Any
 RECORD_PREFIX = "spark-pass-"
 WORKFLOW_PATH = ".github/workflows/spark-tests.yaml"
 RECORD_FILE = "spark-pass.json"
+# A real record body is a few hundred bytes; anything far larger isn't one.
+MAX_RECORD_BYTES = 64 * 1024
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
 Fetch = Callable[[str], dict[str, Any]]
@@ -61,10 +65,14 @@ def read_record_body(data: bytes) -> dict[str, Any]:
     """Return the JSON body of a downloaded ``spark-pass-*`` artifact zip.
 
     Raises:
-        ValueError: The data isn't a zip holding a JSON object in ``spark-pass.json``.
+        ValueError: The data isn't a zip holding a JSON object in ``spark-pass.json``
+            of at most ``MAX_RECORD_BYTES``.
     """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            size = archive.getinfo(RECORD_FILE).file_size
+            if size > MAX_RECORD_BYTES:
+                raise ValueError(f"{size} bytes, over {MAX_RECORD_BYTES}")
             body = json.loads(archive.read(RECORD_FILE))
     except (zipfile.BadZipFile, KeyError, ValueError) as exc:
         raise ValueError(f"unreadable record body: {exc}") from exc

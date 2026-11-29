@@ -185,6 +185,7 @@ def test_read_record_body() -> None:
         pytest.param(_zip(_body(1), name="other.json"), id="no-record-file"),
         pytest.param(_zip("{not json"), id="not-json"),
         pytest.param(_zip("[1, 2]"), id="not-an-object"),
+        pytest.param(_zip(_body(1, pad="x" * (64 * 1024))), id="oversized"),
     ],
 )
 def test_unreadable_record_body_raises(data: bytes) -> None:
@@ -258,6 +259,23 @@ def test_lookup_unreadable_body_is_a_full_run_not_a_failure() -> None:
     )
     assert out["reuse_url"] == ""
     assert out["reason"].startswith("lookup-error: ")
+
+
+def test_lookup_body_download_error_is_a_full_run_not_a_failure() -> None:
+    def fetch_bytes(endpoint: str) -> bytes:
+        raise RuntimeError("HTTP 404")
+
+    out = lookup(
+        FP,
+        "o/r",
+        REPO_ID,
+        fresh=False,
+        fetch=_fetcher([_artifact(7)], [_run(7)]),
+        fetch_bytes=fetch_bytes,
+    )
+    assert out["reuse_url"] == ""
+    assert out["reason"].startswith("lookup-error: ")
+    assert "HTTP 404" in out["reason"]
 
 
 def test_lookup_reads_the_artifact_zip_endpoint() -> None:
