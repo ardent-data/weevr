@@ -102,8 +102,9 @@ On every completed run, the last line on stdout is a one-line status:
 weevr: success loom:nightly in 42.3s (correlation id 7f3c...)
 ```
 
-When the run doesn't succeed, its error diagnostics are printed to stderr
-first, each with its code.
+When the run doesn't succeed, its error diagnostics are printed to stderr,
+each with its code, followed by the same status line, so the last stderr line
+names the outcome.
 
 ### Exit codes
 

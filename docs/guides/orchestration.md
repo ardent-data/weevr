@@ -108,10 +108,12 @@ run nightly.loom --project my-project --workspace <workspace-id> --lakehouse <la
     weevr: failure thread:load_orders in 0.6s (correlation id nightly-2026-11-29)
     ```
 
-    A config error (exit `4`) or an unexpected error stops before that line;
-    stderr then holds the only message. Fabric's own error message quotes the
-    last line written to stderr, which may be a warning rather than the
-    failure. Check the diagnostics in the driver logs.
+    When the run doesn't succeed, weevr also writes the status line to stderr,
+    as its last write there: Fabric's job error message quotes the last
+    stderr line, so it names the outcome rather than an earlier warning. A
+    config error (exit `4`) or an unexpected error stops before the status
+    line; its diagnostics or error are then the last lines on stderr. Check
+    the driver logs for the full diagnostics.
 
 See [Command line](../reference/api/context.md#command-line) for every
 argument and the exit codes.

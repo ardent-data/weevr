@@ -105,6 +105,7 @@ class TestItemDefinition:
             {"path": "a.thread", "payloadType": "InlineBase64"},
             {"path": "a.thread", "payload": "not base64!", "payloadType": "InlineBase64"},
             {"path": "a.thread", "payload": "eA==", "payloadType": "SomethingElse"},
+            {"path": "a.thread", "payload": "eA=="},
             {"path": "/a.thread", "payload": "eA==", "payloadType": "InlineBase64"},
             {"path": "../a.thread", "payload": "eA==", "payloadType": "InlineBase64"},
             "not a mapping",

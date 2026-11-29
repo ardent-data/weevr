@@ -194,13 +194,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
 
     try:
-        context = Context(
-            _spark_session(),
-            args.project,
-            params=params,
-            workspace=args.workspace,
-            lakehouse=args.lakehouse,
-        )
+        try:
+            context = Context(
+                _spark_session(),
+                args.project,
+                params=params,
+                workspace=args.workspace,
+                lakehouse=args.lakehouse,
+            )
+        except (TypeError, ValueError) as exc:
+            # Argument problems surface while the Context is built; the same
+            # exceptions raised by a run are run failures.
+            print(f"python -m weevr: error: {exc}", file=sys.stderr)
+            return EXIT_USAGE
         if args.list_params:
             manifest = param_manifest(
                 _join(context.project_root, args.ref), project_root=context.project_root
@@ -218,16 +224,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as exc:
         _print_diagnostics(exc.diagnostics or [exc])
         return EXIT_CONFIG_ERROR
-    except (TypeError, ValueError) as exc:
-        print(f"python -m weevr: error: {exc}", file=sys.stderr)
-        return EXIT_USAGE
     except Exception as exc:  # report every other failure as a failed run
         print(f"python -m weevr: run failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILURE
 
+    status_line = _status_line(result)
+    print(status_line)
     if result.status != "success":
+        # Last on stderr too: Fabric's job error message quotes the last stderr line.
         _print_diagnostics(result.diagnostics)
-    print(_status_line(result))
+        print(status_line, file=sys.stderr)
     return _exit_code(result.status, args.mode, args.allow_partial)
 
 

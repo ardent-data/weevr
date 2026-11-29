@@ -566,7 +566,7 @@ class InMemorySource(ConfigSource):
 
         Raises:
             ConfigError: A part is malformed (C008): not a mapping, missing
-                ``path`` or ``payload``, another ``payloadType``, a payload that
+                ``path``, ``payload`` or ``payloadType``, another ``payloadType``, a payload that
                 is not base64, an absolute or escaping path, or a duplicate path.
         """
         decoded: dict[str, bytes] = {}
@@ -579,7 +579,9 @@ class InMemorySource(ConfigSource):
             payload = part.get("payload")
             if not isinstance(payload, str):
                 raise _definition_error(f"Item definition part '{path}' has no 'payload'", path)
-            payload_type = part.get("payloadType", _INLINE_BASE64)
+            payload_type = part.get("payloadType")
+            if payload_type is None:
+                raise _definition_error(f"Item definition part '{path}' has no 'payloadType'", path)
             if payload_type != _INLINE_BASE64:
                 raise _definition_error(
                     f"Item definition part '{path}' has payloadType '{payload_type}'; "

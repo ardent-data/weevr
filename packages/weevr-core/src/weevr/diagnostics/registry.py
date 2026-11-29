@@ -108,9 +108,9 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _config(
         "C008",
         "item-definition-invalid",
-        "A Fabric item definition part is malformed: no path or payload, a payload type other "
-        "than InlineBase64, a payload that is not base64, or a path that is absolute, escapes "
-        "the item, or repeats.",
+        "A Fabric item definition part is malformed: no path, payload or payload type, a "
+        "payload type other than InlineBase64, a payload that is not base64, or a path that "
+        "is absolute, escapes the item, or repeats.",
     ),
     # C1xx — schema shape
     _config(

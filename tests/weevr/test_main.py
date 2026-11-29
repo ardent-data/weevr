@@ -166,10 +166,32 @@ class TestExitCodes:
         _StubContext.raise_on_init = TypeError("bad combination")
         assert cli.main(["run", "a.loom", "--project", "p"]) == 2
 
+    @pytest.mark.parametrize("error", [ValueError("bad row"), TypeError("bad arg deep down")])
+    def test_value_or_type_error_during_run_is_1(self, error: Exception) -> None:
+        _StubContext.raise_on_run = error
+        assert cli.main(["run", "a.loom", "--project", "p"]) == 1
+
     def test_unexpected_error_is_1(self, capsys: pytest.CaptureFixture[str]) -> None:
         _StubContext.raise_on_run = RuntimeError("session lost")
         assert cli.main(["run", "a.loom", "--project", "p"]) == 1
         assert "session lost" in capsys.readouterr().err
+
+
+class TestStatusLine:
+    @pytest.mark.parametrize("status", ["failure", "partial"])
+    def test_outcome_is_the_last_stderr_line_when_not_success(
+        self, status: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _StubContext.status = status
+        cli.main(["run", "a.loom", "--project", "p"])
+        out, err = capsys.readouterr()
+        line = f"weevr: {status} loom:nightly in 1.2s"
+        assert out.splitlines()[-1] == line
+        assert err.splitlines()[-1] == line
+
+    def test_success_writes_nothing_to_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
+        cli.main(["run", "a.loom", "--project", "p"])
+        assert capsys.readouterr().err == ""
 
 
 class TestListParams:

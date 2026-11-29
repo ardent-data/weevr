@@ -36,8 +36,8 @@ them.
 list that the Fabric REST API's Get Item Definition returns (`path`, base64
 `payload`, `payloadType: InlineBase64`). The caller fetches the definition
 under its own identity; weevr makes no network calls and never writes the
-parts to disk. A malformed part (no `path` or `payload`, another
-`payloadType`, a payload that isn't base64, a path that is absolute or leaves
+parts to disk. A malformed part (no `path`, `payload`, or `payloadType`,
+another `payloadType`, a payload that isn't base64, a path that is absolute or leaves
 the item, or two parts at one path) fails with `C008`.
 
 ```python
