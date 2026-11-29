@@ -78,9 +78,10 @@ output. Keys are not enforced at runtime.
 weevr resolves a thread's warp when the config is loaded, from the
 thread file's directory and the project root. A thread pulled in by a
 weave or loom uses its own file's directory; an inline thread uses the
-directory of the file that defines it. This works the same for
-projects on the local filesystem and in OneLake, and for every target
-kind (alias, path, `abfss://` path, or connection).
+directory of the file that defines it. This works the same whichever
+[source](../reference/api/config.md#config-sources) holds the project
+(a local folder, OneLake, or an in-memory item definition), and for
+every target kind (alias, path, `abfss://` path, or connection).
 
 1. **Explicit reference** — set `target.warp` to the warp file
    name (with or without `.warp` extension). Searched in the
@@ -118,6 +119,43 @@ target:
     beside a local path target only (alias and remote targets are skipped
     with a warning). Load configs through `Context` or `load_config` to
     get the resolution above.
+
+### Which warp each thread uses
+
+Plan and validate runs show the warp each thread resolved to. The
+summary gains a `Warps:` section, with `explicit` for a warp named by
+`target.warp`, `auto` for one discovered by the target's name, and
+`none` for no warp:
+
+```text
+Warps:
+  dim_customer: auto dim_customer.warp
+  fact_orders: explicit warps/fact_orders.warp
+  stg_orders: none
+```
+
+The same data is on `RunResult.warp_uses`, a mapping from thread name
+to a `WarpUse` (`how`, `file`), or `None` for a thread with no warp.
+
+### Unused warp files
+
+A validate run warns `C315 orphan-warp` for each `.warp` file in the
+project that no thread can use: it matches no target's name and no
+`target.warp` names it. Such a file is usually a typo or a leftover
+from a renamed target, and the thread it was meant for silently runs
+without a contract. The check reads every config document in the
+project, not only the one being validated, so a warp used by another
+loom is not reported.
+
+A target name built from `${...}` can't be matched without resolving
+params, so a warp written for such a target is reported too; name it
+from the thread's `target.warp` to clear the warning.
+
+It runs by default for local and in-memory projects. For a remote
+project (such as one in OneLake) each read is a network call, so it is skipped with a note; pass
+`orphan_warps=True` to `Context.run()` (or `--orphan-warps` on the
+[command line](../reference/api/context.md#command-line)) to run it
+anyway, or `orphan_warps=False` to turn it off.
 
 ## Enforcement
 
@@ -178,8 +216,12 @@ true` as a marker.
   referenced.
 - Otherwise weevr writes `<target name>.warp` in the thread file's
   directory, where the next run discovers it.
-- For projects loaded from OneLake, auto-generation is skipped with a
-  warning: the engine does not write into remote project folders.
+- Only a local project folder can be written to. A thread with
+  `warp_mode: auto` in a project loaded from a remote source (such as
+  OneLake) or from memory fails the load with `C493 auto-warp-read-only-source`, so no run
+  quietly drops the warp it was asked to write. Run such a project from
+  a local folder to generate its warps, or remove `warp_mode: auto`;
+  `schema_drift: adaptive` doesn't need it.
 
 ```yaml
 target:

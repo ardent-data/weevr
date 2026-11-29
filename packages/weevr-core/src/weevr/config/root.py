@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 
 from weevr.config.document_load import load_document
-from weevr.config.locations import ConfigLocation, LocalConfigLocation, RemoteConfigLocation
+from weevr.config.sources import ConfigSource, LocalSource, UriSource
 from weevr.diagnostics import diagnostic
 from weevr.errors import ConfigError
 from weevr.model.project import Project
@@ -24,7 +24,7 @@ _REMOTE_WALK_BOUNDARY = "Files"
 """The lakehouse or item folder a remote walk never climbs above."""
 
 
-def find_project_root(location: ConfigLocation) -> ConfigLocation | None:
+def find_project_root(location: ConfigSource) -> ConfigSource | None:
     """Return the nearest folder at or above ``location`` that holds ``weevr.yaml``.
 
     The walk starts at ``location`` itself (so a project directory finds
@@ -46,14 +46,14 @@ def find_project_root(location: ConfigLocation) -> ConfigLocation | None:
         OSError: A remote existence probe failed.
     """
     current = (
-        LocalConfigLocation(Path(os.path.abspath(location.path)))
-        if isinstance(location, LocalConfigLocation)
+        LocalSource(Path(os.path.abspath(location.path)))
+        if isinstance(location, LocalSource)
         else location
     )
     while True:
         if current.join(PROJECT_FILE).exists():
             return current
-        if isinstance(current, RemoteConfigLocation) and current.name == _REMOTE_WALK_BOUNDARY:
+        if isinstance(current, UriSource) and current.name == _REMOTE_WALK_BOUNDARY:
             return None
         parent = current.parent
         if parent == current:
@@ -61,7 +61,7 @@ def find_project_root(location: ConfigLocation) -> ConfigLocation | None:
         current = parent
 
 
-def read_project(root: ConfigLocation) -> Project | None:
+def read_project(root: ConfigSource) -> Project | None:
     """Load the ``weevr.yaml`` at ``root``, or return ``None`` when it has none.
 
     Args:
@@ -93,7 +93,7 @@ def read_project(root: ConfigLocation) -> Project | None:
     return model
 
 
-def project_root_not_found(probed: list[ConfigLocation], hint: str | None = None) -> ConfigError:
+def project_root_not_found(probed: list[ConfigSource], hint: str | None = None) -> ConfigError:
     """The C209 error for a project directory without ``weevr.yaml``.
 
     Args:

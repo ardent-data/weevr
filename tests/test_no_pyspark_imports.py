@@ -8,7 +8,8 @@ that rejects a specific import namespace:
   external tooling (CLI, docs generation) consume ``weevr.config`` without
   paying for Spark.
 - **No-engine-wheel lock** (Phase B of R-001): rejects every
-  ``weevr.operations*`` import and asserts that the core wheel
+  ``weevr.operations*`` import, and the engine's ``weevr.config.remote``
+  (the Hadoop reads that live beside core's config modules), and asserts that the core wheel
   (``weevr-core``) validates configuration without the engine wheel
   installed. Locks in the core/engine layer-direction invariant.
 
@@ -43,10 +44,10 @@ class _PysparkBlocker(MetaPathFinder):
 
 
 class _OperationsBlocker(MetaPathFinder):
-    """Reject every ``weevr.operations*`` module name with ImportError.
+    """Reject engine-wheel module names with ImportError.
 
-    Simulates a ``weevr-core``-only install where the engine wheel
-    (which owns ``weevr/operations/``) is absent.
+    Simulates a ``weevr-core``-only install where the engine wheel (which
+    owns ``weevr/operations/`` and ``weevr/config/remote.py``) is absent.
     """
 
     def find_spec(
@@ -55,7 +56,9 @@ class _OperationsBlocker(MetaPathFinder):
         _path: object = None,
         _target: object = None,
     ) -> ModuleSpec | None:
-        if fullname == "weevr.operations" or fullname.startswith("weevr.operations."):
+        if fullname in ("weevr.operations", "weevr.config.remote") or fullname.startswith(
+            "weevr.operations."
+        ):
             raise ImportError(
                 f"weevr.operations import blocked by core-only lock test: {fullname!r}",
             )
@@ -163,6 +166,22 @@ def test_import_diagnostics_without_engine_wheel() -> None:
         assert hasattr(diagnostics, "diagnostic")
 
 
+def test_core_wheel_holds_no_jvm_code() -> None:
+    """Remote reads live in the engine package; core sources are pure addressing."""
+    core = Path(__file__).parent.parent / "packages" / "weevr-core" / "src"
+    offenders = [str(p) for p in core.rglob("*.py") if "_jvm" in p.read_text(encoding="utf-8")]
+    assert offenders == []
+
+
+def test_config_sources_without_engine_wheel() -> None:
+    """Core sources import and address URIs in a core-only install."""
+    with _block_engine_wheel():
+        sources = importlib.import_module("weevr.config.sources")
+        assert sources.UriSource.__abstractmethods__ >= {"with_path", "exists", "read_text"}
+        with pytest.raises(ImportError):
+            importlib.import_module("weevr.config.remote")
+
+
 def test_resolve_run_store_without_pyspark() -> None:
     """Run Store locations resolve with PySpark blocked."""
     with _block_pyspark():
@@ -170,8 +189,8 @@ def test_resolve_run_store_without_pyspark() -> None:
         project = importlib.import_module("weevr.model.project").Project.model_validate(
             {"config_version": "2.0", "id": "8f9d2c4e-1b3a-4c5d-9e6f-7a8b9c0d1e2f", "name": "s"}
         )
-        locations = importlib.import_module("weevr.config.locations")
-        root = locations.LocalConfigLocation(Path("/work/s"))
+        locations = importlib.import_module("weevr.config.sources")
+        root = locations.LocalSource(Path("/work/s"))
         store = run_store.resolve_run_store(project, root)
         assert store.base == "/work/s/.weevr/run_store"
 
@@ -276,10 +295,10 @@ def _tree_summary(root: Path) -> dict[str, object]:
     (``tests/integration/test_dual_install_modes.py``).
     """
     loader = importlib.import_module("weevr.config.loader")
-    locations = importlib.import_module("weevr.config.locations")
+    locations = importlib.import_module("weevr.config.sources")
     document, warnings = loader.load_resolved_config(
-        locations.LocalConfigLocation(root / "forms.loom"),
-        project_root=locations.LocalConfigLocation(root),
+        locations.LocalSource(root / "forms.loom"),
+        project_root=locations.LocalSource(root),
     )
 
     def registries(scope: object) -> dict[str, object]:
@@ -330,3 +349,46 @@ def test_full_project_tree_without_engine_wheel(tmp_path: Path) -> None:
     with_engine = _tree_summary(root)
     with _block_engine_wheel():
         assert _tree_summary(root) == with_engine
+
+
+def _parts_project() -> dict[str, bytes]:
+    """A two-thread weave held in memory, built from the lock fixture."""
+    thread = FIXTURE_PATH.read_bytes()
+    project = (
+        b'kind: project\nconfig_version: "2.0"\n'
+        b"id: 8f9d2c4e-1b3a-4c5d-9e6f-7a8b9c0d1e2f\nname: lock\n"
+    )
+    weave = b'kind: weave\nconfig_version: "2.0"\nthreads:\n  - ref: threads/lock_thread.thread\n'
+    return {"weevr.yaml": project, "threads/lock_thread.thread": thread, "main.weave": weave}
+
+
+@pytest.mark.parametrize("blocker", [_block_pyspark, _block_engine_wheel])
+def test_validate_in_memory_project_without_spark(blocker) -> None:
+    """A part map loads with PySpark blocked and without the engine wheel.
+
+    ``load_resolved`` and plans are checked in a real core-only venv
+    (``tests/integration/test_dual_install_modes.py``): in a full install
+    ``weevr.result`` imports the Spark-bound engine package.
+    """
+    with blocker():
+        config = importlib.import_module("weevr.config")
+        source = config.InMemorySource(_parts_project())
+        weave = config.load_config(source.join("main.weave"), project_root=source)
+        assert getattr(weave, "threads", None)
+
+
+@pytest.mark.parametrize("blocker", [_block_pyspark, _block_engine_wheel])
+def test_in_memory_errors_name_part_paths(blocker) -> None:
+    """Diagnostics for a broken part map name the part path, not a disk path."""
+    with blocker():
+        config = importlib.import_module("weevr.config")
+        errors = importlib.import_module("weevr.errors")
+        parts = _parts_project()
+        parts["threads/lock_thread.thread"] = b'kind: thread\nconfig_version: "2.0"\nsources: [\n'
+        source = config.InMemorySource(parts)
+        with pytest.raises(errors.ConfigError) as exc_info:
+            config.load_config(source.join("main.weave"), project_root=source)
+        [diag] = exc_info.value.diagnostics
+        assert diag.code == "C005"
+        assert diag.file == "memory:/threads/lock_thread.thread"
+        assert "memory:/threads/lock_thread.thread" in str(exc_info.value)

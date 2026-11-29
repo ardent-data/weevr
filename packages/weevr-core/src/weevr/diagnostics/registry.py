@@ -105,6 +105,13 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "unsupported-extension",
         "The file extension is not one weevr loads (.thread, .weave, .loom, .warp, .yaml, .yml).",
     ),
+    _config(
+        "C008",
+        "item-definition-invalid",
+        "A Fabric item definition part is malformed: no path, payload or payload type, a "
+        "payload type other than InlineBase64, a payload that is not base64, or a path that "
+        "is absolute, escapes the item, or repeats.",
+    ),
     # C1xx — schema shape
     _config(
         "C100",
@@ -244,6 +251,22 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "name-only-entry",
         "A weave or thread entry gives a name but carries neither ref: nor an inline body.",
     ),
+    _config(
+        "C314",
+        "relative-data-path-in-memory",
+        "A source, lookup source or column set gives a relative file path in a project loaded "
+        "from memory, which has no folder to resolve it against.",
+    ),
+    _config_warning(
+        "C315",
+        "orphan-warp",
+        "A .warp file in the project matches no thread's target and is named by no warp: entry.",
+    ),
+    _config(
+        "C316",
+        "remote-source-needs-engine",
+        "A remote config URI was given where only the core package is used to read it.",
+    ),
     # C350–C359 — loom entries
     _config(
         "C350",
@@ -371,6 +394,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "C492",
         "weave-trace-ineffective",
         "A weave sets trace: true under a loom whose effective trace is false.",
+    ),
+    _config(
+        "C493",
+        "auto-warp-read-only-source",
+        "A thread sets warp_mode: auto in a project loaded from a source the engine can't "
+        "write to (remote or in memory).",
     ),
     # P101–P149 — variables and parameters (config/resolver.py)
     _config(

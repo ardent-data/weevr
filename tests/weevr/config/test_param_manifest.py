@@ -17,7 +17,7 @@ import pytest
 from documents import loom_body, string_spec, thread_body, weave_body, write_named
 from weevr.config import ManifestParam, ParamManifest, param_manifest
 from weevr.config.loader import collect_resolved_config
-from weevr.config.locations import LocalConfigLocation
+from weevr.config.sources import LocalSource
 from weevr.errors import ConfigError
 
 
@@ -318,7 +318,7 @@ class TestStructuralErrors:
 def _p101_names(path: Path) -> set[str]:
     """The names a load with no runtime params reports ``P101`` for."""
     _, errors, warnings = collect_resolved_config(
-        LocalConfigLocation(path), project_root=LocalConfigLocation(path.parent)
+        LocalSource(path), project_root=LocalSource(path.parent)
     )
     return {str(d.pointer).rsplit("/", 1)[-1] for d in [*errors, *warnings] if d.code == "P101"}
 

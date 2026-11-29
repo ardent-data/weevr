@@ -14,6 +14,7 @@ from weevr.engine.formatting import format_project as _format_project
 if TYPE_CHECKING:
     from weevr.config.document import ResolvedDocument
     from weevr.config.manifest_types import ParamManifest
+    from weevr.config.warp import WarpUse
     from weevr.diagnostics import Diagnostic
     from weevr.engine.planner import ExecutionPlan
     from weevr.engine.result import LoomResult, ThreadResult, WeaveResult
@@ -107,6 +108,11 @@ class RunResult:
             even when the load fails, as on a missing required param;
             ``None`` outside validate mode or when a document cannot be
             read.
+        source_kind: The kind of source the project was loaded from —
+            ``"local"``, ``"remote"`` or ``"in_memory"``; ``None`` when not
+            populated.
+        correlation_id: The id the caller passed to ``Context.run`` to join
+            this run to the one that started it; ``None`` when none was given.
     """
 
     __slots__ = (
@@ -127,6 +133,8 @@ class RunResult:
         "project",
         "project_root",
         "param_manifest",
+        "source_kind",
+        "correlation_id",
     )
 
     def __init__(
@@ -149,6 +157,8 @@ class RunResult:
         project: Project | None = None,
         project_root: str | None = None,
         param_manifest: ParamManifest | None = None,
+        source_kind: str | None = None,
+        correlation_id: str | None = None,
     ) -> None:
         """Initialize a RunResult with execution outcome and telemetry."""
         self.status = status
@@ -170,6 +180,8 @@ class RunResult:
         self.project = project
         self.project_root = project_root
         self.param_manifest = param_manifest
+        self.source_kind = source_kind
+        self.correlation_id = correlation_id
 
     @property
     def validation_errors(self) -> list[str] | None:
@@ -340,6 +352,32 @@ class RunResult:
 
         return FormattedText("\n".join(lines))
 
+    @property
+    def warp_uses(self) -> dict[str, WarpUse | None] | None:
+        """Each thread's warp and how it was found, by thread name.
+
+        Set for plan and validate results (from :attr:`thread_models`);
+        ``None`` when the result holds no thread models. A thread that uses
+        no warp maps to ``None``.
+        """
+        if self.thread_models is None:
+            return None
+        from weevr.config.warp import warp_use
+
+        return {
+            name: warp_use(thread, self.project_root) for name, thread in self.thread_models.items()
+        }
+
+    def _summary_warps(self) -> list[str]:
+        """The ``Warps:`` lines of plan and validate summaries."""
+        uses = self.warp_uses
+        if not uses:
+            return []
+        lines = ["", "Warps:"]
+        for name, use in uses.items():
+            lines.append(f"  {name}: {use.how} {use.file}" if use else f"  {name}: none")
+        return lines
+
     def summary(self) -> str:
         """Return a formatted, human-readable execution summary."""
         lines: list[str] = [f"Status: {self.status}"]
@@ -508,6 +546,7 @@ class RunResult:
         else:
             lines.append("Checks: config schema \u2713 | DAG \u2713 | sources \u2713")
 
+        lines.extend(self._summary_warps())
         return lines
 
     def _summary_project(self) -> list[str]:
@@ -551,6 +590,7 @@ class RunResult:
             lines.append("")
             lines.append(footer)
 
+        lines.extend(self._summary_warps())
         return lines
 
     def _summary_preview(self) -> list[str]:

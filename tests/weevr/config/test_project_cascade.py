@@ -25,12 +25,12 @@ from documents import (
     write_project,
 )
 from resolving import leaf_node, load_at, load_failure, with_code
-from weevr.config.locations import LocalConfigLocation
 from weevr.config.manifest import param_manifest
 from weevr.config.onelake import resolve_connection_path
 from weevr.config.project import RESERVED_PROJECT_BLOCKS
 from weevr.config.root import read_project
 from weevr.config.scoping import resolve_project_connections
+from weevr.config.sources import LocalSource
 from weevr.errors import ConfigError, ConfigLocationError
 from weevr.model import Thread
 
@@ -90,7 +90,7 @@ class TestProjectDocument:
             audit_templates={"tpl": {"columns": {"c": "1"}}},
             defaults={"tags": ["a"]},
         )
-        project = read_project(LocalConfigLocation(tmp_path))
+        project = read_project(LocalSource(tmp_path))
         assert project is not None
         assert project.connections is not None
         assert project.connections["lake"].workspace == "ws"
@@ -104,7 +104,7 @@ class TestProjectDocument:
     def test_variables_block_is_c210(self, tmp_path: Path) -> None:
         write_project(tmp_path, variables={"v": {"type": "string"}})
         with pytest.raises(ConfigError) as info:
-            read_project(LocalConfigLocation(tmp_path))
+            read_project(LocalSource(tmp_path))
         assert [(d.code, d.pointer) for d in info.value.diagnostics] == [("C210", "/variables")]
 
     def test_malformed_defaults_names_weevr_yaml(self, tmp_path: Path) -> None:
@@ -376,7 +376,7 @@ class TestResolveProjectConnections:
 
     def _project(self, root: Path, **extra: Any) -> Any:
         write_project(root, **extra)
-        return read_project(LocalConfigLocation(root))
+        return read_project(LocalSource(root))
 
     def test_no_connections_is_none(self, tmp_path: Path) -> None:
         project = self._project(tmp_path)

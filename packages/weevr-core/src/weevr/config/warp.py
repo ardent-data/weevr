@@ -3,22 +3,139 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 from weevr.config.document_load import load_document
-from weevr.config.locations import ConfigLocation, LocalConfigLocation
+from weevr.config.sources import ConfigSource, LocalSource
 from weevr.diagnostics import diagnostic
 from weevr.errors import ConfigError
 from weevr.model.target import Target
 from weevr.model.warp import EffectiveWarp, WarpColumn, WarpConfig
 
+if TYPE_CHECKING:
+    from weevr.model.thread import Thread
+
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class WarpUse:
+    """Which warp a thread uses, and how it was found.
+
+    Attributes:
+        how: ``"explicit"`` when the thread's ``target.warp`` names it,
+            ``"auto"`` when it was discovered by the target's name.
+        file: The warp file, relative to the project root when inside it.
+    """
+
+    how: Literal["explicit", "auto"]
+    file: str
+
+
+_DOCUMENT_SUFFIXES = (".thread", ".weave", ".loom", ".yaml", ".yml")
+
+
+def find_orphan_warps(root: ConfigSource) -> list[str]:
+    """List the ``.warp`` files under ``root`` that no thread in the project can use.
+
+    Every config document in the project is read (YAML only — no load,
+    params or references), and each ``target`` found in it — a thread's own,
+    or an inline thread's in a weave or loom — contributes the warp name it
+    would discover (alias, path or table, as :func:`target_warp_name`) and any
+    ``warp:`` it names. A ``.warp`` file whose name matches none is an orphan.
+    Dot-directories are skipped; a document that can't be read or parsed is
+    skipped. A target name built from ``${...}`` can't be matched, so a warp
+    for one is reported.
+
+    Args:
+        root: The project root.
+
+    Returns:
+        The orphan warp files, relative to ``root``, sorted.
+    """
+    import yaml
+
+    files = list(root.list_files())
+    used: set[str] = set()
+    for rel in files:
+        if not rel.lower().endswith(_DOCUMENT_SUFFIXES):
+            continue
+        try:
+            data = yaml.safe_load(root.join(rel).read_text())
+        except Exception:  # unreadable or invalid YAML: the load reports it
+            logger.debug("Orphan warp scan skipped %s", rel, exc_info=True)
+            continue
+        for target in _targets(data):
+            used.update(_target_warp_names(target))
+    return sorted(
+        rel
+        for rel in files
+        if rel.endswith(".warp") and rel.rsplit("/", 1)[-1][: -len(".warp")] not in used
+    )
+
+
+def _targets(data: object) -> list[dict[str, object]]:
+    """Every ``target`` mapping anywhere in a parsed document."""
+    found: list[dict[str, object]] = []
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            target = node.get("target")
+            if isinstance(target, dict):
+                found.append(target)
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
+def _target_warp_names(target: dict[str, object]) -> set[str]:
+    """The warp file stems a raw target can bind: its discovered name and a named ``warp:``."""
+    names: set[str] = set()
+    warp = target.get("warp")
+    if isinstance(warp, str):
+        names.add(warp.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".warp"))
+    alias, path, table = target.get("alias"), target.get("path"), target.get("table")
+    if isinstance(alias, str) and alias:
+        names.add(_derive_table_name(alias))
+    elif isinstance(path, str) and path.rstrip("/"):
+        names.add(path.rstrip("/").rsplit("/", 1)[-1])
+    elif isinstance(table, str) and table:
+        names.add(table)
+    return names
+
+
+def warp_use(thread: Thread, project_root: str | None = None) -> WarpUse | None:
+    """Describe the warp a loaded thread uses, or ``None`` when it uses none.
+
+    Args:
+        thread: A thread loaded through the config loader (it carries a warp
+            binding).
+        project_root: The project root's string form; a warp file under it is
+            reported relative to it.
+
+    Returns:
+        The warp's origin and file, or ``None``.
+    """
+    binding = thread.warp_binding
+    if binding is None or binding.warp is None or binding.warp_file is None:
+        return None
+    file = binding.warp_file
+    if project_root:
+        prefix = project_root.rstrip("/") + "/"
+        if file.startswith(prefix):
+            file = file[len(prefix) :]
+    how: Literal["explicit", "auto"] = "explicit" if isinstance(thread.target.warp, str) else "auto"
+    return WarpUse(how, file)
 
 
 def resolve_warp(
     warp_ref: str | bool | None,
-    thread_dir: ConfigLocation | Path,
-    config_root: ConfigLocation | Path,
+    thread_dir: ConfigSource | Path,
+    config_root: ConfigSource | Path,
     target_alias: str | None = None,
 ) -> WarpConfig | None:
     """Resolve a warp config from a reference, auto-discovery, or opt-out.
@@ -43,10 +160,10 @@ def resolve_warp(
 
 def find_warp(
     warp_ref: str | bool | None,
-    thread_dir: ConfigLocation | Path,
-    config_root: ConfigLocation | Path,
+    thread_dir: ConfigSource | Path,
+    config_root: ConfigSource | Path,
     target_alias: str | None = None,
-) -> tuple[WarpConfig, ConfigLocation] | None:
+) -> tuple[WarpConfig, ConfigSource] | None:
     """Resolve a warp and return it with the location of its file.
 
     Same rules as :func:`resolve_warp`.
@@ -83,9 +200,9 @@ def find_warp(
 
 def discover_warp(
     target: Target,
-    thread_dir: ConfigLocation | Path,
-    config_root: ConfigLocation | Path,
-) -> tuple[WarpConfig, ConfigLocation] | None:
+    thread_dir: ConfigSource | Path,
+    config_root: ConfigSource | Path,
+) -> tuple[WarpConfig, ConfigSource] | None:
     """Find a warp named after a target, for a thread with no ``target.warp``.
 
     Looks for ``<target name>.warp`` in the thread's directory, then the
@@ -126,14 +243,14 @@ def target_warp_name(target: Target) -> str | None:
     return target.table
 
 
-def _as_location(loc: ConfigLocation | Path) -> ConfigLocation:
-    """Wrap a local path; pass a ConfigLocation through."""
-    return loc if isinstance(loc, ConfigLocation) else LocalConfigLocation(Path(loc))
+def _as_location(loc: ConfigSource | Path) -> ConfigSource:
+    """Wrap a local path; pass a ConfigSource through."""
+    return loc if isinstance(loc, ConfigSource) else LocalSource(Path(loc))
 
 
 def _resolve_named(
-    name: str, thread_dir: ConfigLocation, config_root: ConfigLocation
-) -> tuple[WarpConfig, ConfigLocation]:
+    name: str, thread_dir: ConfigSource, config_root: ConfigSource
+) -> tuple[WarpConfig, ConfigSource]:
     """Resolve an explicitly named warp reference.
 
     Search order:
@@ -156,7 +273,7 @@ def _resolve_named(
     filename = name if has_extension else f"{name}.warp"
     has_separator = "/" in name or "\\" in name
 
-    candidates: list[ConfigLocation] = []
+    candidates: list[ConfigSource] = []
 
     if not has_separator:
         # Try thread directory first
@@ -184,8 +301,8 @@ def _resolve_named(
 
 
 def _auto_discover(
-    table_name: str, thread_dir: ConfigLocation, config_root: ConfigLocation
-) -> tuple[WarpConfig, ConfigLocation] | None:
+    table_name: str, thread_dir: ConfigSource, config_root: ConfigSource
+) -> tuple[WarpConfig, ConfigSource] | None:
     """Auto-discover a .warp file matching the table name.
 
     Search order:
@@ -228,7 +345,7 @@ def _derive_table_name(target_alias: str) -> str:
     return target_alias
 
 
-def _load_warp(location: ConfigLocation) -> WarpConfig:
+def _load_warp(location: ConfigSource) -> WarpConfig:
     """Load and validate a warp config from a file location.
 
     Args:

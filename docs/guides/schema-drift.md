@@ -130,6 +130,12 @@ This creates a living schema document that tracks actual output
 evolution. Removing the `discovered` flag from a column signals
 intentional curation.
 
+`adaptive` on its own evolves the Delta table and works on any
+project source. Writing the warp file is `warp_mode: auto`'s job,
+and that needs a local project folder: in a project loaded from a
+remote source (such as OneLake) or from memory, `warp_mode: auto` fails the load with
+`C493` (see [Auto-generation](warps.md#auto-generation)).
+
 ## Observability
 
 Drift events are captured regardless of mode:

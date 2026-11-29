@@ -9,13 +9,14 @@ from uuid import UUID
 
 import pytest
 
-from weevr.config.locations import ConfigLocation, LocalConfigLocation, RemoteConfigLocation
+from weevr.config.remote import RemoteSource
 from weevr.config.run_store import (
     RUN_STORE_TABLES,
     RunStoreLocation,
     TableLocation,
     resolve_run_store,
 )
+from weevr.config.sources import ConfigSource, LocalSource
 from weevr.errors.exceptions import ConfigLocationError
 from weevr.model.connection import OneLakeConnection
 from weevr.model.project import Project, RunStore
@@ -33,12 +34,12 @@ def _project(run_store: dict[str, Any] | None = None, name: str = "sales") -> Pr
     return Project.model_validate(data)
 
 
-def _remote(uri: str) -> RemoteConfigLocation:
-    return RemoteConfigLocation(uri, MagicMock())
+def _remote(uri: str) -> RemoteSource:
+    return RemoteSource(uri, MagicMock())
 
 
-def _local(path: str) -> LocalConfigLocation:
-    return LocalConfigLocation(Path(path))
+def _local(path: str) -> LocalSource:
+    return LocalSource(Path(path))
 
 
 CONNECTIONS = {
@@ -209,7 +210,7 @@ def _tables(prefix: str) -> dict[str, str]:
     ],
 )
 def test_locations(
-    root: ConfigLocation | None,
+    root: ConfigSource | None,
     run_store: dict[str, Any] | None,
     kwargs: dict[str, Any],
     base: str,
@@ -276,7 +277,7 @@ def test_default_lakehouse_has_catalog_identifiers(
     ],
 )
 def test_path_only_stores_have_no_identifier(
-    root: ConfigLocation, run_store: dict[str, Any] | None, kwargs: dict[str, Any]
+    root: ConfigSource, run_store: dict[str, Any] | None, kwargs: dict[str, Any]
 ) -> None:
     store = resolve_run_store(_project(run_store), root, **kwargs)
     assert store is not None
@@ -299,7 +300,7 @@ def test_path_only_stores_have_no_identifier(
     ],
     ids=["in-memory", "adls-not-onelake", "not-under-files", "item-root", "other-scheme"],
 )
-def test_no_base_returns_none(root: ConfigLocation | None) -> None:
+def test_no_base_returns_none(root: ConfigSource | None) -> None:
     assert resolve_run_store(_project(), root) is None
 
 

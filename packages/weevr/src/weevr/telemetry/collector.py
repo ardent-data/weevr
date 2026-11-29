@@ -1,5 +1,6 @@
 """Span collector — mutable accumulator for execution spans."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from weevr.telemetry.span import (
@@ -91,9 +92,21 @@ class SpanCollector:
     thread completion, ensuring no contention during concurrent execution.
     """
 
-    def __init__(self, trace_id: str) -> None:
-        """Initialize a collector bound to a trace ID."""
+    def __init__(
+        self,
+        trace_id: str,
+        run_attributes: Mapping[str, str | int | float | bool] | None = None,
+    ) -> None:
+        """Initialize a collector bound to a trace ID.
+
+        Args:
+            trace_id: The trace every span of this collector belongs to.
+            run_attributes: Attributes describing the whole run (for example
+                ``weevr.source_kind``), set on every root span this collector
+                starts — a span with no parent.
+        """
         self._trace_id = trace_id
+        self._run_attributes = dict(run_attributes or {})
         self._spans: list[ExecutionSpan] = []
 
     @property
@@ -111,12 +124,16 @@ class SpanCollector:
         Returns:
             A mutable SpanBuilder to accumulate attributes and events.
         """
-        return SpanBuilder(
+        builder = SpanBuilder(
             trace_id=self._trace_id,
             span_id=generate_span_id(),
             name=name,
             parent_span_id=parent_span_id,
         )
+        if parent_span_id is None:
+            for key, value in self._run_attributes.items():
+                builder.set_attribute(key, value)
+        return builder
 
     def add_span(self, span: ExecutionSpan) -> None:
         """Add a finished span to the collector."""

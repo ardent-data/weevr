@@ -1799,10 +1799,11 @@ def _auto_warp_destination(thread: Thread, target_path: str | None) -> tuple[str
 
     A loaded thread updates the warp it loaded, else writes
     ``<target name>.warp`` beside its config file, where the next load
-    discovers it. A thread loaded from a non-local project is skipped with a
-    warning, since config locations are read-only there. A thread built
-    without the loader writes beside a local path target and is skipped with
-    a warning for an alias or remote target.
+    discovers it. The loader rejects ``warp_mode: auto`` on a read-only
+    source (C493), so a read-only binding here comes from a thread built by
+    hand and is skipped with a warning. A thread built without the loader
+    writes beside a local path target and is skipped with a warning for an
+    alias or remote target.
 
     Args:
         thread: Thread configuration, with the loader's warp binding if any.

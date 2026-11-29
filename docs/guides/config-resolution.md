@@ -331,6 +331,38 @@ to resolve them. See [Fabric values](params.md#fabric-values). Checks that
 read data, such as whether a source table exists, run only in
 `Context.run(mode="validate")`.
 
+### Where the documents come from
+
+Every entry point reads documents through a `ConfigSource`: a local
+folder, an `abfss://` folder (engine package), or an in-memory part map
+such as a Fabric item definition. Pass a source wherever a path is
+accepted, as both the file and `project_root`:
+
+```python
+from weevr.config import InMemorySource, load_resolved
+
+parts = {"weevr.yaml": project_yaml.encode(), "nightly.loom": loom_yaml.encode()}
+source = InMemorySource(parts)
+loaded = load_resolved(source.join("nightly.loom"), project_root=source)
+```
+
+The pipeline is the same for every source, and the same documents give
+the same models. Two rules follow from a source having no folder of its
+own:
+
+- **Relative data paths need a folder.** A relative file `path` in a
+  source, lookup source, or column set is joined to the project root. An
+  in-memory project has no root folder to join it to, so the load fails
+  with `C314 relative-data-path-in-memory`. Use an absolute path or URI, a
+  table alias, or a connection; Delta aliases and connections are
+  unaffected.
+- **Only local folders are written to.** `warp_mode: auto` in a remote or
+  in-memory project fails the load with `C493`; see
+  [Warps](warps.md#auto-generation).
+
+The source kinds and the item-definition decoder are in the
+[Config API](../reference/api/config.md#config-sources).
+
 !!! note
     `LoadedConfig.threads` and `.weaves` return the model's own entries
     (`ThreadEntry` / `WeaveEntry`). The resolved models are in the
@@ -394,7 +426,8 @@ weave models by name.
 | `config/onelake.py` | Spark-free OneLake path construction shared by the runtime and the planner |
 | `config/fabric.py` | Engine wheel. Builds `${fabric.*}` context from Fabric runtime variables |
 | `config/paths.py` | Engine wheel. OneLake path utilities, including translating `/lakehouse/` FUSE mount paths to `abfss://` URIs |
-| `config/locations.py` | Filesystem-agnostic location abstraction; routes local paths through pathlib and remote URIs through Hadoop FileSystem |
+| `config/sources.py` | `ConfigSource` and the Spark-free sources: `LocalSource`, `UriSource`, `InMemorySource` (with the item-definition decoder) |
+| `config/remote.py` | Engine wheel. `RemoteSource`, reading `abfss://` and other Hadoop URIs through Spark; `make_source(..., spark=)` |
 | `config/warp.py` | Warp schema contract discovery and drift baseline resolution |
 | `config/loader.py` | The shared load: runs every stage for one file; `load_resolved()` |
 | `config/__init__.py` | `load_config()` and `load_resolved()` — the public entry points |

@@ -102,7 +102,8 @@ release.
 
 For production jobs, declare weevr in the Spark Job Definition's
 **Referenced libraries** section. This avoids install latency on each run
-and ensures reproducible builds.
+and ensures reproducible builds. The job's main file calls weevr's command
+line; see [Orchestration](orchestration.md#spark-job-definition).
 
 ## Lakehouse integration
 
@@ -338,7 +339,8 @@ pattern for scheduled execution:
    that map to notebook widgets or cell parameters.
 
 See [Run from Fabric Pipeline](../how-to/run-from-fabric-pipeline.md) for
-a step-by-step walkthrough.
+a step-by-step walkthrough, and [Orchestration](orchestration.md) for Spark
+job definitions, Apache Airflow jobs, exit codes, and shared sessions.
 
 ## Troubleshooting
 

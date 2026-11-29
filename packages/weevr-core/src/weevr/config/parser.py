@@ -5,19 +5,19 @@ from typing import Any
 
 import yaml
 
-from weevr.config.locations import ConfigLocation, make_location
+from weevr.config.sources import ConfigSource, make_source
 from weevr.diagnostics import diagnostic
 from weevr.errors import ConfigError, ConfigParseError, ConfigVersionError
 
 
-def parse_yaml(path: str | Path | ConfigLocation) -> dict[str, Any]:
+def parse_yaml(path: str | Path | ConfigSource) -> dict[str, Any]:
     """Parse a YAML file and return its contents.
 
     Args:
-        path: A local path, a URI string, or a :class:`ConfigLocation`. Local
-            path inputs are wrapped in a :class:`LocalConfigLocation`
+        path: A local path, a URI string, or a :class:`ConfigSource`. Local
+            path inputs are wrapped in a :class:`LocalSource`
             automatically. Remote URIs require the caller to construct a
-            :class:`RemoteConfigLocation` themselves so they can supply the
+            :class:`~weevr.config.remote.RemoteSource` themselves so they can supply the
             active SparkSession.
 
     Returns:
@@ -28,9 +28,9 @@ def parse_yaml(path: str | Path | ConfigLocation) -> dict[str, Any]:
             invalid YAML syntax.
     """
     # Local-only path inputs are wrapped here. Remote URIs must already be
-    # a ConfigLocation so the caller has supplied a SparkSession; failing
+    # a ConfigSource so the caller has supplied a SparkSession; failing
     # here surfaces the missing session early rather than at read time.
-    location = path if isinstance(path, ConfigLocation) else make_location(path)
+    location = path if isinstance(path, ConfigSource) else make_source(path)
 
     location_str = str(location)
     try:
@@ -269,7 +269,7 @@ def document_kind(raw: dict[str, Any], ext_type: str | None) -> str:
     return kind
 
 
-def declared_kind(location: ConfigLocation) -> str | None:
+def declared_kind(location: ConfigSource) -> str | None:
     """The known kind a document declares, read for display without validating it.
 
     Args:
@@ -296,7 +296,7 @@ TYPED_EXTENSIONS: dict[str, str] = {
 
 
 def detect_config_type_from_extension(
-    path: str | Path | ConfigLocation,
+    path: str | Path | ConfigSource,
 ) -> str | None:
     """Detect config type from file extension.
 
@@ -313,7 +313,7 @@ def detect_config_type_from_extension(
             typed extension was expected (caller context).
     """
     display = str(path)
-    suffix = path.suffix.lower() if isinstance(path, ConfigLocation) else Path(path).suffix.lower()
+    suffix = path.suffix.lower() if isinstance(path, ConfigSource) else Path(path).suffix.lower()
     if suffix in TYPED_EXTENSIONS:
         return TYPED_EXTENSIONS[suffix]
     if suffix in (".yaml", ".yml"):

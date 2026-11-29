@@ -51,12 +51,12 @@ class TestContextValidation:
 
     def test_direct_path_resolution(self, tmp_path: Path) -> None:
         """Direct .weevr path resolves correctly."""
-        from weevr.config.locations import LocalConfigLocation
+        from weevr.config.sources import LocalSource
 
         mock_spark = MagicMock(spec=SparkSession)
         project_dir = write_project(tmp_path / "myproject.weevr")
         ctx = Context(spark=mock_spark, project=str(project_dir))
-        assert isinstance(ctx.project_root, LocalConfigLocation)
+        assert isinstance(ctx.project_root, LocalSource)
         assert str(ctx.project_root) == str(project_dir)
 
     def test_directory_without_weevr_suffix(self, tmp_path: Path) -> None:
@@ -103,7 +103,7 @@ class TestContextValidation:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A cwd folder named like the project doesn't shadow the workspace + lakehouse tier."""
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.remote import RemoteSource
 
         write_project(tmp_path / "myproject")
         monkeypatch.chdir(tmp_path)
@@ -113,11 +113,11 @@ class TestContextValidation:
             workspace="ws-id",
             lakehouse="lh-id",
         )
-        assert isinstance(ctx.project_root, RemoteConfigLocation)
+        assert isinstance(ctx.project_root, RemoteSource)
 
     def test_onelake_resolution(self, remote_project: list[str]) -> None:
         """Workspace + lakehouse produces ABFS path, then probes it for weevr.yaml."""
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.remote import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -127,7 +127,7 @@ class TestContextValidation:
             lakehouse="lh-id",
         )
         expected = "abfss://ws-id@onelake.dfs.fabric.microsoft.com/lh-id/Files/myproject.weevr"
-        assert isinstance(ctx.project_root, RemoteConfigLocation)
+        assert isinstance(ctx.project_root, RemoteSource)
         # Critical: double slash after the scheme is preserved (regression
         # for the original abfss:/ bug).
         assert str(ctx.project_root) == expected
@@ -136,7 +136,7 @@ class TestContextValidation:
 
     def test_onelake_resolution_with_weevr_suffix(self, remote_project: list[str]) -> None:
         """Workspace + lakehouse strips .weevr suffix to avoid double extension."""
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.remote import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -146,14 +146,14 @@ class TestContextValidation:
             lakehouse="lh-id",
         )
         expected = "abfss://ws-id@onelake.dfs.fabric.microsoft.com/lh-id/Files/myproject.weevr"
-        assert isinstance(ctx.project_root, RemoteConfigLocation)
+        assert isinstance(ctx.project_root, RemoteSource)
         assert str(ctx.project_root) == expected
 
     def test_onelake_without_weevr_yaml_fails(self) -> None:
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.remote import RemoteSource
 
         with (
-            patch.object(RemoteConfigLocation, "exists", return_value=False),
+            patch.object(RemoteSource, "exists", return_value=False),
             pytest.raises(ConfigError) as exc_info,
         ):
             Context(
@@ -171,13 +171,13 @@ class TestContextValidation:
     @pytest.mark.parametrize("project", ["myproject", "myproject.weevr"])
     def test_default_lakehouse(self, project: str) -> None:
         """Default lakehouse resolution takes a simple name, with or without the suffix."""
-        from weevr.config.locations import LocalConfigLocation
+        from weevr.config.sources import LocalSource
 
         mock_spark = MagicMock(spec=SparkSession)
         expected = Path("/lakehouse/default/Files/myproject.weevr")
         with _default_lakehouse_project(expected):
             ctx = Context(spark=mock_spark, project=project)
-        assert isinstance(ctx.project_root, LocalConfigLocation)
+        assert isinstance(ctx.project_root, LocalSource)
         assert str(ctx.project_root) == str(expected)
 
     def test_missing_project_raises(self) -> None:
@@ -211,21 +211,21 @@ class TestContextValidation:
 @contextmanager
 def _default_lakehouse_project(root: Path) -> Iterator[None]:
     """Make ``root``'s weevr.yaml readable without a real default lakehouse."""
-    from weevr.config.locations import LocalConfigLocation
+    from weevr.config.sources import LocalSource
 
     marker = root / "weevr.yaml"
-    real_exists = LocalConfigLocation.exists
-    real_read = LocalConfigLocation.read_text
+    real_exists = LocalSource.exists
+    real_read = LocalSource.read_text
 
-    def _exists(self: LocalConfigLocation) -> bool:
+    def _exists(self: LocalSource) -> bool:
         return self.path == marker or real_exists(self)
 
-    def _read(self: LocalConfigLocation) -> str:
+    def _read(self: LocalSource) -> str:
         return project_yaml() if self.path == marker else real_read(self)
 
     with (
-        patch.object(LocalConfigLocation, "exists", _exists),
-        patch.object(LocalConfigLocation, "read_text", _read),
+        patch.object(LocalSource, "exists", _exists),
+        patch.object(LocalSource, "read_text", _read),
     ):
         yield
 
@@ -233,17 +233,17 @@ def _default_lakehouse_project(root: Path) -> Iterator[None]:
 @pytest.fixture
 def remote_project() -> Iterator[list[str]]:
     """Give every remote project directory a weevr.yaml; yields the paths read."""
-    from weevr.config.locations import RemoteConfigLocation
+    from weevr.config.remote import RemoteSource
 
     read: list[str] = []
 
-    def _read(self: RemoteConfigLocation) -> str:
+    def _read(self: RemoteSource) -> str:
         read.append(str(self))
         return project_yaml()
 
     with (
-        patch.object(RemoteConfigLocation, "exists", return_value=True),
-        patch.object(RemoteConfigLocation, "read_text", _read),
+        patch.object(RemoteSource, "exists", return_value=True),
+        patch.object(RemoteSource, "read_text", _read),
     ):
         yield read
 
@@ -251,7 +251,7 @@ def remote_project() -> Iterator[list[str]]:
 class TestRemoteConfigPathRegression:
     """Regression tests for the abfss:// double-slash bug in Tier 2 resolution.
 
-    Before the ConfigLocation refactor, ``Context._project_root`` was an
+    Before the ConfigSource refactor, ``Context._project_root`` was an
     ``abfss://`` string but every downstream call site funneled it through
     ``Path()``, which collapses ``abfss://`` to ``abfss:/`` and routes the
     read through Python's built-in ``open()``. This test pins both the
@@ -269,7 +269,7 @@ class TestRemoteConfigPathRegression:
         The returned location's string form must contain ``abfss://`` (two
         slashes), not ``abfss:/`` — the original symptom of the bug.
         """
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.remote import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -281,20 +281,20 @@ class TestRemoteConfigPathRegression:
 
         resolved = ctx._resolve_config_path("silver.loom")
 
-        assert isinstance(resolved, RemoteConfigLocation)
+        assert isinstance(resolved, RemoteSource)
         # The literal substring "abfss://" must appear — single-slash
         # mangling would show as "abfss:/4" or similar.
         assert "abfss://" in str(resolved)
         assert str(resolved) == self.URI_PROJECT + "/silver.loom"
 
     def test_load_routes_through_remote_location(self, remote_project: list[str]) -> None:
-        """Tier 2 Context.load feeds parse_yaml a RemoteConfigLocation, not a Path.
+        """Tier 2 Context.load feeds parse_yaml a RemoteSource, not a Path.
 
-        We patch ``RemoteConfigLocation.read_text`` to return a minimal loom
+        We patch ``RemoteSource.read_text`` to return a minimal loom
         YAML and assert the pipeline walks to the qualified-key step
         without falling through ``open()``.
         """
-        from weevr.config.locations import RemoteConfigLocation
+        from weevr.config.remote import RemoteSource
 
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(
@@ -307,8 +307,8 @@ class TestRemoteConfigPathRegression:
         loom_yaml = "kind: loom\nconfig_version: '2.0'\nname: silver\nweaves: []\n"
 
         with (
-            patch.object(RemoteConfigLocation, "read_text", return_value=loom_yaml),
-            patch.object(RemoteConfigLocation, "exists", return_value=True),
+            patch.object(RemoteSource, "read_text", return_value=loom_yaml),
+            patch.object(RemoteSource, "exists", return_value=True),
         ):
             resolved = ctx.load("silver.loom")
 
@@ -3181,3 +3181,218 @@ class TestLoadProvenance:
         spark.conf.get.side_effect = lambda key: ""
         loaded = Context(spark, str(project), params={"r": "v"}).load("t.thread")
         assert loaded.document.provenance.params["r"].source == "runtime"
+
+
+class TestContextFromSource:
+    """A ConfigSource is a project root as given; string and path tiers are unchanged."""
+
+    def _source(self, tmp_path: Path):
+        from documents import parts_from_tree
+        from weevr.config import InMemorySource
+
+        return InMemorySource(parts_from_tree(_stub_execution_project(tmp_path)))
+
+    def test_source_is_the_project_root(self, tmp_path: Path) -> None:
+        source = self._source(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=source)
+        assert ctx.project_root is source
+        assert str(ctx.project.id) == TEST_PROJECT_ID
+
+    def test_source_without_weevr_yaml_is_c209(self) -> None:
+        from weevr.config import InMemorySource
+
+        with pytest.raises(ConfigError) as exc_info:
+            Context(spark=MagicMock(spec=SparkSession), project=InMemorySource({"a.thread": b""}))
+        assert "C209" in [d.code for d in exc_info.value.diagnostics]
+
+    @pytest.mark.parametrize(("workspace", "lakehouse"), [("ws", None), (None, "lh")])
+    def test_source_with_onelake_names_is_a_type_error(
+        self, tmp_path: Path, workspace: str | None, lakehouse: str | None
+    ) -> None:
+        with pytest.raises(TypeError, match="workspace"):
+            Context(
+                spark=MagicMock(spec=SparkSession),
+                project=self._source(tmp_path),
+                workspace=workspace,
+                lakehouse=lakehouse,
+            )
+
+    def test_plan_from_memory_records_source_kind(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=self._source(tmp_path))
+        result = ctx.run("stub.weave", mode="plan")
+        assert result.status == "success"
+        assert result.source_kind == "in_memory"
+        assert result.project_root == "memory:/"
+
+    def test_folder_run_records_local_kind(self, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        assert ctx.run("stub.weave", mode="plan").source_kind == "local"
+
+    def test_in_memory_project_has_no_run_store(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=self._source(tmp_path))
+        assert ctx.run_store is None
+
+
+@pytest.mark.spark
+class TestContextExecuteFromSource:
+    """A project held in memory executes; every root span says where it loaded from."""
+
+    def _source(self, tmp_path: Path, src: str, tgt: str):
+        from documents import parts_from_tree
+        from weevr.config import InMemorySource
+
+        project = _project_dir(tmp_path)
+        _create_thread_yaml(project, "t_mem", src, tgt)
+        _create_weave_yaml(project, "w_mem", ["t_mem"])
+        _create_loom_yaml(project, "l_mem", ["w_mem"])
+        return InMemorySource(parts_from_tree(project))
+
+    @pytest.mark.parametrize(
+        "ref", ["threads/t_mem.thread", "weaves/w_mem.weave", "looms/l_mem.loom"]
+    )
+    def test_execute_from_memory(
+        self, spark: SparkSession, tmp_path: Path, id_val_src: str, ref: str
+    ) -> None:
+        source = self._source(tmp_path, id_val_src, str(tmp_path / "tgt_mem"))
+        ctx = Context(spark=spark, project=source)
+        result = ctx.run(ref)
+        assert result.status == "success", result.summary()
+        assert result.source_kind == "in_memory"
+        assert result.telemetry is not None
+        assert result.telemetry.span.attributes["weevr.source_kind"] == "in_memory"
+
+    def test_validate_from_memory(self, spark: SparkSession, tmp_path: Path, id_val_src: str):
+        source = self._source(tmp_path, id_val_src, str(tmp_path / "tgt_mem_v"))
+        result = Context(spark=spark, project=source).run("looms/l_mem.loom", mode="validate")
+        assert result.status == "success", result.summary()
+        assert result.source_kind == "in_memory"
+
+
+class TestWarpVisibility:
+    """Plan and validate show each thread's warp and how it was found."""
+
+    _WARP = 'kind: warp\nconfig_version: "2.0"\ncolumns:\n  - name: id\n    type: string\n'
+
+    def _project(self, tmp_path: Path, thread_extra: str = "") -> Path:
+        project = _stub_execution_project(tmp_path, thread_extra=thread_extra)
+        write_document(project / "threads" / "out.warp", self._WARP)
+        write_document(project / "named.warp", self._WARP)
+        return project
+
+    def test_plan_shows_auto_discovered_warp(self, tmp_path: Path) -> None:
+        from weevr.config.warp import WarpUse
+
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(self._project(tmp_path)))
+        result = ctx.run("stub.weave", mode="plan")
+        assert result.warp_uses == {"stub": WarpUse("auto", "threads/out.warp")}
+        assert "Warps:" in result.summary()
+        assert "stub: auto threads/out.warp" in result.summary()
+
+    def test_plan_shows_explicit_warp(self, tmp_path: Path) -> None:
+        from weevr.config.warp import WarpUse
+
+        project = self._project(tmp_path)
+        thread = project / "threads" / "stub.thread"
+        thread.write_text(thread.read_text().replace("alias: out\n", "alias: out\n  warp: named\n"))
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        result = ctx.run("stub.weave", mode="plan")
+        assert result.warp_uses == {"stub": WarpUse("explicit", "named.warp")}
+
+    def test_thread_without_warp_shows_none(self, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        result = ctx.run("stub.weave", mode="plan")
+        assert result.warp_uses == {"stub": None}
+        assert "stub: none" in result.summary()
+
+
+class TestOrphanWarpValidation:
+    """Validate warns C315 for unused warps; on by default only where reads are cheap."""
+
+    _WARP = 'kind: warp\nconfig_version: "2.0"\ncolumns:\n  - name: id\n    type: string\n'
+
+    def _validate(self, ctx: Context, **kwargs: Any) -> RunResult:
+        with patch.object(Context, "_source_existence_diagnostics", return_value=[]):
+            return ctx.run("stub.weave", mode="validate", **kwargs)
+
+    def _project(self, tmp_path: Path) -> Path:
+        project = _stub_execution_project(tmp_path)
+        write_document(project / "stray.warp", self._WARP)
+        return project
+
+    def test_local_validate_warns_by_default(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(self._project(tmp_path)))
+        result = self._validate(ctx)
+        [diag] = [d for d in result.diagnostics if d.code == "C315"]
+        assert diag.file is not None and diag.file.endswith("stray.warp")
+        assert result.status == "success"
+
+    def test_opt_out(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(self._project(tmp_path)))
+        result = self._validate(ctx, orphan_warps=False)
+        assert [d for d in result.diagnostics if d.code == "C315"] == []
+
+    def test_remote_skipped_by_default_and_forced_on(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from weevr.config import LocalSource
+
+        project = self._project(tmp_path)
+        source = LocalSource(project)
+        monkeypatch.setattr(LocalSource, "kind", property(lambda self: "remote"))
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=source)
+        skipped = self._validate(ctx)
+        assert [d for d in skipped.diagnostics if d.code == "C315"] == []
+        assert any("orphan_warps=True" in w for w in skipped.warnings)
+        forced = self._validate(ctx, orphan_warps=True)
+        assert [d.code for d in forced.diagnostics if d.code == "C315"] == ["C315"]
+
+
+class TestCorrelationId:
+    """An orchestrator's run id travels onto the result and the root span."""
+
+    def test_recorded_in_every_mode_without_spark(self, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        plan = ctx.run("stub.weave", mode="plan", correlation_id="job-42")
+        assert plan.correlation_id == "job-42"
+        with patch.object(Context, "_source_existence_diagnostics", return_value=[]):
+            validate = ctx.run("stub.weave", mode="validate", correlation_id="job-42")
+        assert validate.correlation_id == "job-42"
+
+    def test_absent_means_none(self, tmp_path: Path) -> None:
+        ctx = Context(
+            spark=MagicMock(spec=SparkSession), project=str(_stub_execution_project(tmp_path))
+        )
+        assert ctx.run("stub.weave", mode="plan").correlation_id is None
+
+    def test_non_string_is_a_type_error(self, tmp_path: Path) -> None:
+        ctx = Context(
+            spark=MagicMock(spec=SparkSession), project=str(_stub_execution_project(tmp_path))
+        )
+        with pytest.raises(TypeError, match="correlation_id"):
+            ctx.run("stub.weave", mode="plan", correlation_id=42)  # type: ignore[arg-type]
+
+
+@pytest.mark.spark
+class TestCorrelationIdOnSpans:
+    """Execute runs carry the id on the root span; absent, the attribute is not set."""
+
+    @pytest.mark.parametrize("correlation_id", ["airflow-run-7", None])
+    def test_root_span_attribute(
+        self, spark: SparkSession, tmp_path: Path, id_val_src: str, correlation_id: str | None
+    ) -> None:
+        project = _project_dir(tmp_path)
+        _create_thread_yaml(project, "t_corr", id_val_src, str(tmp_path / "tgt_corr"))
+        result = Context(spark=spark, project=project).run(
+            "threads/t_corr.thread", correlation_id=correlation_id
+        )
+        assert result.status == "success"
+        assert result.correlation_id == correlation_id
+        assert result.telemetry is not None
+        attributes = result.telemetry.span.attributes
+        if correlation_id is None:
+            assert "weevr.correlation_id" not in attributes
+        else:
+            assert attributes["weevr.correlation_id"] == correlation_id

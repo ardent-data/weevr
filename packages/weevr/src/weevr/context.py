@@ -16,14 +16,15 @@ from weevr.config.collect import diagnostics_of
 from weevr.config.document import ScopeRegistries, registry_as_dict
 from weevr.config.inheritance import merge_connections
 from weevr.config.loader import collect_resolved_config, load_resolved_config
-from weevr.config.locations import ConfigLocation, LocalConfigLocation, RemoteConfigLocation
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ParamManifest
 from weevr.config.onelake import resolve_connection_path
 from weevr.config.parser import TYPED_EXTENSIONS, declared_kind
+from weevr.config.remote import RemoteSource
 from weevr.config.root import PROJECT_FILE, project_root_not_found, read_project
 from weevr.config.run_store import RunStoreLocation, resolve_run_store
 from weevr.config.scoping import resolve_project_connections
+from weevr.config.sources import ConfigSource, LocalSource
 from weevr.config.validation import (
     in_thread,
     partition_diagnostics,
@@ -85,7 +86,11 @@ class Context:
 
     Args:
         spark: Active SparkSession (required).
-        project: Project identifier. Accepts three forms:
+        project: Project identifier. Accepts four forms:
+
+            - **A config source** (e.g. ``InMemorySource(parts)``): the
+              project root as given. ``workspace`` and ``lakehouse`` must not
+              be passed with it.
 
             - **Direct path** (e.g., ``"/path/to/sales"``): an absolute path,
               or a relative path to an existing directory, used as-is.
@@ -123,7 +128,7 @@ class Context:
     def __init__(
         self,
         spark: SparkSession,
-        project: str | Path,
+        project: str | Path | ConfigSource,
         *,
         params: dict[str, Any] | None = None,
         log_level: str | None = None,
@@ -166,10 +171,10 @@ class Context:
 
     def _resolve_project_path(
         self,
-        project: str | Path,
+        project: str | Path | ConfigSource,
         workspace: str | None,
         lakehouse: str | None,
-    ) -> tuple[ConfigLocation, Project]:
+    ) -> tuple[ConfigSource, Project]:
         """Resolve the project directory and load its ``weevr.yaml``.
 
         The directory comes from three tiers: a direct path (absolute, or an
@@ -185,8 +190,8 @@ class Context:
 
         Returns:
             The project root and its project document. Tier 1 and Tier 3
-            give a :class:`LocalConfigLocation`; Tier 2 a
-            :class:`RemoteConfigLocation` bound to ``self._spark``.
+            give a :class:`LocalSource`; Tier 2 a
+            :class:`RemoteSource` bound to ``self._spark``.
 
         Raises:
             ConfigError: No ``weevr.yaml`` at the resolved directory (C209,
@@ -200,16 +205,27 @@ class Context:
 
     def _project_directory(
         self,
-        project: str | Path,
+        project: str | Path | ConfigSource,
         workspace: str | None,
         lakehouse: str | None,
-    ) -> tuple[ConfigLocation, str | None]:
+    ) -> tuple[ConfigSource, str | None]:
         """The project directory named by ``project``, before ``weevr.yaml`` is probed.
 
         Returns:
             The directory, and the hint for a missing ``weevr.yaml`` there —
             set only when the default-lakehouse tier produced the directory.
+
+        Raises:
+            TypeError: ``project`` is a source and ``workspace`` or
+                ``lakehouse`` is given too.
         """
+        if isinstance(project, ConfigSource):
+            if workspace is not None or lakehouse is not None:
+                raise TypeError(
+                    "Pass either a config source or workspace and lakehouse, not both: "
+                    "a config source is the project root as given"
+                )
+            return project, None
         project_str = str(project)
 
         # Tier 3: Direct path — absolute, or an existing relative directory when no
@@ -218,7 +234,7 @@ class Context:
             workspace is None and lakehouse is None and os.path.isdir(project_str)
         )
         if direct:
-            return LocalConfigLocation(Path(project_str)), None
+            return LocalSource(Path(project_str)), None
 
         # Normalize: strip .weevr suffix if already present so Tier 1/2
         # don't produce a double extension (e.g. "my_project.weevr.weevr").
@@ -230,11 +246,11 @@ class Context:
                 f"abfss://{workspace}@onelake.dfs.fabric.microsoft.com"
                 f"/{lakehouse}/Files/{base_name}.weevr"
             )
-            return RemoteConfigLocation(uri, self._spark), None
+            return RemoteSource(uri, self._spark), None
 
         # Tier 1: Default lakehouse
         return (
-            LocalConfigLocation(Path(f"{_DEFAULT_LAKEHOUSE_FILES}{base_name}.weevr")),
+            LocalSource(Path(f"{_DEFAULT_LAKEHOUSE_FILES}{base_name}.weevr")),
             "Add a weevr.yaml to that default lakehouse folder, or pass workspace "
             "and lakehouse, or a direct project path.",
         )
@@ -255,12 +271,12 @@ class Context:
         return self._log_level
 
     @property
-    def project_root(self) -> ConfigLocation:
-        """Resolved project root as a :class:`ConfigLocation`.
+    def project_root(self) -> ConfigSource:
+        """Resolved project root as a :class:`ConfigSource`.
 
-        Returns a :class:`LocalConfigLocation` when the project is on the
+        Returns a :class:`LocalSource` when the project is on the
         local filesystem (Tier 1 default lakehouse or Tier 3 direct path)
-        and a :class:`RemoteConfigLocation` when the project is qualified
+        and a :class:`RemoteSource` when the project is qualified
         by ``workspace`` and ``lakehouse`` (Tier 2 OneLake).
         """
         return self._project_root
@@ -365,6 +381,8 @@ class Context:
         tags: list[str] | None = None,
         threads: list[str] | None = None,
         sample_rows: int = 100,
+        orphan_warps: bool | None = None,
+        correlation_id: str | None = None,
     ) -> RunResult:
         """Run a config file in the specified mode.
 
@@ -375,6 +393,17 @@ class Context:
             tags: Run only threads matching any of these tags.
             threads: Run only threads with these names.
             sample_rows: Maximum rows for preview mode (default 100).
+            orphan_warps: Validate mode only: whether to warn (``C315``) about
+                ``.warp`` files no thread in the project uses. The check reads
+                every config document in the project. ``None`` (default) runs
+                it for local and in-memory projects and skips it for remote
+                ones, where each read is a network call; ``True`` runs it on
+                any project; ``False`` never runs it.
+            correlation_id: An id from whatever started this run (a Fabric job
+                instance, an Airflow run id), recorded on
+                ``RunResult.correlation_id`` and as the ``weevr.correlation_id``
+                attribute of the run's root span, so the two runs can be
+                joined. Applies in every mode.
 
         Returns:
             A :class:`RunResult` describing the outcome. In ``"validate"``
@@ -384,6 +413,7 @@ class Context:
             even when the load fails.
 
         Raises:
+            TypeError: If *correlation_id* is given and is not a string.
             ValueError: If *mode* is invalid or both *tags* and *threads*
                 are provided.
             ConfigError: In ``"execute"``, ``"plan"`` and ``"preview"`` modes,
@@ -397,10 +427,15 @@ class Context:
 
         if tags is not None and threads is not None:
             raise ValueError("'tags' and 'threads' are mutually exclusive")
+        if correlation_id is not None and not isinstance(correlation_id, str):
+            raise TypeError(
+                f"'correlation_id' must be a string, got {type(correlation_id).__name__}"
+            )
 
         start_ns = time.monotonic_ns()
         if resolved_mode is ExecutionMode.VALIDATE:
-            result = self._with_project(self._validate(path))
+            result = self._with_project(self._validate(path), correlation_id)
+            self._check_orphan_warps(result, orphan_warps)
             result.param_manifest = self._param_manifest(path)
             result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
             return result
@@ -420,7 +455,9 @@ class Context:
 
         try:
             if resolved_mode is ExecutionMode.EXECUTE:
-                result = self._run_execute(loaded, tags=tags, thread_names=threads)
+                result = self._run_execute(
+                    loaded, tags=tags, thread_names=threads, correlation_id=correlation_id
+                )
             elif resolved_mode is ExecutionMode.PLAN:
                 result = self._run_plan(loaded, tags=tags, thread_names=threads)
             else:
@@ -438,17 +475,57 @@ class Context:
                     duration_ms=duration_ms,
                     warnings=[str(exc)],
                     diagnostics=loaded.diagnostics,
-                )
+                ),
+                correlation_id,
             )
 
         result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
         result.diagnostics = [*loaded.diagnostics, *result.diagnostics]
-        return self._with_project(result)
+        return self._with_project(result, correlation_id)
 
-    def _with_project(self, result: RunResult) -> RunResult:
+    def _check_orphan_warps(self, result: RunResult, orphan_warps: bool | None) -> None:
+        """Add a ``C315`` warning per unused ``.warp`` file to a validate result."""
+        from weevr.config.warp import find_orphan_warps
+
+        root = self._project_root
+        if orphan_warps is False:
+            return
+        if orphan_warps is None and root.kind == "remote":
+            result.warnings.append(
+                "Orphan warp check skipped for a remote project (one read per config file); "
+                "pass orphan_warps=True to run it"
+            )
+            return
+        for rel in find_orphan_warps(root):
+            message = f"Warp file '{rel}' is not used by any thread in the project"
+            result.diagnostics.append(
+                diagnostic(
+                    "C315",
+                    message,
+                    file=str(root.join(rel)),
+                    hint="Name it from a thread's target.warp, rename it after a target, or "
+                    "delete it. A target named with ${...} can't be matched by this check.",
+                    origin=__name__,
+                )
+            )
+
+    def _run_attributes(
+        self, correlation_id: str | None = None
+    ) -> dict[str, str | int | float | bool]:
+        """Attributes describing this run, set on its root span."""
+        attributes: dict[str, str | int | float | bool] = {
+            "weevr.source_kind": self._project_root.kind
+        }
+        if correlation_id is not None:
+            attributes["weevr.correlation_id"] = correlation_id
+        return attributes
+
+    def _with_project(self, result: RunResult, correlation_id: str | None = None) -> RunResult:
         """Record the project root and identity the run used on its result."""
         result.project = self._project
         result.project_root = str(self._project_root)
+        result.source_kind = self._project_root.kind
+        result.correlation_id = correlation_id
         return result
 
     def _check_standalone_column_sets(self, loaded: LoadedConfig, path: str | Path) -> None:
@@ -488,6 +565,7 @@ class Context:
         *,
         tags: list[str] | None = None,
         thread_names: list[str] | None = None,
+        correlation_id: str | None = None,
     ) -> RunResult:
         """Execute a resolved config and wrap the result."""
         if loaded.config_type == "thread":
@@ -497,7 +575,9 @@ class Context:
             from weevr.telemetry.collector import SpanCollector
             from weevr.telemetry.span import generate_trace_id
 
-            thread_collector = SpanCollector(generate_trace_id())
+            thread_collector = SpanCollector(
+                generate_trace_id(), self._run_attributes(correlation_id)
+            )
             # Project column sets the thread renames with resolve here, where
             # a weave would resolve them; the thread resolves only its own.
             project_column_sets = used_project_registries(loaded.document).column_sets
@@ -579,7 +659,9 @@ class Context:
             # thread-scoped execution settings are unapplied in v1.x.)
             standalone_execution = resolve_effective_execution(None, model.execution)
             weave_collector = (
-                SpanCollector(generate_trace_id()) if standalone_execution.trace else None
+                SpanCollector(generate_trace_id(), self._run_attributes(correlation_id))
+                if standalone_execution.trace
+                else None
             )
 
             scope = loaded.document.effective
@@ -659,6 +741,7 @@ class Context:
             params=self._params,
             log_level=baseline_level,
             document=loaded.document,
+            run_attributes=self._run_attributes(correlation_id),
         )
         result = RunResult(
             status=engine_result.status,
@@ -1238,14 +1321,14 @@ class Context:
     # Config assembly
     # ------------------------------------------------------------------
 
-    def _resolve_config_path(self, path: str | Path) -> ConfigLocation:
+    def _resolve_config_path(self, path: str | Path) -> ConfigSource:
         """Resolve a config path relative to the project root.
 
         Args:
             path: Config file path, relative to the project root.
 
         Returns:
-            A :class:`ConfigLocation` for the config file.
+            A :class:`ConfigSource` for the config file.
         """
         p = Path(path)
         if p.is_absolute():
@@ -1253,7 +1336,7 @@ class Context:
             # filesystem path overrides the project root entirely — even in
             # a Tier 2 OneLake context — because there is no sensible way
             # to interpret a host-filesystem path against an abfss URI.
-            return LocalConfigLocation(p)
+            return LocalSource(p)
         return self._project_root.join(str(path))
 
     def _load(self, path: str | Path) -> LoadedConfig:
@@ -1329,7 +1412,7 @@ class Context:
         return loaded, errors
 
 
-def _display_kind(location: ConfigLocation) -> str:
+def _display_kind(location: ConfigSource) -> str:
     """The kind of a document that failed to load: declared, else by typed extension."""
     return declared_kind(location) or TYPED_EXTENSIONS.get(location.suffix.lower(), "")
 

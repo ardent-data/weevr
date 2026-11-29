@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import pytest
 
 from documents import write_document
 from weevr.config import load_config, load_resolved
-from weevr.config.locations import ConfigLocation
+from weevr.config.sources import ConfigSource
 from weevr.config.warp import resolve_warp
 from weevr.errors import ConfigError
 from weevr.model.thread import Thread
@@ -208,14 +209,14 @@ class TestWarpAutoDiscovery:
         assert _load_thread(path, project).warp_binding.warp is None
 
 
-class _MemoryLocation(ConfigLocation):
-    """Non-local ConfigLocation over an in-memory file map (stands in for OneLake)."""
+class _MemoryLocation(ConfigSource):
+    """Non-local ConfigSource over an in-memory file map (stands in for OneLake)."""
 
     def __init__(self, files: dict[str, str], path: str) -> None:
         self._files = files
         self._path = path.rstrip("/")
 
-    def join(self, rel: str) -> ConfigLocation:
+    def join(self, rel: str) -> ConfigSource:
         return _MemoryLocation(self._files, f"{self._path}/{rel}")
 
     def exists(self) -> bool:
@@ -224,7 +225,7 @@ class _MemoryLocation(ConfigLocation):
     def read_text(self) -> str:
         return self._files[self._path]
 
-    def is_relative_to(self, other: ConfigLocation) -> bool:
+    def is_relative_to(self, other: ConfigSource) -> bool:
         return self._path.startswith(str(other))
 
     @property
@@ -240,15 +241,26 @@ class _MemoryLocation(ConfigLocation):
         return "." + self.name.rsplit(".", 1)[1] if "." in self.name else ""
 
     @property
-    def parent(self) -> ConfigLocation:
+    def parent(self) -> ConfigSource:
         return _MemoryLocation(self._files, self._path.rsplit("/", 1)[0])
+
+    def list_files(self) -> Iterator[str]:
+        prefix = self._path + "/"
+        return (k[len(prefix) :] for k in self._files if k.startswith(prefix))
+
+    @property
+    def kind(self) -> str:
+        return "remote"
+
+    def sibling(self, path_or_uri: str) -> ConfigSource:
+        return _MemoryLocation(self._files, path_or_uri)
 
     def __str__(self) -> str:
         return self._path
 
 
 class TestNonLocalLocations:
-    """Resolution goes through ConfigLocation, so remote projects work."""
+    """Resolution goes through ConfigSource, so remote projects work."""
 
     def test_resolves_through_config_location(self):
         root = "mem://ws/lh/Files/proj.weevr"

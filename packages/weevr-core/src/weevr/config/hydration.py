@@ -10,9 +10,9 @@ from weevr.config.attribution import attribute_errors
 from weevr.config.collect import skip_on_error
 from weevr.config.document import ScopeRegistries
 from weevr.config.inheritance import cascade_registry
-from weevr.config.locations import ConfigLocation
 from weevr.config.macros import expand_foreach, reject_foreach_in_with
 from weevr.config.resolver import ResolvedChild
+from weevr.config.sources import ConfigSource
 from weevr.config.validation import (
     in_thread,
     partition_diagnostics,
@@ -74,7 +74,7 @@ def _effective_names(outer: Mapping[str, Any] | None, own: Any, resource_type: s
 def check_resolve_lookups(
     thread_dict: dict[str, Any],
     outer: Mapping[str, Any] | None,
-    source: ConfigLocation | str,
+    source: ConfigSource | str,
     name: str,
     warnings: list[Diagnostic] | None,
     *,
@@ -115,7 +115,7 @@ def check_resolve_lookups(
 def check_column_set_references(
     thread_dict: dict[str, Any],
     outer: Mapping[str, Any] | None,
-    source: ConfigLocation | str,
+    source: ConfigSource | str,
     name: str,
     warnings: list[Diagnostic] | None,
     *,
@@ -152,7 +152,7 @@ def check_column_set_references(
 def hydrate_model(
     data: dict[str, Any],
     config_type: str,
-    source: ConfigLocation | str,
+    source: ConfigSource | str,
     at: tuple[str | int, ...] = (),
 ) -> Thread | Weave | Loom:
     """Validate a resolved config dict into its typed model.
@@ -195,7 +195,7 @@ def _hydration_error(
 
 def hydrate_threads(
     children: list[ResolvedChild],
-    source: ConfigLocation | str,
+    source: ConfigSource | str,
     prepare: ChildPreparer | None = None,
     outer_lookups: Mapping[str, Any] | None = None,
     warnings: list[Diagnostic] | None = None,
@@ -283,7 +283,7 @@ def hydrate_children(
     config_type: str,
     resolved: dict[str, Any],
     children: list[ResolvedChild],
-    source: ConfigLocation | str,
+    source: ConfigSource | str,
     name: str,
     prepare: ChildPreparer | None = None,
     warnings: list[Diagnostic] | None = None,

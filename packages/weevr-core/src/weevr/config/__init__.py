@@ -12,7 +12,6 @@ from weevr.config.loader import COMPONENT_TYPES as _COMPONENT_TYPES
 from weevr.config.loader import hydrate_resolved as _hydrate_resolved
 from weevr.config.loader import load_resolved
 from weevr.config.loader import resolve_config as _resolve_config
-from weevr.config.locations import ConfigLocation, LocalConfigLocation, make_location
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ManifestParam, ParamManifest
 from weevr.config.param_provenance import (
@@ -30,6 +29,13 @@ from weevr.config.run_store import (
     TableLocation,
     resolve_run_store,
 )
+from weevr.config.sources import (
+    ConfigSource,
+    InMemorySource,
+    LocalSource,
+    UriSource,
+    make_source,
+)
 from weevr.config.validation import render_diagnostics
 from weevr.model import Loom, Thread, Weave
 
@@ -37,8 +43,11 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "RUN_STORE_TABLES",
+    "ConfigSource",
     "DiscoveredDocument",
     "EntryMeta",
+    "InMemorySource",
+    "LocalSource",
     "ManifestParam",
     "ParamDeclaration",
     "ParamManifest",
@@ -52,19 +61,21 @@ __all__ = [
     "RunStoreLocation",
     "ScopeRegistries",
     "TableLocation",
+    "UriSource",
     "discover_documents",
     "find_project_root",
     "load_config",
     "load_resolved",
+    "make_source",
     "param_manifest",
     "resolve_run_store",
 ]
 
 
 def load_config(
-    path: str | Path | ConfigLocation,
+    path: str | Path | ConfigSource,
     runtime_params: dict[str, Any] | None = None,
-    project_root: Path | ConfigLocation | None = None,
+    project_root: Path | ConfigSource | None = None,
     *,
     strict_params: bool | None = None,
     fabric_context: dict[str, Any] | None = None,
@@ -92,16 +103,16 @@ def load_config(
     module's logger.
 
     Args:
-        path: Path or :class:`ConfigLocation` for the config file (thread,
+        path: Path or :class:`ConfigSource` for the config file (thread,
             weave, or loom). Local paths are wrapped automatically; remote
-            URIs must be supplied as a :class:`RemoteConfigLocation` so the
+            URIs must be supplied as a :class:`~weevr.config.remote.RemoteSource` so the
             caller can attach a SparkSession.
         runtime_params: Optional runtime parameter overrides.
         project_root: The project directory. Child references, relative
             file-Source paths, and ``qualified_key`` resolve against it. When
             omitted, the nearest folder above the file holding ``weevr.yaml``
             is the root; with none, the file's directory is. Accepts a
-            :class:`ConfigLocation` or a bare :class:`pathlib.Path`.
+            :class:`ConfigSource` or a bare :class:`pathlib.Path`.
         strict_params: Overrides every document's ``strict_params:``. ``True``
             fails the load on a ``${param.x}`` no declaration in its chain
             covers (``P120``) and on a runtime param nothing declares or
@@ -133,11 +144,11 @@ def load_config(
         ReferenceResolutionError: Missing referenced files, circular dependencies
         ModelValidationError: Semantic validation failures during model hydration
     """
-    file_path = make_location(path)
-    if project_root is None or isinstance(project_root, ConfigLocation):
+    file_path = make_source(path)
+    if project_root is None or isinstance(project_root, ConfigSource):
         root = project_root
     else:
-        root = LocalConfigLocation(Path(project_root))
+        root = LocalSource(Path(project_root))
     with collecting(), attribute_errors(file_path):
         resolved = _resolve_config(
             file_path,

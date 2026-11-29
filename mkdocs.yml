@@ -92,6 +92,7 @@ nav:
       - Idempotency: concepts/idempotency.md
   - Guides:
       - Fabric Runtime: guides/fabric-runtime.md
+      - Orchestration: guides/orchestration.md
       - Connections: guides/connections.md
       - Observability: guides/observability.md
       - Execution Settings: guides/execution-settings.md

@@ -9,8 +9,8 @@ import pytest
 
 from documents import write_document
 from weevr.config.document_load import load_document
-from weevr.config.locations import make_location
 from weevr.config.project import check_engine_floor, installed_weevr_version
+from weevr.config.sources import make_source
 from weevr.errors import ConfigError
 from weevr.model import Project
 
@@ -23,7 +23,7 @@ def _body(**extra: Any) -> dict[str, Any]:
 
 def _load(tmp_path: Path, body: dict[str, Any]) -> Project:
     path = write_document(tmp_path / "weevr.yaml", body, kind="project")
-    kind, model = load_document(make_location(path))
+    kind, model = load_document(make_source(path))
     assert kind == "project"
     assert isinstance(model, Project)
     return model
@@ -103,7 +103,7 @@ class TestEngineFloor:
             tmp_path / "weevr.yaml", _body(requires_weevr=">=2,<3"), kind="project"
         )
         with pytest.raises(ConfigError) as exc_info:
-            load_document(make_location(path))
+            load_document(make_source(path))
         [diag] = exc_info.value.diagnostics
         assert (diag.code, diag.pointer, diag.file) == ("C208", "/requires_weevr", str(path))
         assert version in diag.message

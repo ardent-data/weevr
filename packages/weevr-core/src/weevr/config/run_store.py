@@ -57,7 +57,7 @@ from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
-from weevr.config.locations import ConfigLocation, LocalConfigLocation, RemoteConfigLocation
+from weevr.config.sources import ConfigSource, LocalSource, UriSource
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ConfigLocationError
 from weevr.model.connection import OneLakeConnection
@@ -128,7 +128,7 @@ class RunStoreLocation:
 
 def resolve_run_store(
     project: Project,
-    root: ConfigLocation | None,
+    root: ConfigSource | None,
     override: RunStore | None = None,
     *,
     connections: Mapping[str, OneLakeConnection] | None = None,
@@ -225,16 +225,16 @@ def _connection_base(name: str, connections: Mapping[str, OneLakeConnection] | N
     return f"abfss://{connection.workspace}@{_ONELAKE_HOST}/{connection.lakehouse}"
 
 
-def _container_base(root: ConfigLocation | None) -> str | None:
+def _container_base(root: ConfigSource | None) -> str | None:
     """The store base the project's container implies, or ``None`` when it implies none."""
     if root is None:
         return None
-    if isinstance(root, LocalConfigLocation):
+    if isinstance(root, LocalSource):
         path = Path(os.path.normpath(root.path.absolute()))
         if f"{path}/".startswith(_DEFAULT_LAKEHOUSE_FILES):
             return DEFAULT_LAKEHOUSE
         return f"{path}/{_LOCAL_STORE}"
-    if isinstance(root, RemoteConfigLocation):
+    if isinstance(root, UriSource):
         return _onelake_item(root.uri)
     return None
 

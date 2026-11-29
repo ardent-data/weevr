@@ -75,6 +75,14 @@ The top level of the config is not a mapping.
 
 The file extension is not one weevr loads (.thread, .weave, .loom, .warp, .yaml, .yml).
 
+### C008
+
+`item-definition-invalid` · error · stable
+
+A Fabric item definition part is malformed: no path, payload or payload type, a payload type other
+than InlineBase64, a payload that is not base64, or a path that is absolute, escapes the item, or
+repeats.
+
 ## C1xx — Schema shape
 
 ### C100
@@ -276,6 +284,25 @@ A reference names a scheme (scheme://) where a project-relative path belongs.
 
 A weave or thread entry gives a name but carries neither ref: nor an inline body.
 
+### C314
+
+`relative-data-path-in-memory` · error · stable
+
+A source, lookup source or column set gives a relative file path in a project loaded from memory,
+which has no folder to resolve it against.
+
+### C315
+
+`orphan-warp` · warning · stable
+
+A .warp file in the project matches no thread's target and is named by no warp: entry.
+
+### C316
+
+`remote-source-needs-engine` · error · stable
+
+A remote config URI was given where only the core package is used to read it.
+
 ### C350
 
 `duplicate-weave-name` · error · stable
@@ -428,6 +455,13 @@ A thread declares an execution block, which is not applied at thread scope.
 `weave-trace-ineffective` · warning · stable
 
 A weave sets trace: true under a loom whose effective trace is false.
+
+### C493
+
+`auto-warp-read-only-source` · error · stable
+
+A thread sets warp_mode: auto in a project loaded from a source the engine can't write to (remote or
+in memory).
 
 ## D1xx — Plan and dependencies
 

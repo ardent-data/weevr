@@ -72,6 +72,16 @@
       "docs_anchor": "c007"
     },
     {
+      "code": "C008",
+      "name": "item-definition-invalid",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A Fabric item definition part is malformed: no path, payload or payload type, a payload type other than InlineBase64, a payload that is not base64, or a path that is absolute, escapes the item, or repeats.",
+      "docs_anchor": "c008"
+    },
+    {
       "code": "C100",
       "name": "schema-violation",
       "category": "config",
@@ -392,6 +402,36 @@
       "docs_anchor": "c313"
     },
     {
+      "code": "C314",
+      "name": "relative-data-path-in-memory",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A source, lookup source or column set gives a relative file path in a project loaded from memory, which has no folder to resolve it against.",
+      "docs_anchor": "c314"
+    },
+    {
+      "code": "C315",
+      "name": "orphan-warp",
+      "category": "config",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A .warp file in the project matches no thread's target and is named by no warp: entry.",
+      "docs_anchor": "c315"
+    },
+    {
+      "code": "C316",
+      "name": "remote-source-needs-engine",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A remote config URI was given where only the core package is used to read it.",
+      "docs_anchor": "c316"
+    },
+    {
       "code": "C350",
       "name": "duplicate-weave-name",
       "category": "config",
@@ -640,6 +680,16 @@
       "removed_in": null,
       "summary": "A weave sets trace: true under a loom whose effective trace is false.",
       "docs_anchor": "c492"
+    },
+    {
+      "code": "C493",
+      "name": "auto-warp-read-only-source",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread sets warp_mode: auto in a project loaded from a source the engine can't write to (remote or in memory).",
+      "docs_anchor": "c493"
     },
     {
       "code": "D100",

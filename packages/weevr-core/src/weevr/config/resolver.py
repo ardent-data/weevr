@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from weevr.config.collect import skip_on_error
-from weevr.config.locations import ConfigLocation
 from weevr.config.param_provenance import ParamProvenance, RegistryDeclaration
 from weevr.config.params import ScopePositions
 from weevr.config.parser import TYPED_EXTENSIONS
@@ -21,6 +20,7 @@ from weevr.config.scoping import (
     resolve_config_variables,
     substitute,
 )
+from weevr.config.sources import ConfigSource
 from weevr.diagnostics import diagnostic
 from weevr.diagnostics.positions import json_pointer
 from weevr.errors import (
@@ -177,16 +177,16 @@ def _unsupported_scheme(ref: str, scheme: str, pointer: str | None) -> Reference
 
 
 def resolve_ref_path(
-    ref: str, project_root: ConfigLocation | Path, pointer: str | None = None
-) -> ConfigLocation:
-    """Resolve a path-based reference to a :class:`ConfigLocation`.
+    ref: str, project_root: ConfigSource | Path, pointer: str | None = None
+) -> ConfigSource:
+    """Resolve a path-based reference to a :class:`ConfigSource`.
 
     Args:
         ref: Path-based reference with typed extension, relative to project
             root (e.g., ``'dimensions/dim_customer.thread'``).
         project_root: The ``.weevr`` project directory. A bare
             :class:`pathlib.Path` is wrapped in a
-            :class:`LocalConfigLocation` for backward compatibility.
+            :class:`LocalSource` for backward compatibility.
         pointer: Where the ``ref`` sits in the referencing file, for the
             diagnostic of any failure.
 
@@ -200,7 +200,7 @@ def resolve_ref_path(
             root (C303).
         ConfigError: If the reference does not have a typed extension.
     """
-    from weevr.config.locations import ConfigLocationError, LocalConfigLocation
+    from weevr.config.sources import ConfigLocationError, LocalSource
 
     # Child entries reach here as unvalidated dicts, so the YAML may hold
     # any type. No file is named: the enclosing config's file is attached.
@@ -217,7 +217,7 @@ def resolve_ref_path(
         raise _unsupported_scheme(ref, scheme, pointer)
 
     if isinstance(project_root, Path):
-        project_root = LocalConfigLocation(project_root)
+        project_root = LocalSource(project_root)
 
     suffix = Path(ref).suffix.lower()
     if suffix not in TYPED_EXTENSIONS:
@@ -271,7 +271,7 @@ def resolve_ref_path(
 def resolve_references(
     config: dict[str, Any],
     config_type: str,
-    project_root: ConfigLocation | Path,
+    project_root: ConfigSource | Path,
     walk: WalkState,
     visited: dict[str, None] | None = None,
     authored: dict[str, Any] | None = None,
@@ -295,7 +295,7 @@ def resolve_references(
         config_type: Type of this config (``'weave'`` or ``'loom'``).
         project_root: The ``.weevr`` project directory. A bare
             :class:`pathlib.Path` is wrapped in a
-            :class:`LocalConfigLocation` for backward compatibility.
+            :class:`LocalSource` for backward compatibility.
         walk: The load's walk state at ``config``: its scope, file, runtime
             params, and the records the walk shares (bindings read, load
             warnings). Each child opens its own from it.
@@ -319,11 +319,11 @@ def resolve_references(
     """
     from weevr.config.attribution import attribute_errors
     from weevr.config.document_load import load_document
-    from weevr.config.locations import LocalConfigLocation
+    from weevr.config.sources import LocalSource
     from weevr.config.validation import validate_inline_thread_types, validate_schema
 
     if isinstance(project_root, Path):
-        project_root = LocalConfigLocation(project_root)
+        project_root = LocalSource(project_root)
 
     if visited is None:
         visited = {}

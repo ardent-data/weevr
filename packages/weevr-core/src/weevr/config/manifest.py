@@ -27,7 +27,6 @@ from weevr.config.attribution import attribute_errors
 from weevr.config.document_load import load_document
 from weevr.config.interpolation import param_references
 from weevr.config.loader import COMPONENT_TYPES, resolve_project_root
-from weevr.config.locations import ConfigLocation, LocalConfigLocation, make_location
 from weevr.config.manifest_types import ManifestParam, ParamManifest
 from weevr.config.param_provenance import ParamTier
 from weevr.config.params import DeclaredSpec
@@ -41,6 +40,7 @@ from weevr.config.scoping import (
     param_tier,
     project_blocks,
 )
+from weevr.config.sources import ConfigSource, LocalSource, make_source
 from weevr.diagnostics.positions import json_pointer
 from weevr.model.params import ParamSpec
 from weevr.model.project import Project
@@ -59,7 +59,7 @@ class _Scope:
 class _Walk:
     """The manifest's records, filled while the config tree is walked."""
 
-    def __init__(self, root: ConfigLocation) -> None:
+    def __init__(self, root: ConfigSource) -> None:
         """Start a walk resolving ``ref:`` entries against ``root``."""
         self.root = root
         self.declared: dict[tuple[str, str, str], ManifestParam] = {}
@@ -190,9 +190,9 @@ class _Walk:
 
 
 def param_manifest(
-    path: str | Path | ConfigLocation,
+    path: str | Path | ConfigSource,
     *,
-    project_root: Path | ConfigLocation | None = None,
+    project_root: Path | ConfigSource | None = None,
 ) -> ParamManifest:
     """The params running ``path`` takes, read from the authored documents alone.
 
@@ -217,11 +217,11 @@ def param_manifest(
             schema checks, a ``ref:`` target is missing or invalid, or the
             project's ``weevr.yaml`` fails to load.
     """
-    location = make_location(path)
-    if project_root is None or isinstance(project_root, ConfigLocation):
+    location = make_source(path)
+    if project_root is None or isinstance(project_root, ConfigSource):
         given = project_root
     else:
-        given = LocalConfigLocation(Path(project_root))
+        given = LocalSource(Path(project_root))
     with attribute_errors(location):
         root, project = resolve_project_root(location, given)
         kind, model = load_document(location)
