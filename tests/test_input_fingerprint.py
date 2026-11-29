@@ -134,7 +134,6 @@ def test_identical_trees_match(repo: Path, tmp_path: Path) -> None:
         "tests/test_engine.py",
         "README.md",
         ".github/workflows/spark-tests.yaml",
-        ".github/workflows/code-quality.yaml",
         "docs/guide.md",
         "examples/sample.thread",
     ],
@@ -153,6 +152,8 @@ def test_input_change_changes_fingerprint(repo: Path, rel: str) -> None:
         "release-please-config.json",
         ".release-please-manifest.json",
         ".github/workflows/docs.yml",
+        # Code Quality runs no Spark Tests job, so editing it needs no Spark run.
+        ".github/workflows/code-quality.yaml",
         ".github/dependabot.yml",
         ".github/ISSUE_TEMPLATE/new.yml",
         "CODE_OF_CONDUCT.md",

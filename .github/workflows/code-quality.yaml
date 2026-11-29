@@ -7,6 +7,13 @@ on:
       - 1.x
   pull_request:
 
+# A new push to a pull request cancels that PR's runs still in progress.
+# Every other event gets a group of its own (the run id), so a push to main
+# or 1.x is never cancelled, nor replaced while it waits in a queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

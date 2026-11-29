@@ -4,8 +4,8 @@
 The fingerprint is a SHA-256 over every file in the checkout that can affect a
 test run: tracked files plus untracked files that are not ignored, minus a
 short denylist of files no test reads (the changelog, release-please state,
-community files, and every ``.github/`` file except the two workflows that run
-the tests).
+community files, and every ``.github/`` file except the Spark Tests workflow,
+which runs the tests the fingerprint gates).
 
 Before hashing, the version fields that release-please rewrites are replaced
 with a placeholder, so a release commit has the same fingerprint as the tree it
@@ -52,7 +52,6 @@ DENYLIST_PREFIXES = (".github/", "CLA-")
 ALLOWLIST = frozenset(
     {
         ".github/workflows/spark-tests.yaml",
-        ".github/workflows/code-quality.yaml",
     }
 )
 
