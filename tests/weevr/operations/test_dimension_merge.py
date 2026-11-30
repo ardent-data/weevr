@@ -1382,3 +1382,82 @@ class TestMergeResultMetrics:
         assert r2.rows_overwritten == 1  # C1 updated in place
         assert r2.rows_inserted == 1  # C3
         assert r2.rows_deleted == 0
+
+
+def _versioned_dim(**overrides):  # type: ignore[no-untyped-def]
+    return _make_dim(
+        track_history=True,
+        change_detection={  # type: ignore[arg-type]
+            "names": {"columns": ["name"], "on_change": "version"},
+        },
+        **overrides,
+    )
+
+
+def _merge(spark, path, dim, rows, run_ts, write=None, schema=None):  # type: ignore[no-untyped-def]
+    """Prepare ``rows`` as a dimension batch and merge it into ``path``."""
+    df = spark.createDataFrame(rows, schema) if schema is not None else spark.createDataFrame(rows)
+    df = compute_dimension_keys(df, dim)
+    builder = DimensionMergeBuilder(dim, write_overrides=write)
+    df = builder.inject_scd_columns(df, run_ts)
+    return execute_dimension_merge(spark, df, builder, path, run_ts)
+
+
+def _rows_by_current(spark, path, *cols):  # type: ignore[no-untyped-def]
+    """Target rows as sorted (is_current, *cols) tuples; None sorts as ''."""
+    rows = spark.read.format("delta").load(path).collect()
+    return sorted(
+        ((r["_is_current"], *(r[c] for c in cols)) for r in rows),
+        key=lambda t: tuple("" if v is None else str(v) for v in t),
+    )
+
+
+@pytest.mark.spark
+class TestNullBusinessKey:
+    """Versioned dimensions compare business keys null-safely, including for new versions."""
+
+    SCHEMA = "customer_id string, name string"
+    COMPOSITE = "region string, customer_id string, name string"
+
+    def test_null_key_change_closes_and_inserts_a_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_null_bk")
+        dim = _versioned_dim()
+        _merge(spark, path, dim, [("C1", "A"), (None, "A")], "2026-01-01", schema=self.SCHEMA)
+        result = _merge(
+            spark, path, dim, [("C1", "A"), (None, "B")], "2026-02-01", schema=self.SCHEMA
+        )
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [
+            (False, None, "A"),
+            (True, None, "B"),
+            (True, "C1", "A"),
+        ]
+        assert result.rows_versioned == 1
+
+    def test_partly_null_composite_key_change_inserts_a_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_null_bk_composite")
+        dim = _versioned_dim(
+            business_key=["region", "customer_id"],
+            surrogate_key={"name": "_sk", "columns": ["region", "customer_id"]},
+        )
+        _merge(spark, path, dim, [("EU", None, "A")], "2026-01-01", schema=self.COMPOSITE)
+        result = _merge(spark, path, dim, [("EU", None, "B")], "2026-02-01", schema=self.COMPOSITE)
+
+        assert _rows_by_current(spark, path, "region", "name") == [
+            (False, "EU", "A"),
+            (True, "EU", "B"),
+        ]
+        assert result.rows_versioned == 1
+
+    def test_unchanged_null_key_stays_as_it_was(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_null_bk_same")
+        dim = _versioned_dim()
+        _merge(spark, path, dim, [(None, "A")], "2026-01-01", schema=self.SCHEMA)
+        result = _merge(spark, path, dim, [(None, "A")], "2026-02-01", schema=self.SCHEMA)
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [(True, None, "A")]
+        assert (result.rows_versioned, result.rows_inserted) == (0, 0)

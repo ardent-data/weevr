@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import logging
 from dataclasses import dataclass
-from functools import reduce
 from typing import Any
 
 from pyspark import StorageLevel
@@ -373,9 +372,12 @@ def _execute_versioned_merge(
         # rows only — comparing against closed versions would produce one
         # duplicate new-version row per historical version.
         target_snap = spark.read.format("delta").load(target_path)
+        # A constant marker tells a matched current row from no match without
+        # reading key values, which may be null (keys compare null-safely).
+        current_marker = "__dim_current__"
         target_snap = target_snap.filter(
             F.col(scd.is_current) == True  # noqa: E712
-        )
+        ).withColumn(current_marker, F.lit(True))
 
         # Join source to target on BK to detect changes
         join_cond = [source_df[c].eqNullSafe(target_snap[c]) for c in bk_cols]
@@ -389,13 +391,8 @@ def _execute_versioned_merge(
         else:
             version_changed = F.lit(False)
 
-        # New-version rows: source rows where BK matched but hash changed.
-        # Check ALL target-side BK columns to handle composite keys correctly.
-        is_matched = reduce(
-            lambda a, c: a & F.col(f"tgt.{c}").isNotNull(),
-            bk_cols[1:],
-            F.col(f"tgt.{bk_cols[0]}").isNotNull(),
-        )
+        # New-version rows: source rows that matched a current row whose hash changed.
+        is_matched = F.col(f"tgt.{current_marker}").isNotNull()
         new_versions = joined.filter(is_matched & version_changed)
 
         # Select only source columns for new version rows
