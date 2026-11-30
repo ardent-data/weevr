@@ -7,7 +7,7 @@ import logging
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import BooleanType, StructField, StructType
-from pyspark.sql.window import Window
+from pyspark.sql.window import Window, WindowSpec
 
 from weevr.delta import delta_table_exists, is_table_alias, resolve_delta_table
 from weevr.errors.exceptions import ExecutionError
@@ -434,39 +434,43 @@ def _reduce_to_latest_per_key(
     for rank, value in enumerate(op_precedence, start=1):
         precedence = F.when(F.col(op_col) == value, F.lit(rank)).otherwise(precedence)
 
-    if insert_value is None or delete_value is None:
-        window = Window.partitionBy(*match_keys).orderBy(
-            *[c.desc() for c in ordering_cols], precedence.desc()
-        )
-        return (
-            df.withColumn("__cdc_rn__", F.row_number().over(window))
-            .filter(F.col("__cdc_rn__") == 1)
-            .drop("__cdc_rn__")
-            .withColumn(_CDC_REPLACE_COL, F.lit(False))
-        )
-
     by_key = Window.partitionBy(*match_keys)
-    position = F.struct(*ordering_cols)
-    is_insert = F.col(op_col) == insert_value
-    is_delete = F.col(op_col) == delete_value
-    at_top = position == F.col("__cdc_top__")
-    # An insert that shares the key's latest position with a delete outranks
-    # every other operation there.
-    precedence = F.when(
-        is_insert & F.col("__cdc_top_del__"), F.lit(len(op_precedence) + 1)
-    ).otherwise(precedence)
+    replaces: Column = F.lit(False)
+    if insert_value is not None and delete_value is not None:
+        is_insert = F.col(op_col) == insert_value
+        df = _with_delete_positions(df, by_key, ordering_cols, F.col(op_col) == delete_value)
+        # An insert that shares the key's latest position with a delete
+        # outranks every other operation there.
+        precedence = F.when(
+            is_insert & F.col("__cdc_top_del__"), F.lit(len(op_precedence) + 1)
+        ).otherwise(precedence)
+        replaces = is_insert & F.col("__cdc_any_del__")
+
     window = by_key.orderBy(*[c.desc() for c in ordering_cols], precedence.desc())
     return (
-        df.withColumn("__cdc_top__", F.max(position).over(by_key))
-        .withColumn(
-            "__cdc_top_del__",
-            F.max(F.when(at_top & is_delete, F.lit(True)).otherwise(F.lit(False))).over(by_key),
-        )
-        .withColumn("__cdc_any_del__", F.max(is_delete).over(by_key))
-        .withColumn("__cdc_rn__", F.row_number().over(window))
+        df.withColumn("__cdc_rn__", F.row_number().over(window))
         .filter(F.col("__cdc_rn__") == 1)
-        .withColumn(_CDC_REPLACE_COL, is_insert & F.col("__cdc_any_del__"))
-        .drop("__cdc_top__", "__cdc_top_del__", "__cdc_any_del__", "__cdc_rn__")
+        .withColumn(_CDC_REPLACE_COL, replaces)
+        .drop("__cdc_rn__", "__cdc_top_del__", "__cdc_any_del__")
+    )
+
+
+def _with_delete_positions(
+    df: DataFrame, by_key: WindowSpec, ordering_cols: list[Column], is_delete: Column
+) -> DataFrame:
+    """Add per-key flags for where a CDC window's deletes sit.
+
+    ``__cdc_top_del__`` is true when a delete shares the key's latest
+    position (the struct of ``ordering_cols``, compared in order);
+    ``__cdc_any_del__`` is true when the key has any delete in the window.
+    """
+    position = F.struct(*ordering_cols)
+    top_delete = is_delete & (position == F.col("__cdc_top__"))
+    return (
+        df.withColumn("__cdc_top__", F.max(position).over(by_key))
+        .withColumn("__cdc_top_del__", F.max(F.coalesce(top_delete, F.lit(False))).over(by_key))
+        .withColumn("__cdc_any_del__", F.max(F.coalesce(is_delete, F.lit(False))).over(by_key))
+        .drop("__cdc_top__")
     )
 
 

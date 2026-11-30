@@ -19,7 +19,11 @@ from weevr.model.thread import Thread
 from weevr.model.write import WriteConfig
 from weevr.operations.readers import read_cdc_source
 from weevr.operations.target_handle import TargetHandle
-from weevr.operations.writers import execute_cdc_merge
+from weevr.operations.writers import (
+    _CDC_REPLACE_COL,
+    _reduce_to_latest_per_key,
+    execute_cdc_merge,
+)
 from weevr.state.metadata_table import MetadataTableStore
 from weevr.state.table_properties import TablePropertiesStore
 from weevr.state.watermark import WatermarkState
@@ -2007,6 +2011,66 @@ class TestCdcDeleteThenInsert:
         execute_cdc_merge(spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config)
 
         assert self._rows(spark, tgt) == expected
+
+    def test_mapping_without_delete_value_reduces_as_before(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A mapping with no delete value reduces by watermark and never replaces."""
+        tgt = tmp_delta_path("dti_nodel_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "x", "ts": 1}])
+        cdc_df = spark.createDataFrame(
+            [
+                {"id": 1, "name": "z", "op": "I", "ts": 3},
+                {"id": 1, "name": "y", "op": "U", "ts": 2},
+                {"id": 2, "name": "b", "op": "I", "ts": 2},
+            ]
+        )
+        cdc_config = CdcConfig(operation_column="op", insert_value="I", update_value="U")
+        load_config = LoadConfig(
+            mode="cdc", cdc=cdc_config, watermark_column="ts", watermark_type="int"
+        )
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        counts = execute_cdc_merge(
+            spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config
+        )
+
+        # The later insert for held key 1 is kept and, with no delete before it, changes nothing.
+        assert self._rows(spark, tgt) == {1: "x", 2: "b"}
+        assert counts == {"inserts": 1, "updates": 0, "deletes": 0}
+
+    def test_fold_compares_multi_column_ordering_in_order(self, spark: SparkSession) -> None:
+        """With two ordering columns, a delete and an insert tie only when both columns tie."""
+        rows = spark.createDataFrame(
+            [
+                (1, "x", "D", 5, 1),
+                (1, "z", "I", 5, 1),
+                (2, "x", "D", 5, 2),
+                (2, "z", "I", 5, 1),
+                (3, "x", "I", 5, 1),
+                (3, "z", "D", 5, 2),
+            ],
+            "id int, name string, op string, a int, b int",
+        )
+
+        reduced = _reduce_to_latest_per_key(
+            rows,
+            ["id"],
+            "op",
+            ["I", "U", "D"],
+            [F.col("a"), F.col("b")],
+            insert_value="I",
+            delete_value="D",
+        )
+
+        got = {r["id"]: (r["op"], r["name"], r[_CDC_REPLACE_COL]) for r in reduced.collect()}
+        assert got == {
+            1: ("I", "z", True),  # tie on (a, b): replacement
+            2: ("D", "x", False),  # delete later on b
+            3: ("D", "z", False),  # insert then a later delete
+        }
+        assert _CDC_REPLACE_COL in reduced.columns
+        assert not [c for c in reduced.columns if c.startswith("__cdc_") and c != _CDC_REPLACE_COL]
 
     def test_fallback_counts_replacements_as_updates(
         self, spark: SparkSession, tmp_delta_path
