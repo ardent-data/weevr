@@ -6935,7 +6935,8 @@ for detailed examples.</p>
 forbidden — the engine derives these from the dimension
 block, and setting one on the thread fails the config load.
 <code>write.on_no_match_source</code> and <code>write.on_no_match_target</code>
-remain available as overrides. A dimension target can't be
+remain available as overrides (<code>delete</code> and <code>soft_delete</code>
+need <code>load.mode: full</code>). A dimension target can't be
 combined with <code>load.mode: cdc</code>.</p>
 </div>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="nt">target</span><span class="p">:</span>
@@ -7099,7 +7100,7 @@ table is empty.</p>
 <td><code>string</code></td>
 <td>no</td>
 <td><code>"ignore"</code></td>
-<td>Merge behavior for missing source rows: <code>"delete"</code>, <code>"soft_delete"</code>, <code>"ignore"</code></td>
+<td>Merge behavior for missing source rows: <code>"delete"</code>, <code>"soft_delete"</code>, <code>"ignore"</code>. <code>"delete"</code> and <code>"soft_delete"</code> require <code>load.mode: full</code> (or no <code>load</code> block); other load modes fail at config load.</td>
 </tr>
 <tr>
 <td><code>soft_delete_column</code></td>

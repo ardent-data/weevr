@@ -3456,6 +3456,9 @@ apply to the <strong>current row only</strong>. Closed history rows are never de
 never re-stamped — an entity that disappears from the source keeps its full
 version history; only its current row is removed or flagged. Seeded system
 members are always excluded from both actions.</p>
+<p>Both need a full load (<code>load.mode: full</code>, or no <code>load</code> block): they act on
+every entity missing from the batch, so an incremental batch would remove or
+flag every entity outside it. Other load modes fail at config load.</p>
 <p>Forbidden fields when <code>dimension:</code> is present:</p>
 <ul>
 <li><code>write.match_keys</code> — derived from <code>business_key</code></li>
