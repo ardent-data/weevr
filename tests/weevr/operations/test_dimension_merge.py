@@ -1535,3 +1535,93 @@ class TestDuplicateBusinessKeys:
         with pytest.raises(ExecutionError, match="duplicate business keys") as exc:
             _merge(spark, path, _versioned_dim(), rows, "2026-01-01", schema=self.SCHEMA)
         assert sum(f"K{i:02d}" in str(exc.value) for i in range(10)) == 3
+
+
+@pytest.mark.spark
+class TestReappearAfterDelete:
+    """A versioned entity hard-deleted for leaving the source gets a new version on return."""
+
+    SCHEMA = "customer_id string, name string"
+    DELETE = _write_overrides(on_no_match_source="delete")
+
+    def _run(self, spark, path, dim, batches):  # type: ignore[no-untyped-def]
+        results = []
+        for month, rows in enumerate(batches, start=1):
+            results.append(
+                _merge(
+                    spark,
+                    path,
+                    dim,
+                    rows,
+                    f"2026-{month:02d}-01",
+                    write=self.DELETE,
+                    schema=self.SCHEMA,
+                )
+            )
+        return results
+
+    def test_entity_with_history_gets_a_new_current_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_reappear")
+        results = self._run(
+            spark, path, _versioned_dim(), [[("a", "x")], [("a", "y")], [], [("a", "z")]]
+        )
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [
+            (False, "a", "x"),
+            (True, "a", "z"),
+        ]
+        assert (results[-1].rows_inserted, results[-1].rows_versioned) == (1, 0)
+
+    def test_entity_without_history_is_inserted_as_before(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_reappear_nohist")
+        results = self._run(spark, path, _versioned_dim(), [[("a", "x")], [], [("a", "z")]])
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [(True, "a", "z")]
+        assert (results[-1].rows_inserted, results[-1].rows_versioned) == (1, 0)
+
+    def test_entity_with_several_closed_rows_is_inserted_once(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_reappear_many")
+        self._run(
+            spark,
+            path,
+            _versioned_dim(),
+            [[("a", "w")], [("a", "x")], [("a", "y")], [], [("a", "z")]],
+        )
+
+        current = [r for r in _rows_by_current(spark, path, "name") if r[0]]
+        assert current == [(True, "z")]
+
+    def test_null_keyed_entity_reappears(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_reappear_null")
+        self._run(spark, path, _versioned_dim(), [[(None, "x")], [(None, "y")], [], [(None, "z")]])
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [
+            (False, None, "x"),
+            (True, None, "z"),
+        ]
+
+    def test_counts_hold_with_overwrite_columns(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_reappear_ow")
+        dim = _ow_dim(attrs={"columns": ["name"], "on_change": "overwrite"})
+        schema = "customer_id string, email string, tier string, name string"
+        batches = [
+            [("a", "e1", "t1", "n1")],
+            [("a", "e2", "t1", "n1")],
+            [],
+            [("a", "e3", "t1", "n2")],
+        ]
+        results = [
+            _merge(spark, path, dim, rows, f"2026-{m:02d}-01", write=self.DELETE, schema=schema)
+            for m, rows in enumerate(batches, start=1)
+        ]
+
+        rows = _rows_by_current(spark, path, "email", "name")
+        assert rows == [(False, "e1", "n2"), (True, "e3", "n2")]
+        last = results[-1]
+        assert (last.rows_inserted, last.rows_versioned, last.rows_overwritten) == (1, 0, 1)

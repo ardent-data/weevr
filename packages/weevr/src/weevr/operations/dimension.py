@@ -402,20 +402,38 @@ def _execute_versioned_merge(
 
         # New-version rows: source rows that matched a current row whose hash changed.
         is_matched = F.col(f"tgt.{current_marker}").isNotNull()
-        new_versions = joined.filter(is_matched & version_changed)
-
-        # Select only source columns for new version rows
         src_cols = [F.col(f"src.{c}") for c in source_df.columns]
-        new_version_df = new_versions.select(src_cols)
+        closing_df = joined.filter(is_matched & version_changed).select(src_cols)
+
+        # A key with closed history but no current row (its current row was
+        # deleted when it left the source) matches its closed rows in the
+        # MERGE, so the not-matched insert never fires for it. It returns as
+        # a new version instead — once, however many closed rows it has.
+        history_keys = (
+            spark.read.format("delta")
+            .load(target_path)
+            .filter(F.col(scd.is_current) == False)  # noqa: E712
+            .select(*bk_cols)
+            .distinct()
+        )
+        unmatched = joined.filter(~is_matched).select(src_cols)
+        reappearing_df = unmatched.join(
+            history_keys,
+            [unmatched[c].eqNullSafe(history_keys[c]) for c in bk_cols],
+            "left_semi",
+        )
+        new_version_df = closing_df.unionByName(reappearing_df)
 
         # With overwrite columns the MERGE's matched-update count mixes closes
-        # and in-place updates, so the new versions are counted to split them.
-        # The frame is persisted so the MERGE reuses the counted rows.
+        # and in-place updates, so the closing rows are counted to split them
+        # (reappearing rows insert without closing anything). The frame is
+        # persisted so the MERGE reuses the counted rows.
         overwrite_cols = builder.resolve_overwrite_columns(source_df.columns)
         count_versions = bool(overwrite_cols)
         if count_versions:
-            new_version_df = new_version_df.persist(StorageLevel.MEMORY_AND_DISK)
-            cached.append(new_version_df)
+            closing_df = closing_df.persist(StorageLevel.MEMORY_AND_DISK)
+            cached.append(closing_df)
+            new_version_df = closing_df.unionByName(reappearing_df)
 
         # Tag the new-version rows with a unique marker column so the MERGE
         # sees them as "not matched" (different BK value via the marker).
@@ -501,7 +519,7 @@ def _execute_versioned_merge(
         )
 
         pre_version = handle.current_version() if handle is not None else None
-        closes = new_version_df.count() if count_versions else None
+        closes = closing_df.count() if count_versions else None
         merger.execute()
     finally:
         for frame in cached:
