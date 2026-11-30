@@ -7,7 +7,7 @@ import logging
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import BooleanType, StructField, StructType
-from pyspark.sql.window import Window
+from pyspark.sql.window import Window, WindowSpec
 
 from weevr.delta import delta_table_exists, is_table_alias, resolve_delta_table
 from weevr.errors.exceptions import ExecutionError
@@ -397,40 +397,86 @@ def _require_non_null_ordering(df: DataFrame, ordering: Column, column_name: str
         )
 
 
+_CDC_REPLACE_COL = "__cdc_replace__"
+"""Marks a reduced CDC row that replaces its key: an insert after a delete."""
+
+
 def _reduce_to_latest_per_key(
     df: DataFrame,
     match_keys: list[str],
     op_col: str,
     op_precedence: list[str],
     ordering_cols: list[Column],
+    *,
+    insert_value: str | None = None,
+    delete_value: str | None = None,
 ) -> DataFrame:
     """Reduce a CDC change window to one row per key: the latest state.
 
     Rows are ranked per match-key group by the ordering columns (descending),
     with the operation type as the final tiebreaker — later entries in
     ``op_precedence`` outrank earlier ones (e.g. a delete outranks an update
-    from the same commit). Rows whose ordering and operation all tie are
-    indistinguishable; an arbitrary representative is kept. Callers must
-    reject NULL ordering values first (``_require_non_null_ordering``) —
-    an unordered change row cannot be ranked safely.
+    from the same commit).
+
+    A delete followed by an insert is a replacement: the key ends with the
+    insert's values. When a delete and an insert share the key's latest
+    position (a Delta overwrite emits both at one commit version), the
+    insert wins the tie. A kept insert preceded by a delete anywhere in the
+    window is marked in ``_CDC_REPLACE_COL`` so the merge applies it to a
+    held row instead of skipping it; every other row carries ``False``.
+
+    Rows whose ordering and operation all tie are indistinguishable; an
+    arbitrary representative is kept. Callers must reject NULL ordering
+    values first (``_require_non_null_ordering``) — an unordered change row
+    cannot be ranked safely.
     """
     precedence: Column = F.lit(0)
     for rank, value in enumerate(op_precedence, start=1):
         precedence = F.when(F.col(op_col) == value, F.lit(rank)).otherwise(precedence)
 
-    window = Window.partitionBy(*match_keys).orderBy(
-        *[c.desc() for c in ordering_cols], precedence.desc()
-    )
+    by_key = Window.partitionBy(*match_keys)
+    replaces: Column = F.lit(False)
+    if insert_value is not None and delete_value is not None:
+        is_insert = F.col(op_col) == insert_value
+        df = _with_delete_positions(df, by_key, ordering_cols, F.col(op_col) == delete_value)
+        # An insert that shares the key's latest position with a delete
+        # outranks every other operation there.
+        precedence = F.when(
+            is_insert & F.col("__cdc_top_del__"), F.lit(len(op_precedence) + 1)
+        ).otherwise(precedence)
+        replaces = is_insert & F.col("__cdc_any_del__")
+
+    window = by_key.orderBy(*[c.desc() for c in ordering_cols], precedence.desc())
     return (
         df.withColumn("__cdc_rn__", F.row_number().over(window))
         .filter(F.col("__cdc_rn__") == 1)
-        .drop("__cdc_rn__")
+        .withColumn(_CDC_REPLACE_COL, replaces)
+        .drop("__cdc_rn__", "__cdc_top_del__", "__cdc_any_del__")
+    )
+
+
+def _with_delete_positions(
+    df: DataFrame, by_key: WindowSpec, ordering_cols: list[Column], is_delete: Column
+) -> DataFrame:
+    """Add per-key flags for where a CDC window's deletes sit.
+
+    ``__cdc_top_del__`` is true when a delete shares the key's latest
+    position (the struct of ``ordering_cols``, compared in order);
+    ``__cdc_any_del__`` is true when the key has any delete in the window.
+    """
+    position = F.struct(*ordering_cols)
+    top_delete = is_delete & (position == F.col("__cdc_top__"))
+    return (
+        df.withColumn("__cdc_top__", F.max(position).over(by_key))
+        .withColumn("__cdc_top_del__", F.max(F.coalesce(top_delete, F.lit(False))).over(by_key))
+        .withColumn("__cdc_any_del__", F.max(F.coalesce(is_delete, F.lit(False))).over(by_key))
+        .drop("__cdc_top__")
     )
 
 
 def _cdc_data_columns(df: DataFrame, op_col: str) -> list[str]:
     """The columns of a CDC frame that reach the target."""
-    meta_cols = {"_change_type", "_commit_version", "_commit_timestamp", op_col}
+    meta_cols = {"_change_type", "_commit_version", "_commit_timestamp", op_col, _CDC_REPLACE_COL}
     return [c for c in df.columns if c not in meta_cols]
 
 
@@ -554,8 +600,11 @@ def execute_cdc_merge(
     not reduced — every row is treated as an event.
 
     An insert or update whose key is not in the target inserts the row; a
-    matched update or delete applies to the existing row; a matched insert
-    and an unmatched delete change nothing.
+    matched update or delete applies to the existing row. A delete followed
+    by an insert for one key — in the same commit, as a Delta overwrite
+    emits them, or later in the window — replaces the row with the insert's
+    values. Any other matched insert, and an unmatched delete, change
+    nothing.
 
     Args:
         spark: Active SparkSession.
@@ -609,8 +658,9 @@ def execute_cdc_merge(
     # Reduce the window to the latest state per key — Delta MERGE rejects
     # multiple source rows matching one target row, and a key changing more
     # than once per window is the normal CDF/OLTP case. Operation precedence
-    # (insert < update < delete) breaks same-position ties: the terminal
-    # state wins.
+    # (insert < update < delete) breaks same-position ties, except that a
+    # delete followed by an insert — at the same position or an earlier
+    # one — is a replacement: the key ends with the insert's values.
     op_precedence = [v for v in (insert_val, update_val, delete_val) if v]
     if cdc_config.preset == "delta_cdf":
         if "_commit_version" not in df.columns:
@@ -625,6 +675,8 @@ def execute_cdc_merge(
             op_col,
             op_precedence,
             [F.col("_commit_version")],
+            insert_value=insert_val,
+            delete_value=delete_val,
         )
     elif (
         load_config is not None
@@ -643,7 +695,12 @@ def execute_cdc_merge(
             op_col,
             op_precedence,
             [ordering],
+            insert_value=insert_val,
+            delete_value=delete_val,
         )
+    else:
+        # Unordered (insert-only) feeds are not reduced: no row replaces another.
+        df = df.withColumn(_CDC_REPLACE_COL, F.lit(False))
 
     counts: dict[str, int] = {"inserts": 0, "updates": 0, "deletes": 0}
     if handle is None:
@@ -662,13 +719,19 @@ def execute_cdc_merge(
         # Count operations in a single pass over the (reduced) window. The
         # merge path reports rows changed from its commit metrics; these
         # operation counts are its fallback when the commit can't be read.
-        op_counts: dict[str, int] = {
-            row[0]: row[1] for row in df.groupBy(F.col(op_col)).count().collect()
-        }
+        # A replacement is a matched update; the fallback can't tell a held
+        # key from an unheld one, so it counts every replacement as one.
+        op_counts: dict[str, int] = {}
+        replacements = 0
+        for row in df.groupBy(F.col(op_col), F.col(_CDC_REPLACE_COL)).count().collect():
+            op_counts[row[0]] = op_counts.get(row[0], 0) + row[2]
+            if row[1]:
+                replacements += row[2]
         if insert_val:
-            counts["inserts"] = op_counts.get(insert_val, 0)
+            counts["inserts"] = op_counts.get(insert_val, 0) - replacements
+        counts["updates"] = replacements
         if update_val:
-            counts["updates"] = op_counts.get(update_val, 0)
+            counts["updates"] += op_counts.get(update_val, 0)
         if delete_val:
             counts["deletes"] = op_counts.get(delete_val, 0)
 
@@ -696,7 +759,7 @@ def execute_cdc_merge(
 
         delta_table = resolve_delta_table(spark, target_path)
         merger = delta_table.alias("target").merge(
-            df.select(data_cols + [op_col]).alias("source"),
+            df.select(data_cols + [op_col, _CDC_REPLACE_COL]).alias("source"),
             merge_condition,
         )
         if evolve:
@@ -705,21 +768,26 @@ def execute_cdc_merge(
         # Route by operation type
         quoted_op = quote_identifier(op_col)
 
+        update_set: dict[str, str | Column] = {
+            c: F.col(f"source.{quote_identifier(c)}")
+            for c in data_cols
+            if c not in write_config.match_keys
+        }
+        # When soft_delete_active_value is set, reset the flag on re-appearing rows.
+        if write_config.soft_delete_column and write_config.soft_delete_active_value is not None:
+            update_set[write_config.soft_delete_column] = F.lit(
+                write_config.soft_delete_active_value
+            )
+
+        # A replacement (an insert after a delete for the key) overwrites a
+        # held row; it is evaluated before the other matched clauses.
+        merger = merger.whenMatchedUpdate(
+            condition=f"source.{quote_identifier(_CDC_REPLACE_COL)}",
+            set=update_set,
+        )
+
         if update_val:
             escaped_val = update_val.replace("'", "''")
-            update_set: dict[str, str | Column] = {
-                c: F.col(f"source.{quote_identifier(c)}")
-                for c in data_cols
-                if c not in write_config.match_keys
-            }
-            # When soft_delete_active_value is set, reset the flag on re-appearing rows.
-            if (
-                write_config.soft_delete_column
-                and write_config.soft_delete_active_value is not None
-            ):
-                update_set[write_config.soft_delete_column] = F.lit(
-                    write_config.soft_delete_active_value
-                )
             merger = merger.whenMatchedUpdate(
                 condition=f"source.{quoted_op} = '{escaped_val}'",
                 set=update_set,

@@ -19,7 +19,11 @@ from weevr.model.thread import Thread
 from weevr.model.write import WriteConfig
 from weevr.operations.readers import read_cdc_source
 from weevr.operations.target_handle import TargetHandle
-from weevr.operations.writers import execute_cdc_merge
+from weevr.operations.writers import (
+    _CDC_REPLACE_COL,
+    _reduce_to_latest_per_key,
+    execute_cdc_merge,
+)
 from weevr.state.metadata_table import MetadataTableStore
 from weevr.state.table_properties import TablePropertiesStore
 from weevr.state.watermark import WatermarkState
@@ -275,6 +279,35 @@ class TestCdcSoftDelete:
         assert rows[3]["is_deleted"] is False
         # id=4 soft-deleted: soft_delete_value (True) written
         assert rows[4]["is_deleted"] is True
+
+    def test_same_commit_replacement_keeps_row_active(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A same-commit delete and insert on a soft-delete target replace the row, active."""
+        tgt = tmp_delta_path("cdc_sd_replace_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "Alice", "is_deleted": False}])
+        cdf_df = spark.createDataFrame(
+            [
+                {"id": 1, "name": "Alice", "_change_type": "delete", "_commit_version": 5},
+                {"id": 1, "name": "Alicia", "_change_type": "insert", "_commit_version": 5},
+            ]
+        )
+        cdc_config = CdcConfig(preset="delta_cdf", on_delete="soft_delete")
+        write_config = WriteConfig(
+            mode="merge",
+            match_keys=["id"],
+            soft_delete_column="is_deleted",
+            soft_delete_value=True,
+            soft_delete_active_value=False,
+        )
+
+        execute_cdc_merge(spark, cdf_df, tgt, write_config, cdc_config)
+
+        rows = [
+            (r["id"], r["name"], r["is_deleted"])
+            for r in spark.read.format("delta").load(tgt).collect()
+        ]
+        assert rows == [(1, "Alicia", False)]
 
 
 class TestCdcInsertOnly:
@@ -699,15 +732,42 @@ class TestCdcMultiChangeWindowCdf:
         ids = {r["id"] for r in result.collect()}
         assert ids == {1}
 
-    def test_same_commit_tie_delete_wins(self, spark: SparkSession, tmp_delta_path) -> None:
-        """Within one commit version, delete outranks update_postimage."""
+    def test_same_commit_delete_and_insert_replace_the_row(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A delete and an insert of one key in one commit (an overwrite) replace the row."""
         tgt = tmp_delta_path("cdf_tie_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}])
+
+        cdf_df = spark.createDataFrame(
+            [
+                {"id": 1, "name": "Alice", "_change_type": "delete", "_commit_version": 5},
+                {"id": 1, "name": "Alice", "_change_type": "insert", "_commit_version": 5},
+                {"id": 2, "name": "Bob", "_change_type": "delete", "_commit_version": 5},
+                {"id": 2, "name": "Bea", "_change_type": "insert", "_commit_version": 5},
+            ]
+        )
+        cdc_config = CdcConfig(preset="delta_cdf", on_delete="hard_delete")
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        counts = execute_cdc_merge(spark, cdf_df, tgt, write_config, cdc_config)
+
+        result = spark.read.format("delta").load(tgt)
+        assert {r["id"]: r["name"] for r in result.collect()} == {1: "Alice", 2: "Bea"}
+        assert result.columns == ["id", "name"]
+        assert counts == {"inserts": 0, "updates": 2, "deletes": 0}
+
+    def test_same_commit_delete_and_insert_of_unheld_key_inserts(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A same-commit delete and insert of a key the target lacks inserts the row."""
+        tgt = tmp_delta_path("cdf_tie_unheld_tgt")
         create_delta_table(spark, tgt, [{"id": 1, "name": "Alice"}])
 
         cdf_df = spark.createDataFrame(
             [
-                {"id": 1, "name": "Bea", "_change_type": "update_postimage", "_commit_version": 5},
-                {"id": 1, "name": "Bea", "_change_type": "delete", "_commit_version": 5},
+                {"id": 7, "name": "Old", "_change_type": "delete", "_commit_version": 5},
+                {"id": 7, "name": "New", "_change_type": "insert", "_commit_version": 5},
             ]
         )
         cdc_config = CdcConfig(preset="delta_cdf", on_delete="hard_delete")
@@ -716,7 +776,94 @@ class TestCdcMultiChangeWindowCdf:
         execute_cdc_merge(spark, cdf_df, tgt, write_config, cdc_config)
 
         result = spark.read.format("delta").load(tgt)
-        assert result.count() == 0
+        assert {r["id"]: r["name"] for r in result.collect()} == {1: "Alice", 7: "New"}
+
+    def test_upstream_overwrite_keeps_every_row(self, spark: SparkSession, tmp_delta_path) -> None:
+        """A CDC target fed by a CDF source that is overwritten ends with the source's rows."""
+        src = tmp_delta_path("cdf_ow_src")
+        tgt = tmp_delta_path("cdf_ow_tgt")
+        spark.createDataFrame([(1, "A"), (2, "B")], "id int, name string").write.format(
+            "delta"
+        ).option("delta.enableChangeDataFeed", "true").save(src)
+        cdc_config = CdcConfig(preset="delta_cdf", on_delete="hard_delete")
+        load_config = LoadConfig(mode="cdc", cdc=cdc_config)
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+        source = Source(type="delta", alias=src)
+
+        window, _ = read_cdc_source(
+            spark, source, cdc_config, None, load_config=load_config, compute_hwm=False
+        )
+        execute_cdc_merge(spark, window, tgt, write_config, cdc_config, load_config=load_config)
+
+        spark.createDataFrame([(1, "A"), (2, "B2")], "id int, name string").write.format(
+            "delta"
+        ).mode("overwrite").save(src)
+        window, _ = read_cdc_source(
+            spark, source, cdc_config, 0, load_config=load_config, compute_hwm=False
+        )
+        counts = execute_cdc_merge(
+            spark, window, tgt, write_config, cdc_config, load_config=load_config
+        )
+
+        result = spark.read.format("delta").load(tgt)
+        assert {r["id"]: r["name"] for r in result.collect()} == {1: "A", 2: "B2"}
+        assert counts == {"inserts": 0, "updates": 2, "deletes": 0}
+
+    def test_same_commit_replacement_on_first_write(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A first write of a same-commit delete and insert writes one row, no extra columns."""
+        tgt = tmp_delta_path("cdf_tie_fw_tgt")
+
+        cdf_df = spark.createDataFrame(
+            [
+                {"id": 1, "name": "Old", "_change_type": "delete", "_commit_version": 5},
+                {"id": 1, "name": "New", "_change_type": "insert", "_commit_version": 5},
+            ]
+        )
+        cdc_config = CdcConfig(preset="delta_cdf", on_delete="hard_delete")
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        execute_cdc_merge(spark, cdf_df, tgt, write_config, cdc_config)
+
+        result = spark.read.format("delta").load(tgt)
+        assert [(r["id"], r["name"]) for r in result.collect()] == [(1, "New")]
+        assert result.columns == ["id", "name"]
+
+    def test_same_commit_replacement_with_schema_evolution(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """An evolving merge adds the source's new columns but never the internal marker."""
+        tgt = tmp_delta_path("cdf_tie_evolve_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "Alice"}])
+
+        cdf_df = spark.createDataFrame(
+            [
+                {
+                    "id": 1,
+                    "name": "Alice",
+                    "tier": None,
+                    "_change_type": "delete",
+                    "_commit_version": 5,
+                },
+                {
+                    "id": 1,
+                    "name": "Alice",
+                    "tier": "gold",
+                    "_change_type": "insert",
+                    "_commit_version": 5,
+                },
+            ],
+            "id long, name string, tier string, _change_type string, _commit_version long",
+        )
+        cdc_config = CdcConfig(preset="delta_cdf", on_delete="hard_delete")
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        execute_cdc_merge(spark, cdf_df, tgt, write_config, cdc_config, evolve=True)
+
+        result = spark.read.format("delta").load(tgt)
+        assert sorted(result.columns) == ["id", "name", "tier"]
+        assert [(r["id"], r["tier"]) for r in result.collect()] == [(1, "gold")]
 
     def test_first_write_reduces_to_one_row_per_key(
         self, spark: SparkSession, tmp_delta_path
@@ -1723,6 +1870,231 @@ class TestCdcAbsentKey:
         execute_cdc_merge(spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config)
 
         assert self._rows(spark, tgt) == {1: "Alice"}
+
+
+class TestCdcDeleteThenInsert:
+    """A delete followed by an insert for one key in a window replaces the row."""
+
+    @staticmethod
+    def _generic(*, update_value: str | None = "U") -> tuple[CdcConfig, LoadConfig]:
+        cdc_config = CdcConfig(
+            operation_column="op",
+            insert_value="I",
+            update_value=update_value,
+            delete_value="D",
+            on_delete="hard_delete",
+        )
+        load_config = LoadConfig(
+            mode="cdc", cdc=cdc_config, watermark_column="ts", watermark_type="int"
+        )
+        return cdc_config, load_config
+
+    @staticmethod
+    def _rows(spark: SparkSession, path: str) -> dict[int, str]:
+        return {r["id"]: r["name"] for r in spark.read.format("delta").load(path).collect()}
+
+    def test_cdf_reinsert_after_delete_lands(self, spark: SparkSession, tmp_delta_path) -> None:
+        """A CDF delete then a later re-insert of a held key lands the re-inserted values."""
+        tgt = tmp_delta_path("dti_cdf_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "x"}])
+        cdf_df = spark.createDataFrame(
+            [
+                {"id": 1, "name": "x", "_change_type": "delete", "_commit_version": 3},
+                {"id": 1, "name": "z", "_change_type": "insert", "_commit_version": 4},
+            ]
+        )
+        cdc_config = CdcConfig(preset="delta_cdf", on_delete="hard_delete")
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        counts = execute_cdc_merge(spark, cdf_df, tgt, write_config, cdc_config)
+
+        assert self._rows(spark, tgt) == {1: "z"}
+        assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
+
+    @pytest.mark.parametrize(
+        ("window", "update_value"),
+        [
+            pytest.param([("D", "x", 2), ("I", "z", 3)], "U", id="later-insert"),
+            pytest.param([("D", "x", 2), ("I", "z", 2)], "U", id="tie"),
+            pytest.param([("D", "x", 2), ("I", "z", 2), ("U", "y", 2)], "U", id="three-way-tie"),
+            pytest.param([("D", "x", 2), ("I", "z", 3)], None, id="no-update-value"),
+            pytest.param([("U", "y", 1), ("D", "y", 2), ("I", "z", 3)], "U", id="update-first"),
+        ],
+    )
+    def test_generic_reinsert_after_delete_lands(
+        self,
+        spark: SparkSession,
+        tmp_delta_path,
+        window: list[tuple[str, str, int]],
+        update_value: str | None,
+    ) -> None:
+        """Generic CDC: a delete then an insert (later or tied) replaces the held row."""
+        tgt = tmp_delta_path("dti_gen_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "x", "ts": 1}])
+        cdc_df = spark.createDataFrame(
+            [{"id": 1, "name": name, "op": op, "ts": ts} for op, name, ts in window]
+        )
+        cdc_config, load_config = self._generic(update_value=update_value)
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        counts = execute_cdc_merge(
+            spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config
+        )
+
+        assert self._rows(spark, tgt) == {1: "z"}
+        assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
+
+    def test_reinsert_of_unheld_key_inserts(self, spark: SparkSession, tmp_delta_path) -> None:
+        """A delete then an insert of a key the target lacks inserts the row."""
+        tgt = tmp_delta_path("dti_unheld_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "x", "ts": 1}])
+        cdc_df = spark.createDataFrame(
+            [
+                {"id": 2, "name": "old", "op": "D", "ts": 2},
+                {"id": 2, "name": "new", "op": "I", "ts": 3},
+            ]
+        )
+        cdc_config, load_config = self._generic()
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        counts = execute_cdc_merge(
+            spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config
+        )
+
+        assert self._rows(spark, tgt) == {1: "x", 2: "new"}
+        assert counts == {"inserts": 1, "updates": 0, "deletes": 0}
+
+    def test_first_write_lands_the_reinsert(self, spark: SparkSession, tmp_delta_path) -> None:
+        """A first write of a delete then an insert writes one row with the insert's values."""
+        tgt = tmp_delta_path("dti_fw_tgt")
+        cdc_df = spark.createDataFrame(
+            [
+                {"id": 1, "name": "x", "op": "I", "ts": 1},
+                {"id": 1, "name": "x", "op": "D", "ts": 2},
+                {"id": 1, "name": "z", "op": "I", "ts": 3},
+            ]
+        )
+        cdc_config, load_config = self._generic()
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        execute_cdc_merge(spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config)
+
+        result = spark.read.format("delta").load(tgt)
+        assert self._rows(spark, tgt) == {1: "z"}
+        assert sorted(result.columns) == ["id", "name", "ts"]
+
+    @pytest.mark.parametrize(
+        ("window", "expected"),
+        [
+            pytest.param([("I", "z", 2)], {1: "x"}, id="standalone-insert-no-op"),
+            pytest.param([("I", "z", 2), ("D", "z", 3)], {}, id="insert-then-delete"),
+            pytest.param([("I", "y", 2), ("U", "z", 3)], {1: "z"}, id="insert-then-update"),
+            pytest.param([("I", "y", 2), ("U", "z", 2)], {1: "z"}, id="insert-update-tie"),
+        ],
+    )
+    def test_windows_without_replacement_keep_their_rules(
+        self,
+        spark: SparkSession,
+        tmp_delta_path,
+        window: list[tuple[str, str, int]],
+        expected: dict[int, str],
+    ) -> None:
+        """Windows with no delete before the kept insert resolve as before."""
+        tgt = tmp_delta_path("dti_pin_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "x", "ts": 1}])
+        cdc_df = spark.createDataFrame(
+            [{"id": 1, "name": name, "op": op, "ts": ts} for op, name, ts in window]
+        )
+        cdc_config, load_config = self._generic()
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        execute_cdc_merge(spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config)
+
+        assert self._rows(spark, tgt) == expected
+
+    def test_mapping_without_delete_value_reduces_as_before(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A mapping with no delete value reduces by watermark and never replaces."""
+        tgt = tmp_delta_path("dti_nodel_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "x", "ts": 1}])
+        cdc_df = spark.createDataFrame(
+            [
+                {"id": 1, "name": "z", "op": "I", "ts": 3},
+                {"id": 1, "name": "y", "op": "U", "ts": 2},
+                {"id": 2, "name": "b", "op": "I", "ts": 2},
+            ]
+        )
+        cdc_config = CdcConfig(operation_column="op", insert_value="I", update_value="U")
+        load_config = LoadConfig(
+            mode="cdc", cdc=cdc_config, watermark_column="ts", watermark_type="int"
+        )
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        counts = execute_cdc_merge(
+            spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config
+        )
+
+        # The later insert for held key 1 is kept and, with no delete before it, changes nothing.
+        assert self._rows(spark, tgt) == {1: "x", 2: "b"}
+        assert counts == {"inserts": 1, "updates": 0, "deletes": 0}
+
+    def test_fold_compares_multi_column_ordering_in_order(self, spark: SparkSession) -> None:
+        """With two ordering columns, a delete and an insert tie only when both columns tie."""
+        rows = spark.createDataFrame(
+            [
+                (1, "x", "D", 5, 1),
+                (1, "z", "I", 5, 1),
+                (2, "x", "D", 5, 2),
+                (2, "z", "I", 5, 1),
+                (3, "x", "I", 5, 1),
+                (3, "z", "D", 5, 2),
+            ],
+            "id int, name string, op string, a int, b int",
+        )
+
+        reduced = _reduce_to_latest_per_key(
+            rows,
+            ["id"],
+            "op",
+            ["I", "U", "D"],
+            [F.col("a"), F.col("b")],
+            insert_value="I",
+            delete_value="D",
+        )
+
+        got = {r["id"]: (r["op"], r["name"], r[_CDC_REPLACE_COL]) for r in reduced.collect()}
+        assert got == {
+            1: ("I", "z", True),  # tie on (a, b): replacement
+            2: ("D", "x", False),  # delete later on b
+            3: ("D", "z", False),  # insert then a later delete
+        }
+        assert _CDC_REPLACE_COL in reduced.columns
+        assert not [c for c in reduced.columns if c.startswith("__cdc_") and c != _CDC_REPLACE_COL]
+
+    def test_fallback_counts_replacements_as_updates(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """Without commit metrics, a replacement counts as an update, not an insert."""
+        tgt = tmp_delta_path("dti_fallback_tgt")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "x", "ts": 1}])
+        cdc_df = spark.createDataFrame(
+            [
+                {"id": 1, "name": "x", "op": "D", "ts": 2},
+                {"id": 1, "name": "z", "op": "I", "ts": 3},
+                {"id": 2, "name": "b", "op": "I", "ts": 2},
+            ]
+        )
+        cdc_config, load_config = self._generic()
+        write_config = WriteConfig(mode="merge", match_keys=["id"])
+
+        with patch.object(TargetHandle, "commit_metrics_after", return_value=None):
+            counts = execute_cdc_merge(
+                spark, cdc_df, tgt, write_config, cdc_config, load_config=load_config
+            )
+
+        assert counts == {"inserts": 1, "updates": 1, "deletes": 0}
+        assert self._rows(spark, tgt) == {1: "z", 2: "b"}
 
 
 class TestCdcMergeCounts:
