@@ -1,10 +1,12 @@
 """Integration tests for the staged dimension merge."""
 
 import pytest
+from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import BooleanType, StringType, StructField, StructType
 
+from weevr.errors.exceptions import ExecutionError
 from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.dimension import (
@@ -1461,3 +1463,75 @@ class TestNullBusinessKey:
 
         assert _rows_by_current(spark, path, "customer_id", "name") == [(True, None, "A")]
         assert (result.rows_versioned, result.rows_inserted) == (0, 0)
+
+
+@pytest.mark.spark
+class TestDuplicateBusinessKeys:
+    """A batch with a repeated business key fails before the dimension write."""
+
+    SCHEMA = "customer_id string, name string"
+
+    @staticmethod
+    def _version(spark, path):  # type: ignore[no-untyped-def]
+        return spark.sql(f"DESCRIBE HISTORY delta.`{path}`").agg(F.max("version")).first()[0]
+
+    @pytest.mark.parametrize("versioned", [True, False], ids=["versioned", "standard"])
+    def test_new_key_twice_fails_and_leaves_target(
+        self, spark: SparkSession, tmp_delta_path, versioned
+    ) -> None:
+        path = tmp_delta_path("dim_dup_new")
+        dim = _versioned_dim() if versioned else _make_dim()
+        _merge(spark, path, dim, [("C0", "Z")], "2026-01-01", schema=self.SCHEMA)
+        before = self._version(spark, path)
+
+        with pytest.raises(ExecutionError, match="duplicate business keys") as exc:
+            _merge(spark, path, dim, [("C9", "A"), ("C9", "B")], "2026-02-01", schema=self.SCHEMA)
+
+        assert "customer_id" in str(exc.value)
+        assert "C9" in str(exc.value)
+        assert self._version(spark, path) == before
+
+    def test_existing_key_twice_fails_with_the_same_error(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_dup_existing")
+        dim = _versioned_dim()
+        _merge(spark, path, dim, [("C9", "A")], "2026-01-01", schema=self.SCHEMA)
+        with pytest.raises(ExecutionError, match="duplicate business keys"):
+            _merge(spark, path, dim, [("C9", "B"), ("C9", "C")], "2026-02-01", schema=self.SCHEMA)
+
+    def test_first_write_fails_without_creating_the_table(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_dup_first")
+        with pytest.raises(ExecutionError, match="duplicate business keys"):
+            _merge(
+                spark,
+                path,
+                _versioned_dim(),
+                [("C9", "A"), ("C9", "B")],
+                "2026-01-01",
+                schema=self.SCHEMA,
+            )
+        assert not DeltaTable.isDeltaTable(spark, path)
+
+    def test_null_keys_are_duplicates_of_each_other(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_dup_null")
+        with pytest.raises(ExecutionError, match="duplicate business keys"):
+            _merge(
+                spark,
+                path,
+                _versioned_dim(),
+                [(None, "A"), (None, "B")],
+                "2026-01-01",
+                schema=self.SCHEMA,
+            )
+
+    def test_sample_is_capped(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_dup_many")
+        rows = [(f"K{i:02d}", n) for i in range(10) for n in ("A", "B")]
+        with pytest.raises(ExecutionError, match="duplicate business keys") as exc:
+            _merge(spark, path, _versioned_dim(), rows, "2026-01-01", schema=self.SCHEMA)
+        assert sum(f"K{i:02d}" in str(exc.value) for i in range(10)) == 3

@@ -19,6 +19,7 @@ from pyspark.sql import functions as F
 from weevr.delta import resolve_delta_table
 from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
+from weevr.operations.batch_keys import require_unique_keys
 from weevr.operations.hashing import resolve_unassigned_columns
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.writers import quote_identifier
@@ -290,9 +291,17 @@ def execute_dimension_merge(
 
     Returns:
         DimensionMergeResult with row-level metrics.
+
+    Raises:
+        ExecutionError: When the batch holds a business key more than once
+            (compared null-safely); nothing is written.
     """
     config = builder.config
     result = DimensionMergeResult()
+
+    # A key appearing twice would write two current rows (or fail inside
+    # Delta for an existing key); refuse the batch before anything is written.
+    require_unique_keys(source_df, list(config.business_key), "business key")
 
     if handle is None:
         handle = TargetHandle(spark, target_path)
