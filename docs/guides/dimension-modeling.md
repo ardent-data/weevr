@@ -266,6 +266,10 @@ never re-stamped — an entity that disappears from the source keeps its full
 version history; only its current row is removed or flagged. Seeded system
 members are always excluded from both actions.
 
+Both need a full load (`load.mode: full`, or no `load` block): they act on
+every entity missing from the batch, so an incremental batch would remove or
+flag every entity outside it. Other load modes fail at config load.
+
 Forbidden fields when `dimension:` is present:
 
 - `write.match_keys` — derived from `business_key`

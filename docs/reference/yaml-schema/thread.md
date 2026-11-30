@@ -1059,7 +1059,8 @@ for detailed examples.
     forbidden — the engine derives these from the dimension
     block, and setting one on the thread fails the config load.
     `write.on_no_match_source` and `write.on_no_match_target`
-    remain available as overrides. A dimension target can't be
+    remain available as overrides (`delete` and `soft_delete`
+    need `load.mode: full`). A dimension target can't be
     combined with `load.mode: cdc`.
 
 ```yaml
@@ -1133,7 +1134,7 @@ Controls how data is written to the target.
 | `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. |
 | `on_match` | `string` | no | `"update"` | Merge behavior when a match is found: `"update"` or `"ignore"` |
 | `on_no_match_target` | `string` | no | `"insert"` | Merge behavior for new source rows: `"insert"` or `"ignore"` |
-| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"delete"`, `"soft_delete"`, `"ignore"` |
+| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"delete"`, `"soft_delete"`, `"ignore"`. `"delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. |
 | `soft_delete_column` | `string` | no | `null` | Column to flag soft deletes. Required when `on_no_match_source` is `"soft_delete"`. |
 | `soft_delete_value` | `bool` | no | `true` | Value written to the soft delete column when a row is soft-deleted. |
 | `soft_delete_active_value` | `bool` | no | `null` | Value written to the soft delete column for active rows (matched updates and new inserts). When omitted, those rows receive `null`. |

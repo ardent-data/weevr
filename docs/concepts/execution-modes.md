@@ -250,6 +250,14 @@ active rows keep whatever value the source supplied (often `null`),
 which is the right choice if downstream queries treat `null` as "not
 deleted".
 
+`delete` and `soft_delete` act on every target row that isn't in the
+run's batch, so they need a batch that is the whole source:
+`load.mode: full` (or no `load` block). With an incremental or CDC load,
+the batch holds only the changes, and every other row would be deleted
+or flagged on each run. A thread that combines them fails when its config
+loads with [C488](../reference/diagnostics.md#c488); set `load.mode: full`,
+or `on_no_match_source: ignore`.
+
 Merge is idempotent by match key -- rerunning with the same data produces
 the same target state.
 

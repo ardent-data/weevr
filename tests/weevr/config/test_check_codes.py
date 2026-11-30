@@ -15,6 +15,7 @@ from weevr.config.validation import (
     dimension_override_diagnostics,
     execution_scope_diagnostics,
     incremental_config_diagnostics,
+    incremental_thread_diagnostics,
     rename_column_set_diagnostics,
     render_diagnostics,
     resolve_lookup_diagnostics,
@@ -24,8 +25,10 @@ from weevr.config.validation import (
 )
 from weevr.context import Context
 from weevr.diagnostics import REGISTRY, Severity
-from weevr.errors import ConfigError
+from weevr.engine.executor import _reject_invalid_incremental
+from weevr.errors import ConfigError, ExecutionError
 from weevr.model.execution import ExecutionConfig
+from weevr.model.thread import Thread
 
 from .conftest import MakeProject
 
@@ -71,6 +74,74 @@ class TestIncrementalCodes:
         load = {"mode": "incremental_watermark", "watermark_inclusive": True}
         (diag,) = incremental_config_diagnostics({"load": load, "write": {"mode": "append"}})
         assert (diag.code, diag.severity) == ("C484", Severity.WARNING)
+
+    @pytest.mark.parametrize("on_no_match_source", ["delete", "soft_delete"])
+    @pytest.mark.parametrize(
+        "load",
+        [
+            {"mode": "incremental_watermark", "watermark_column": "ts"},
+            {"mode": "incremental_parameter"},
+            {"mode": "cdc", "cdc": {"preset": "delta_cdf"}},
+        ],
+        ids=["incremental_watermark", "incremental_parameter", "cdc"],
+    )
+    def test_merge_delete_on_partial_load(
+        self, load: dict[str, Any], on_no_match_source: str
+    ) -> None:
+        write = {"mode": "merge", "on_no_match_source": on_no_match_source}
+        diags = incremental_config_diagnostics({"load": load, "write": write})
+        (diag,) = [d for d in diags if d.code == "C488"]
+        assert diag.severity is Severity.ERROR
+        assert diag.resolved_path == "/write/on_no_match_source"
+        assert diag.expected == ("ignore",)
+
+    @pytest.mark.parametrize(
+        ("load", "on_no_match_source"),
+        [
+            ({"mode": "full"}, "delete"),
+            ({"mode": "incremental_parameter"}, "ignore"),
+            ({"mode": "cdc", "cdc": {"preset": "delta_cdf"}}, "ignore"),
+        ],
+        ids=["full-delete", "incremental-ignore", "cdc-ignore"],
+    )
+    def test_merge_delete_allowed(self, load: dict[str, Any], on_no_match_source: str) -> None:
+        write = {"mode": "merge", "on_no_match_source": on_no_match_source}
+        diags = incremental_config_diagnostics({"load": load, "write": write})
+        assert "C488" not in _codes(diags)
+
+    def test_merge_delete_without_load_block_is_a_full_load(self) -> None:
+        write = {"mode": "merge", "on_no_match_source": "delete"}
+        assert incremental_config_diagnostics({"write": write}) == []
+
+    def test_merge_delete_on_a_hydrated_dimension_thread(self) -> None:
+        thread = Thread.model_validate(
+            _thread(
+                target={
+                    "alias": "gold.dim",
+                    "dimension": {
+                        "business_key": ["id"],
+                        "surrogate_key": {"name": "sk", "columns": ["id"]},
+                    },
+                },
+                write={"on_no_match_source": "soft_delete", "soft_delete_column": "gone"},
+                load={"mode": "incremental_parameter"},
+                name="dim",
+            )
+        )
+        assert "C488" in _codes(incremental_thread_diagnostics(thread))
+
+    def test_executor_entry_rejects_a_thread_built_in_code(self) -> None:
+        thread = Thread.model_validate(
+            _thread(
+                write={"mode": "merge", "match_keys": ["id"], "on_no_match_source": "delete"},
+                load={"mode": "incremental_parameter"},
+                name="fact",
+            )
+        )
+        with pytest.raises(ExecutionError) as exc_info:
+            _reject_invalid_incremental(thread)
+        assert exc_info.value.thread_name == "fact"
+        assert "on_no_match_source: delete" in str(exc_info.value)
 
     def test_strings_are_rendered_from_the_diagnostics(self) -> None:
         config = {"load": {"mode": "cdc"}, "write": {"mode": "append"}}
@@ -172,7 +243,19 @@ def test_check_codes_are_registered_with_expected_severity() -> None:
     warnings = {"C483", "C484", "C490", "C491", "C492", "R121", "R123", "R125"}
     for code in sorted(warnings):
         assert REGISTRY[code].severity is Severity.WARNING
-    for code in ("C350", "C480", "C481", "C482", "C485", "C486", "C487", "R120", "R122", "R124"):
+    for code in (
+        "C350",
+        "C480",
+        "C481",
+        "C482",
+        "C485",
+        "C486",
+        "C487",
+        "C488",
+        "R120",
+        "R122",
+        "R124",
+    ):
         assert REGISTRY[code].severity is Severity.ERROR
 
 

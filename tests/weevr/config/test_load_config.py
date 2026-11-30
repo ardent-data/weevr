@@ -1631,6 +1631,49 @@ class TestLoadConfigCdcRules:
             load_config(project / "w.weave", project_root=project)
 
 
+class TestLoadConfigMergeDeleteLoadRule:
+    """Merge deletes on a partial load fail at load, also through a cascaded write."""
+
+    WRITE = {"mode": "merge", "match_keys": ["id"], "on_no_match_source": "delete"}
+    INCREMENTAL = {"mode": "incremental_parameter"}
+
+    @staticmethod
+    def _thread(**overrides: Any) -> dict[str, Any]:
+        return {
+            "config_version": "2.0",
+            "sources": {"s": {"type": "delta", "alias": "raw.c"}},
+            "target": {"path": "Tables/c"},
+            **overrides,
+        }
+
+    @staticmethod
+    def _c488(exc: ConfigError) -> list[Any]:
+        return [d for d in exc.diagnostics if d.code == "C488"]
+
+    def test_fails_on_the_thread_itself(self, make_project):
+        project = make_project(self._thread(write=self.WRITE, load=self.INCREMENTAL))
+        with pytest.raises(ConfigError) as exc_info:
+            load_config(project / "fact.thread", project_root=project)
+        (diag,) = self._c488(exc_info.value)
+        assert diag.file == str(project / "fact.thread")
+        assert diag.resolved_path == "/write/on_no_match_source"
+
+    def test_fails_with_a_cascaded_write_naming_the_thread(self, make_project):
+        project = make_project(
+            self._thread(load=self.INCREMENTAL), weave={"defaults": {"write": self.WRITE}}
+        )
+        with pytest.raises(ConfigError) as exc_info:
+            load_config(project / "w.weave", project_root=project)
+        (diag,) = self._c488(exc_info.value)
+        assert diag.node == "fact"
+
+    def test_cascaded_write_loads_with_a_full_load(self, make_project):
+        project = make_project(
+            self._thread(load={"mode": "full"}), weave={"defaults": {"write": self.WRITE}}
+        )
+        assert isinstance(load_config(project / "w.weave", project_root=project), Weave)
+
+
 class TestLoadConfigDimensionWriteMode:
     """Any write.mode on a dimension thread gets the one dimension error."""
 
