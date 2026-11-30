@@ -209,6 +209,21 @@ class DimensionMergeBuilder:
         flag = self.soft_delete_column()
         return [c for c in cols if c != flag]
 
+    def soft_deleted_sql(self, alias: str) -> str | None:
+        """Return a SQL predicate true for a soft-deleted row of ``alias``.
+
+        Args:
+            alias: The table alias the predicate refers to (e.g. ``"target"``).
+
+        Returns:
+            The predicate, or ``None`` when soft delete is not configured.
+        """
+        flag = self.soft_delete_column()
+        if flag is None:
+            return None
+        value = "true" if self.build_write_config().soft_delete_value else "false"
+        return f"{alias}.{quote_identifier(flag)} <=> {value}"
+
     def soft_delete_column(self) -> str | None:
         """Return the soft-delete column the engine manages, if any.
 
@@ -460,7 +475,11 @@ def _execute_versioned_merge(
         # New-version rows: source rows that matched a current row whose hash changed.
         is_matched = F.col(f"tgt.{current_marker}").isNotNull()
         src_cols = [F.col(f"src.{c}") for c in source_df.columns]
-        closing_df = joined.filter(is_matched & version_changed).select(src_cols)
+        # A soft-deleted current row whose entity is back in the source closes
+        # too: the entity returns as a new, active version.
+        revived_sql = builder.soft_deleted_sql("tgt")
+        revived = F.expr(revived_sql) if revived_sql else F.lit(False)
+        closing_df = joined.filter(is_matched & (version_changed | revived)).select(src_cols)
 
         # A key with closed history but no current row (its current row was
         # deleted when it left the source) matches its closed rows in the
@@ -539,6 +558,9 @@ def _execute_versioned_merge(
                 f"source.{quote_identifier(c)} != target.{quote_identifier(c)}"
                 for c in version_hash_cols
             )
+            target_revived = builder.soft_deleted_sql("target")
+            if target_revived:
+                version_change_sql = f"{version_change_sql} OR {target_revived}"
             close_cond = (
                 f"target.{quote_identifier(scd.is_current)} = true AND ({version_change_sql})"
             )
@@ -622,6 +644,11 @@ def _execute_standard_merge(
         )
     else:
         change_cond = "1 = 0"
+    # A soft-deleted row whose entity is back in the source is updated too,
+    # which resets its flag to the active value.
+    revived_sql = builder.soft_deleted_sql("target")
+    if revived_sql:
+        change_cond = f"{change_cond} OR {revived_sql}"
 
     # Build update set (exclude BK, static, SCD, SK)
     static_cols = set(builder.get_static_columns())

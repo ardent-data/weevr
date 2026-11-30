@@ -1758,3 +1758,71 @@ class TestSoftDeleteColumn:
         columns = ["customer_id", "email", "tier", "name", "is_deleted"]
         assert "is_deleted" not in builder.resolve_overwrite_columns(columns)
         assert "name" in builder.resolve_overwrite_columns(columns)
+
+
+@pytest.mark.spark
+class TestSoftDeleteRevival:
+    """A soft-deleted entity that reappears is active again."""
+
+    SCHEMA = "customer_id string, name string"
+    SOFT = _write_overrides(
+        on_no_match_source="soft_delete",
+        soft_delete_column="is_deleted",
+        soft_delete_active_value=False,
+    )
+
+    def _run(self, spark, path, dim, batches):  # type: ignore[no-untyped-def]
+        return [
+            _merge(spark, path, dim, rows, f"2026-{m:02d}-01", write=self.SOFT, schema=self.SCHEMA)
+            for m, rows in enumerate(batches, start=1)
+        ]
+
+    @staticmethod
+    def _versions(spark, path):  # type: ignore[no-untyped-def]
+        rows = spark.read.format("delta").load(path).collect()
+        return sorted(
+            (r["name"], r["_is_current"], r["is_deleted"], str(r["_valid_to"])[:10]) for r in rows
+        )
+
+    def test_versioned_same_attributes_gets_a_new_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_revive_same")
+        results = self._run(spark, path, _versioned_dim(), [[("a", "x")], [], [("a", "x")]])
+
+        closed, current = sorted(self._versions(spark, path), key=lambda v: v[1])
+        assert closed[:3] == ("x", False, True)
+        assert closed[3] == "2026-03-01"
+        assert current[:3] == ("x", True, False)
+        assert (results[-1].rows_versioned, results[-1].rows_inserted) == (1, 0)
+
+    def test_versioned_changed_attributes_close_once(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_revive_changed")
+        results = self._run(spark, path, _versioned_dim(), [[("a", "x")], [], [("a", "y")]])
+
+        assert [v[:3] for v in self._versions(spark, path)] == [
+            ("x", False, True),
+            ("y", True, False),
+        ]
+        assert (results[-1].rows_versioned, results[-1].rows_inserted) == (1, 0)
+
+    @pytest.mark.parametrize("name", ["x", "y"], ids=["same", "changed"])
+    def test_standard_is_unflagged_in_place(
+        self, spark: SparkSession, tmp_delta_path, name
+    ) -> None:
+        path = tmp_delta_path("dim_revive_standard")
+        results = self._run(spark, path, _make_dim(), [[("a", "x")], [], [("a", name)]])
+
+        rows = spark.read.format("delta").load(path).collect()
+        assert [(r["name"], r["is_deleted"]) for r in rows] == [(name, False)]
+        assert results[-1].rows_overwritten == 1
+
+    def test_unflagged_rows_are_not_revived(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_revive_none")
+        batch = [("a", "x"), ("b", "y")]
+        results = self._run(spark, path, _versioned_dim(), [batch, batch])
+
+        assert len(self._versions(spark, path)) == 2
+        assert (results[-1].rows_versioned, results[-1].rows_inserted) == (0, 0)
