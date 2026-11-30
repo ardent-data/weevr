@@ -989,3 +989,75 @@ class TestCdcThreadRules:
             }
         )
         assert thread.target.dimension is not None
+
+
+class TestMergeDeleteLoadRule:
+    """Merge deletes need a full load: a partial batch isn't the whole source."""
+
+    PARTIAL_LOADS = {
+        "incremental_watermark": {
+            "mode": "incremental_watermark",
+            "watermark_column": "ts",
+            "watermark_type": "timestamp",
+        },
+        "incremental_parameter": {"mode": "incremental_parameter"},
+        "cdc": {"mode": "cdc", "cdc": {"preset": "delta_cdf"}},
+    }
+    DIMENSION = {
+        "business_key": ["id"],
+        "surrogate_key": {"name": "sk", "columns": ["id"]},
+        "change_detection": {"attrs": {"columns": ["name"], "on_change": "overwrite"}},
+    }
+
+    @staticmethod
+    def _write(on_no_match_source: str) -> dict:
+        write: dict = {
+            "mode": "merge",
+            "match_keys": ["id"],
+            "on_no_match_source": on_no_match_source,
+        }
+        if on_no_match_source == "soft_delete":
+            write["soft_delete_column"] = "is_deleted"
+        return write
+
+    @staticmethod
+    def _thread(write: dict, load: dict | None, target: dict | None = None) -> Thread:
+        config: dict = {
+            "name": "t",
+            "config_version": "1.0",
+            "sources": {"main": {"type": "delta", "alias": "raw.orders"}},
+            "target": target or {"path": "Tables/orders"},
+            "write": write,
+        }
+        if load is not None:
+            config["load"] = load
+        return Thread.model_validate(config)
+
+    @pytest.mark.parametrize("on_no_match_source", ["delete", "soft_delete"])
+    @pytest.mark.parametrize("load_mode", sorted(PARTIAL_LOADS))
+    def test_rejected_on_partial_loads(self, on_no_match_source, load_mode):
+        with pytest.raises(ValidationError, match=r"only safe with load\.mode: full") as exc:
+            self._thread(self._write(on_no_match_source), self.PARTIAL_LOADS[load_mode])
+        message = str(exc.value)
+        assert f"on_no_match_source: {on_no_match_source}" in message
+        assert f"load.mode: {load_mode}" in message
+
+    @pytest.mark.parametrize("on_no_match_source", ["delete", "soft_delete"])
+    @pytest.mark.parametrize("load", [{"mode": "full"}, None], ids=["full", "no-load-block"])
+    def test_allowed_on_full_loads(self, on_no_match_source, load):
+        thread = self._thread(self._write(on_no_match_source), load)
+        assert thread.write is not None
+        assert thread.write.on_no_match_source == on_no_match_source
+
+    @pytest.mark.parametrize("load_mode", sorted(PARTIAL_LOADS))
+    def test_ignore_allowed_on_every_load_mode(self, load_mode):
+        thread = self._thread(self._write("ignore"), self.PARTIAL_LOADS[load_mode])
+        assert thread.load is not None
+
+    def test_dimension_target_rejected_on_incremental_load(self):
+        with pytest.raises(ValidationError, match=r"only safe with load\.mode: full"):
+            self._thread(
+                {"on_no_match_source": "delete"},
+                self.PARTIAL_LOADS["incremental_watermark"],
+                target={"path": "Tables/dim", "dimension": self.DIMENSION},
+            )
