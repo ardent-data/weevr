@@ -1503,6 +1503,42 @@ class TestLoadConfigCdcRules:
             load_config(project / "w.weave", project_root=project)
 
 
+class TestLoadConfigMergeDeleteLoadRule:
+    """Merge deletes on a partial load fail at load, also through a cascaded write."""
+
+    WRITE = {"mode": "merge", "match_keys": ["id"], "on_no_match_source": "delete"}
+    INCREMENTAL = {"mode": "incremental_parameter"}
+
+    @staticmethod
+    def _thread(**overrides: Any) -> dict[str, Any]:
+        return {
+            "config_version": "1.0",
+            "sources": {"s": {"type": "delta", "alias": "raw.c"}},
+            "target": {"path": "Tables/c"},
+            **overrides,
+        }
+
+    def test_fails_on_the_thread_itself(self, make_project):
+        project = make_project(self._thread(write=self.WRITE, load=self.INCREMENTAL))
+        with pytest.raises(ConfigError, match=r"only safe with load\.mode: full") as exc_info:
+            load_config(project / "fact.thread", project_root=project)
+        assert exc_info.value.file_path == str(project / "fact.thread")
+
+    def test_fails_with_a_cascaded_write_naming_the_thread(self, make_project):
+        project = make_project(
+            self._thread(load=self.INCREMENTAL), weave={"defaults": {"write": self.WRITE}}
+        )
+        with pytest.raises(ConfigError, match=r"only safe with load\.mode: full") as exc_info:
+            load_config(project / "w.weave", project_root=project)
+        assert "'fact'" in str(exc_info.value)
+
+    def test_cascaded_write_loads_with_a_full_load(self, make_project):
+        project = make_project(
+            self._thread(load={"mode": "full"}), weave={"defaults": {"write": self.WRITE}}
+        )
+        assert isinstance(load_config(project / "w.weave", project_root=project), Weave)
+
+
 class TestLoadConfigDimensionWriteMode:
     """Any write.mode on a dimension thread gets the one dimension error."""
 

@@ -252,6 +252,26 @@ class Thread(FrozenBase):
         return self
 
     @model_validator(mode="after")
+    def _validate_merge_delete_load(self) -> "Thread":
+        """Require a full load for merge deletes.
+
+        ``on_no_match_source`` acts on every target row missing from the batch.
+        Only a full load's batch is the whole source; an incremental or CDC
+        batch would delete (or flag) every row outside it, and an empty batch
+        would empty the target.
+        """
+        if self.write is None or self.write.on_no_match_source == "ignore":
+            return self
+        if self.load is None or self.load.mode == "full":
+            return self
+        raise ValueError(
+            f"write.on_no_match_source: {self.write.on_no_match_source} acts on every target "
+            f"row missing from the batch, so it is only safe with load.mode: full "
+            f"(got load.mode: {self.load.mode}); set load.mode: full, or "
+            f"on_no_match_source: ignore"
+        )
+
+    @model_validator(mode="after")
     def _validate_with_block(self) -> "Thread":
         """Validate the with: block for name collisions, forward refs, and alias uniqueness."""
         if self.with_ is None:
