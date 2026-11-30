@@ -10,16 +10,16 @@ from __future__ import annotations
 import contextlib
 import logging
 from dataclasses import dataclass
-from functools import reduce
 from typing import Any
 
 from pyspark import StorageLevel
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from weevr.delta import resolve_delta_table
+from weevr.delta import is_table_alias, read_delta, resolve_delta_table
 from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
+from weevr.operations.batch_keys import require_unique_keys
 from weevr.operations.hashing import resolve_unassigned_columns
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.writers import quote_identifier
@@ -204,7 +204,37 @@ class DimensionMergeBuilder:
         if auto_group is None or auto_group.on_change == "overwrite":
             remainder = resolve_unassigned_columns(df_columns, self._config, self._audit_columns)
             cols.extend(c for c in remainder if c not in cols)
-        return cols
+        # The soft-delete flag is engine-managed: overwriting it in place would
+        # re-stamp closed history and undo deletes on matched rows.
+        flag = self.soft_delete_column()
+        return [c for c in cols if c != flag]
+
+    def soft_deleted_sql(self, alias: str) -> str | None:
+        """Return a SQL predicate true for a soft-deleted row of ``alias``.
+
+        Args:
+            alias: The table alias the predicate refers to (e.g. ``"target"``).
+
+        Returns:
+            The predicate, or ``None`` when soft delete is not configured.
+        """
+        flag = self.soft_delete_column()
+        if flag is None:
+            return None
+        value = "true" if self.build_write_config().soft_delete_value else "false"
+        return f"{alias}.{quote_identifier(flag)} <=> {value}"
+
+    def soft_delete_column(self) -> str | None:
+        """Return the soft-delete column the engine manages, if any.
+
+        Returns:
+            The column name when ``on_no_match_source`` is ``soft_delete``,
+            else ``None``.
+        """
+        write = self.build_write_config()
+        if write.on_no_match_source != "soft_delete":
+            return None
+        return write.soft_delete_column
 
     def get_overwrite_hash_columns(self) -> list[str]:
         """Return the hash output columns of overwrite groups.
@@ -291,9 +321,20 @@ def execute_dimension_merge(
 
     Returns:
         DimensionMergeResult with row-level metrics.
+
+    Raises:
+        ExecutionError: When the batch holds a business key more than once
+            (compared null-safely); nothing is written.
     """
     config = builder.config
     result = DimensionMergeResult()
+
+    # A key appearing twice would write two current rows (or fail inside
+    # Delta for an existing key); refuse the batch before anything is written.
+    # The check is one aggregation over the batch: an uncached source plan is
+    # evaluated once for it and again by the write.
+    require_unique_keys(source_df, list(config.business_key), "business key")
+    source_df = _with_soft_delete_column(source_df, builder)
 
     if handle is None:
         handle = TargetHandle(spark, target_path)
@@ -319,6 +360,10 @@ def execute_dimension_merge(
         handle.mark_exists()
         return result
 
+    # Before either merge reads the target or notes its version, so the
+    # merge's counts stay attributed to its own commit.
+    _ensure_soft_delete_column(spark, target_path, builder)
+
     if config.track_history and builder.has_version_groups():
         return _execute_versioned_merge(
             spark, source_df, builder, target_path, run_timestamp, handle=handle, evolve=evolve
@@ -327,6 +372,112 @@ def execute_dimension_merge(
     return _execute_standard_merge(
         spark, source_df, builder, target_path, run_timestamp, handle=handle, evolve=evolve
     )
+
+
+def _with_soft_delete_column(source_df: DataFrame, builder: DimensionMergeBuilder) -> DataFrame:
+    """Give the batch the soft-delete column the target needs.
+
+    Rows the merge inserts or re-activates take ``soft_delete_active_value``
+    when it is set; otherwise a source value is kept, and a source without
+    the column gets nulls (active rows are null when no active value is set).
+    """
+    flag = builder.soft_delete_column()
+    if flag is None:
+        return source_df
+    active = builder.build_write_config().soft_delete_active_value
+    if active is not None:
+        return source_df.withColumn(flag, F.lit(active).cast("boolean"))
+    if flag not in source_df.columns:
+        return source_df.withColumn(flag, F.lit(None).cast("boolean"))
+    return source_df
+
+
+def _ensure_soft_delete_column(
+    spark: SparkSession, target_path: str, builder: DimensionMergeBuilder
+) -> None:
+    """Add the soft-delete column to a target written without it.
+
+    Earlier versions created soft-delete dimension targets without the
+    column, so every later merge failed. Existing rows take
+    ``soft_delete_active_value`` (null when it is unset). Adding the column
+    and filling it are two commits: if a run stops between them, the
+    existing rows keep nulls (active, but not equal to the active value)
+    until they are next updated.
+    """
+    flag = builder.soft_delete_column()
+    if flag is None or flag in read_delta(spark, target_path).columns:
+        return
+    if is_table_alias(target_path):
+        table_ref = target_path
+    else:
+        table_ref = f"delta.{quote_identifier(target_path)}"
+    spark.sql(f"ALTER TABLE {table_ref} ADD COLUMNS ({quote_identifier(flag)} BOOLEAN)")
+    active = builder.build_write_config().soft_delete_active_value
+    if active is not None:
+        resolve_delta_table(spark, target_path).update(set={flag: F.lit(active)})
+
+
+def _split_new_versions(
+    source_df: DataFrame,
+    target_all: DataFrame,
+    builder: DimensionMergeBuilder,
+    version_hash_cols: list[str],
+) -> tuple[DataFrame, DataFrame]:
+    """Find the batch rows a versioned merge inserts as new versions.
+
+    Args:
+        source_df: The batch, keys and hashes computed.
+        target_all: Every row of the target, current and closed.
+        builder: The dimension's merge builder.
+        version_hash_cols: Hash columns of the groups that version on change.
+
+    Returns:
+        ``(closing, reappearing)``, both with the batch's columns.
+        ``closing`` rows match a current row they close: a versioned group
+        changed, or the current row is soft-deleted and the entity is back.
+        ``reappearing`` rows have closed history but no current row (it was
+        deleted when the entity left the source); they insert without closing
+        anything, once per key however many closed rows it has. Without this
+        they would match their closed rows in the MERGE, and the new-entity
+        insert would never fire.
+    """
+    config = builder.config
+    scd = config.columns
+    bk_cols = config.business_key
+
+    # Detection compares against current rows only — closed versions would
+    # yield one new-version row per historical version. A constant marker
+    # tells a matched current row from no match without reading key values,
+    # which may be null (keys compare null-safely).
+    current_marker = "__dim_current__"
+    current = target_all.filter(F.col(scd.is_current) == True).withColumn(  # noqa: E712
+        current_marker, F.lit(True)
+    )
+    join_cond = [source_df[c].eqNullSafe(current[c]) for c in bk_cols]
+    joined = source_df.alias("src").join(current.alias("tgt"), join_cond, "left")
+
+    version_changed: Column = F.lit(False)
+    for hc in version_hash_cols:
+        version_changed = version_changed | (F.col(f"src.{hc}") != F.col(f"tgt.{hc}"))
+    revived_sql = builder.soft_deleted_sql("tgt")
+    revived = F.expr(revived_sql) if revived_sql else F.lit(False)
+
+    is_matched = F.col(f"tgt.{current_marker}").isNotNull()
+    src_cols = [F.col(f"src.{c}") for c in source_df.columns]
+    closing = joined.filter(is_matched & (version_changed | revived)).select(src_cols)
+
+    history_keys = (
+        target_all.filter(F.col(scd.is_current) == False)  # noqa: E712
+        .select(*bk_cols)
+        .distinct()
+    )
+    unmatched = joined.filter(~is_matched).select(src_cols)
+    reappearing = unmatched.join(
+        history_keys,
+        [unmatched[c].eqNullSafe(history_keys[c]) for c in bk_cols],
+        "left_semi",
+    )
+    return closing, reappearing
 
 
 def _execute_versioned_merge(
@@ -369,47 +520,22 @@ def _execute_versioned_merge(
                 if group.on_change == "version":
                     version_hash_cols.append(col_name)
 
-        # Read current target rows. Detection must always operate on current
-        # rows only — comparing against closed versions would produce one
-        # duplicate new-version row per historical version.
-        target_snap = spark.read.format("delta").load(target_path)
-        target_snap = target_snap.filter(
-            F.col(scd.is_current) == True  # noqa: E712
+        target_all = spark.read.format("delta").load(target_path)
+        closing_df, reappearing_df = _split_new_versions(
+            source_df, target_all, builder, version_hash_cols
         )
-
-        # Join source to target on BK to detect changes
-        join_cond = [source_df[c].eqNullSafe(target_snap[c]) for c in bk_cols]
-        joined = source_df.alias("src").join(target_snap.alias("tgt"), join_cond, "left")
-
-        # Build version change condition
-        if version_hash_cols:
-            version_changed = F.lit(False)
-            for hc in version_hash_cols:
-                version_changed = version_changed | (F.col(f"src.{hc}") != F.col(f"tgt.{hc}"))
-        else:
-            version_changed = F.lit(False)
-
-        # New-version rows: source rows where BK matched but hash changed.
-        # Check ALL target-side BK columns to handle composite keys correctly.
-        is_matched = reduce(
-            lambda a, c: a & F.col(f"tgt.{c}").isNotNull(),
-            bk_cols[1:],
-            F.col(f"tgt.{bk_cols[0]}").isNotNull(),
-        )
-        new_versions = joined.filter(is_matched & version_changed)
-
-        # Select only source columns for new version rows
-        src_cols = [F.col(f"src.{c}") for c in source_df.columns]
-        new_version_df = new_versions.select(src_cols)
+        new_version_df = closing_df.unionByName(reappearing_df)
 
         # With overwrite columns the MERGE's matched-update count mixes closes
-        # and in-place updates, so the new versions are counted to split them.
-        # The frame is persisted so the MERGE reuses the counted rows.
+        # and in-place updates, so the closing rows are counted to split them
+        # (reappearing rows insert without closing anything). The frame is
+        # persisted so the MERGE reuses the counted rows.
         overwrite_cols = builder.resolve_overwrite_columns(source_df.columns)
         count_versions = bool(overwrite_cols)
         if count_versions:
-            new_version_df = new_version_df.persist(StorageLevel.MEMORY_AND_DISK)
-            cached.append(new_version_df)
+            closing_df = closing_df.persist(StorageLevel.MEMORY_AND_DISK)
+            cached.append(closing_df)
+            new_version_df = closing_df.unionByName(reappearing_df)
 
         # Tag the new-version rows with a unique marker column so the MERGE
         # sees them as "not matched" (different BK value via the marker).
@@ -439,7 +565,7 @@ def _execute_versioned_merge(
             for c in [*overwrite_cols, *builder.get_overwrite_hash_columns()]
             if c in source_df.columns
         }
-        target_cols = set(target_snap.columns)
+        target_cols = set(target_all.columns)
         overwrite_changed_sql = " OR ".join(
             f"NOT (source.{quote_identifier(c)} <=> target.{quote_identifier(c)})"
             for c in overwrite_cols
@@ -458,6 +584,9 @@ def _execute_versioned_merge(
                 f"source.{quote_identifier(c)} != target.{quote_identifier(c)}"
                 for c in version_hash_cols
             )
+            target_revived = builder.soft_deleted_sql("target")
+            if target_revived:
+                version_change_sql = f"{version_change_sql} OR {target_revived}"
             close_cond = (
                 f"target.{quote_identifier(scd.is_current)} = true AND ({version_change_sql})"
             )
@@ -495,7 +624,7 @@ def _execute_versioned_merge(
         )
 
         pre_version = handle.current_version() if handle is not None else None
-        closes = new_version_df.count() if count_versions else None
+        closes = closing_df.count() if count_versions else None
         merger.execute()
     finally:
         for frame in cached:
@@ -541,6 +670,11 @@ def _execute_standard_merge(
         )
     else:
         change_cond = "1 = 0"
+    # A soft-deleted row whose entity is back in the source is updated too,
+    # which resets its flag to the active value.
+    revived_sql = builder.soft_deleted_sql("target")
+    if revived_sql:
+        change_cond = f"{change_cond} OR {revived_sql}"
 
     # Build update set (exclude BK, static, SCD, SK)
     static_cols = set(builder.get_static_columns())
@@ -592,9 +726,11 @@ def _populate_merge_result(
     On the versioned path, one close corresponds to exactly one
     new-version insert (single current row per entity), so new-entity
     inserts are total inserts minus closes. ``closes`` is the counted
-    number of new versions when the merge also updates overwrite columns
-    in place; matched updates beyond it are in-place updates. Without it,
-    every matched update is a close. ``rows_unchanged`` stays
+    number of rows that close a current row (a changed or revived entity)
+    when the merge also updates overwrite columns in place; matched updates
+    beyond it are in-place updates. Without it, every matched update is a
+    close. A reappearing entity (closed history, no current row) inserts a
+    version without closing anything, so it counts as a new insert. ``rows_unchanged`` stays
     absent by decision — no Delta metric expresses it. Metrics absent or
     guard-rejected: warn and leave zeros, never a corrupted number.
     """
