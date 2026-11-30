@@ -16,7 +16,7 @@ from pyspark import StorageLevel
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from weevr.delta import resolve_delta_table
+from weevr.delta import is_table_alias, read_delta, resolve_delta_table
 from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.batch_keys import require_unique_keys
@@ -204,7 +204,22 @@ class DimensionMergeBuilder:
         if auto_group is None or auto_group.on_change == "overwrite":
             remainder = resolve_unassigned_columns(df_columns, self._config, self._audit_columns)
             cols.extend(c for c in remainder if c not in cols)
-        return cols
+        # The soft-delete flag is engine-managed: overwriting it in place would
+        # re-stamp closed history and undo deletes on matched rows.
+        flag = self.soft_delete_column()
+        return [c for c in cols if c != flag]
+
+    def soft_delete_column(self) -> str | None:
+        """Return the soft-delete column the engine manages, if any.
+
+        Returns:
+            The column name when ``on_no_match_source`` is ``soft_delete``,
+            else ``None``.
+        """
+        write = self.build_write_config()
+        if write.on_no_match_source != "soft_delete":
+            return None
+        return write.soft_delete_column
 
     def get_overwrite_hash_columns(self) -> list[str]:
         """Return the hash output columns of overwrite groups.
@@ -302,6 +317,7 @@ def execute_dimension_merge(
     # A key appearing twice would write two current rows (or fail inside
     # Delta for an existing key); refuse the batch before anything is written.
     require_unique_keys(source_df, list(config.business_key), "business key")
+    source_df = _with_soft_delete_column(source_df, builder)
 
     if handle is None:
         handle = TargetHandle(spark, target_path)
@@ -327,6 +343,10 @@ def execute_dimension_merge(
         handle.mark_exists()
         return result
 
+    # Before either merge reads the target or notes its version, so the
+    # merge's counts stay attributed to its own commit.
+    _ensure_soft_delete_column(spark, target_path, builder)
+
     if config.track_history and builder.has_version_groups():
         return _execute_versioned_merge(
             spark, source_df, builder, target_path, run_timestamp, handle=handle, evolve=evolve
@@ -335,6 +355,43 @@ def execute_dimension_merge(
     return _execute_standard_merge(
         spark, source_df, builder, target_path, run_timestamp, handle=handle, evolve=evolve
     )
+
+
+def _with_soft_delete_column(source_df: DataFrame, builder: DimensionMergeBuilder) -> DataFrame:
+    """Give the batch the soft-delete column the target needs.
+
+    Rows the merge inserts or re-activates take ``soft_delete_active_value``
+    when it is set; otherwise a source value is kept, and a source without
+    the column gets nulls (active rows are null when no active value is set).
+    """
+    flag = builder.soft_delete_column()
+    if flag is None:
+        return source_df
+    active = builder.build_write_config().soft_delete_active_value
+    if active is not None:
+        return source_df.withColumn(flag, F.lit(active).cast("boolean"))
+    if flag not in source_df.columns:
+        return source_df.withColumn(flag, F.lit(None).cast("boolean"))
+    return source_df
+
+
+def _ensure_soft_delete_column(
+    spark: SparkSession, target_path: str, builder: DimensionMergeBuilder
+) -> None:
+    """Add the soft-delete column to a target written without it.
+
+    Earlier versions created soft-delete dimension targets without the
+    column, so every later merge failed. Existing rows take
+    ``soft_delete_active_value`` (null when it is unset).
+    """
+    flag = builder.soft_delete_column()
+    if flag is None or flag in read_delta(spark, target_path).columns:
+        return
+    table_ref = target_path if is_table_alias(target_path) else f"delta.`{target_path}`"
+    spark.sql(f"ALTER TABLE {table_ref} ADD COLUMNS ({quote_identifier(flag)} BOOLEAN)")
+    active = builder.build_write_config().soft_delete_active_value
+    if active is not None:
+        resolve_delta_table(spark, target_path).update(set={flag: F.lit(active)})
 
 
 def _execute_versioned_merge(
