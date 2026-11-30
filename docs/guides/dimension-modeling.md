@@ -20,6 +20,13 @@ target:
     track_history: true
 ```
 
+Each business key must appear once per batch. A batch that holds a key
+more than once fails before anything is written, naming the key columns
+and a few of the repeated keys; de-duplicate the batch on the business key
+first (a `dedup` on the source, for example). Keys compare null-safely, so
+a null business key is a value like any other: two rows with a null key
+are duplicates, and a null-keyed entity is versioned like any other.
+
 ## Composable Behavioral Flags
 
 ### track_history
@@ -265,6 +272,20 @@ apply to the **current row only**. Closed history rows are never deleted and
 never re-stamped — an entity that disappears from the source keeps its full
 version history; only its current row is removed or flagged. Seeded system
 members are always excluded from both actions.
+
+The engine manages the soft-delete column: it creates it on the first
+write (and adds it to a target written without it), sets
+`soft_delete_value` on rows that leave the source, and writes
+`soft_delete_active_value` on rows it inserts or brings back (null when
+that is unset). The source doesn't need to carry the column.
+
+An entity that comes back after it left the source is current again:
+
+- On a versioned dimension, it gets a new current version. After `delete`,
+  the new version follows its closed history; after `soft_delete`, the
+  flagged row is closed at that run's time and the new version is active.
+- On a standard dimension, a deleted entity is inserted again and a
+  soft-deleted one is unflagged in place.
 
 Both need a full load (`load.mode: full`, or no `load` block): they act on
 every entity missing from the batch, so an incremental batch would remove or
