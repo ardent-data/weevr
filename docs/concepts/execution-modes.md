@@ -440,11 +440,20 @@ by operation precedence — a delete outranks an update, which outranks an
 insert — so a key that changes many times between runs merges cleanly to
 its final state.
 
+A delete followed by an insert for the same key is a replacement: the key
+ends with the inserted row's values. That holds when the insert comes later
+in the window (a row deleted and re-inserted between runs) and when both
+share a position. A Delta overwrite or `replaceWhere` emits a delete and an
+insert for every row it rewrites at one commit version, so a CDC target fed
+by an overwritten source keeps its rows. A replacement of a row the target
+holds counts as an update.
+
 An insert or update for a key the target doesn't hold yet inserts the row,
 so a key inserted and then updated in one window lands with its updated
 values. A delete for a key the target doesn't hold changes nothing, and so
-does an insert for a key it already holds. The run's insert, update, and
-delete counts are the target rows the merge changed.
+does an insert for a key it already holds when no delete comes before it in
+the window. The run's insert, update, and delete counts are the target rows
+the merge changed.
 
 A change row whose ordering value is NULL (or unparseable under
 `watermark_format`) fails the merge with a clear error: a change that
