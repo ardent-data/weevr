@@ -379,6 +379,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "dimension-keys-field",
         "A thread with a dimension target sets a keys field that belongs in the dimension block.",
     ),
+    _config(
+        "C488",
+        "merge-delete-partial-load",
+        "A thread sets write.on_no_match_source to delete or soft_delete but does not load in "
+        "full, so each run would remove every target row outside its batch.",
+    ),
     _config_warning(
         "C490",
         "scope-defaults-execution-ignored",

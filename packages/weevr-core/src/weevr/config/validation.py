@@ -345,6 +345,9 @@ def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
       slice (``C482``).
     - ``watermark_inclusive=True`` with ``write.mode: append`` is risky
       (warning ``C484``).
+    - ``write.on_no_match_source: delete`` or ``soft_delete`` acts on every
+      target row missing from the batch, so it needs ``load.mode: full``
+      (``C488``).
 
     Args:
         thread_config: The resolved thread config dict.
@@ -427,6 +430,19 @@ def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
             )
         )
 
+    on_no_match_source = write.get("on_no_match_source", "ignore")
+    if mode != "full" and on_no_match_source in ("delete", "soft_delete"):
+        found.append(
+            diagnostic(
+                "C488",
+                f"write.on_no_match_source: {on_no_match_source} acts on every target row "
+                f"missing from the batch, so it is only safe with load.mode: full "
+                f"(got load.mode: {mode}); set load.mode: full, or on_no_match_source: ignore",
+                resolved_path="/write/on_no_match_source",
+                expected=["ignore"],
+            )
+        )
+
     return found
 
 
@@ -454,7 +470,10 @@ def _incremental_input(thread: Thread, authored: dict[str, Any] | None) -> dict[
             load_raw["cdc"] = load.cdc.model_dump()
     config: dict[str, Any] = {"load": load_raw}
     if thread.write is not None:
-        config["write"] = {"mode": thread.write.mode}
+        config["write"] = {
+            "mode": thread.write.mode,
+            "on_no_match_source": thread.write.on_no_match_source,
+        }
     written = authored or {}
     config["steps"] = written.get("steps", [])
     config["sources"] = written.get("sources", {})

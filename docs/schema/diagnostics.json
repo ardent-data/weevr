@@ -652,6 +652,16 @@
       "docs_anchor": "c487"
     },
     {
+      "code": "C488",
+      "name": "merge-delete-partial-load",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread sets write.on_no_match_source to delete or soft_delete but does not load in full, so each run would remove every target row outside its batch.",
+      "docs_anchor": "c488"
+    },
+    {
       "code": "C490",
       "name": "scope-defaults-execution-ignored",
       "category": "config",
