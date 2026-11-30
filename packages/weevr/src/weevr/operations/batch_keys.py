@@ -17,6 +17,10 @@ def require_unique_keys(df: DataFrame, keys: list[str], label: str) -> None:
     null in the same positions with equal values elsewhere, are duplicates
     of each other, as they are in a null-safe merge.
 
+    The check is one aggregation (a group-by on the keys) and a small
+    collect; when ``df`` isn't cached, its plan runs once for the check and
+    again for the write.
+
     Args:
         df: The batch about to be written.
         keys: The key columns that must identify one row.

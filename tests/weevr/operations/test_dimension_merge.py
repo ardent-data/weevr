@@ -1753,6 +1753,51 @@ class TestSoftDeleteColumn:
 
         assert self._flags(spark, path) == [("C1", "A", True, True), ("C2", "B", True, expected)]
 
+    def test_column_is_added_on_a_catalog_table(
+        self, spark: SparkSession, tmp_path, request
+    ) -> None:
+        spark.sql(f"CREATE DATABASE dim_sd_alias LOCATION '{tmp_path / 'dim_sd_alias.db'}'")
+        request.addfinalizer(lambda: spark.sql("DROP DATABASE IF EXISTS dim_sd_alias CASCADE"))
+        alias = "dim_sd_alias.customers"
+        dim = _make_dim()
+        first = compute_dimension_keys(
+            spark.createDataFrame([("C1", "A"), ("C2", "B")], self.SCHEMA), dim
+        )
+        DimensionMergeBuilder(dim).inject_scd_columns(first, "2026-01-01").write.format(
+            "delta"
+        ).saveAsTable(alias)
+
+        _merge(
+            spark,
+            alias,
+            dim,
+            [("C1", "A")],
+            "2026-02-01",
+            write=self._soft(False),
+            schema=self.SCHEMA,
+        )
+
+        rows = sorted((r["customer_id"], r["is_deleted"]) for r in spark.table(alias).collect())
+        assert rows == [("C1", False), ("C2", True)]
+
+    def test_column_is_added_on_a_path_with_a_backtick(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_sd_tick`path")
+        dim = _make_dim()
+        _merge(spark, path, dim, [("C1", "A"), ("C2", "B")], "2026-01-01", schema=self.SCHEMA)
+        _merge(
+            spark,
+            path,
+            dim,
+            [("C1", "A")],
+            "2026-02-01",
+            write=self._soft(False),
+            schema=self.SCHEMA,
+        )
+
+        assert self._flags(spark, path) == [("C1", "A", True, False), ("C2", "B", True, True)]
+
     def test_flag_column_is_never_an_overwrite_column(self) -> None:
         builder = DimensionMergeBuilder(_ow_dim(), write_overrides=self._soft(False))
         columns = ["customer_id", "email", "tier", "name", "is_deleted"]
