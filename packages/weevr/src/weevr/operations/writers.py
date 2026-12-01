@@ -15,6 +15,7 @@ from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.seed import SeedConfig
 from weevr.model.target import Target
 from weevr.model.write import WriteConfig
+from weevr.operations.batch_keys import require_non_null_keys, require_unique_keys
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.seeding import execute_seeds
 from weevr.operations.target_handle import CommitStamp, TargetHandle
@@ -219,6 +220,12 @@ def write_target(
             f"the target may already exist and the first-write path would "
             f"overwrite it; resolve the probe failure and re-run"
         )
+
+    if mode == "merge" and write_config is not None and write_config.match_keys:
+        # Before the batch is written, so a failing batch writes none of its rows.
+        # Rows with a null match key never match under ``=`` and are
+        # inserted as documented, so they aren't duplicates here.
+        require_unique_keys(df, write_config.match_keys, "match key", ignore_null_keys=True)
 
     try:
         # Merge keeps an eager input count — merge metrics express outcome
@@ -596,8 +603,13 @@ def execute_cdc_merge(
     Before counting and merging, the change window is reduced to the
     latest state per key: the CDF preset orders by ``_commit_version``;
     generic CDC orders by the watermark column carried on ``load_config``.
-    A generic mapping without a watermark column (insert-only feeds) is
-    not reduced — every row is treated as an event.
+    A generic mapping without a watermark column (insert-only feeds) needs
+    no change ordering and is not reduced: each row is an insert, and the
+    window must hold each match key once.
+
+    Every window must have non-null match keys. A window that breaks either
+    rule fails before any of its rows are written. A key the target already holds
+    is left unchanged by an insert, so replaying a window is a no-op.
 
     An insert or update whose key is not in the target inserts the row; a
     matched update or delete applies to the existing row. A delete followed
@@ -629,7 +641,8 @@ def execute_cdc_merge(
         window's operation counts instead.
 
     Raises:
-        ExecutionError: If the merge operation fails.
+        ExecutionError: If the window has a null match key, an insert-only
+            window repeats a match key, or the merge operation fails.
     """
     if not write_config.match_keys:
         raise ExecutionError("CDC merge requires 'match_keys' on write_config")
@@ -654,6 +667,10 @@ def execute_cdc_merge(
     recognized_ops = [v for v in (insert_val, update_val, delete_val) if v]
     if recognized_ops:
         df = df.filter(F.col(op_col).isin(recognized_ops))
+
+    # The merge matches with plain ``=``: a null match key would insert a row
+    # per update and count deletes that remove nothing.
+    require_non_null_keys(df, write_config.match_keys, "match key")
 
     # Reduce the window to the latest state per key — Delta MERGE rejects
     # multiple source rows matching one target row, and a key changing more
@@ -699,7 +716,10 @@ def execute_cdc_merge(
             delete_value=delete_val,
         )
     else:
-        # Unordered (insert-only) feeds are not reduced: no row replaces another.
+        # Unordered (insert-only) feeds are not reduced: no row replaces another,
+        # so a key repeated in the window would be inserted once per row.
+        # Reduced windows hold one row per key already.
+        require_unique_keys(df, write_config.match_keys, "match key")
         df = df.withColumn(_CDC_REPLACE_COL, F.lit(False))
 
     counts: dict[str, int] = {"inserts": 0, "updates": 0, "deletes": 0}

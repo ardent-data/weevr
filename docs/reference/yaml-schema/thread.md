@@ -1131,7 +1131,7 @@ Controls how data is written to the target.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `mode` | `string` | no | `"overwrite"` | Write mode: `"overwrite"`, `"append"`, `"merge"` |
-| `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. |
+| `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. Each batch must hold each key once, or the run fails before the write. |
 | `on_match` | `string` | no | `"update"` | Merge behavior when a match is found: `"update"` or `"ignore"` |
 | `on_no_match_target` | `string` | no | `"insert"` | Merge behavior for new source rows: `"insert"` or `"ignore"` |
 | `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"delete"`, `"soft_delete"`, `"ignore"`. `"delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. |

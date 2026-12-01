@@ -260,8 +260,9 @@ correspond to which target rows. Choosing the right match keys is critical
 for correct idempotent behavior:
 
 - Match keys should uniquely identify a business entity in the target table.
-- If match keys are not unique, the merge may produce unexpected results
-  (multiple source rows matching the same target row, or vice versa).
+- Each batch must hold each match key once. A batch that repeats a match key
+  fails before any of its rows are written; de-duplicate it on the match keys first
+  (for example with a source `dedup`).
 - The `keys.business_key` declaration and the `write.match_keys` declaration
   often use the same columns, but they serve different purposes: business
   keys identify the entity, match keys drive the merge operation.
@@ -287,7 +288,8 @@ requiring authors to add defensive logic to every thread.
     with standard `=` equality. A source row whose match key is null never
     matches a target row, so it is inserted again on every run. Fill or
     filter null match keys before the write (for example with `fill_null`
-    or `filter`).
+    or `filter`). CDC threads don't allow null match keys: a change window
+    with one fails before the write.
 
 ## Next steps
 
