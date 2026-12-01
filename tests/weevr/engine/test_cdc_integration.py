@@ -2275,8 +2275,11 @@ class TestCdcWindowPinnedToSnapshot:
         from weevr.operations.readers import compute_generic_cdc_hwm as real_hwm
 
         conf = "spark.databricks.delta.optimizeMetadataQuery.enabled"
+        prior = spark.conf.get(conf, None)
         spark.conf.set(conf, metadata_query)
-        request.addfinalizer(lambda: spark.conf.unset(conf))
+        request.addfinalizer(
+            lambda: spark.conf.unset(conf) if prior is None else spark.conf.set(conf, prior)
+        )
         tag = f"{int(first_run)}_{metadata_query}"
         src, tgt, store = (tmp_delta_path(f"gcdc_pin_{n}_{tag}") for n in ("src", "tgt", "wm"))
 

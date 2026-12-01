@@ -104,7 +104,11 @@ def _latest_delta_version(spark: SparkSession, location: str) -> int | None:
     try:
         latest = resolve_delta_table(spark, location).history(1).first()
     except AnalysisException:
-        logger.debug("Source '%s' is not a Delta table; reading it unpinned", location)
+        logger.info(
+            "Source '%s' can't be read at a Delta version; reading it unpinned, so commits "
+            "made while the run is under way can be read again by the next run",
+            location,
+        )
         return None
     return None if latest is None else int(latest["version"])
 

@@ -1,6 +1,7 @@
 """Tests for source readers (Spark integration tests)."""
 
 import json
+import logging
 from datetime import date, datetime
 from unittest.mock import MagicMock, patch
 
@@ -1607,7 +1608,7 @@ class TestIncrementalReadPinnedToSnapshot:
         assert sorted(r["id"] for r in df.collect()) == [1]
 
     def test_view_alias_reads_unpinned_without_error(
-        self, spark: SparkSession, tmp_path, request
+        self, spark: SparkSession, tmp_path, request, caplog: pytest.LogCaptureFixture
     ) -> None:
         """A view can't be time-travelled; it reads as before."""
         spark.sql(f"CREATE DATABASE pin_view LOCATION '{tmp_path / 'pin_view.db'}'")
@@ -1616,8 +1617,13 @@ class TestIncrementalReadPinnedToSnapshot:
         spark.sql("INSERT INTO pin_view.t VALUES (1, 10), (2, 20)")
         spark.sql("CREATE VIEW pin_view.v AS SELECT * FROM pin_view.t")
 
-        df, hwm = read_source_incremental(
-            spark, "s", Source(type="delta", alias="pin_view.v"), _wm_load(), None
+        with caplog.at_level(logging.INFO, logger="weevr.operations.readers"):
+            df, hwm = read_source_incremental(
+                spark, "s", Source(type="delta", alias="pin_view.v"), _wm_load(), None
+            )
+
+        assert any(
+            r.levelno == logging.INFO and "pin_view.v" in r.getMessage() for r in caplog.records
         )
 
         assert hwm == "20"
