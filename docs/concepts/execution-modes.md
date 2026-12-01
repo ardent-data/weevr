@@ -399,8 +399,9 @@ The first `delta_cdf` run has no stored version, so it reads the source's
 current version as inserts and stores that version. Later runs read only the
 changes after it, up to the version current when the run reads them; changes
 committed during the run wait for the next one. The source needs Change Data
-Feed enabled by the time the second run starts. On a first run against a target that already holds rows,
-only new keys insert; existing rows aren't updated.
+Feed enabled by the time the second run starts. On a first run against a
+target that already holds rows, only new keys insert; existing rows aren't
+updated.
 
 A stored version ahead of the source's latest version fails the run, since the
 source was recreated or restored and its history no longer holds that version.
