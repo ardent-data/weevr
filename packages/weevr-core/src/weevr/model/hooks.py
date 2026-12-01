@@ -126,9 +126,8 @@ class QualityGateStep(FrozenBase):
             if not self.source:
                 raise ValueError("table_exists requires 'source'")
 
-        elif check == "expression":
-            if not self.sql:
-                raise ValueError("expression requires 'sql'")
+        elif check == "expression" and not self.sql:
+            raise ValueError("expression requires 'sql'")
 
         return self
 
