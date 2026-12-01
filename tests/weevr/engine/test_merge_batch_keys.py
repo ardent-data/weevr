@@ -43,3 +43,31 @@ class TestStandardMergeThread:
         with pytest.raises(ExecutionError, match="duplicate match keys"):
             execute_thread(spark, _thread(src, tgt))
         assert _rows(spark, tgt) == [(1, "a")]
+
+
+class TestCdcThread:
+    def test_null_match_key_window_fails_the_thread(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src, tgt, store = (tmp_delta_path(f"e2e_cdc_null_{n}") for n in ("src", "tgt", "wm"))
+        spark.createDataFrame(
+            [(1, "a", "I", 1), (None, "n", "U", 2)], "id long, v string, op string, seq long"
+        ).write.format("delta").save(src)
+        thread = _thread(
+            src,
+            tgt,
+            load={
+                "mode": "cdc",
+                "cdc": {
+                    "operation_column": "op",
+                    "insert_value": "I",
+                    "update_value": "U",
+                    "delete_value": "D",
+                },
+                "watermark_column": "seq",
+                "watermark_type": "long",
+                "watermark_store": {"type": "metadata_table", "table_path": store},
+            },
+        )
+        with pytest.raises(ExecutionError, match="null match key"):
+            execute_thread(spark, thread)

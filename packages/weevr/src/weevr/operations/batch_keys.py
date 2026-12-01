@@ -58,3 +58,28 @@ def require_unique_keys(
         f"batch has duplicate {label}s on ({', '.join(keys)}), e.g. {sample}; each {label} "
         f"must appear once per batch, so de-duplicate the batch on it before the write"
     )
+
+
+def require_non_null_keys(df: DataFrame, keys: list[str], label: str) -> None:
+    """Fail when any row of the batch has a null in a key column.
+
+    For merges that match with plain ``=``: a row with a null key never
+    matches, so an update inserts a new row and a delete removes nothing.
+    The check is one aggregation over the batch.
+
+    Args:
+        df: The batch about to be written.
+        keys: The key columns that must be present.
+        label: What the keys are, for the message (e.g. ``"match key"``).
+
+    Raises:
+        ExecutionError: Naming the key columns and the number of rows.
+    """
+    missing = df.filter(~_all_present(keys)).agg(F.count(F.lit(1)).alias("n")).collect()[0]["n"]
+    if not missing:
+        return
+    rows = "row" if missing == 1 else "rows"
+    raise ExecutionError(
+        f"batch has {missing} {rows} with a null {label} on ({', '.join(keys)}); a row with a "
+        f"null {label} never matches a target row, so fill or filter it before the write"
+    )

@@ -34,3 +34,27 @@ class TestRequireUniqueKeysIgnoringNulls:
         df = spark.createDataFrame([(None, "a"), (None, "b")], "id int, v string")
         with pytest.raises(ExecutionError, match="duplicate business keys"):
             require_unique_keys(df, ["id"], "business key")
+
+
+class TestRequireNonNullKeys:
+    """CDC batches can't carry a null match key."""
+
+    def test_null_match_key_fails_with_row_count(self, spark: SparkSession) -> None:
+        from weevr.operations.batch_keys import require_non_null_keys
+
+        df = spark.createDataFrame([(None, 1), (1, None), (2, 2)], "a int, b int")
+        with pytest.raises(ExecutionError, match=r"2 rows with a null match key"):
+            require_non_null_keys(df, ["a", "b"], "match key")
+
+    def test_present_keys_pass(self, spark: SparkSession) -> None:
+        from weevr.operations.batch_keys import require_non_null_keys
+
+        df = spark.createDataFrame([(1, 1), (1, 2)], "a int, b int")
+        require_non_null_keys(df, ["a", "b"], "match key")
+
+    def test_single_null_match_key_row_reads_as_one_row(self, spark: SparkSession) -> None:
+        from weevr.operations.batch_keys import require_non_null_keys
+
+        df = spark.createDataFrame([(None, 1)], "a int, b int")
+        with pytest.raises(ExecutionError, match=r"1 row with a null match key"):
+            require_non_null_keys(df, ["a", "b"], "match key")
