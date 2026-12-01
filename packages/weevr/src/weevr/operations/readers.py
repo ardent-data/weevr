@@ -425,8 +425,10 @@ def read_source_incremental(
 def compute_generic_cdc_hwm(df: DataFrame, load_config: LoadConfig) -> str | None:
     """High-water mark of a generic CDC change window: max of the typed column.
 
-    Window-scale. Run this against the PERSISTED window when one exists so
-    the captured value matches the rows every later action processes.
+    Window-scale. Run this against the persisted window when one exists, so
+    the aggregate reads the cache rather than the source. The value matches
+    the applied rows because the window's read is pinned to one Delta
+    version, not because of the cache.
     """
     if load_config.watermark_column is None:
         return None
@@ -529,19 +531,24 @@ def read_cdc_source(
         if last_version == latest["version"]:
             # Delta rejects a starting version past the latest commit
             return _read_cdf_snapshot(spark, source.alias, latest).limit(0), None
+        # Bounded at the version captured above, so a commit landing while
+        # the run is under way is left for the next run.
         reader = (
             spark.read.format("delta")
             .option("readChangeFeed", "true")
             .option("startingVersion", last_version + 1)
+            .option("endingVersion", latest["version"])
         )
         if is_table_alias(source.alias):
             return reader.table(source.alias), None
         return reader.load(source.alias), None
 
-    # Generic CDC: read source normally; change flags are in the data.
+    # Generic CDC: read source normally; change flags are in the data. The
+    # read is pinned to one Delta version, so the HWM and the merge see the
+    # same rows.
     if load_config is not None:
         _require_watermark_type(load_config)
-    df = _read_raw(spark, source, connections)
+    df = _read_raw(spark, source, connections, pinned=True)
 
     # Apply watermark filter on subsequent runs (matches read_source_incremental).
     if (
@@ -563,9 +570,8 @@ def read_cdc_source(
 
     # Capture HWM from the filtered DataFrame *before* operation routing
     # so D rows still advance the window (DEC-003). Callers that persist
-    # the window pass compute_hwm=False and recompute from the pinned
-    # frame instead — this read is lazy, so a value captured here could
-    # otherwise diverge from the rows a later action actually processes.
+    # the window pass compute_hwm=False and compute it from the persisted
+    # frame instead, so the aggregate runs against the cache.
     new_hwm: str | None = None
     if compute_hwm and load_config is not None and load_config.watermark_column is not None:
         new_hwm = compute_generic_cdc_hwm(df, load_config)

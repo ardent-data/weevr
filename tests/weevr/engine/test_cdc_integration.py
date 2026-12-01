@@ -1284,15 +1284,14 @@ class TestCdcWatermarkComposition:
 
 @pytest.mark.spark
 class TestCdcWindowBoundedness:
-    """The persisted change window pins data-derived semantics."""
+    """The change window is bounded by the read, so data-derived values hold."""
 
     def test_persisted_window_ignores_mid_run_commits(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
         # The watermark version must derive from rows actually read. The
-        # CDF read is lazy, so a commit landing mid-run would otherwise
-        # widen the window on re-execution — the executor persists and
-        # materializes the window before any later action, pinning it.
+        # CDF read is lazy; it is bounded at the version captured when it
+        # was built, so a commit landing mid-run can't widen the window.
         from pyspark import StorageLevel
         from pyspark.sql import functions as F
 
@@ -1327,13 +1326,8 @@ class TestCdcWindowBoundedness:
 class TestGenericCdcWindowConsistency:
     """Generic-preset HWM derives from the same frame the merge processes.
 
-    Note: Delta recaches persisted plans on same-session commits, so a
-    persist alone cannot freeze the window against them — but same-run
-    source mutation is already rejected territory (concurrent same-target
-    writes), and foreign-session commits do not invalidate this session's
-    cache. What the executor's post-persist capture guarantees — and what
-    the old in-read capture broke — is that the persisted watermark and
-    the applied rows derive from ONE lineage and cannot diverge.
+    The window's read is pinned to one Delta version, so a commit after the
+    read neither widens the frame nor moves the HWM.
     """
 
     def test_generic_hwm_consistent_with_processed_rows(
@@ -1370,8 +1364,8 @@ class TestGenericCdcWindowConsistency:
         window_df = window_df.persist(StorageLevel.MEMORY_AND_DISK)
         window_df.count()
 
-        # Whatever the frame holds when processed, the HWM matches it —
-        # including after a (same-session) commit widens the recached plan
+        # Whatever the frame holds when processed, the HWM matches it,
+        # including after a same-session commit to the source
         spark.createDataFrame([{"id": 3, "op": "I", "seq": 99}]).write.format("delta").mode(
             "append"
         ).save(src)
@@ -2248,3 +2242,130 @@ class TestCdcMergeCounts:
         assert counts == {"inserts": 0, "updates": 2, "deletes": 0}
         rows = {r["id"]: r["name"] for r in spark.read.format("delta").load(tgt).collect()}
         assert rows == {1: "Alicia", 5: "Eve"}
+
+
+@pytest.mark.spark
+class TestCdcWindowPinnedToSnapshot:
+    """A source commit during a CDC run is left for the next run.
+
+    The stored high-water mark (generic) or commit version (``delta_cdf``)
+    matches exactly the changes the run applied.
+    """
+
+    @staticmethod
+    def _ids(spark: SparkSession, path: str) -> list[int]:
+        return sorted(r["id"] for r in spark.read.format("delta").load(path).collect())
+
+    @staticmethod
+    def _stored(spark: SparkSession, store: str) -> str | None:
+        state = MetadataTableStore(store).read(spark, "t")
+        return None if state is None else state.last_value
+
+    @pytest.mark.parametrize("metadata_query", ["true", "false"])
+    @pytest.mark.parametrize("first_run", [True, False])
+    def test_generic_cdc_hwm_pinned_to_applied_rows(
+        self,
+        spark: SparkSession,
+        tmp_delta_path,
+        request,
+        first_run: bool,
+        metadata_query: str,
+    ) -> None:
+        from weevr.engine import executor as ex
+        from weevr.operations.readers import compute_generic_cdc_hwm as real_hwm
+
+        conf = "spark.databricks.delta.optimizeMetadataQuery.enabled"
+        spark.conf.set(conf, metadata_query)
+        request.addfinalizer(lambda: spark.conf.unset(conf))
+        tag = f"{int(first_run)}_{metadata_query}"
+        src, tgt, store = (tmp_delta_path(f"gcdc_pin_{n}_{tag}") for n in ("src", "tgt", "wm"))
+
+        def add(row_id: int, seq: int) -> None:
+            spark.createDataFrame([(row_id, seq, "I")], "id int, seq long, op string").write.format(
+                "delta"
+            ).mode("append").save(src)
+
+        add(1, 10)
+        thread = Thread.model_validate(
+            {
+                "name": "t",
+                "config_version": "1.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "target": {"path": tgt},
+                "write": {"mode": "merge", "match_keys": ["id"]},
+                "load": {
+                    "mode": "cdc",
+                    "cdc": {
+                        "operation_column": "op",
+                        "insert_value": "I",
+                        "update_value": "U",
+                        "delete_value": "D",
+                    },
+                    "watermark_column": "seq",
+                    "watermark_type": "long",
+                    "watermark_store": {"type": "metadata_table", "table_path": store},
+                },
+            }
+        )
+        expected = [1]
+        if not first_run:
+            assert execute_thread(spark, thread).status == "success"
+            add(2, 20)
+            expected = [1, 2]
+
+        def commit_after_hwm(df: Any, load: Any) -> Any:
+            hwm = real_hwm(df, load)
+            add(9, 90)
+            return hwm
+
+        with patch.object(ex, "compute_generic_cdc_hwm", commit_after_hwm):
+            assert execute_thread(spark, thread).status == "success"
+        assert self._ids(spark, tgt) == expected
+        assert self._stored(spark, store) == str(10 * expected[-1])
+
+        assert execute_thread(spark, thread).status == "success"
+        assert self._ids(spark, tgt) == [*expected, 9]
+        assert self._stored(spark, store) == "90"
+
+    def test_delta_cdf_window_pinned_to_stored_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        from weevr.engine import executor as ex
+
+        src, tgt, store = (tmp_delta_path(f"cdf_pin_{n}") for n in ("src", "tgt", "wm"))
+        spark.sql(
+            f"CREATE TABLE delta.`{src}` (id BIGINT, name STRING) USING delta "
+            "TBLPROPERTIES (delta.enableChangeDataFeed = true)"
+        )  # v0
+        spark.sql(f"INSERT INTO delta.`{src}` VALUES (1, 'a')")  # v1
+        thread = Thread.model_validate(
+            {
+                "name": "t",
+                "config_version": "1.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "target": {"path": tgt},
+                "write": {"mode": "merge", "match_keys": ["id"]},
+                "load": {
+                    "mode": "cdc",
+                    "cdc": {"preset": "delta_cdf"},
+                    "watermark_store": {"type": "metadata_table", "table_path": store},
+                },
+            }
+        )
+        assert execute_thread(spark, thread).status == "success"
+        spark.sql(f"INSERT INTO delta.`{src}` VALUES (2, 'b')")  # v2
+        real = read_cdc_source
+
+        def commit_after_read(*args: Any, **kwargs: Any) -> Any:
+            result = real(*args, **kwargs)
+            spark.sql(f"INSERT INTO delta.`{src}` VALUES (3, 'c')")  # v3
+            return result
+
+        with patch.object(ex, "read_cdc_source", commit_after_read):
+            assert execute_thread(spark, thread).status == "success"
+        assert self._ids(spark, tgt) == [1, 2]
+        assert self._stored(spark, store) == "2"
+
+        assert execute_thread(spark, thread).status == "success"
+        assert self._ids(spark, tgt) == [1, 2, 3]
+        assert self._stored(spark, store) == "3"
