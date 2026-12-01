@@ -222,7 +222,7 @@ def write_target(
         )
 
     if mode == "merge" and write_config is not None and write_config.match_keys:
-        # Before any write, so a failing batch creates and changes nothing.
+        # Before the batch is written, so a failing batch writes none of its rows.
         # Rows with a null match key never match under ``=`` and are
         # inserted as documented, so they aren't duplicates here.
         require_unique_keys(df, write_config.match_keys, "match key", ignore_null_keys=True)
@@ -608,7 +608,7 @@ def execute_cdc_merge(
     window must hold each match key once.
 
     Every window must have non-null match keys. A window that breaks either
-    rule fails before anything is written. A key the target already holds
+    rule fails before any of its rows are written. A key the target already holds
     is left unchanged by an insert, so replaying a window is a no-op.
 
     An insert or update whose key is not in the target inserts the row; a
