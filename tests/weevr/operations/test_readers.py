@@ -1533,3 +1533,103 @@ class TestReadersRequireWatermarkType:
                 load_config=load,
                 prior_state=_watermark_state("2026-01-01 10:00:00"),
             )
+
+
+def _append_wm_row(spark: SparkSession, path: str, row_id: int, wm: int) -> None:
+    spark.createDataFrame([(row_id, wm)], "id long, wm long").write.format("delta").mode(
+        "append"
+    ).save(path)
+
+
+def _wm_load() -> LoadConfig:
+    return LoadConfig(mode="incremental_watermark", watermark_column="wm", watermark_type="long")
+
+
+@pytest.mark.spark
+class TestIncrementalReadPinnedToSnapshot:
+    """Every action on an incremental read sees the Delta version the read captured."""
+
+    def test_path_source_pinned_on_first_run(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("pin_path_first")
+        _append_wm_row(spark, path, 1, 10)
+        df, hwm = read_source_incremental(
+            spark, "s", Source(type="delta", alias=path), _wm_load(), None
+        )
+        _append_wm_row(spark, path, 2, 20)
+
+        assert hwm == "10"
+        assert sorted(r["id"] for r in df.collect()) == [1]
+
+    def test_path_source_pinned_with_prior_state(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("pin_path_prior")
+        _append_wm_row(spark, path, 1, 10)
+        _append_wm_row(spark, path, 2, 20)
+        prior = WatermarkState(
+            thread_name="t",
+            watermark_column="wm",
+            watermark_type="long",
+            last_value="10",
+            last_updated=datetime(2026, 1, 1),
+        )
+        df, hwm = read_source_incremental(
+            spark, "s", Source(type="delta", alias=path), _wm_load(), prior
+        )
+        _append_wm_row(spark, path, 3, 30)
+
+        assert hwm == "20"
+        assert sorted(r["id"] for r in df.collect()) == [2]
+
+    def test_table_alias_source_pinned(self, spark: SparkSession, tmp_path, request) -> None:
+        spark.sql(f"CREATE DATABASE pin_alias LOCATION '{tmp_path / 'pin_alias.db'}'")
+        request.addfinalizer(lambda: spark.sql("DROP DATABASE IF EXISTS pin_alias CASCADE"))
+        spark.sql("CREATE TABLE pin_alias.s (id BIGINT, wm BIGINT) USING delta")
+        spark.sql("INSERT INTO pin_alias.s VALUES (1, 10)")
+        df, hwm = read_source_incremental(
+            spark, "s", Source(type="delta", alias="pin_alias.s"), _wm_load(), None
+        )
+        spark.sql("INSERT INTO pin_alias.s VALUES (2, 20)")
+
+        assert hwm == "10"
+        assert sorted(r["id"] for r in df.collect()) == [1]
+
+    def test_connection_source_pinned(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("pin_connection")
+        _append_wm_row(spark, path, 1, 10)
+        conn = OneLakeConnection(type="onelake", workspace="ws", lakehouse="lh")
+        source = Source(connection="primary", table="s")
+        with patch("weevr.config.paths.resolve_connection_path", return_value=path):
+            df, hwm = read_source_incremental(
+                spark, "s", source, _wm_load(), None, connections={"primary": conn}
+            )
+        _append_wm_row(spark, path, 2, 20)
+
+        assert hwm == "10"
+        assert sorted(r["id"] for r in df.collect()) == [1]
+
+    def test_view_alias_reads_unpinned_without_error(
+        self, spark: SparkSession, tmp_path, request
+    ) -> None:
+        """A view can't be time-travelled; it reads as before."""
+        spark.sql(f"CREATE DATABASE pin_view LOCATION '{tmp_path / 'pin_view.db'}'")
+        request.addfinalizer(lambda: spark.sql("DROP DATABASE IF EXISTS pin_view CASCADE"))
+        spark.sql("CREATE TABLE pin_view.t (id BIGINT, wm BIGINT) USING delta")
+        spark.sql("INSERT INTO pin_view.t VALUES (1, 10), (2, 20)")
+        spark.sql("CREATE VIEW pin_view.v AS SELECT * FROM pin_view.t")
+
+        df, hwm = read_source_incremental(
+            spark, "s", Source(type="delta", alias="pin_view.v"), _wm_load(), None
+        )
+
+        assert hwm == "20"
+        assert sorted(r["id"] for r in df.collect()) == [1, 2]
+
+    def test_parquet_source_keeps_its_file_listing(self, spark: SparkSession, tmp_path) -> None:
+        path = str(tmp_path / "pin_parquet")
+        spark.createDataFrame([(1, 10)], "id long, wm long").write.parquet(path)
+        df, hwm = read_source_incremental(
+            spark, "s", Source(type="parquet", path=path), _wm_load(), None
+        )
+        spark.createDataFrame([(2, 20)], "id long, wm long").write.mode("append").parquet(path)
+
+        assert hwm == "10"
+        assert sorted(r["id"] for r in df.collect()) == [1]

@@ -412,3 +412,47 @@ class TestWatermarkTypeRequiredEndToEnd:
             ctx.run("t.thread", mode=mode)
         assert exc_info.value.file_path == str(thread)
         assert not target.exists()
+
+
+class TestWatermarkSnapshotPinned:
+    """A source commit during a run is left for the next run, not written twice."""
+
+    @pytest.mark.parametrize("write_mode", ["append", "merge"])
+    def test_commit_between_capture_and_write_is_loaded_once(
+        self,
+        spark: SparkSession,
+        tmp_delta_path,
+        write_mode: Literal["append", "merge"],
+    ) -> None:
+        from weevr.engine import executor as ex
+
+        src = tmp_delta_path(f"wm_pin_src_{write_mode}")
+        tgt = tmp_delta_path(f"wm_pin_tgt_{write_mode}")
+        wm = tmp_delta_path(f"wm_pin_store_{write_mode}")
+        create_delta_table(spark, src, [{"id": 1, "ts": 10}, {"id": 2, "ts": 20}])
+        thread = _make_watermark_thread("t1", src, tgt, wm)
+        if write_mode == "merge":
+            thread = thread.model_copy(
+                update={"write": WriteConfig(mode="merge", match_keys=["id"])}
+            )
+        from weevr.operations.readers import read_source_incremental as real
+
+        def commit_after_capture(*args, **kwargs):  # type: ignore[no-untyped-def]
+            result = real(*args, **kwargs)
+            spark.createDataFrame([{"id": 3, "ts": 30}]).write.format("delta").mode("append").save(
+                src
+            )
+            return result
+
+        with patch.object(ex, "read_source_incremental", commit_after_capture):
+            assert execute_thread(spark, thread).status == "success"
+        store = MetadataTableStore(wm)
+        state = store.read(spark, "t1")
+        assert state is not None and state.last_value == "20"
+        assert sorted(r["id"] for r in spark.read.format("delta").load(tgt).collect()) == [1, 2]
+
+        assert execute_thread(spark, thread).status == "success"
+        state = store.read(spark, "t1")
+        assert state is not None and state.last_value == "30"
+        ids = sorted(r["id"] for r in spark.read.format("delta").load(tgt).collect())
+        assert ids == [1, 2, 3]
