@@ -15,6 +15,7 @@ from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.seed import SeedConfig
 from weevr.model.target import Target
 from weevr.model.write import WriteConfig
+from weevr.operations.batch_keys import require_unique_keys
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.seeding import execute_seeds
 from weevr.operations.target_handle import CommitStamp, TargetHandle
@@ -219,6 +220,12 @@ def write_target(
             f"the target may already exist and the first-write path would "
             f"overwrite it; resolve the probe failure and re-run"
         )
+
+    if mode == "merge" and write_config is not None and write_config.match_keys:
+        # Before any write, so a failing batch creates and changes nothing.
+        # Rows with a null match key never match under ``=`` and are
+        # inserted as documented, so they aren't duplicates here.
+        require_unique_keys(df, write_config.match_keys, "match key", ignore_null_keys=True)
 
     try:
         # Merge keeps an eager input count — merge metrics express outcome

@@ -1116,3 +1116,92 @@ class TestCdcMergeCountsFromMetrics:
 
         assert _cdc_merge_counts(None, 0, fallback=fallback) is fallback
         assert _cdc_merge_counts({"numOutputRows": "4"}, 0, fallback=fallback) is fallback
+
+
+@pytest.mark.spark
+class TestWriteTargetMergeBatchKeys:
+    """A merge batch that repeats a non-null match key fails before the write."""
+
+    @staticmethod
+    def _rows(spark: SparkSession, path: str) -> list[tuple]:
+        return sorted(tuple(r) for r in spark.read.format("delta").load(path).collect())
+
+    def test_duplicate_match_key_on_new_keys_fails(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        from weevr.errors.exceptions import ExecutionError
+
+        path = tmp_delta_path("dup_mk_new")
+        create_delta_table(spark, path, [{"id": 1, "v": "a"}])
+        batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")
+        with pytest.raises(ExecutionError, match="duplicate match keys"):
+            write_target(
+                spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["id"]), path
+            )
+        assert self._rows(spark, path) == [(1, "a")]
+
+    def test_duplicate_match_key_on_existing_key_fails_before_delta(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        from weevr.errors.exceptions import ExecutionError
+
+        path = tmp_delta_path("dup_mk_existing")
+        create_delta_table(spark, path, [{"id": 1, "v": "a"}])
+        batch = spark.createDataFrame([(1, "x"), (1, "y")], "id long, v string")
+        with pytest.raises(ExecutionError, match="duplicate match keys"):
+            write_target(
+                spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["id"]), path
+            )
+        assert self._rows(spark, path) == [(1, "a")]
+
+    def test_duplicate_match_key_on_first_write_creates_nothing(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        from delta.tables import DeltaTable
+
+        from weevr.errors.exceptions import ExecutionError
+
+        path = tmp_delta_path("dup_mk_first")
+        batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")
+        with pytest.raises(ExecutionError, match="duplicate match keys"):
+            write_target(
+                spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["id"]), path
+            )
+        assert not DeltaTable.isDeltaTable(spark, path)
+
+    def test_duplicate_match_key_fails_when_inserts_are_ignored(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        from weevr.errors.exceptions import ExecutionError
+
+        path = tmp_delta_path("dup_mk_ignore")
+        create_delta_table(spark, path, [{"id": 1, "v": "a"}])
+        batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")
+        config = WriteConfig(mode="merge", match_keys=["id"], on_no_match_target="ignore")
+        with pytest.raises(ExecutionError, match="duplicate match keys"):
+            write_target(spark, batch, Target(path=path), config, path)
+
+    def test_null_match_key_rows_still_insert(self, spark: SparkSession, tmp_delta_path) -> None:
+        """Documented: a null match key never matches, so each such row is inserted."""
+        path = tmp_delta_path("null_mk_standard")
+        create_delta_table(spark, path, [{"id": 1, "v": "a"}])
+        batch = spark.createDataFrame([(None, "x"), (None, "y")], "id long, v string")
+        write_target(
+            spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["id"]), path
+        )
+        assert sorted(r["v"] for r in spark.read.format("delta").load(path).collect()) == [
+            "a",
+            "x",
+            "y",
+        ]
+
+    def test_composite_match_key_differing_in_one_column_merges(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dup_mk_composite")
+        create_delta_table(spark, path, [{"a": 0, "b": 0, "v": "z"}])
+        batch = spark.createDataFrame([(1, 1, "x"), (1, 2, "y")], "a long, b long, v string")
+        write_target(
+            spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["a", "b"]), path
+        )
+        assert len(self._rows(spark, path)) == 3
