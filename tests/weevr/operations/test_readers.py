@@ -1295,7 +1295,6 @@ class TestReadSourceIncrementalWatermarkFormat:
     def test_debug_log_emitted_when_format_set(
         self, spark: SparkSession, tmp_delta_path, caplog
     ) -> None:
-        import logging
 
         path = tmp_delta_path("inc_debug_log")
         data = [{"id": 1, "AEDATTM": "2026-01-01 10:00:00.00000Z"}]
@@ -1432,7 +1431,6 @@ class TestReadCdcSourceWatermarkFormat:
     def test_debug_log_emitted_when_format_set(
         self, spark: SparkSession, tmp_delta_path, caplog
     ) -> None:
-        import logging
 
         path = tmp_delta_path("cdc_debug_log")
         data = [{"id": 1, "OPFLAG": "I", "AEDATTM": "2026-01-01 10:00:00.00000Z"}]
