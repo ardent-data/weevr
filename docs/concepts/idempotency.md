@@ -147,6 +147,12 @@ execution, weevr persists the high-water mark (the maximum value of the
 watermark column from the source data that was just processed). On the next
 run, only rows beyond that watermark are read.
 
+The watermark and the written rows come from one read. A Delta source is
+read at the table version current when the run reads it, so a row committed
+while the run is under way waits for the next run rather than being written
+now and read again then. A metastore view declared as a Delta source can't
+be read at a version and has no such guarantee.
+
 This creates a natural deduplication boundary: each run processes a
 non-overlapping window of source data. Combined with merge or overwrite
 write modes, the result is idempotent incremental processing.

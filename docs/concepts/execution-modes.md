@@ -342,6 +342,15 @@ On the first run, all rows are read (no prior watermark exists). On
 subsequent runs, only rows where `modified_date` exceeds the stored
 watermark are read.
 
+Each run reads a Delta source at the table version current when the run
+reads it, so the stored watermark and the written rows come from the same
+snapshot. Rows committed to the source while the run is under way are
+loaded by the next run. A metastore view declared as `type: delta` can't be
+read at a version, so it doesn't get this guarantee: a row committed to the
+view's tables during the run can be written and then read again by the
+next run. File sources (Parquet, CSV, JSON) keep the file listing taken
+when the run reads them.
+
 Watermark loads require an explicit `write.mode` of `append` or `merge`.
 The default (`overwrite`) is rejected when the config loads, in every
 mode including `mode="validate"`: each run would replace the whole target
@@ -406,9 +415,11 @@ CDC mode supports two configuration styles:
 
 The first `delta_cdf` run has no stored version, so it reads the source's
 current version as inserts and stores that version. Later runs read only the
-changes after it. The source needs Change Data Feed enabled by the time the
-second run starts. On a first run against a target that already holds rows,
-only new keys insert; existing rows aren't updated.
+changes after it, up to the version current when the run reads them; changes
+committed during the run wait for the next one. The source needs Change Data
+Feed enabled by the time the second run starts. On a first run against a
+target that already holds rows, only new keys insert; existing rows aren't
+updated.
 
 A stored version ahead of the source's latest version fails the run, since the
 source was recreated or restored and its history no longer holds that version.
@@ -440,6 +451,10 @@ The watermark also narrows the read window for append-only CDC history
 tables — for example, SAP data landed by Fabric Open Database Mirror,
 where every change row carries a change timestamp like `AEDATTM`. Without
 it, weevr would re-read the full history on every run.
+
+An explicit mapping reads a Delta source at one table version per run, as
+incremental watermark loads do, so the stored watermark matches the changes
+merged and a change committed during the run is merged by the next one.
 
 Before merging, weevr reduces each change window to the latest state per
 key: the `delta_cdf` preset orders changes by commit version; explicit

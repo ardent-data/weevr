@@ -940,12 +940,11 @@ def _read_cdc_window(
     # thread's finally block
     primary_df = primary_df.persist(StorageLevel.MEMORY_AND_DISK)
     cleanup.cdc_window = primary_df
-    # Generic-preset HWM computes AGAINST the persisted window,
-    # sharing one lineage with the op counts and the merge — the
-    # captured value and the applied rows cannot diverge. (The
-    # old in-read capture ran on a separate execution: a commit
-    # between it and the merge silently decoupled persisted
-    # state from applied state.)
+    # Generic-preset HWM computes against the persisted window,
+    # reusing the cache the op counts and the merge read. The
+    # captured value matches the applied rows because the read
+    # is pinned to one Delta version; persist alone does not
+    # pin it (a same-session commit can recache a wider plan).
     if cdc.preset != "delta_cdf":
         cdc_new_hwm = compute_generic_cdc_hwm(primary_df, load)
 
@@ -957,7 +956,7 @@ def _read_cdc_window(
             new_hwm = str(max_row[0]["mv"])
     elif cdc_new_hwm is not None:
         # Generic CDC + watermark composition: HWM was captured
-        # from the filtered DataFrame at read time. Persistence
+        # from the persisted window above. Persistence
         # still goes through the save_watermark path, which keys on
         # `new_hwm is not None`.
         new_hwm = cdc_new_hwm
