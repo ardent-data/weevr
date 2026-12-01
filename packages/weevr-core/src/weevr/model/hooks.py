@@ -127,9 +127,8 @@ class QualityGateStep(FrozenBase):
             if not self.source:
                 raise rule_error("C403", "table_exists requires 'source'")
 
-        elif check == "expression":
-            if not self.sql:
-                raise rule_error("C403", "expression requires 'sql'")
+        elif check == "expression" and not self.sql:
+            raise rule_error("C403", "expression requires 'sql'")
 
         return self
 
