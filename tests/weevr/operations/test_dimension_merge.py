@@ -1,10 +1,12 @@
 """Integration tests for the staged dimension merge."""
 
 import pytest
+from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import BooleanType, StringType, StructField, StructType
 
+from weevr.errors.exceptions import ExecutionError
 from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.dimension import (
@@ -1382,3 +1384,490 @@ class TestMergeResultMetrics:
         assert r2.rows_overwritten == 1  # C1 updated in place
         assert r2.rows_inserted == 1  # C3
         assert r2.rows_deleted == 0
+
+
+def _versioned_dim(**overrides):  # type: ignore[no-untyped-def]
+    return _make_dim(
+        track_history=True,
+        change_detection={  # type: ignore[arg-type]
+            "names": {"columns": ["name"], "on_change": "version"},
+        },
+        **overrides,
+    )
+
+
+def _merge(spark, path, dim, rows, run_ts, write=None, schema=None):  # type: ignore[no-untyped-def]
+    """Prepare ``rows`` as a dimension batch and merge it into ``path``."""
+    df = spark.createDataFrame(rows, schema) if schema is not None else spark.createDataFrame(rows)
+    df = compute_dimension_keys(df, dim)
+    builder = DimensionMergeBuilder(dim, write_overrides=write)
+    df = builder.inject_scd_columns(df, run_ts)
+    return execute_dimension_merge(spark, df, builder, path, run_ts)
+
+
+def _rows_by_current(spark, path, *cols):  # type: ignore[no-untyped-def]
+    """Target rows as sorted (is_current, *cols) tuples; None sorts as ''."""
+    rows = spark.read.format("delta").load(path).collect()
+    return sorted(
+        ((r["_is_current"], *(r[c] for c in cols)) for r in rows),
+        key=lambda t: tuple("" if v is None else str(v) for v in t),
+    )
+
+
+@pytest.mark.spark
+class TestNullBusinessKey:
+    """Versioned dimensions compare business keys null-safely, including for new versions."""
+
+    SCHEMA = "customer_id string, name string"
+    COMPOSITE = "region string, customer_id string, name string"
+
+    def test_null_key_change_closes_and_inserts_a_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_null_bk")
+        dim = _versioned_dim()
+        _merge(spark, path, dim, [("C1", "A"), (None, "A")], "2026-01-01", schema=self.SCHEMA)
+        result = _merge(
+            spark, path, dim, [("C1", "A"), (None, "B")], "2026-02-01", schema=self.SCHEMA
+        )
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [
+            (False, None, "A"),
+            (True, None, "B"),
+            (True, "C1", "A"),
+        ]
+        assert result.rows_versioned == 1
+
+    def test_partly_null_composite_key_change_inserts_a_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_null_bk_composite")
+        dim = _versioned_dim(
+            business_key=["region", "customer_id"],
+            surrogate_key={"name": "_sk", "columns": ["region", "customer_id"]},
+        )
+        _merge(spark, path, dim, [("EU", None, "A")], "2026-01-01", schema=self.COMPOSITE)
+        result = _merge(spark, path, dim, [("EU", None, "B")], "2026-02-01", schema=self.COMPOSITE)
+
+        assert _rows_by_current(spark, path, "region", "name") == [
+            (False, "EU", "A"),
+            (True, "EU", "B"),
+        ]
+        assert result.rows_versioned == 1
+
+    def test_unchanged_null_key_stays_as_it_was(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_null_bk_same")
+        dim = _versioned_dim()
+        _merge(spark, path, dim, [(None, "A")], "2026-01-01", schema=self.SCHEMA)
+        result = _merge(spark, path, dim, [(None, "A")], "2026-02-01", schema=self.SCHEMA)
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [(True, None, "A")]
+        assert (result.rows_versioned, result.rows_inserted) == (0, 0)
+
+
+@pytest.mark.spark
+class TestDuplicateBusinessKeys:
+    """A batch with a repeated business key fails before the dimension write."""
+
+    SCHEMA = "customer_id string, name string"
+
+    @staticmethod
+    def _version(spark, path):  # type: ignore[no-untyped-def]
+        return spark.sql(f"DESCRIBE HISTORY delta.`{path}`").agg(F.max("version")).first()[0]
+
+    @pytest.mark.parametrize("versioned", [True, False], ids=["versioned", "standard"])
+    def test_new_key_twice_fails_and_leaves_target(
+        self, spark: SparkSession, tmp_delta_path, versioned
+    ) -> None:
+        path = tmp_delta_path("dim_dup_new")
+        dim = _versioned_dim() if versioned else _make_dim()
+        _merge(spark, path, dim, [("C0", "Z")], "2026-01-01", schema=self.SCHEMA)
+        before = self._version(spark, path)
+
+        with pytest.raises(ExecutionError, match="duplicate business keys") as exc:
+            _merge(spark, path, dim, [("C9", "A"), ("C9", "B")], "2026-02-01", schema=self.SCHEMA)
+
+        assert "customer_id" in str(exc.value)
+        assert "C9" in str(exc.value)
+        assert self._version(spark, path) == before
+
+    def test_existing_key_twice_fails_with_the_same_error(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_dup_existing")
+        dim = _versioned_dim()
+        _merge(spark, path, dim, [("C9", "A")], "2026-01-01", schema=self.SCHEMA)
+        with pytest.raises(ExecutionError, match="duplicate business keys"):
+            _merge(spark, path, dim, [("C9", "B"), ("C9", "C")], "2026-02-01", schema=self.SCHEMA)
+
+    def test_first_write_fails_without_creating_the_table(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_dup_first")
+        with pytest.raises(ExecutionError, match="duplicate business keys"):
+            _merge(
+                spark,
+                path,
+                _versioned_dim(),
+                [("C9", "A"), ("C9", "B")],
+                "2026-01-01",
+                schema=self.SCHEMA,
+            )
+        assert not DeltaTable.isDeltaTable(spark, path)
+
+    def test_null_keys_are_duplicates_of_each_other(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_dup_null")
+        with pytest.raises(ExecutionError, match="duplicate business keys"):
+            _merge(
+                spark,
+                path,
+                _versioned_dim(),
+                [(None, "A"), (None, "B")],
+                "2026-01-01",
+                schema=self.SCHEMA,
+            )
+
+    def test_sample_is_capped(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_dup_many")
+        rows = [(f"K{i:02d}", n) for i in range(10) for n in ("A", "B")]
+        with pytest.raises(ExecutionError, match="duplicate business keys") as exc:
+            _merge(spark, path, _versioned_dim(), rows, "2026-01-01", schema=self.SCHEMA)
+        assert sum(f"K{i:02d}" in str(exc.value) for i in range(10)) == 3
+
+
+@pytest.mark.spark
+class TestReappearAfterDelete:
+    """A versioned entity hard-deleted for leaving the source gets a new version on return."""
+
+    SCHEMA = "customer_id string, name string"
+    DELETE = _write_overrides(on_no_match_source="delete")
+
+    def _run(self, spark, path, dim, batches):  # type: ignore[no-untyped-def]
+        results = []
+        for month, rows in enumerate(batches, start=1):
+            results.append(
+                _merge(
+                    spark,
+                    path,
+                    dim,
+                    rows,
+                    f"2026-{month:02d}-01",
+                    write=self.DELETE,
+                    schema=self.SCHEMA,
+                )
+            )
+        return results
+
+    def test_entity_with_history_gets_a_new_current_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_reappear")
+        results = self._run(
+            spark, path, _versioned_dim(), [[("a", "x")], [("a", "y")], [], [("a", "z")]]
+        )
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [
+            (False, "a", "x"),
+            (True, "a", "z"),
+        ]
+        assert (results[-1].rows_inserted, results[-1].rows_versioned) == (1, 0)
+
+    def test_entity_without_history_is_inserted_as_before(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_reappear_nohist")
+        results = self._run(spark, path, _versioned_dim(), [[("a", "x")], [], [("a", "z")]])
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [(True, "a", "z")]
+        assert (results[-1].rows_inserted, results[-1].rows_versioned) == (1, 0)
+
+    def test_entity_with_several_closed_rows_is_inserted_once(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_reappear_many")
+        self._run(
+            spark,
+            path,
+            _versioned_dim(),
+            [[("a", "w")], [("a", "x")], [("a", "y")], [], [("a", "z")]],
+        )
+
+        current = [r for r in _rows_by_current(spark, path, "name") if r[0]]
+        assert current == [(True, "z")]
+
+    def test_null_keyed_entity_reappears(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_reappear_null")
+        self._run(spark, path, _versioned_dim(), [[(None, "x")], [(None, "y")], [], [(None, "z")]])
+
+        assert _rows_by_current(spark, path, "customer_id", "name") == [
+            (False, None, "x"),
+            (True, None, "z"),
+        ]
+
+    def test_counts_hold_with_overwrite_columns(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_reappear_ow")
+        dim = _ow_dim(attrs={"columns": ["name"], "on_change": "overwrite"})
+        schema = "customer_id string, email string, tier string, name string"
+        batches = [
+            [("a", "e1", "t1", "n1")],
+            [("a", "e2", "t1", "n1")],
+            [],
+            [("a", "e3", "t1", "n2")],
+        ]
+        results = [
+            _merge(spark, path, dim, rows, f"2026-{m:02d}-01", write=self.DELETE, schema=schema)
+            for m, rows in enumerate(batches, start=1)
+        ]
+
+        rows = _rows_by_current(spark, path, "email", "name")
+        assert rows == [(False, "e1", "n2"), (True, "e3", "n2")]
+        last = results[-1]
+        assert (last.rows_inserted, last.rows_versioned, last.rows_overwritten) == (1, 0, 1)
+
+
+@pytest.mark.spark
+class TestSoftDeleteColumn:
+    """The engine creates and maintains the soft-delete column on dimension targets."""
+
+    SCHEMA = "customer_id string, name string"
+
+    @staticmethod
+    def _soft(active=None):  # type: ignore[no-untyped-def]
+        return _write_overrides(
+            on_no_match_source="soft_delete",
+            soft_delete_column="is_deleted",
+            soft_delete_active_value=active,
+        )
+
+    @staticmethod
+    def _flags(spark, path):  # type: ignore[no-untyped-def]
+        rows = spark.read.format("delta").load(path).collect()
+        return sorted(
+            (
+                (r["customer_id"], r["name"], r.asDict().get("_is_current", True), r["is_deleted"])
+                for r in rows
+            ),
+            key=lambda t: (t[0], t[1]),
+        )
+
+    @pytest.mark.parametrize("versioned", [True, False], ids=["versioned", "standard"])
+    def test_second_run_flags_the_missing_entity(
+        self, spark: SparkSession, tmp_delta_path, versioned
+    ) -> None:
+        path = tmp_delta_path("dim_sd_col")
+        dim = _versioned_dim() if versioned else _make_dim()
+        rows1 = [("C1", "A"), ("C2", "B")]
+        _merge(spark, path, dim, rows1, "2026-01-01", write=self._soft(), schema=self.SCHEMA)
+        result = _merge(
+            spark, path, dim, [("C1", "A")], "2026-02-01", write=self._soft(), schema=self.SCHEMA
+        )
+
+        assert self._flags(spark, path) == [("C1", "A", True, None), ("C2", "B", True, True)]
+        assert result.rows_deleted == 1
+
+    def test_first_write_creates_the_column_with_the_active_value(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_sd_first")
+        _merge(
+            spark,
+            path,
+            _versioned_dim(),
+            [("C1", "A")],
+            "2026-01-01",
+            write=self._soft(False),
+            schema=self.SCHEMA,
+        )
+
+        field = spark.read.format("delta").load(path).schema["is_deleted"]
+        assert isinstance(field.dataType, BooleanType)
+        assert self._flags(spark, path) == [("C1", "A", True, False)]
+
+    def test_inserts_and_new_versions_carry_the_active_value(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_sd_inserts")
+        dim = _versioned_dim()
+        write = self._soft(False)
+        _merge(spark, path, dim, [("C1", "A")], "2026-01-01", write=write, schema=self.SCHEMA)
+        _merge(
+            spark,
+            path,
+            dim,
+            [("C1", "A2"), ("C3", "C")],
+            "2026-02-01",
+            write=write,
+            schema=self.SCHEMA,
+        )
+
+        assert self._flags(spark, path) == [
+            ("C1", "A", False, False),
+            ("C1", "A2", True, False),
+            ("C3", "C", True, False),
+        ]
+
+    @pytest.mark.parametrize("versioned", [True, False], ids=["versioned", "standard"])
+    def test_existing_target_without_the_column_gains_it(
+        self, spark: SparkSession, tmp_delta_path, versioned
+    ) -> None:
+        path = tmp_delta_path("dim_sd_existing")
+        dim = _versioned_dim() if versioned else _make_dim()
+        # A target written without soft delete, as earlier versions left it.
+        _merge(spark, path, dim, [("C1", "A"), ("C2", "B")], "2026-01-01", schema=self.SCHEMA)
+        result = _merge(
+            spark,
+            path,
+            dim,
+            [("C1", "A")],
+            "2026-02-01",
+            write=self._soft(False),
+            schema=self.SCHEMA,
+        )
+
+        assert self._flags(spark, path) == [("C1", "A", True, False), ("C2", "B", True, True)]
+        assert result.rows_deleted == 1
+
+    @pytest.mark.parametrize(
+        ("active", "expected"), [(False, False), (None, False)], ids=["active-set", "active-unset"]
+    )
+    def test_source_carrying_the_column_still_works(
+        self, spark: SparkSession, tmp_delta_path, active, expected
+    ) -> None:
+        path = tmp_delta_path("dim_sd_source_col")
+        schema = "customer_id string, name string, is_deleted boolean"
+        dim = _versioned_dim()
+        write = self._soft(active)
+        _merge(spark, path, dim, [("C1", "A", False)], "2026-01-01", write=write, schema=schema)
+        _merge(
+            spark,
+            path,
+            dim,
+            [("C1", "A", False), ("C2", "B", False)],
+            "2026-02-01",
+            write=write,
+            schema=schema,
+        )
+        _merge(spark, path, dim, [("C2", "B", False)], "2026-03-01", write=write, schema=schema)
+
+        assert self._flags(spark, path) == [("C1", "A", True, True), ("C2", "B", True, expected)]
+
+    def test_column_is_added_on_a_catalog_table(
+        self, spark: SparkSession, tmp_path, request
+    ) -> None:
+        spark.sql(f"CREATE DATABASE dim_sd_alias LOCATION '{tmp_path / 'dim_sd_alias.db'}'")
+        request.addfinalizer(lambda: spark.sql("DROP DATABASE IF EXISTS dim_sd_alias CASCADE"))
+        alias = "dim_sd_alias.customers"
+        dim = _make_dim()
+        first = compute_dimension_keys(
+            spark.createDataFrame([("C1", "A"), ("C2", "B")], self.SCHEMA), dim
+        )
+        DimensionMergeBuilder(dim).inject_scd_columns(first, "2026-01-01").write.format(
+            "delta"
+        ).saveAsTable(alias)
+
+        _merge(
+            spark,
+            alias,
+            dim,
+            [("C1", "A")],
+            "2026-02-01",
+            write=self._soft(False),
+            schema=self.SCHEMA,
+        )
+
+        rows = sorted((r["customer_id"], r["is_deleted"]) for r in spark.table(alias).collect())
+        assert rows == [("C1", False), ("C2", True)]
+
+    def test_column_is_added_on_a_path_with_a_backtick(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_sd_tick`path")
+        dim = _make_dim()
+        _merge(spark, path, dim, [("C1", "A"), ("C2", "B")], "2026-01-01", schema=self.SCHEMA)
+        _merge(
+            spark,
+            path,
+            dim,
+            [("C1", "A")],
+            "2026-02-01",
+            write=self._soft(False),
+            schema=self.SCHEMA,
+        )
+
+        assert self._flags(spark, path) == [("C1", "A", True, False), ("C2", "B", True, True)]
+
+    def test_flag_column_is_never_an_overwrite_column(self) -> None:
+        builder = DimensionMergeBuilder(_ow_dim(), write_overrides=self._soft(False))
+        columns = ["customer_id", "email", "tier", "name", "is_deleted"]
+        assert "is_deleted" not in builder.resolve_overwrite_columns(columns)
+        assert "name" in builder.resolve_overwrite_columns(columns)
+
+
+@pytest.mark.spark
+class TestSoftDeleteRevival:
+    """A soft-deleted entity that reappears is active again."""
+
+    SCHEMA = "customer_id string, name string"
+    SOFT = _write_overrides(
+        on_no_match_source="soft_delete",
+        soft_delete_column="is_deleted",
+        soft_delete_active_value=False,
+    )
+
+    def _run(self, spark, path, dim, batches):  # type: ignore[no-untyped-def]
+        return [
+            _merge(spark, path, dim, rows, f"2026-{m:02d}-01", write=self.SOFT, schema=self.SCHEMA)
+            for m, rows in enumerate(batches, start=1)
+        ]
+
+    @staticmethod
+    def _versions(spark, path):  # type: ignore[no-untyped-def]
+        rows = spark.read.format("delta").load(path).collect()
+        return sorted(
+            (r["name"], r["_is_current"], r["is_deleted"], str(r["_valid_to"])[:10]) for r in rows
+        )
+
+    def test_versioned_same_attributes_gets_a_new_version(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_revive_same")
+        results = self._run(spark, path, _versioned_dim(), [[("a", "x")], [], [("a", "x")]])
+
+        closed, current = sorted(self._versions(spark, path), key=lambda v: v[1])
+        assert closed[:3] == ("x", False, True)
+        assert closed[3] == "2026-03-01"
+        assert current[:3] == ("x", True, False)
+        assert (results[-1].rows_versioned, results[-1].rows_inserted) == (1, 0)
+
+    def test_versioned_changed_attributes_close_once(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_revive_changed")
+        results = self._run(spark, path, _versioned_dim(), [[("a", "x")], [], [("a", "y")]])
+
+        assert [v[:3] for v in self._versions(spark, path)] == [
+            ("x", False, True),
+            ("y", True, False),
+        ]
+        assert (results[-1].rows_versioned, results[-1].rows_inserted) == (1, 0)
+
+    @pytest.mark.parametrize("name", ["x", "y"], ids=["same", "changed"])
+    def test_standard_is_unflagged_in_place(
+        self, spark: SparkSession, tmp_delta_path, name
+    ) -> None:
+        path = tmp_delta_path("dim_revive_standard")
+        results = self._run(spark, path, _make_dim(), [[("a", "x")], [], [("a", name)]])
+
+        rows = spark.read.format("delta").load(path).collect()
+        assert [(r["name"], r["is_deleted"]) for r in rows] == [(name, False)]
+        assert results[-1].rows_overwritten == 1
+
+    def test_unflagged_rows_are_not_revived(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("dim_revive_none")
+        batch = [("a", "x"), ("b", "y")]
+        results = self._run(spark, path, _versioned_dim(), [batch, batch])
+
+        assert len(self._versions(spark, path)) == 2
+        assert (results[-1].rows_versioned, results[-1].rows_inserted) == (0, 0)
