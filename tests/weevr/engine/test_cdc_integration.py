@@ -2292,7 +2292,7 @@ class TestCdcWindowPinnedToSnapshot:
         thread = Thread.model_validate(
             {
                 "name": "t",
-                "config_version": "1.0",
+                "config_version": "2.0",
                 "sources": {"main": {"type": "delta", "alias": src}},
                 "target": {"path": tgt},
                 "write": {"mode": "merge", "match_keys": ["id"]},
@@ -2344,7 +2344,7 @@ class TestCdcWindowPinnedToSnapshot:
         thread = Thread.model_validate(
             {
                 "name": "t",
-                "config_version": "1.0",
+                "config_version": "2.0",
                 "sources": {"main": {"type": "delta", "alias": src}},
                 "target": {"path": tgt},
                 "write": {"mode": "merge", "match_keys": ["id"]},
