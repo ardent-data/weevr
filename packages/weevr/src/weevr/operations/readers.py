@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from pyspark.errors import AnalysisException
 from pyspark.sql import Column, DataFrame, Row, SparkSession, Window
 from pyspark.sql import functions as F
 from pyspark.sql.types import LongType, StructField, StructType
@@ -93,12 +94,54 @@ def read_sources(
     }
 
 
+def _latest_delta_version(spark: SparkSession, location: str) -> int | None:
+    """Return the latest commit version of the Delta table at ``location``.
+
+    ``None`` when the location isn't a Delta table that can be time-travelled
+    (a metastore view, for example); the read itself then reports any real
+    problem, such as a missing table.
+    """
+    try:
+        latest = resolve_delta_table(spark, location).history(1).first()
+    except AnalysisException:
+        logger.info(
+            "Source '%s' can't be read at a Delta version; reading it unpinned, so commits "
+            "made while the run is under way can be read again by the next run",
+            location,
+        )
+        return None
+    return None if latest is None else int(latest["version"])
+
+
+def _read_delta(spark: SparkSession, location: str, *, pinned: bool) -> DataFrame:
+    """Read a Delta table by alias or path, optionally at its current version.
+
+    A pinned read captures the latest version once and reads at it, so every
+    action on the returned frame sees the same snapshot. An unpinned read is
+    resolved again by each action and sees commits made in between.
+    """
+    reader = spark.read.format("delta")
+    if pinned:
+        version = _latest_delta_version(spark, location)
+        if version is not None:
+            reader = reader.option("versionAsOf", version)
+    return reader.table(location) if is_table_alias(location) else reader.load(location)
+
+
 def _read_raw(
     spark: SparkSession,
     source: Source,
     connections: dict[str, OneLakeConnection] | None = None,
+    *,
+    pinned: bool = False,
 ) -> DataFrame:
-    """Read source data without applying deduplication."""
+    """Read source data without applying deduplication.
+
+    With ``pinned``, a Delta source is read at the version current when the
+    read is built (see ``_read_delta``). Other source types ignore it: file
+    sources are fixed by the file listing taken here, and sequences are
+    generated.
+    """
     # Connection-based read: resolve to an abfss:// path via the named connection.
     if source.connection:
         from weevr.config.paths import resolve_connection_path
@@ -112,17 +155,17 @@ def _read_raw(
                 f"Source references undefined connection '{source.connection}'",
                 source_name=source.connection,
             ) from exc
-        return spark.read.format("delta").load(path)
+        return _read_delta(spark, path, pinned=pinned)
 
     if source.type == "delta":
         if source.alias is None:
             raise ExecutionError("Delta source requires 'alias' to be set")
         # Table aliases (schema.table) use the metastore; file paths use load().
         if is_table_alias(source.alias):
-            return spark.read.format("delta").table(source.alias)
+            return _read_delta(spark, source.alias, pinned=pinned)
         from weevr.config.paths import resolve_fuse_path
 
-        return spark.read.format("delta").load(resolve_fuse_path(source.alias, spark))
+        return _read_delta(spark, resolve_fuse_path(source.alias, spark), pinned=pinned)
 
     if source.type in FILE_SOURCE_TYPES:
         if source.path is None:
@@ -317,7 +360,8 @@ def read_source_incremental(
     If ``prior_state`` is ``None`` (first run), reads all data.
     Otherwise applies a watermark filter for predicate pushdown.
     HWM is captured as ``MAX(watermark_column)`` from the source read
-    (before transforms).
+    (before transforms). A Delta source is read at one version, so the HWM
+    and every later action on the returned frame see the same rows.
 
     Args:
         spark: Active SparkSession.
@@ -335,7 +379,9 @@ def read_source_incremental(
         ExecutionError: If ``watermark_column`` is set without ``watermark_type``.
     """
     _require_watermark_type(load_config)
-    df = _read_raw(spark, source, connections)
+    # Pinned: the HWM below and the later write are separate actions and must
+    # see the same snapshot, or a commit in between is written above the HWM.
+    df = _read_raw(spark, source, connections, pinned=True)
 
     # Apply watermark filter if prior state exists
     if (
@@ -383,8 +429,10 @@ def read_source_incremental(
 def compute_generic_cdc_hwm(df: DataFrame, load_config: LoadConfig) -> str | None:
     """High-water mark of a generic CDC change window: max of the typed column.
 
-    Window-scale. Run this against the PERSISTED window when one exists so
-    the captured value matches the rows every later action processes.
+    Window-scale. Run this against the persisted window when one exists, so
+    the aggregate reads the cache rather than the source. The value matches
+    the applied rows because the window's read is pinned to one Delta
+    version, not because of the cache.
     """
     if load_config.watermark_column is None:
         return None
@@ -487,19 +535,24 @@ def read_cdc_source(
         if last_version == latest["version"]:
             # Delta rejects a starting version past the latest commit
             return _read_cdf_snapshot(spark, source.alias, latest).limit(0), None
+        # Bounded at the version captured above, so a commit landing while
+        # the run is under way is left for the next run.
         reader = (
             spark.read.format("delta")
             .option("readChangeFeed", "true")
             .option("startingVersion", last_version + 1)
+            .option("endingVersion", latest["version"])
         )
         if is_table_alias(source.alias):
             return reader.table(source.alias), None
         return reader.load(source.alias), None
 
-    # Generic CDC: read source normally; change flags are in the data.
+    # Generic CDC: read source normally; change flags are in the data. The
+    # read is pinned to one Delta version, so the HWM and the merge see the
+    # same rows.
     if load_config is not None:
         _require_watermark_type(load_config)
-    df = _read_raw(spark, source, connections)
+    df = _read_raw(spark, source, connections, pinned=True)
 
     # Apply watermark filter on subsequent runs (matches read_source_incremental).
     if (
@@ -521,9 +574,8 @@ def read_cdc_source(
 
     # Capture HWM from the filtered DataFrame *before* operation routing
     # so D rows still advance the window (DEC-003). Callers that persist
-    # the window pass compute_hwm=False and recompute from the pinned
-    # frame instead — this read is lazy, so a value captured here could
-    # otherwise diverge from the rows a later action actually processes.
+    # the window pass compute_hwm=False and compute it from the persisted
+    # frame instead, so the aggregate runs against the cache.
     new_hwm: str | None = None
     if compute_hwm and load_config is not None and load_config.watermark_column is not None:
         new_hwm = compute_generic_cdc_hwm(df, load_config)
