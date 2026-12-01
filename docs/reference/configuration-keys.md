@@ -278,7 +278,7 @@ Write mode and merge behavior for the target.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `mode` | `"overwrite" \| "append" \| "merge"` | `"overwrite"` | Write strategy |
-| `match_keys` | `list[str]` | `None` | Merge match keys (required for `merge` mode) |
+| `match_keys` | `list[str]` | `None` | Merge match keys (required for `merge` mode); a batch that repeats a key fails before the write |
 | `on_match` | `"update" \| "ignore"` | `"update"` | Action when source row matches target |
 | `on_no_match_target` | `"insert" \| "ignore"` | `"insert"` | Action for new source rows |
 | `on_no_match_source` | `"delete" \| "soft_delete" \| "ignore"` | `"ignore"` | Action for missing source rows. `delete` and `soft_delete` need `load.mode: full` |

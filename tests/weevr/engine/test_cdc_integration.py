@@ -11,7 +11,7 @@ from pyspark.sql import functions as F
 
 from spark_helpers import create_delta_table
 from weevr.engine.executor import execute_thread
-from weevr.errors.exceptions import StateError
+from weevr.errors.exceptions import ExecutionError, StateError
 from weevr.model.load import CdcConfig, LoadConfig, WatermarkStoreConfig
 from weevr.model.source import Source
 from weevr.model.target import Target
@@ -447,8 +447,6 @@ class TestCdcMultiChangeWindowGeneric:
 
     def test_null_watermark_row_raises(self, spark: SparkSession, tmp_delta_path) -> None:
         """A NULL ordering value in the window fails loudly instead of mis-ranking."""
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("gen_null_tgt")
         create_delta_table(spark, tgt, [{"id": 1, "name": "Alice", "seq": 0}])
 
@@ -536,26 +534,6 @@ class TestCdcMultiChangeWindowGeneric:
 
         result = spark.read.format("delta").load(tgt)
         assert result.collect()[0]["name"] == "Cara"
-
-    def test_insert_only_feed_not_reduced(self, spark: SparkSession, tmp_delta_path) -> None:
-        """Without an ordering column, insert-only feeds keep appending every event."""
-        tgt = tmp_delta_path("gen_insonly_tgt")
-        create_delta_table(spark, tgt, [{"id": 1, "val": "a"}])
-
-        cdc_df = spark.createDataFrame(
-            [
-                {"id": 2, "val": "b", "op": "I"},
-                {"id": 2, "val": "b2", "op": "I"},
-            ]
-        )
-        cdc_config = CdcConfig(operation_column="op", insert_value="I")
-        write_config = WriteConfig(mode="merge", match_keys=["id"])
-
-        counts = execute_cdc_merge(spark, cdc_df, tgt, write_config, cdc_config)
-
-        assert counts["inserts"] == 2
-        result = spark.read.format("delta").load(tgt)
-        assert result.count() == 3
 
 
 class TestCdcDeltaCdf:
@@ -912,8 +890,6 @@ class TestCdcMultiChangeWindowCdf:
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
         """A NULL _commit_version value fails loudly instead of mis-ranking."""
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("cdf_nullcv_tgt")
         create_delta_table(spark, tgt, [{"id": 1, "name": "Alice"}])
 
@@ -931,8 +907,6 @@ class TestCdcMultiChangeWindowCdf:
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
         """A CDF frame without _commit_version fails with a named error."""
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("cdf_nocv_tgt")
         create_delta_table(spark, tgt, [{"id": 1, "name": "Alice"}])
 
@@ -1691,8 +1665,6 @@ class TestCdfFirstRun:
     def test_stored_version_ahead_of_the_source_fails(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         src, tgt, store = (tmp_delta_path(n) for n in ("cdf7_src", "cdf7_tgt", "cdf7_wm"))
         self._source(spark, src)
         MetadataTableStore(store).write(
@@ -2372,3 +2344,213 @@ class TestCdcWindowPinnedToSnapshot:
         assert execute_thread(spark, thread).status == "success"
         assert self._ids(spark, tgt) == [1, 2, 3]
         assert self._stored(spark, store) == "3"
+
+
+@pytest.mark.spark
+class TestCdcMatchKeyChecks:
+    """A CDC batch with a null match key, or an insert-only one repeating a key, fails."""
+
+    @staticmethod
+    def _generic(ordered: bool) -> tuple[CdcConfig, LoadConfig]:
+        if ordered:
+            cdc = CdcConfig(
+                operation_column="op", insert_value="I", update_value="U", delete_value="D"
+            )
+            return cdc, LoadConfig(
+                mode="cdc", cdc=cdc, watermark_column="seq", watermark_type="long"
+            )
+        cdc = CdcConfig(operation_column="op", insert_value="I")
+        return cdc, LoadConfig(mode="cdc", cdc=cdc)
+
+    @staticmethod
+    def _rows(spark: SparkSession, path: str) -> list[tuple]:
+        return sorted(tuple(r) for r in spark.read.format("delta").load(path).collect())
+
+    @pytest.mark.parametrize("op", ["I", "U", "D"])
+    def test_null_match_key_fails_on_merge(
+        self, spark: SparkSession, tmp_delta_path, op: str
+    ) -> None:
+        tgt = tmp_delta_path(f"cdc_null_mk_{op}")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "a", "seq": 0}])
+        cdc, load = self._generic(ordered=True)
+        window = spark.createDataFrame(
+            [(None, "n", op, 1), (2, "b", "I", 1)], "id long, name string, op string, seq long"
+        )
+        with pytest.raises(ExecutionError, match="null match key"):
+            execute_cdc_merge(
+                spark,
+                window,
+                tgt,
+                WriteConfig(mode="merge", match_keys=["id"]),
+                cdc,
+                load_config=load,
+            )
+        assert self._rows(spark, tgt) == [(1, "a", 0)]
+
+    def test_null_match_key_fails_on_first_write(self, spark: SparkSession, tmp_delta_path) -> None:
+        tgt = tmp_delta_path("cdc_null_mk_first")
+        cdc, load = self._generic(ordered=False)
+        window = spark.createDataFrame([(None, "n", "I")], "id long, name string, op string")
+        with pytest.raises(ExecutionError, match="null match key"):
+            execute_cdc_merge(
+                spark,
+                window,
+                tgt,
+                WriteConfig(mode="merge", match_keys=["id"]),
+                cdc,
+                load_config=load,
+            )
+        assert not DeltaTable.isDeltaTable(spark, tgt)
+
+    def test_null_match_key_fails_for_delta_cdf(self, spark: SparkSession, tmp_delta_path) -> None:
+        tgt = tmp_delta_path("cdc_null_mk_cdf")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "a"}])
+        window = spark.createDataFrame(
+            [(None, "n", "update_postimage", 3)],
+            "id long, name string, _change_type string, _commit_version long",
+        )
+        with pytest.raises(ExecutionError, match="null match key"):
+            execute_cdc_merge(
+                spark,
+                window,
+                tgt,
+                WriteConfig(mode="merge", match_keys=["id"]),
+                CdcConfig(preset="delta_cdf"),
+            )
+        assert self._rows(spark, tgt) == [(1, "a")]
+
+    def test_null_match_key_on_unrecognised_op_is_ignored(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("cdc_null_mk_unrecognised")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "a", "seq": 0}])
+        cdc, load = self._generic(ordered=True)
+        window = spark.createDataFrame(
+            [(None, "n", "X", 1), (2, "b", "I", 1)], "id long, name string, op string, seq long"
+        )
+        execute_cdc_merge(
+            spark,
+            window,
+            tgt,
+            WriteConfig(mode="merge", match_keys=["id"]),
+            cdc,
+            load_config=load,
+        )
+        assert self._rows(spark, tgt) == [(1, "a", 0), (2, "b", 1)]
+
+    @pytest.mark.parametrize("first_write", [True, False])
+    def test_duplicate_match_key_fails_insert_only(
+        self, spark: SparkSession, tmp_delta_path, first_write: bool
+    ) -> None:
+        tgt = tmp_delta_path(f"cdc_dup_mk_{int(first_write)}")
+        if not first_write:
+            create_delta_table(spark, tgt, [{"id": 1, "name": "a"}])
+        cdc, load = self._generic(ordered=False)
+        window = spark.createDataFrame(
+            [(5, "x", "I"), (5, "y", "I")], "id long, name string, op string"
+        )
+        with pytest.raises(ExecutionError, match="duplicate match keys"):
+            execute_cdc_merge(
+                spark,
+                window,
+                tgt,
+                WriteConfig(mode="merge", match_keys=["id"]),
+                cdc,
+                load_config=load,
+            )
+        if first_write:
+            assert not DeltaTable.isDeltaTable(spark, tgt)
+        else:
+            assert self._rows(spark, tgt) == [(1, "a")]
+
+    def test_ordered_window_with_repeated_key_still_merges(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("cdc_ordered_repeat")
+        create_delta_table(spark, tgt, [{"id": 1, "name": "a", "seq": 0}])
+        cdc, load = self._generic(ordered=True)
+        window = spark.createDataFrame(
+            [(1, "b", "U", 1), (1, "c", "U", 2)], "id long, name string, op string, seq long"
+        )
+        execute_cdc_merge(
+            spark,
+            window,
+            tgt,
+            WriteConfig(mode="merge", match_keys=["id"]),
+            cdc,
+            load_config=load,
+        )
+        assert self._rows(spark, tgt) == [(1, "c", 2)]
+
+
+@pytest.mark.spark
+class TestCdcInsertOnlyContract:
+    """Insert-only CDC: not reduced; each window holds each match key once; replays are no-ops."""
+
+    _CDC = CdcConfig(operation_column="op", insert_value="I")
+    _WRITE = WriteConfig(mode="merge", match_keys=["id"])
+
+    def _merge(self, spark: SparkSession, tgt: str, rows: list[tuple]) -> dict[str, int]:
+        window = spark.createDataFrame(rows, "id long, val string, op string")
+        return execute_cdc_merge(
+            spark,
+            window,
+            tgt,
+            self._WRITE,
+            self._CDC,
+            load_config=LoadConfig(mode="cdc", cdc=self._CDC),
+        )
+
+    @staticmethod
+    def _rows(spark: SparkSession, path: str) -> list[tuple]:
+        return sorted(tuple(r) for r in spark.read.format("delta").load(path).collect())
+
+    def test_unique_keys_insert_then_new_keys_insert(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("io_unique")
+        assert self._merge(spark, tgt, [(1, "a", "I"), (2, "b", "I")])["inserts"] == 2
+        assert self._merge(spark, tgt, [(3, "c", "I")])["inserts"] == 1
+        assert self._rows(spark, tgt) == [(1, "a"), (2, "b"), (3, "c")]
+
+    def test_replayed_window_is_a_no_op(self, spark: SparkSession, tmp_delta_path) -> None:
+        """A retry after a committed run presents the same window again."""
+        tgt = tmp_delta_path("io_replay")
+        window = [(1, "a", "I"), (2, "b", "I")]
+        self._merge(spark, tgt, window)
+        assert self._merge(spark, tgt, window)["inserts"] == 0
+        assert self._rows(spark, tgt) == [(1, "a"), (2, "b")]
+
+    def test_duplicate_match_key_on_held_key_fails(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("io_dup_held")
+        self._merge(spark, tgt, [(1, "a", "I")])
+        with pytest.raises(ExecutionError, match="duplicate match keys"):
+            self._merge(spark, tgt, [(1, "a2", "I"), (1, "a3", "I")])
+        assert self._rows(spark, tgt) == [(1, "a")]
+
+    def test_null_match_key_on_later_run_fails(self, spark: SparkSession, tmp_delta_path) -> None:
+        tgt = tmp_delta_path("io_null_later")
+        self._merge(spark, tgt, [(1, "a", "I")])
+        with pytest.raises(ExecutionError, match="null match key"):
+            self._merge(spark, tgt, [(None, "n", "I"), (2, "b", "I")])
+        assert self._rows(spark, tgt) == [(1, "a")]
+
+    def test_partly_null_composite_match_key_fails(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("io_null_composite")
+        window = spark.createDataFrame(
+            [(1, None, "x", "I")], "a long, b long, val string, op string"
+        )
+        with pytest.raises(ExecutionError, match="null match key"):
+            execute_cdc_merge(
+                spark,
+                window,
+                tgt,
+                WriteConfig(mode="merge", match_keys=["a", "b"]),
+                self._CDC,
+                load_config=LoadConfig(mode="cdc", cdc=self._CDC),
+            )
+        assert not DeltaTable.isDeltaTable(spark, tgt)
