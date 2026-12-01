@@ -261,7 +261,7 @@ for correct idempotent behavior:
 
 - Match keys should uniquely identify a business entity in the target table.
 - Each batch must hold each match key once. A batch that repeats a match key
-  fails before anything is written; de-duplicate it on the match keys first
+  fails before any of its rows are written; de-duplicate it on the match keys first
   (for example with a source `dedup`).
 - The `keys.business_key` declaration and the `write.match_keys` declaration
   often use the same columns, but they serve different purposes: business

@@ -209,8 +209,8 @@ write:
 
 Merge requires `match_keys` -- the columns used to match source rows to
 target rows. Each run's batch must hold each match key once: a batch that
-repeats a match key fails before anything is written, with an error that
-names the key columns and some of the repeated keys. De-duplicate the
+repeats a match key fails before any of its rows are written, with an error
+that names the key columns and some of the repeated keys. De-duplicate the
 batch on the match keys first, for example with a source `dedup`. Rows
 with a null match key are exempt (see the warning in
 [Idempotency](idempotency.md#null-safe-key-handling)). The behavior for
@@ -475,8 +475,8 @@ cannot be placed in the sequence cannot be merged safely.
 
 Every change window needs non-null match keys: the merge matches keys with
 `=`, so a row with a null match key could never update or delete its row.
-A window with one fails before anything is written. An insert-only window
-that repeats a match key fails the same way. Replaying a window that was
+A window with one fails before any of its rows are written. An insert-only
+window that repeats a match key fails the same way. Replaying a window that was
 already merged changes nothing, since an insert for a key the target holds
 is a no-op. That also means an insert carrying different values for a key
 the target already holds is skipped without an error.
