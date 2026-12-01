@@ -5,6 +5,7 @@ from pyspark.sql import SparkSession
 from pyspark.sql.types import LongType, StringType, StructField, StructType
 
 from spark_helpers import create_delta_table
+from weevr.errors.exceptions import ExecutionError
 from weevr.model.target import ColumnMapping, Target
 from weevr.model.types import SparkExpr
 from weevr.model.write import WriteConfig
@@ -650,8 +651,6 @@ class TestUncertainExistenceGuard:
     def test_append_uncertain_raises_and_preserves_content(
         self, spark: SparkSession, simple_df, tmp_delta_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         path = tmp_delta_path("uncertain_append")
         create_delta_table(spark, path, [{"id": 99, "val": "keep"}])
         self._break_probe(monkeypatch)
@@ -671,8 +670,6 @@ class TestUncertainExistenceGuard:
     def test_merge_uncertain_raises_and_preserves_content(
         self, spark: SparkSession, simple_df, tmp_delta_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         path = tmp_delta_path("uncertain_merge")
         create_delta_table(spark, path, [{"id": 99, "val": "keep"}])
         self._break_probe(monkeypatch)
@@ -697,8 +694,6 @@ class TestUncertainExistenceGuard:
         monkeypatch: pytest.MonkeyPatch,
         caplog,
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         path = tmp_delta_path("uncertain_logged")
         self._break_probe(monkeypatch)
 
@@ -725,7 +720,6 @@ class TestUncertainExistenceGuard:
     def test_cdc_first_write_uncertain_raises_and_preserves_content(
         self, spark: SparkSession, tmp_delta_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
         from weevr.model.load import CdcConfig
         from weevr.operations.writers import execute_cdc_merge
 
@@ -1129,8 +1123,6 @@ class TestWriteTargetMergeBatchKeys:
     def test_duplicate_match_key_on_new_keys_fails(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         path = tmp_delta_path("dup_mk_new")
         create_delta_table(spark, path, [{"id": 1, "v": "a"}])
         batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")
@@ -1143,8 +1135,6 @@ class TestWriteTargetMergeBatchKeys:
     def test_duplicate_match_key_on_existing_key_fails_before_delta(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         path = tmp_delta_path("dup_mk_existing")
         create_delta_table(spark, path, [{"id": 1, "v": "a"}])
         batch = spark.createDataFrame([(1, "x"), (1, "y")], "id long, v string")
@@ -1159,8 +1149,6 @@ class TestWriteTargetMergeBatchKeys:
     ) -> None:
         from delta.tables import DeltaTable
 
-        from weevr.errors.exceptions import ExecutionError
-
         path = tmp_delta_path("dup_mk_first")
         batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")
         with pytest.raises(ExecutionError, match="duplicate match keys"):
@@ -1172,8 +1160,6 @@ class TestWriteTargetMergeBatchKeys:
     def test_duplicate_match_key_fails_when_inserts_are_ignored(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         path = tmp_delta_path("dup_mk_ignore")
         create_delta_table(spark, path, [{"id": 1, "v": "a"}])
         batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")

@@ -11,7 +11,7 @@ from pyspark.sql import functions as F
 
 from spark_helpers import create_delta_table
 from weevr.engine.executor import execute_thread
-from weevr.errors.exceptions import StateError
+from weevr.errors.exceptions import ExecutionError, StateError
 from weevr.model.load import CdcConfig, LoadConfig, WatermarkStoreConfig
 from weevr.model.source import Source
 from weevr.model.target import Target
@@ -447,8 +447,6 @@ class TestCdcMultiChangeWindowGeneric:
 
     def test_null_watermark_row_raises(self, spark: SparkSession, tmp_delta_path) -> None:
         """A NULL ordering value in the window fails loudly instead of mis-ranking."""
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("gen_null_tgt")
         create_delta_table(spark, tgt, [{"id": 1, "name": "Alice", "seq": 0}])
 
@@ -892,8 +890,6 @@ class TestCdcMultiChangeWindowCdf:
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
         """A NULL _commit_version value fails loudly instead of mis-ranking."""
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("cdf_nullcv_tgt")
         create_delta_table(spark, tgt, [{"id": 1, "name": "Alice"}])
 
@@ -911,8 +907,6 @@ class TestCdcMultiChangeWindowCdf:
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
         """A CDF frame without _commit_version fails with a named error."""
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("cdf_nocv_tgt")
         create_delta_table(spark, tgt, [{"id": 1, "name": "Alice"}])
 
@@ -1671,8 +1665,6 @@ class TestCdfFirstRun:
     def test_stored_version_ahead_of_the_source_fails(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         src, tgt, store = (tmp_delta_path(n) for n in ("cdf7_src", "cdf7_tgt", "cdf7_wm"))
         self._source(spark, src)
         MetadataTableStore(store).write(
@@ -2378,8 +2370,6 @@ class TestCdcMatchKeyChecks:
     def test_null_match_key_fails_on_merge(
         self, spark: SparkSession, tmp_delta_path, op: str
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path(f"cdc_null_mk_{op}")
         create_delta_table(spark, tgt, [{"id": 1, "name": "a", "seq": 0}])
         cdc, load = self._generic(ordered=True)
@@ -2398,8 +2388,6 @@ class TestCdcMatchKeyChecks:
         assert self._rows(spark, tgt) == [(1, "a", 0)]
 
     def test_null_match_key_fails_on_first_write(self, spark: SparkSession, tmp_delta_path) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("cdc_null_mk_first")
         cdc, load = self._generic(ordered=False)
         window = spark.createDataFrame([(None, "n", "I")], "id long, name string, op string")
@@ -2415,8 +2403,6 @@ class TestCdcMatchKeyChecks:
         assert not DeltaTable.isDeltaTable(spark, tgt)
 
     def test_null_match_key_fails_for_delta_cdf(self, spark: SparkSession, tmp_delta_path) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("cdc_null_mk_cdf")
         create_delta_table(spark, tgt, [{"id": 1, "name": "a"}])
         window = spark.createDataFrame(
@@ -2456,8 +2442,6 @@ class TestCdcMatchKeyChecks:
     def test_duplicate_match_key_fails_insert_only(
         self, spark: SparkSession, tmp_delta_path, first_write: bool
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path(f"cdc_dup_mk_{int(first_write)}")
         if not first_write:
             create_delta_table(spark, tgt, [{"id": 1, "name": "a"}])
@@ -2540,8 +2524,6 @@ class TestCdcInsertOnlyContract:
     def test_duplicate_match_key_on_held_key_fails(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("io_dup_held")
         self._merge(spark, tgt, [(1, "a", "I")])
         with pytest.raises(ExecutionError, match="duplicate match keys"):
@@ -2549,8 +2531,6 @@ class TestCdcInsertOnlyContract:
         assert self._rows(spark, tgt) == [(1, "a")]
 
     def test_null_match_key_on_later_run_fails(self, spark: SparkSession, tmp_delta_path) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("io_null_later")
         self._merge(spark, tgt, [(1, "a", "I")])
         with pytest.raises(ExecutionError, match="null match key"):
@@ -2560,8 +2540,6 @@ class TestCdcInsertOnlyContract:
     def test_partly_null_composite_match_key_fails(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        from weevr.errors.exceptions import ExecutionError
-
         tgt = tmp_delta_path("io_null_composite")
         window = spark.createDataFrame(
             [(1, None, "x", "I")], "a long, b long, val string, op string"
