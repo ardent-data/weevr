@@ -223,8 +223,13 @@ write:
 ```
 
 Merge requires `match_keys` -- the columns used to match source rows to
-target rows. The behavior for each match outcome is independently
-configurable:
+target rows. Each run's batch must hold each match key once: a batch that
+repeats a match key fails before anything is written, with an error that
+names the key columns and some of the repeated keys. De-duplicate the
+batch on the match keys first, for example with a source `dedup`. Rows
+with a null match key are exempt (see the warning in
+[Idempotency](idempotency.md#null-safe-key-handling)). The behavior for
+each match outcome is independently configurable:
 
 | Parameter | Options | Default |
 |---|---|---|
@@ -443,9 +448,13 @@ load:
 An explicit mapping that declares `update_value` or `delete_value` must
 also declare `watermark_column` — it is the ordering signal that decides
 which change wins when one key changes more than once in a window.
-Insert-only mappings (event feeds) have no same-key collisions and need
-no watermark. The `delta_cdf` preset orders by commit version natively
-and rejects `watermark_column`.
+Insert-only mappings need no watermark: each row is an insert, so there
+is no change order to resolve and the window isn't reduced. Each window
+must hold each match key once, so key the feed on an identity that is
+unique per record (an event ID rather than a customer ID, for example).
+For a log where one key legitimately appears many times, use
+`write.mode: append` instead of a CDC merge. The `delta_cdf` preset orders
+by commit version natively and rejects `watermark_column`.
 
 The watermark also narrows the read window for append-only CDC history
 tables — for example, SAP data landed by Fabric Open Database Mirror,
@@ -481,6 +490,14 @@ the merge changed.
 A change row whose ordering value is NULL (or unparseable under
 `watermark_format`) fails the merge with a clear error: a change that
 cannot be placed in the sequence cannot be merged safely.
+
+Every change window needs non-null match keys: the merge matches keys with
+`=`, so a row with a null match key could never update or delete its row.
+A window with one fails before anything is written. An insert-only window
+that repeats a match key fails the same way. Replaying a window that was
+already merged changes nothing, since an insert for a key the target holds
+is a no-op. That also means an insert carrying different values for a key
+the target already holds is skipped without an error.
 
 ### String-typed watermark columns (`watermark_format`)
 
@@ -541,7 +558,7 @@ no functional benefit and would defeat file skipping.
 | Accumulating event log | `incremental_watermark` | `append` |
 | Dimension table with updates | `full` or `incremental_watermark` | `merge` |
 | CDC from upstream system | `cdc` + `watermark_column` | `merge` |
-| CDC insert-only event feed | `cdc` (insert mapping only) | `merge` |
+| CDC insert-only feed, one row per key | `cdc` (insert mapping only) | `merge` |
 | CDC via Delta Change Data Feed | `cdc` (`preset: delta_cdf`) | `merge` |
 | Externally bounded batch | `incremental_parameter` | `append` or `merge` |
 
