@@ -7079,7 +7079,7 @@ table is empty.</p>
 <td><code>list[string]</code></td>
 <td>no</td>
 <td><code>null</code></td>
-<td>Match keys for merge mode. Required when <code>mode</code> is <code>"merge"</code>.</td>
+<td>Match keys for merge mode. Required when <code>mode</code> is <code>"merge"</code>. Each batch must hold each key once, or the run fails before the write.</td>
 </tr>
 <tr>
 <td><code>on_match</code></td>
