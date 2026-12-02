@@ -18,7 +18,8 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 
 from weevr.config.attribution import attribute_errors
-from weevr.config.collect import collecting, diagnostics_of, errors_recorded
+from weevr.config.collect import collecting, diagnostics_of, errors_recorded, raise_or_record
+from weevr.config.connection_references import undefined_connection_diagnostics
 from weevr.config.document import (
     ConfigKind,
     EntryMeta,
@@ -396,6 +397,9 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
     warnings.extend(lookup_warnings)
 
     document = _assemble_document(resolved, model, weaves, threads)
+    warnings.extend(
+        raise_or_record(undefined_connection_diagnostics(document), file=str(resolved.location))
+    )
     check_incremental(resolved, document, warnings)
     return document, warnings
 

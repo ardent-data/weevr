@@ -2165,36 +2165,53 @@ class TestValidateModeSourceProbes:
             }
         )
 
-    def test_omitted_workspace_without_a_session_is_r205_info(self, tmp_path: Path) -> None:
-        ctx = Context(spark=MagicMock(spec=SparkSession), project=_project_dir(tmp_path))
-        thread = Thread.model_validate(
+    @pytest.mark.parametrize(
+        "body",
+        [
             {
-                "name": "probe_t",
-                "config_version": "2.0",
                 "connections": {"lake": {"type": "onelake", "lakehouse": "SalesLake"}},
                 "sources": {"main": {"connection": "lake", "table": "orders"}},
-                "target": {"path": str(tmp_path / "tgt")},
-            }
-        )
-        (diag,) = ctx._source_existence_diagnostics({"t": thread})
-        assert diag.code == "R205"
-        assert diag.severity is Severity.INFO
-        assert not diag.is_error
-        assert diag.node == "t"
-
-    def test_unseeded_default_table_is_r205_info(self, tmp_path: Path) -> None:
+            },
+            {"sources": {"main": {"table": "orders"}}},
+            {"sources": {"main": {"connection": "nope", "table": "orders"}}},
+        ],
+        ids=["omitted-workspace", "unseeded-default", "undefined"],
+    )
+    def test_location_errors_reported_elsewhere_are_not_probed(
+        self, tmp_path: Path, body: dict
+    ) -> None:
+        # R205 comes from the session check and R201 from the load, once each.
         ctx = Context(spark=MagicMock(spec=SparkSession), project=_project_dir(tmp_path))
         thread = Thread.model_validate(
-            {
-                "name": "probe_t",
-                "config_version": "2.0",
-                "sources": {"main": {"table": "orders"}},
-                "target": {"path": str(tmp_path / "tgt")},
-            }
+            {"name": "probe_t", "config_version": "2.0", "target": {"path": "/tmp/t"}, **body}
         )
-        (diag,) = ctx._source_existence_diagnostics({"t": thread})
-        assert diag.code == "R205"
-        assert not diag.is_error
+        assert ctx._source_existence_diagnostics({"t": thread}) == []
+
+    def test_validate_reports_session_dependent_sources_as_r205(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        project = _project_dir(tmp_path)
+        path = write_document(
+            project / "seeded.thread",
+            'config_version: "2.0"\nsources:\n  main:\n    table: orders\n'
+            "target:\n  path: /tmp/out_seeded\n",
+        )
+        result = Context(spark=spark, project=project).run(path, mode="validate")
+        (info,) = [d for d in result.diagnostics or [] if d.code == "R205"]
+        assert info.severity is Severity.INFO
+        assert result.status == "success"
+
+    def test_validate_reports_an_undefined_connection_once(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        project = _project_dir(tmp_path)
+        path = write_document(
+            project / "undef.thread",
+            'config_version: "2.0"\nsources:\n  main:\n    connection: nope\n'
+            "    table: orders\ntarget:\n  path: /tmp/out_undef\n",
+        )
+        result = Context(spark=spark, project=project).run(path, mode="validate")
+        assert [d.code for d in result.diagnostics or [] if d.code.startswith("R2")] == ["R202"]
 
     def test_connection_source_that_exists_passes(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str, job_counter
@@ -2218,15 +2235,6 @@ class TestValidateModeSourceProbes:
             errors = _messages(ctx._source_existence_diagnostics(threads))
         assert len(errors) == 1
         assert all(text in errors[0] for text in ("'main'", "'t'", "not found", missing))
-
-    def test_undefined_connection_is_reported_not_raised(
-        self, spark: SparkSession, tmp_path: Path
-    ) -> None:
-        ctx = Context(spark=spark, project=_project_dir(tmp_path))
-        thread = self._connection_thread(str(tmp_path / "tgt"), connection="nope")
-        errors = _messages(ctx._source_existence_diagnostics({"t": thread}))
-        assert len(errors) == 1
-        assert "undefined connection 'nope'" in errors[0]
 
     @pytest.mark.parametrize("source_type", ["csv", "delta"])
     def test_failed_probe_is_not_reported_as_missing(
@@ -2273,13 +2281,6 @@ class TestValidateModeSourceProbes:
         }
         (diag,) = ctx._source_existence_diagnostics(threads)
         assert diag.code == "S102"
-        assert diag.node == "t"
-
-    def test_unresolvable_connection_is_coded(self, spark: SparkSession, tmp_path: Path) -> None:
-        ctx = Context(spark=spark, project=_project_dir(tmp_path))
-        thread = self._connection_thread(str(tmp_path / "tgt"), connection="nope")
-        (diag,) = ctx._source_existence_diagnostics({"t": thread})
-        assert diag.code == "R201"
         assert diag.node == "t"
 
     def test_shared_connection_location_is_probed_once(

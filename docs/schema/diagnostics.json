@@ -962,6 +962,16 @@
       "docs_anchor": "r201"
     },
     {
+      "code": "R202",
+      "name": "connection-outside-thread",
+      "category": "config",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread loaded on its own names a connection that neither it nor the project declares.",
+      "docs_anchor": "r202"
+    },
+    {
       "code": "R203",
       "name": "unseeded-default-connection",
       "category": "config",

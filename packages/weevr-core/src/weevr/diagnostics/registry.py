@@ -528,6 +528,11 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _config(
         "R201", "undefined-connection", "A source or target names a connection no scope declares."
     ),
+    _config_warning(
+        "R202",
+        "connection-outside-thread",
+        "A thread loaded on its own names a connection that neither it nor the project declares.",
+    ),
     _config(
         "R203",
         "unseeded-default-connection",

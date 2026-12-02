@@ -640,6 +640,12 @@ A thread reads another thread's target and would add the audit columns that targ
 
 A source or target names a connection no scope declares.
 
+### R202
+
+`connection-outside-thread` · warning · stable
+
+A thread loaded on its own names a connection that neither it nor the project declares.
+
 ### R203
 
 `unseeded-default-connection` · error · stable

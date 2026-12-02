@@ -13,7 +13,8 @@ from typing import Any
 from pyspark.sql import SparkSession
 
 from weevr.config.collect import diagnostics_of
-from weevr.config.connection_registry import ConnectionRegistry
+from weevr.config.connection_references import session_dependent_diagnostics
+from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.document import ScopeRegistries, registry_as_dict
 from weevr.config.inheritance import merge_connections
 from weevr.config.loader import collect_resolved_config, load_resolved_config
@@ -74,6 +75,9 @@ from weevr.telemetry.logging import configure_logging
 logger = logging.getLogger(__name__)
 
 _DEFAULT_LAKEHOUSE_FILES = "/lakehouse/default/Files/"
+# Location errors a source probe leaves to other checks: an undefined name is
+# the load's (R201); a value only the session supplies is reported as R205.
+_REPORTED_ELSEWHERE = frozenset({"R201", "R203", "R204"})
 """Where Tier 1 looks for a project named without a path."""
 
 
@@ -882,6 +886,8 @@ class Context:
                     f"DAG validation failed for weave '{issue.weave_name}': {issue.message}"
                 )
 
+        diagnostics.extend(session_dependent_diagnostics(loaded.document, self._session_seed()))
+
         all_threads = self._collect_all_threads(loaded)
         source_errors = self._source_existence_diagnostics(all_threads)
         diagnostics.extend(source_errors)
@@ -911,8 +917,10 @@ class Context:
         Returns:
             One diagnostic per problem source: ``S101`` for a location that
             does not exist, ``S102`` for one whose probe failed, and the
-            location error's own code (an undefined connection's ``R201``)
-            for a connection-form source whose location cannot be resolved. Each
+            location error's own code for a connection-form source whose
+            location cannot be resolved, except an undefined name (the load
+            reports ``R201``) and a value only the session supplies (validate
+            reports ``R205``). Each
             names the thread (``node``) and the source alias
             (``resolved_path``); the message gives the location.
         """
@@ -931,18 +939,7 @@ class Context:
                 except ConfigLocationError as exc:
                     cause = exc.diagnostics[0]
                     pointer = json_pointer(("sources", source_name))
-                    if cause.code in ("R203", "R204"):
-                        # Session-dependent, not wrong: report it, skip the probe.
-                        errors.append(
-                            diagnostic(
-                                "R205",
-                                f"Source '{source_name}' in thread '{thread_name}' uses "
-                                f"a value the session supplies, which this run doesn't "
-                                f"have: {exc}",
-                                node=thread_name,
-                                resolved_path=pointer,
-                            )
-                        )
+                    if cause.code in _REPORTED_ELSEWHERE:
                         continue
                     errors.append(
                         replace(
@@ -1080,6 +1077,10 @@ class Context:
         location = jvm.org.apache.hadoop.fs.Path(resolve_path)
         fs = location.getFileSystem(jsc.hadoopConfiguration())
         return bool(fs.exists(location))
+
+    def _session_seed(self) -> SessionSeed | None:
+        """The run's session values for connection resolution; none read yet."""
+        return None
 
     @staticmethod
     def _collect_all_threads(loaded: LoadedConfig) -> dict[str, Thread]:
