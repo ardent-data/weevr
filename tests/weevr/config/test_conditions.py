@@ -359,3 +359,9 @@ class TestHugeNumbers:
         with pytest.raises(ConfigError) as exc:
             literal(10**5000)
         assert exc.value.config_key == "condition"
+
+    @pytest.mark.parametrize("template", ["${n} > 1", "'${n}' == 'x'"])
+    def test_huge_int_reference_renders_as_a_config_error(self, template: str) -> None:
+        with pytest.raises(ConfigError) as exc:
+            render_references(template, REF, _lookup({"n": 10**5000}))
+        assert exc.value.config_key == "condition"

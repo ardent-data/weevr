@@ -396,7 +396,10 @@ def render_references(expr: str, pattern: re.Pattern[str], lookup: Lookup) -> st
     while i < len(expr):
         match = pattern.match(expr, i) if expr.startswith("${", i) else None
         if match is not None:
-            resolved = lookup(match)
+            try:
+                resolved = lookup(match)
+            except ValueError as exc:  # a value with more digits than renders as text
+                raise _error(f"Cannot render '{match.group(0)}' in a condition: {exc}") from exc
             if resolved is None:
                 out.append(match.group(0))
             elif quote is not None:
