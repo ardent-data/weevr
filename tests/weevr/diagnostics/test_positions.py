@@ -133,7 +133,8 @@ def test_diagnostic_under_a_non_ascii_digit_key_is_placed(tmp_path: Path) -> Non
     path = write_document(tmp_path / "t.thread", body)
     with pytest.raises(ModelValidationError) as exc:
         load_config(path, project_root=tmp_path)
-    assert exc.value.diagnostics
+    (diag,) = exc.value.diagnostics
+    assert (diag.code, diag.pointer, diag.line, diag.column) == ("C403", "/sources/\u00b2", 4, 3)
 
 
 class TestPlace:
