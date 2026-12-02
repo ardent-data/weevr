@@ -280,6 +280,7 @@ def _resolve_condition(
     else:
 
         def lookup(match: re.Match[str]) -> tuple[Any, str] | None:
+            """A reference's value and text, or ``None`` to leave it in place."""
             value = _embedded_value(match, context, consumed_keys)
             return None if value is _KEEP else (value, str(value))
 

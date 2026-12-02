@@ -49,6 +49,7 @@ Value = bool | int | float | str
 
 
 def _error(message: str) -> ConfigError:
+    """A ConfigError for the condition key."""
     return ConfigError(message, config_key="condition")
 
 
@@ -57,6 +58,8 @@ def _error(message: str) -> ConfigError:
 
 @dataclass(frozen=True)
 class _Token:
+    """One token of a condition: its kind, value and source text."""
+
     kind: str  # "str", "num", "bool", "word", "op", "and", "or", "not", "(", ")"
     value: Any
     text: str
@@ -85,6 +88,7 @@ def _read_quoted(expr: str, start: int) -> tuple[str, int]:
 
 
 def _word_token(word: str) -> _Token:
+    """Classify an unquoted word: keyword, bool, number or bare string."""
     lower = word.lower()
     if lower in ("and", "or", "not"):
         return _Token(lower, None, word)
@@ -101,6 +105,7 @@ def _word_token(word: str) -> _Token:
 
 
 def _tokenize(expr: str) -> list[_Token]:
+    """Split a condition into tokens; quoted strings are read whole."""
     tokens: list[_Token] = []
     i = 0
     while i < len(expr):
@@ -142,11 +147,15 @@ class Call:
 
 @dataclass(frozen=True)
 class _Literal:
+    """A literal value in a parsed condition."""
+
     value: Value
 
 
 @dataclass(frozen=True)
 class _Compare:
+    """A comparison of two atoms."""
+
     op: str
     left: _Literal | Call
     right: _Literal | Call
@@ -154,28 +163,38 @@ class _Compare:
 
 @dataclass(frozen=True)
 class _Not:
+    """A negation."""
+
     operand: Any
 
 
 @dataclass(frozen=True)
 class _Logic:
+    """An ``and`` or ``or`` of two or more operands."""
+
     kind: str  # "and" | "or"
     operands: tuple[Any, ...]
 
 
 class _Parser:
+    """Recursive-descent parser over a condition's tokens."""
+
     def __init__(self, expr: str) -> None:
+        """Tokenize ``expr`` for parsing."""
         self.expr = expr
         self.tokens = _tokenize(expr)
         self.pos = 0
 
     def fail(self) -> ConfigError:
+        """The error for an expression that doesn't parse."""
         return _error(f"Cannot evaluate condition expression: '{self.expr}'")
 
     def peek(self) -> _Token | None:
+        """The next token, or ``None`` at the end."""
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
 
     def take(self) -> _Token:
+        """Consume and return the next token; fail at the end."""
         token = self.peek()
         if token is None:
             raise self.fail()
@@ -183,6 +202,7 @@ class _Parser:
         return token
 
     def parse(self) -> Any:
+        """Parse the whole expression; fail on leftover tokens."""
         if not self.tokens:
             raise self.fail()
         node = self.logic("or", lambda: self.logic("and", self.negation))
@@ -191,6 +211,7 @@ class _Parser:
         return node
 
     def logic(self, kind: str, operand: Callable[[], Any]) -> Any:
+        """Parse operands joined by one keyword (``and`` or ``or``)."""
         operands = [operand()]
         while (token := self.peek()) is not None and token.kind == kind:
             self.take()
@@ -198,6 +219,7 @@ class _Parser:
         return operands[0] if len(operands) == 1 else _Logic(kind, tuple(operands))
 
     def negation(self) -> Any:
+        """Parse ``not`` prefixes, then a comparison."""
         token = self.peek()
         if token is not None and token.kind == "not":
             self.take()
@@ -205,6 +227,7 @@ class _Parser:
         return self.compare()
 
     def compare(self) -> Any:
+        """Parse an atom and an optional comparison."""
         left = self.atom()
         token = self.peek()
         if token is not None and token.kind == "op":
@@ -213,6 +236,7 @@ class _Parser:
         return left
 
     def atom(self) -> _Literal | Call:
+        """Parse a literal, a bare word or a built-in call."""
         token = self.take()
         if token.kind in ("str", "num", "bool"):
             return _Literal(token.value)
@@ -224,6 +248,7 @@ class _Parser:
         raise self.fail()
 
     def call(self, name: _Token) -> Call:
+        """Parse a built-in call's parenthesised string argument."""
         if name.value not in BUILTINS:
             raise _error(f"Unknown function '{name.value}' in condition expression: '{self.expr}'")
         self.take()  # "("
@@ -266,6 +291,7 @@ def calls(node: Any) -> list[Call]:
 
 
 def _kind(value: Value) -> str:
+    """The kind of a value for comparison: bool, number or string."""
     if isinstance(value, bool):
         return "bool"
     if isinstance(value, (int, float)):
@@ -274,6 +300,7 @@ def _kind(value: Value) -> str:
 
 
 def _equal(left: Value, right: Value) -> bool:
+    """Equality across kinds: same kind by value, bool against its spelled word."""
     lk, rk = _kind(left), _kind(right)
     if lk == rk:
         return left == right
@@ -284,6 +311,7 @@ def _equal(left: Value, right: Value) -> bool:
 
 
 def _compare(op: str, left: Value, right: Value, expr: str) -> bool:
+    """Apply a comparison operator; ordering needs two values of one kind."""
     if op == "==":
         return _equal(left, right)
     if op == "!=":
@@ -314,6 +342,7 @@ def evaluate_parsed(node: Any, expr: str, results: dict[Call, Value] | None = No
     results = results or {}
 
     def value(atom: _Literal | Call) -> Value:
+        """An atom's value: a literal's, or a built-in call's result."""
         if isinstance(atom, Call):
             if atom not in results:
                 raise _error(f"Built-in check '{atom.name}' has no result: '{expr}'")
@@ -321,6 +350,7 @@ def evaluate_parsed(node: Any, expr: str, results: dict[Call, Value] | None = No
         return atom.value
 
     def truth(n: Any) -> bool:
+        """The truth of a node; ``and``/``or`` stop at the deciding operand."""
         if isinstance(n, _Logic):
             if n.kind == "or":
                 return any(truth(o) for o in n.operands)

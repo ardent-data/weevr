@@ -54,6 +54,7 @@ _BUILTIN_FUNCS: dict[str, Any] = {
 
 
 def _param(params: dict[str, Any], name: str) -> Any:
+    """A param's value; ConfigError when the condition names an unknown param."""
     if name not in params:
         raise ConfigError(
             f"Unresolved parameter reference '${{param.{name}}}' in condition",
@@ -74,6 +75,7 @@ def _resolve_params(expr: str, params: dict[str, Any]) -> str:
         return str(_param(params, whole.group(1)))
 
     def _lookup(match: re.Match[str]) -> tuple[Any, str]:
+        """A reference's value and the text it renders inside quotes."""
         value = _param(params, match.group(1))
         return value, str(value)
 
