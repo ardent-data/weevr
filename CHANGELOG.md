@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.21.5](https://github.com/ardent-data/weevr/compare/weevr-v1.21.4...weevr-v1.21.5) (2026-12-02)
+
+
+### Bug Fixes
+
+* **config:** reject merge deletes on threads that don't load in full ([#342](https://github.com/ardent-data/weevr/issues/342)) ([ab80bb0](https://github.com/ardent-data/weevr/commit/ab80bb0964394b2792d12332ac55a2146b017a9a))
+* **config:** resolve every reference when the first has a default ([#358](https://github.com/ardent-data/weevr/issues/358)) ([def692e](https://github.com/ardent-data/weevr/commit/def692eb5d98f51aff021fb371a40922fbf267c7))
+* **engine:** read YAML column sets from their file ([#325](https://github.com/ardent-data/weevr/issues/325)) ([9b8f443](https://github.com/ardent-data/weevr/commit/9b8f443a9ca87fbdb5b86c6efb2bc605552300b8))
+* **engine:** treat condition params as values, not expression text ([#356](https://github.com/ardent-data/weevr/issues/356)) ([d86606c](https://github.com/ardent-data/weevr/commit/d86606ccda95dd99b8e236480e121708c57c21ce))
+* **model:** reject unsupported source types at load ([#327](https://github.com/ardent-data/weevr/issues/327)) ([6091a6e](https://github.com/ardent-data/weevr/commit/6091a6e32d474b0ce7e5a44c88af48ffac5e395a))
+* **operations:** fail merge batches with duplicate or null match keys ([#351](https://github.com/ardent-data/weevr/issues/351)) ([41634bc](https://github.com/ardent-data/weevr/commit/41634bcfbeb7fff1fd25e7c8f4346cd139d4cbf1))
+* **operations:** fail or warn when a validation rule can't be evaluated ([#359](https://github.com/ardent-data/weevr/issues/359)) ([f23faf1](https://github.com/ardent-data/weevr/commit/f23faf17130e6787410876c0834d6d95e0606349))
+* **operations:** insert CDC updates for keys missing from the target ([#322](https://github.com/ardent-data/weevr/issues/322)) ([475faf8](https://github.com/ardent-data/weevr/commit/475faf80c2b89c4d65bcbe260ab4d3b86ed78747))
+* **operations:** keep one current SCD2 row per business key ([#344](https://github.com/ardent-data/weevr/issues/344)) ([36fbd41](https://github.com/ardent-data/weevr/commit/36fbd416573d6626a4f7b6ca9e8289bd35ea1070))
+* **operations:** pin incremental and CDC reads to one source snapshot ([#349](https://github.com/ardent-data/weevr/issues/349)) ([4d597ce](https://github.com/ardent-data/weevr/commit/4d597ce4d32cfc869de0bb7136b7b829c00977ba))
+* **operations:** replace CDC rows on a delete followed by an insert ([#340](https://github.com/ardent-data/weevr/issues/340)) ([a6b9586](https://github.com/ardent-data/weevr/commit/a6b95865a4a61110922cb65f0e56ca0c569ebe1d))
+* **operations:** restore soft-deleted rows when a CDC change brings the key back ([#354](https://github.com/ardent-data/weevr/issues/354)) ([ba8fc6c](https://github.com/ardent-data/weevr/commit/ba8fc6c0bbc31708a6c23792a27f1fe3679fcec4))
+
 ## [1.21.4](https://github.com/ardent-data/weevr/compare/weevr-v1.21.3...weevr-v1.21.4) (2026-11-17)
 
 
