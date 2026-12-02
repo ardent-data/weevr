@@ -641,7 +641,7 @@ A collection of threads with shared lookups, hooks, and defaults.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `when` | `str` | *required* | Condition expression. Supports `${param.x}` references, `table_exists()`, `table_empty()`, `row_count()`, and boolean operators. |
+| `when` | `str` | *required* | Condition expression. Supports `${param.x}` references, `table_exists()`, `table_empty()`, `row_count()`, and boolean operators. See [Condition expressions](yaml-schema/weave.md#condition-expressions). |
 
 ---
 

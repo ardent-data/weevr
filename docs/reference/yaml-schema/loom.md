@@ -67,7 +67,7 @@ weaves:
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `when` | `string` | yes | -- | Condition expression. Supports `${param.x}` references, `table_exists()`, `table_empty()`, `row_count()`, and boolean operators. |
+| `when` | `string` | yes | -- | Condition expression. Supports `${param.x}` references, `table_exists()`, `table_empty()`, `row_count()`, and boolean operators. See [Condition expressions](weave.md#condition-expressions). |
 
 ---
 

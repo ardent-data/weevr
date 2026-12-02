@@ -432,7 +432,7 @@ column below records which package each file lives in.
 | `engine/runner.py` | `weevr` | Weave and loom orchestration, parallel dispatch, failure handling |
 | `engine/result.py` | `weevr-core` | Immutable result models: `ThreadResult`, `WeaveResult`, `LoomResult` |
 | `engine/cache_manager.py` | `weevr` | Reference-counted DataFrame caching |
-| `engine/conditions.py` | `weevr` | Condition evaluation: parameter resolution, built-in functions, boolean parsing |
+| `engine/conditions.py` | `weevr` | Condition evaluation: parameter values, built-in checks; the expression language itself is `weevr.config.conditions` in `weevr-core` |
 | `engine/hooks.py` | `weevr` | Pre/post hook step execution: quality gates, SQL statements, log messages |
 | `engine/lookups.py` | `weevr` | Lookup materialization: pre-read, narrow projection, caching/broadcast |
 | `engine/column_sets.py` | `weevr` | Column set resolution: builds named column mappings from Delta, YAML, or parameter sources |

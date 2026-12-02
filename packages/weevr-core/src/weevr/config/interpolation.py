@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from weevr.config.audit_templates import HIERARCHY_CONTEXT_KEYS
+from weevr.config.conditions import render_references
 from weevr.config.interpolation_errors import (
     FABRIC_KEYS,
     HIERARCHY_NAMESPACES,
@@ -348,10 +349,10 @@ def resolve_variables(
             )
             return config if value is _KEEP else _native(value)
 
-        def replace_var(match: re.Match[str]) -> str:
-            var_name = match.group(1).strip()
-            value = _lookup(
-                var_name,
+        def lookup(match: re.Match[str]) -> Any:
+            """The value of one embedded reference, or ``_KEEP``."""
+            return _lookup(
+                match.group(1).strip(),
                 match.group(2),
                 context,
                 scope,
@@ -360,6 +361,19 @@ def resolve_variables(
                 deferred,
                 fell_back,
             )
+
+        if at[-2:] == ("condition", "when"):
+            # An entry condition: each reference is one value, never syntax.
+            def condition_value(match: re.Match[str]) -> tuple[Any, str] | None:
+                """A reference's native value and the text it renders inside quotes."""
+                value = lookup(match)
+                return None if value is _KEEP else (_native(value), _embedded(value))
+
+            return render_references(config, VARIABLE_PATTERN, condition_value)
+
+        def replace_var(match: re.Match[str]) -> str:
+            """The text one embedded reference renders."""
+            value = lookup(match)
             return match.group(0) if value is _KEEP else _embedded(value)
 
         return VARIABLE_PATTERN.sub(replace_var, config)

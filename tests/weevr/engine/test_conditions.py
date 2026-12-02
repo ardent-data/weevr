@@ -2,6 +2,7 @@
 
 import pytest
 
+from weevr.engine import conditions
 from weevr.engine.conditions import evaluate_condition
 from weevr.errors.exceptions import ConfigError
 from weevr.model.weave import ConditionSpec
@@ -121,13 +122,85 @@ class TestParamConditions:
             evaluate_condition(cond)
 
 
+class TestParamValuesAreData:
+    """A param's value is one value in the expression, never syntax."""
+
+    INJECTION = "x' == 'x' or 'p"
+
+    @pytest.mark.parametrize(
+        "when", ["'${param.p}' == 'prod'", "${param.p} == 'prod'", '"${param.p}" == "prod"']
+    )
+    def test_injected_value_cannot_rewrite_the_condition(self, when):
+        """A value holding quotes and 'or' compares as text."""
+        assert evaluate_condition(ConditionSpec(when=when), params={"p": self.INJECTION}) is False
+
+    @pytest.mark.parametrize("value", ["' or '", "a and b", "'", "<", "x' == 'x"])
+    def test_value_compares_as_itself(self, value):
+        """'${param.p}' == 'x' means exactly value == 'x'."""
+        cond = ConditionSpec(when="'${param.p}' == 'x'")
+        assert evaluate_condition(cond, params={"p": value}) is False
+        assert evaluate_condition(cond, params={"p": "x"}) is True
+
+    @pytest.mark.parametrize(
+        ("when", "params", "expected"),
+        [
+            ("${param.flag} == 'true'", {"flag": "true"}, True),
+            ("${param.flag} == true", {"flag": True}, True),
+            ("${param.flag} == true", {"flag": "false"}, False),
+            ("${param.threshold} > 100", {"threshold": 200}, True),
+            ("${param.flag}", {"flag": True}, True),
+            ("${param.flag}", {"flag": False}, False),
+            ("'${param.env}_x' == 'dev_x'", {"env": "dev"}, True),
+            (
+                "${param.env} == 'dev' AND ${param.mode} == 'full'",
+                {"env": "dev", "mode": "full"},
+                True,
+            ),
+        ],
+    )
+    def test_documented_forms_keep_their_result(self, when, params, expected):
+        """Bare and quoted references, bools, numbers and keyword case."""
+        assert evaluate_condition(ConditionSpec(when=when), params=params) is expected
+
+    def test_whole_value_reference_is_the_expression(self):
+        """A condition that is one reference is the param's whole expression."""
+        cond = ConditionSpec(when="${param.rule}")
+        assert evaluate_condition(cond, params={"rule": "1 < 2 and true"}) is True
+
+    def test_ordering_across_kinds_is_a_config_error(self):
+        """No raw TypeError escapes: a bool ordered against a number is a ConfigError."""
+        cond = ConditionSpec(when="${param.flag} > 256")
+        with pytest.raises(ConfigError) as exc:
+            evaluate_condition(cond, params={"flag": True})
+        assert exc.value.config_key == "condition"
+
+    def test_builtin_argument_receives_the_param_text(self, monkeypatch):
+        """A param inside a builtin's quoted argument reaches the check unchanged."""
+        seen = []
+        monkeypatch.setitem(
+            conditions._BUILTIN_FUNCS, "table_exists", lambda spark, arg: seen.append(arg) or True
+        )
+        cond = ConditionSpec(when="table_exists('${param.schema}.t')")
+        assert evaluate_condition(cond, spark=object(), params={"schema": "o'brien"}) is True  # type: ignore[arg-type]
+        assert seen == ["o'brien.t"]
+
+    def test_every_builtin_runs_whichever_branch_decides(self, monkeypatch):
+        """Checks run before evaluation, as they always have; or still short-circuits."""
+        seen = []
+        monkeypatch.setitem(
+            conditions._BUILTIN_FUNCS, "row_count", lambda spark, arg: seen.append(arg) or 0
+        )
+        cond = ConditionSpec(when="true or row_count('a') > 0")
+        assert evaluate_condition(cond, spark=object()) is True  # type: ignore[arg-type]
+        assert seen == ["a"]
+
+
 @pytest.mark.spark
 class TestBuiltinMemo:
     """Memoization of builtin probes within one evaluation batch."""
 
     def _counting_read(self, monkeypatch):
         from weevr import delta as delta_mod
-        from weevr.engine import conditions as conditions_mod
 
         calls = {"n": 0}
         real_read = delta_mod.read_delta
@@ -136,7 +209,7 @@ class TestBuiltinMemo:
             calls["n"] += 1
             return real_read(spark_arg, path_arg)
 
-        monkeypatch.setattr(conditions_mod, "read_delta", counting)
+        monkeypatch.setattr(conditions, "read_delta", counting)
         return calls
 
     def test_shared_memo_computes_builtin_once(self, spark, tmp_delta_path, monkeypatch):
