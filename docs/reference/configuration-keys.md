@@ -347,7 +347,7 @@ by `load_config` or `mode="validate"`; the run fails with an
 | `insert_value` | `str` | `None` | Value indicating insert |
 | `update_value` | `str` | `None` | Value indicating update |
 | `delete_value` | `str` | `None` | Value indicating delete |
-| `on_delete` | `"hard_delete" \| "soft_delete"` | `"hard_delete"` | Delete handling strategy |
+| `on_delete` | `"hard_delete" \| "soft_delete"` | `"hard_delete"` | Delete handling strategy; with `soft_delete`, a key that comes back (insert or update) restores its row |
 
 ---
 

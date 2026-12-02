@@ -465,9 +465,19 @@ holds counts as an update.
 An insert or update for a key the target doesn't hold yet inserts the row,
 so a key inserted and then updated in one window lands with its updated
 values. A delete for a key the target doesn't hold changes nothing, and so
-does an insert for a key it already holds when no delete comes before it in
-the window. The run's insert, update, and delete counts are the target rows
-the merge changed.
+does an insert for a key whose row is live when no delete comes before it
+in the window.
+
+With `on_delete: soft_delete`, a deleted row stays in the target with its
+flag set. When its key comes back, an insert or an update for it writes the
+change's values and clears the flag: to `soft_delete_active_value`, or to
+null when that isn't set. A delete for a row that is already soft-deleted
+leaves it as it is.
+
+The run's insert, update, and delete counts are the target rows the merge
+changed: a row brought back from a soft delete counts as an update, and a
+delete for a key the target doesn't hold, or for a row already soft-deleted,
+counts nothing.
 
 A change row whose ordering value is NULL (or unparseable under
 `watermark_format`) fails the merge with a clear error: a change that
@@ -477,9 +487,9 @@ Every change window needs non-null match keys: the merge matches keys with
 `=`, so a row with a null match key could never update or delete its row.
 A window with one fails before any of its rows are written. An insert-only
 window that repeats a match key fails the same way. Replaying a window that was
-already merged changes nothing, since an insert for a key the target holds
+already merged changes nothing, since an insert for a key whose row is live
 is a no-op. That also means an insert carrying different values for a key
-the target already holds is skipped without an error.
+whose row is live is skipped without an error.
 
 ### String-typed watermark columns (`watermark_format`)
 
