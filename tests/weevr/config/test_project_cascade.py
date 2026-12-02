@@ -25,8 +25,8 @@ from documents import (
     write_project,
 )
 from resolving import leaf_node, load_at, load_failure, with_code
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.manifest import param_manifest
-from weevr.config.onelake import resolve_connection_path
 from weevr.config.project import RESERVED_PROJECT_BLOCKS
 from weevr.config.root import read_project
 from weevr.config.scoping import resolve_project_connections
@@ -329,14 +329,14 @@ class TestNameReferences:
     def test_project_connection_resolves(self, tmp_path: Path) -> None:
         write_project(tmp_path, connections={"lake": lake_connection("ws")})
         thread = _thread(load_at(_tree(tmp_path)))
-        path = resolve_connection_path("lake", "t", None, dict(thread.connections or {}))
+        path = ConnectionRegistry(thread.connections).location("lake", None, "t")
         assert path.startswith("abfss://ws@")
 
     def test_unknown_connection_is_r201(self, tmp_path: Path) -> None:
         write_project(tmp_path, connections={"lake": lake_connection("ws")})
         thread = _thread(load_at(_tree(tmp_path)))
         with pytest.raises(ConfigLocationError) as info:
-            resolve_connection_path("nope", "t", None, dict(thread.connections or {}))
+            ConnectionRegistry(thread.connections).location("nope", None, "t")
         (undefined,) = info.value.diagnostics
         assert undefined.code == "R201"
         assert undefined.expected == ("lake",)

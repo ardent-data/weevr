@@ -9,6 +9,7 @@ from pyspark.sql import Column, DataFrame, Row, SparkSession, Window
 from pyspark.sql import functions as F
 from pyspark.sql.types import LongType, StructField, StructType
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.delta import is_table_alias, resolve_delta_table
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.connection import OneLakeConnection
@@ -144,11 +145,9 @@ def _read_raw(
     """
     # Connection-based read: resolve to an abfss:// path via the named connection.
     if source.connection:
-        from weevr.config.paths import resolve_connection_path
-
         try:
-            path = resolve_connection_path(
-                source.connection, source.table, source.schema_override, connections
+            path = ConnectionRegistry(connections).location(
+                source.connection, source.schema_override, source.table
             )
         except ValueError as exc:
             raise ExecutionError(

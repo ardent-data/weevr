@@ -13,12 +13,12 @@ from typing import Any
 from pyspark.sql import SparkSession
 
 from weevr.config.collect import diagnostics_of
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ScopeRegistries, registry_as_dict
 from weevr.config.inheritance import merge_connections
 from weevr.config.loader import collect_resolved_config, load_resolved_config
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ParamManifest
-from weevr.config.onelake import resolve_connection_path
 from weevr.config.parser import TYPED_EXTENSIONS, declared_kind
 from weevr.config.remote import RemoteSource
 from weevr.config.root import PROJECT_FILE, project_root_not_found, read_project
@@ -1032,8 +1032,8 @@ class Context:
             ConfigLocationError: If a connection-form source can't be resolved.
         """
         if source.connection:
-            path = resolve_connection_path(
-                source.connection, source.table, source.schema_override, connections
+            path = ConnectionRegistry(connections).location(
+                source.connection, source.schema_override, source.table
             )
             return "delta", path
         if source.type is None:

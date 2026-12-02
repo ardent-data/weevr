@@ -2171,7 +2171,7 @@ class TestValidateModeSourceProbes:
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
         threads = {"t": self._connection_thread(str(tmp_path / "tgt"))}
         with (
-            patch("weevr.context.resolve_connection_path", return_value=one_row_src),
+            patch("weevr.context.ConnectionRegistry.location", return_value=one_row_src),
             job_counter() as jc,
         ):
             assert _messages(ctx._source_existence_diagnostics(threads)) == []
@@ -2183,7 +2183,7 @@ class TestValidateModeSourceProbes:
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
         missing = str(tmp_path / "no_table")
         threads = {"t": self._connection_thread(str(tmp_path / "tgt"))}
-        with patch("weevr.context.resolve_connection_path", return_value=missing):
+        with patch("weevr.context.ConnectionRegistry.location", return_value=missing):
             errors = _messages(ctx._source_existence_diagnostics(threads))
         assert len(errors) == 1
         assert all(text in errors[0] for text in ("'main'", "'t'", "not found", missing))
@@ -2257,7 +2257,7 @@ class TestValidateModeSourceProbes:
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
         thread = self._connection_thread(str(tmp_path / "tgt"))
         with (
-            patch("weevr.context.resolve_connection_path", return_value=one_row_src),
+            patch("weevr.context.ConnectionRegistry.location", return_value=one_row_src),
             patch.object(ctx, "_source_location_exists", return_value=True) as probe,
         ):
             _messages(ctx._source_existence_diagnostics({"a": thread, "b": thread}))
@@ -3054,7 +3054,9 @@ class TestPreviewLookups:
         lake = {"type": "onelake", "workspace": "ws", "lakehouse": "lh"}
         dim = {"source": {"connection": "lake", "table": "dim"}}
         self._write(project, self._thread(orders, lookups={"dim": dim}, connections={"lake": lake}))
-        with patch("weevr.config.paths.resolve_connection_path", return_value=dim_path):
+        with patch(
+            "weevr.config.connection_registry.ConnectionRegistry.location", return_value=dim_path
+        ):
             sks = self._sks(self._preview(spark, project, "fact.thread"))
         assert all(sk >= 1000 for sk in sks)
 

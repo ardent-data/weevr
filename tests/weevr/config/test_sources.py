@@ -546,21 +546,22 @@ class TestConnectionPathDiagnostics:
     """An undefined connection carries a code and stays a ``ValueError``."""
 
     def test_undefined_connection(self):
-        from weevr.config.onelake import resolve_connection_path
+        from weevr.config.connection_registry import ConnectionRegistry
         from weevr.errors import ConfigLocationError
 
         with pytest.raises(ConfigLocationError) as exc_info:
-            resolve_connection_path("missing", "t", None, {})
+            ConnectionRegistry().location("missing", None, "t")
         assert isinstance(exc_info.value, ValueError)
         diag = exc_info.value.diagnostics[0]
         assert diag.code == "R201"
         assert diag.expected == ()
 
     def test_connection_without_table(self):
-        from weevr.config.onelake import resolve_connection_path
+        from weevr.config.connection_registry import ConnectionRegistry
         from weevr.errors import ConfigLocationError
+        from weevr.model.connection import OneLakeConnection
 
-        conn = {"c": {"workspace": "w", "lakehouse": "l"}}
+        conn = {"c": OneLakeConnection(type="onelake", workspace="w", lakehouse="l")}
         with pytest.raises(ConfigLocationError) as exc_info:
-            resolve_connection_path("c", None, None, conn)  # type: ignore[arg-type]
+            ConnectionRegistry(conn).location("c", None, None)
         assert exc_info.value.diagnostics[0].code == "C403"

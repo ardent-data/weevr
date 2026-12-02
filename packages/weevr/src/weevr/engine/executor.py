@@ -15,6 +15,7 @@ from pyspark.sql import Observation, SparkSession
 from pyspark.sql import functions as F
 
 from weevr.config.audit_templates import AuditContext
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ScopeRegistries
 from weevr.delta import read_delta
 from weevr.engine.cache_manager import CacheManager
@@ -683,14 +684,9 @@ def _resolve_target_path(thread: Thread, connections: dict[str, OneLakeConnectio
     target_path = thread.target.alias or thread.target.path
     if target_path is None and thread.target.connection:
         conn_name = thread.target.connection
-        from weevr.config.paths import resolve_connection_path
-
         try:
-            target_path = resolve_connection_path(
-                conn_name,
-                thread.target.table,
-                thread.target.schema_override,
-                connections,
+            target_path = ConnectionRegistry(connections).location(
+                conn_name, thread.target.schema_override, thread.target.table
             )
         except ValueError as exc:
             raise ExecutionError(

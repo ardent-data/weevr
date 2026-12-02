@@ -25,9 +25,9 @@ from typing import Any
 import pytest
 
 from weevr.config import load_resolved
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ResolvedDocument
 from weevr.config.inheritance import merge_connections
-from weevr.config.onelake import resolve_connection_path
 from weevr.config.run_store import resolve_run_store
 from weevr.config.sources import LocalSource
 from weevr.engine.planner import build_producer_map
@@ -44,8 +44,8 @@ def _location(node: Any, connections: Connections) -> str | None:
     """The physical location a source-, target- or export-like node resolves to."""
     connection = getattr(node, "connection", None)
     if connection:
-        return resolve_connection_path(
-            connection, node.table, node.schema_override, dict(connections or {})
+        return ConnectionRegistry(connections).location(
+            connection, node.schema_override, node.table
         )
     return getattr(node, "alias", None) or getattr(node, "path", None)
 
@@ -136,5 +136,5 @@ class TestEdgeOutputs:
 
     def test_undefined_connection_is_r201(self) -> None:
         with pytest.raises(ValueError) as exc_info:
-            resolve_connection_path("missing", "t", None, {})
+            ConnectionRegistry().location("missing", None, "t")
         assert exc_info.value.diagnostics[0].code == "R201"  # type: ignore[attr-defined]

@@ -1596,7 +1596,9 @@ class TestIncrementalReadPinnedToSnapshot:
         _append_wm_row(spark, path, 1, 10)
         conn = OneLakeConnection(type="onelake", workspace="ws", lakehouse="lh")
         source = Source(connection="primary", table="s")
-        with patch("weevr.config.paths.resolve_connection_path", return_value=path):
+        with patch(
+            "weevr.config.connection_registry.ConnectionRegistry.location", return_value=path
+        ):
             df, hwm = read_source_incremental(
                 spark, "s", source, _wm_load(), None, connections={"primary": conn}
             )

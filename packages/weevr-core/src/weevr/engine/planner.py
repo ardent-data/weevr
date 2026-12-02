@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
-from weevr.config.onelake import resolve_connection_path
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ConfigError
 from weevr.model.base import FrozenBase
@@ -113,11 +113,10 @@ def _extract_target_path(thread: Thread) -> str | None:
     raw = thread.target.alias or thread.target.path
     if raw is None and thread.target.connection:
         try:
-            raw = resolve_connection_path(
+            raw = ConnectionRegistry(thread.connections).location(
                 thread.target.connection,
-                thread.target.table,
                 thread.target.schema_override,
-                thread.connections,
+                thread.target.table,
             )
         except ValueError:
             return None
@@ -145,11 +144,10 @@ def _extract_source_paths(thread: Thread) -> set[str]:
             try:
                 paths.add(
                     _normalize_path(
-                        resolve_connection_path(
+                        ConnectionRegistry(thread.connections).location(
                             source.connection,
-                            source.table,
                             source.schema_override,
-                            thread.connections,
+                            source.table,
                         )
                     )
                 )
