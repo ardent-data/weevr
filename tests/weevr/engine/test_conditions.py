@@ -190,7 +190,6 @@ class TestBuiltinMemo:
 
     def _counting_read(self, monkeypatch):
         from weevr import delta as delta_mod
-        from weevr.engine import conditions as conditions_mod
 
         calls = {"n": 0}
         real_read = delta_mod.read_delta
@@ -199,7 +198,7 @@ class TestBuiltinMemo:
             calls["n"] += 1
             return real_read(spark_arg, path_arg)
 
-        monkeypatch.setattr(conditions_mod, "read_delta", counting)
+        monkeypatch.setattr(conditions, "read_delta", counting)
         return calls
 
     def test_shared_memo_computes_builtin_once(self, spark, tmp_delta_path, monkeypatch):

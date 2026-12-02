@@ -24,6 +24,7 @@ This module is Spark-free; the engine supplies the built-in checks.
 from __future__ import annotations
 
 import math
+import operator
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -35,6 +36,12 @@ BUILTINS = frozenset({"table_exists", "table_empty", "row_count"})
 """The built-in check names a condition may call."""
 
 _COMPARISONS = ("==", "!=", "<=", ">=", "<", ">")
+_ORDERINGS: dict[str, Callable[[Any, Any], bool]] = {
+    "<": operator.lt,
+    ">": operator.gt,
+    "<=": operator.le,
+    ">=": operator.ge,
+}
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _WORD_STOP = frozenset(" \t\r\n'\"=!<>()")
 
@@ -85,7 +92,10 @@ def _word_token(word: str) -> _Token:
         return _Token("bool", lower == "true", word)
     if _NUMBER.fullmatch(word):
         number: int | float
-        number = float(word) if any(c in word for c in ".eE") else int(word)
+        try:
+            number = float(word) if any(c in word for c in ".eE") else int(word)
+        except ValueError as exc:  # more digits than int() converts
+            raise _error(f"Number too long in condition expression: '{word[:20]}...'") from exc
         return _Token("num", number, word)
     return _Token("word", word, word)
 
@@ -282,13 +292,7 @@ def _compare(op: str, left: Value, right: Value, expr: str) -> bool:
         raise _error(
             f"Cannot order {_kind(left)} against {_kind(right)} in condition expression: '{expr}'"
         )
-    ordered: dict[str, Callable[[Any, Any], bool]] = {
-        "<": lambda a, b: a < b,
-        ">": lambda a, b: a > b,
-        "<=": lambda a, b: a <= b,
-        ">=": lambda a, b: a >= b,
-    }
-    return ordered[op](left, right)
+    return _ORDERINGS[op](left, right)
 
 
 def evaluate_parsed(node: Any, expr: str, results: dict[Call, Value] | None = None) -> bool:
@@ -348,11 +352,17 @@ def literal(value: Any) -> str:
 
     Returns:
         One literal token of the condition language.
+
+    Raises:
+        ConfigError: An int has more digits than Python renders.
     """
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int) or (isinstance(value, float) and math.isfinite(value)):
-        return repr(value)
+        try:
+            return repr(value)
+        except ValueError as exc:  # more digits than an int renders
+            raise _error("A number in a condition has too many digits to render") from exc
     text = str(value)
     if _NUMBER.fullmatch(text) or text.lower() in ("true", "false"):
         return text

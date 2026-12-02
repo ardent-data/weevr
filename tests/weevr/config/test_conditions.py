@@ -345,3 +345,17 @@ class TestRender:
         for template in (f"'${{p}}' == '{other}'", f"${{p}} == '{other}'"):
             text = render_references(template, REF, _lookup({"p": value}))
             assert evaluate(text) is (value == other), (template, value, text)
+
+
+class TestHugeNumbers:
+    """Numbers past Python's int-string limit fail as ConfigError, not ValueError."""
+
+    def test_huge_digit_run_in_an_expression(self) -> None:
+        with pytest.raises(ConfigError) as exc:
+            evaluate("1" * 5000 + " > 1")
+        assert exc.value.config_key == "condition"
+
+    def test_huge_int_param(self) -> None:
+        with pytest.raises(ConfigError) as exc:
+            literal(10**5000)
+        assert exc.value.config_key == "condition"
