@@ -24,7 +24,7 @@ from weevr.model.project import Project, RunStore
 PROJECT_ID = "8f9d2c4e-1b3a-4c5d-9e6f-7a8b9c0d1e2f"
 HOST = "onelake.dfs.fabric.microsoft.com"
 LAKE = f"abfss://ws@{HOST}/lake"
-CENTRAL = f"abfss://ops-ws@{HOST}/central"
+CENTRAL = f"abfss://ops-ws@{HOST}/central.Lakehouse"
 
 
 def _project(run_store: dict[str, Any] | None = None, name: str = "sales") -> Project:

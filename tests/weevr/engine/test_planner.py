@@ -1073,7 +1073,9 @@ class TestConnectionFormIdentity:
     def test_path_reader_of_connection_writer_gets_edge(self):
         # A consumer declaring the literal abfss URI meets the connection
         # writer on the same normalized identity
-        abfss = "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid/Tables/shared_dim"
+        abfss = (
+            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid.Lakehouse/Tables/shared_dim"
+        )
         consumer = Thread.model_validate(
             {
                 "name": "consumer",

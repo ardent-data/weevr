@@ -127,10 +127,11 @@ class TestEdgeOutputs:
         assert build_producer_map({"t": thread}) == {}
 
     def test_planner_maps_a_resolvable_connection_target(self) -> None:
-        lake = {"type": "onelake", "workspace": "ws", "lakehouse": "lh"}
+        ws, lh = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+        lake = {"type": "onelake", "workspace": ws, "lakehouse": lh}
         thread = _thread({"connection": "lake", "table": "out"}, {"lake": lake})
         assert build_producer_map({"t": thread}) == {
-            "abfss://ws@onelake.dfs.fabric.microsoft.com/lh/Tables/out": ["t"]
+            f"abfss://{ws}@onelake.dfs.fabric.microsoft.com/{lh}/Tables/out": ["t"]
         }
 
     def test_undefined_connection_is_r201(self) -> None:

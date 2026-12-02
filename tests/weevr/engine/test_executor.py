@@ -889,9 +889,7 @@ class TestExecuteThreadConnections:
             target=Target(connection="my_conn", table="sales"),
         )
 
-        expected_path = (
-            "abfss://ws-guid-1234@onelake.dfs.fabric.microsoft.com/lh-guid-5678/Tables/sales"
-        )
+        expected_path = "abfss://ws-guid-1234@onelake.dfs.fabric.microsoft.com/lh-guid-5678.Lakehouse/Tables/sales"
 
         captured_paths: list[str] = []
 
@@ -926,9 +924,7 @@ class TestExecuteThreadConnections:
             target=Target(connection="silver_conn", schema_override="silver", table="customers"),  # type: ignore[call-arg]
         )
 
-        expected_path = (
-            "abfss://ws-abc@onelake.dfs.fabric.microsoft.com/lh-def/Tables/silver/customers"
-        )
+        expected_path = "abfss://ws-abc@onelake.dfs.fabric.microsoft.com/lh-def.Lakehouse/Tables/silver/customers"
 
         captured_paths: list[str] = []
 
@@ -990,7 +986,9 @@ class TestExecuteThreadConnections:
         ]
         thread = _make_thread("exp_conn_thread", one_row_src, tgt, exports=exports)
 
-        expected_path = "abfss://ws-exp@onelake.dfs.fabric.microsoft.com/lh-exp/Tables/archive"
+        expected_path = (
+            "abfss://ws-exp@onelake.dfs.fabric.microsoft.com/lh-exp.Lakehouse/Tables/archive"
+        )
 
         captured_export_paths: list[str] = []
 

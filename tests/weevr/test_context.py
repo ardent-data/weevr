@@ -1608,7 +1608,10 @@ class TestContextRunStore:
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
         ctx.load("stub.loom")
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh.Lakehouse"
+        )
 
     def test_loading_a_config_without_connections_keeps_the_registry(self, tmp_path: Path) -> None:
         project = self._project(tmp_path, {"connection": "central"})
@@ -1622,7 +1625,10 @@ class TestContextRunStore:
         ctx.load("stub.loom")
         ctx.load("stub.weave")
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh.Lakehouse"
+        )
 
     def _project_with_connection(self, tmp_path: Path, workspace: str, **extra: Any) -> Path:
         project = _stub_execution_project(tmp_path)
@@ -1643,7 +1649,10 @@ class TestContextRunStore:
         project = self._project_with_connection(tmp_path, "proj-ws")
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh.Lakehouse"
+        )
 
     def test_project_connection_reads_context_params(self, tmp_path: Path) -> None:
         ws = {"ws": {"name": "ws", "type": "string", "required": False, "default": "dev-ws"}}
@@ -1676,7 +1685,10 @@ class TestContextRunStore:
         write_document(project / "weevr.yaml", body, kind="project")
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh.Lakehouse"
+        )
 
     def test_loaded_config_connection_wins_by_name(self, tmp_path: Path) -> None:
         project = self._project_with_connection(tmp_path, "proj-ws")
@@ -1689,7 +1701,10 @@ class TestContextRunStore:
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
         ctx.load("stub.loom")
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh.Lakehouse"
+        )
 
 
 class TestLogLevelWiring:

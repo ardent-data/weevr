@@ -57,6 +57,7 @@ from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
+from weevr.config.onelake import onelake_root
 from weevr.config.sources import ConfigSource, LocalSource, UriSource
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ConfigLocationError
@@ -74,7 +75,6 @@ DEFAULT_LAKEHOUSE = "/lakehouse/default"
 
 _DEFAULT_LAKEHOUSE_FILES = f"{DEFAULT_LAKEHOUSE}/Files/"
 _ONELAKE_HOST_SUFFIX = ".fabric.microsoft.com"
-_ONELAKE_HOST = "onelake.dfs.fabric.microsoft.com"
 _LOCAL_STORE = ".weevr/run_store"
 
 Layout = Literal["per_project", "shared"]
@@ -222,7 +222,7 @@ def _connection_base(name: str, connections: Mapping[str, OneLakeConnection] | N
             )
         )
     connection = connections[name]
-    return f"abfss://{connection.workspace}@{_ONELAKE_HOST}/{connection.lakehouse}"
+    return onelake_root(connection.workspace, connection.lakehouse)
 
 
 def _container_base(root: ConfigSource | None) -> str | None:
