@@ -529,6 +529,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "R201", "undefined-connection", "A source or target names a connection no scope declares."
     ),
     _config(
+        "R203",
+        "unseeded-default-connection",
+        "The default connection is used with no attached lakehouse, no Context workspace "
+        "and lakehouse, and no declaration named default.",
+    ),
+    _config(
         "R204",
         "unseeded-session-workspace",
         "A connection omits workspace and the run has no session workspace to use.",

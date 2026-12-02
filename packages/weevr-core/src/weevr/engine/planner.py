@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.diagnostics import diagnostic
-from weevr.errors.exceptions import ConfigError
+from weevr.errors.exceptions import ConfigError, ConfigLocationError
 from weevr.model.base import FrozenBase
+from weevr.model.connection import OneLakeConnection
 from weevr.model.lookup import Lookup
 from weevr.model.pipeline import ResolveStep
 from weevr.model.thread import Thread
@@ -101,6 +102,30 @@ def _normalize_path(path: str) -> str:
     return path.rstrip("/")
 
 
+def _connection_location(
+    connections: Mapping[str, OneLakeConnection] | None,
+    name: str,
+    schema: str | None,
+    table: str | None,
+) -> str:
+    """A connection+table location for dependency analysis.
+
+    Plan time has no session, so the seeded ``default`` connection has no
+    lakehouse yet: its tables get a symbolic ``default:[schema/]table``
+    identity, which a writer and a reader of the same table share.
+
+    Raises:
+        ValueError: The location can't be resolved (undeclared name, missing
+            table, unfilled workspace).
+    """
+    try:
+        return ConnectionRegistry(connections).location(name, schema, table)
+    except ConfigLocationError as exc:
+        if exc.diagnostics[0].code != "R203" or table is None:
+            raise
+        return f"default:{schema}/{table}" if schema else f"default:{table}"
+
+
 def _extract_target_path(thread: Thread) -> str | None:
     """Return the resolved target path for a thread, normalized.
 
@@ -113,7 +138,8 @@ def _extract_target_path(thread: Thread) -> str | None:
     raw = thread.target.alias or thread.target.path
     if raw is None and thread.target.connection:
         try:
-            raw = ConnectionRegistry(thread.connections).location(
+            raw = _connection_location(
+                thread.connections,
                 thread.target.connection,
                 thread.target.schema_override,
                 thread.target.table,
@@ -144,7 +170,8 @@ def _extract_source_paths(thread: Thread) -> set[str]:
             try:
                 paths.add(
                     _normalize_path(
-                        ConnectionRegistry(thread.connections).location(
+                        _connection_location(
+                            thread.connections,
                             source.connection,
                             source.schema_override,
                             source.table,

@@ -108,3 +108,48 @@ class TestSessionWorkspace:
     def test_registry_keeps_its_seed(self) -> None:
         seed = SessionSeed(workspace=WS, lakehouse=LH)
         assert ConnectionRegistry(seed=seed).seed == seed
+
+
+class TestDefaultConnection:
+    """``default`` is seeded from the session and shadowed by a declaration."""
+
+    def test_seeded_from_the_session(self) -> None:
+        registry = ConnectionRegistry(seed=SessionSeed(workspace=WS, lakehouse=LH))
+        assert "default" in registry
+        assert registry.names == frozenset({"default"})
+        assert registry.location("default", None, "t") == f"abfss://{WS}@{HOST}/{LH}/Tables/t"
+
+    def test_none_means_default(self) -> None:
+        registry = ConnectionRegistry(seed=SessionSeed(workspace=WS, lakehouse=LH))
+        assert registry.resolve(None) == registry.resolve("default")
+        assert registry.location(None, "s", "t") == f"abfss://{WS}@{HOST}/{LH}/Tables/s/t"
+
+    def test_a_declaration_shadows_the_seed(self) -> None:
+        other = "33333333-3333-3333-3333-333333333333"
+        declared = OneLakeConnection(type="onelake", workspace=other, lakehouse="Mine")
+        registry = ConnectionRegistry(
+            {"default": declared}, seed=SessionSeed(workspace=WS, lakehouse=LH)
+        )
+        assert registry.location("default", None, "t") == (
+            f"abfss://{other}@{HOST}/Mine.Lakehouse/Tables/t"
+        )
+
+    @pytest.mark.parametrize("seed", [None, SessionSeed(), SessionSeed(workspace=WS)])
+    def test_unseeded_is_r203(self, seed: SessionSeed | None) -> None:
+        registry = ConnectionRegistry({"lake": _lake()}, seed=seed)
+        assert "default" not in registry
+        with pytest.raises(ConfigLocationError) as exc_info:
+            registry.resolve("default")
+        assert exc_info.value.diagnostics[0].code == "R203"
+
+    def test_seeded_lakehouse_without_workspace_is_r204(self) -> None:
+        registry = ConnectionRegistry(seed=SessionSeed(lakehouse=LH))
+        with pytest.raises(ConfigLocationError) as exc_info:
+            registry.location("default", None, "t")
+        assert exc_info.value.diagnostics[0].code == "R204"
+
+    def test_unknown_name_lists_the_seeded_default(self) -> None:
+        registry = ConnectionRegistry({"lake": _lake()}, seed=SessionSeed(WS, LH))
+        with pytest.raises(ConfigLocationError) as exc_info:
+            registry.resolve("x")
+        assert exc_info.value.diagnostics[0].expected == ("default", "lake")

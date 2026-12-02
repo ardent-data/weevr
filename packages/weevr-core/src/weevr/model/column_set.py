@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
+from weevr.model.connection import table_means_default_connection
 
 _log = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ class ColumnSetSource(FrozenBase):
         schema_override: Schema name within the connection's lakehouse. Only
             valid alongside ``connection``. Accepts the YAML key ``schema``.
         table: Table name within the connection's lakehouse. Required when
-            ``connection`` is set; not valid otherwise.
+            ``connection`` is set; without it, the ``default`` connection's.
         from_column: Column name in the source that holds the incoming column
             names. Defaults to ``"source_name"``.
         to_column: Column name in the source that holds the outgoing (renamed)
@@ -99,7 +100,8 @@ class ColumnSetSource(FrozenBase):
         default=None,
         description=(
             "Table name within the connection's lakehouse. Required when ``connection`` "
-            "is set; not valid otherwise."
+            "is set; without it, the ``default`` connection's (the attached lakehouse "
+            "unless declared)."
         ),
     )
     from_column: str = Field(
@@ -116,6 +118,12 @@ class ColumnSetSource(FrozenBase):
     )
 
     model_config = {"frozen": True, "populate_by_name": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _table_means_default_connection(cls, data: Any) -> Any:
+        """``table:`` without ``connection:`` names the ``default`` connection."""
+        return table_means_default_connection(data)
 
     @model_validator(mode="after")
     def _validate_type_specific_fields(self) -> ColumnSetSource:

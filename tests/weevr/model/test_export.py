@@ -218,10 +218,14 @@ class TestExportConnectionField:
         with pytest.raises(ValidationError, match="table"):
             Export(name="no_table", type="delta", connection="my_lakehouse")
 
-    def test_table_without_connection_rejected(self):
-        """table without connection raises validation error."""
+    def test_table_without_connection_means_default(self):
+        """table without connection names the default connection."""
+        assert Export(name="no_conn", type="delta", table="my_table").connection == "default"
+
+    def test_table_beside_a_path_is_rejected(self):
+        """table next to a path still needs a connection."""
         with pytest.raises(ValidationError, match="connection"):
-            Export(name="no_conn", type="delta", table="my_table")
+            Export(name="no_conn", type="delta", path="Tables/x", table="my_table")
 
     def test_connection_requires_delta_type(self):
         """connection on non-delta type raises validation error."""

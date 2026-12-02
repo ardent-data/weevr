@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
+from weevr.model.connection import table_means_default_connection
 from weevr.model.dimension import DimensionConfig
 from weevr.model.fact import FactConfig
 from weevr.model.naming import NamingConfig
@@ -68,7 +69,10 @@ class Target(FrozenBase):
     )
     table: str | None = Field(
         default=None,
-        description="Table name within the connection's lakehouse.",
+        description=(
+            "Table name within the connection's lakehouse. Without 'connection', the "
+            "'default' connection's (the attached lakehouse unless declared)."
+        ),
     )
     mapping_mode: Literal["auto", "explicit"] = Field(
         default="auto",
@@ -169,6 +173,12 @@ class Target(FrozenBase):
             "'warn' drops extra columns with a warning; 'ignore' drops silently."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _table_means_default_connection(cls, data: Any) -> Any:
+        """``table:`` without ``connection:`` names the ``default`` connection."""
+        return table_means_default_connection(data)
 
     @model_validator(mode="before")
     @classmethod

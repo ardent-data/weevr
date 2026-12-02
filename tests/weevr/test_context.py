@@ -2182,6 +2182,20 @@ class TestValidateModeSourceProbes:
         assert not diag.is_error
         assert diag.node == "t"
 
+    def test_unseeded_default_table_is_r205_info(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=_project_dir(tmp_path))
+        thread = Thread.model_validate(
+            {
+                "name": "probe_t",
+                "config_version": "2.0",
+                "sources": {"main": {"table": "orders"}},
+                "target": {"path": str(tmp_path / "tgt")},
+            }
+        )
+        (diag,) = ctx._source_existence_diagnostics({"t": thread})
+        assert diag.code == "R205"
+        assert not diag.is_error
+
     def test_connection_source_that_exists_passes(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str, job_counter
     ) -> None:

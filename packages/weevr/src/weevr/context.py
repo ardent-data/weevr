@@ -931,13 +931,14 @@ class Context:
                 except ConfigLocationError as exc:
                     cause = exc.diagnostics[0]
                     pointer = json_pointer(("sources", source_name))
-                    if cause.code == "R204":
+                    if cause.code in ("R203", "R204"):
                         # Session-dependent, not wrong: report it, skip the probe.
                         errors.append(
                             diagnostic(
                                 "R205",
                                 f"Source '{source_name}' in thread '{thread_name}' uses "
-                                f"the session's workspace, which this run doesn't have: {exc}",
+                                f"a value the session supplies, which this run doesn't "
+                                f"have: {exc}",
                                 node=thread_name,
                                 resolved_path=pointer,
                             )

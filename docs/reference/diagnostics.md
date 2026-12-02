@@ -640,6 +640,13 @@ A thread reads another thread's target and would add the audit columns that targ
 
 A source or target names a connection no scope declares.
 
+### R203
+
+`unseeded-default-connection` · error · stable
+
+The default connection is used with no attached lakehouse, no Context workspace and lakehouse, and
+no declaration named default.
+
 ### R204
 
 `unseeded-session-workspace` · error · stable

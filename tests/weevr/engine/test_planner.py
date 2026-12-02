@@ -1036,6 +1036,37 @@ class TestConnectionFormIdentity:
             }
         )
 
+    @staticmethod
+    def _default_thread(name: str, source: dict, target: dict) -> Thread:
+        return Thread.model_validate(
+            {
+                "name": name,
+                "config_version": "2.0",
+                "sources": {"main": source},
+                "steps": [],
+                "target": target,
+            }
+        )
+
+    def test_table_only_reader_depends_on_table_only_writer_without_a_session(self):
+        # No seed exists at plan time: the default table gets a symbolic identity.
+        writer = self._default_thread(
+            "writer", {"type": "delta", "alias": "raw.orders"}, {"table": "dim"}
+        )
+        reader = self._default_thread("reader", {"table": "dim"}, {"path": "/tmp/out"})
+        plan = build_plan("w", {"writer": writer, "reader": reader}, _entries("writer", "reader"))
+        assert "writer" in plan.dependencies["reader"]
+
+    def test_default_tables_differ_by_schema(self):
+        writer = self._default_thread(
+            "writer", {"type": "delta", "alias": "raw.orders"}, {"table": "dim", "schema": "a"}
+        )
+        reader = self._default_thread(
+            "reader", {"table": "dim", "schema": "b"}, {"path": "/tmp/out"}
+        )
+        plan = build_plan("w", {"writer": writer, "reader": reader}, _entries("writer", "reader"))
+        assert "writer" not in plan.dependencies["reader"]
+
     def test_connection_reader_depends_on_connection_writer(self):
         consumer = Thread.model_validate(
             {

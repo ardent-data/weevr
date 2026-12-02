@@ -962,6 +962,16 @@
       "docs_anchor": "r201"
     },
     {
+      "code": "R203",
+      "name": "unseeded-default-connection",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The default connection is used with no attached lakehouse, no Context workspace and lakehouse, and no declaration named default.",
+      "docs_anchor": "r203"
+    },
+    {
       "code": "R204",
       "name": "unseeded-session-workspace",
       "category": "config",
