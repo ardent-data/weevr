@@ -335,6 +335,10 @@ is missing — not the integer `100`. To use a typed default, supply
 the parameter value explicitly at runtime rather than relying on the
 inline `:-` fallback.
 
+A default ends at the first `}`, so it can't contain one. A string can
+hold several references, each with its own default:
+`"${param.schema:-dbo}_${param.table}"` resolves both references.
+
 ### Declared `params:` and the `${param.x}` namespace
 
 A loom or weave that declares a `params:` block exposes each declared
