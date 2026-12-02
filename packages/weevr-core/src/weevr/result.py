@@ -12,6 +12,7 @@ from weevr.engine.formatting import format_duration as _format_duration
 from weevr.engine.formatting import format_project as _format_project
 
 if TYPE_CHECKING:
+    from weevr.config.connection_bindings import ConnectionBinding
     from weevr.config.document import ResolvedDocument
     from weevr.config.manifest_types import ParamManifest
     from weevr.config.warp import WarpUse
@@ -113,6 +114,9 @@ class RunResult:
             populated.
         correlation_id: The id the caller passed to ``Context.run`` to join
             this run to the one that started it; ``None`` when none was given.
+        connection_bindings: Every connection the run's config references:
+            where it is declared and how each field gets its value (validate
+            and plan modes; empty otherwise).
     """
 
     __slots__ = (
@@ -135,6 +139,7 @@ class RunResult:
         "param_manifest",
         "source_kind",
         "correlation_id",
+        "connection_bindings",
     )
 
     def __init__(
@@ -159,6 +164,7 @@ class RunResult:
         param_manifest: ParamManifest | None = None,
         source_kind: str | None = None,
         correlation_id: str | None = None,
+        connection_bindings: Sequence[ConnectionBinding] = (),
     ) -> None:
         """Initialize a RunResult with execution outcome and telemetry."""
         self.status = status
@@ -182,6 +188,7 @@ class RunResult:
         self.param_manifest = param_manifest
         self.source_kind = source_kind
         self.correlation_id = correlation_id
+        self.connection_bindings: tuple[ConnectionBinding, ...] = tuple(connection_bindings)
 
     @property
     def validation_errors(self) -> list[str] | None:
@@ -391,7 +398,10 @@ class RunResult:
         elif self.mode is ExecutionMode.PREVIEW:
             lines.extend(self._summary_preview())
 
-        config_warnings = [d for d in self.diagnostics if not d.is_error]
+        if self.mode in (ExecutionMode.VALIDATE, ExecutionMode.PLAN):
+            lines.extend(self._summary_connections())
+
+        config_warnings = [d for d in self.diagnostics if d.severity == "warning"]
         if self.warnings or config_warnings:
             lines.append("")
             lines.append("Warnings:")
@@ -399,6 +409,11 @@ class RunResult:
                 lines.append(f"  - {d}")
             for w in self.warnings:
                 lines.append(f"  - {w}")
+        notes = [d for d in self.diagnostics if d.severity == "info"]
+        if notes:
+            lines.append("")
+            lines.append("Notes:")
+            lines.extend(f"  - {d}" for d in notes)
 
         return FormattedText("\n".join(lines))
 
@@ -530,6 +545,14 @@ class RunResult:
                     _extract_from_thread_telem(tt)
 
         return results
+
+    def _summary_connections(self) -> list[str]:
+        """Each connection's declaring tier and per-field binding; empty without any."""
+        if not self.connection_bindings:
+            return []
+        from weevr.config.connection_bindings import describe
+
+        return ["", "Connections:", *(f"  {describe(b)}" for b in self.connection_bindings)]
 
     def _summary_validate(self) -> list[str]:
         lines: list[str] = [

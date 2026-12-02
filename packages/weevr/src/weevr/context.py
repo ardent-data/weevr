@@ -13,6 +13,7 @@ from typing import Any
 from pyspark.sql import SparkSession
 
 from weevr.config.collect import diagnostics_of
+from weevr.config.connection_bindings import with_seed
 from weevr.config.connection_references import session_dependent_diagnostics
 from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.document import ScopeRegistries, registry_as_dict
@@ -904,6 +905,9 @@ class Context:
             validation_errors=validation_errors if validation_errors else None,
             diagnostics=diagnostics,
             thread_models=_thread_models(loaded),
+            connection_bindings=with_seed(
+                loaded.document.connection_bindings, self._session_seed()
+            ),
         )
 
     def _source_existence_diagnostics(self, threads: dict[str, Thread]) -> list[Diagnostic]:
@@ -1111,6 +1115,7 @@ class Context:
         plans: list[Any] = []
         all_warnings: list[str] = []
 
+        bindings = with_seed(loaded.document.connection_bindings, self._session_seed())
         if loaded.config_type == "thread":
             return RunResult(
                 status="success",
@@ -1118,6 +1123,7 @@ class Context:
                 config_type="thread",
                 config_name=loaded.config_name,
                 execution_plan=None,
+                connection_bindings=bindings,
             )
 
         if loaded.config_type == "weave":
@@ -1173,6 +1179,7 @@ class Context:
             config_name=loaded.config_name,
             execution_plan=plans if plans else None,
             warnings=all_warnings,
+            connection_bindings=bindings,
         )
 
         # Thread models for explain() thread detail

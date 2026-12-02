@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from weevr.config.inheritance import cascade_registry
 from weevr.config.param_provenance import ParamProvenance, RegistryDeclaration
@@ -28,6 +28,9 @@ from weevr.model.loom import WeaveEntry
 from weevr.model.project import Project
 from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, ThreadEntry
+
+if TYPE_CHECKING:
+    from weevr.config.connection_bindings import ConnectionBinding
 
 ConfigKind = Literal["thread", "weave", "loom"]
 _KINDS: dict[str, ConfigKind] = {"thread": "thread", "weave": "weave", "loom": "loom"}
@@ -249,6 +252,10 @@ class ResolvedDocument:
             value source and winning declaration; per registry entry and
             ``defaults:`` key it sees, the declaring tier and file
             (:class:`Provenance`).
+        connection_bindings: Every connection the tree references: where it
+            is declared and how each field is bound (literal, param, Fabric
+            context, session). Read at load. Set on the loaded file's node
+            only; empty for a tree built from models.
     """
 
     model: Thread | Weave | Loom
@@ -263,6 +270,7 @@ class ResolvedDocument:
     project_scope: ScopeRegistries | None = None
     project_connections: Mapping[str, OneLakeConnection] | None = None
     provenance: Provenance = field(default_factory=Provenance)
+    connection_bindings: tuple[ConnectionBinding, ...] = ()
 
     def __post_init__(self) -> None:
         """Freeze ``children`` so the tree can't be changed through it."""
