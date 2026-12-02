@@ -577,6 +577,9 @@ def execute_thread(  # type: ignore[reportGeneralTypeIssues]
             if thread.validations:
                 outcome = validate_dataframe(df, thread.validations)
                 validation_results = outcome.validation_results
+                thread_warnings.extend(
+                    f"Thread '{thread.name}': {warning}" for warning in outcome.warnings
+                )
 
                 if outcome.has_fatal:
                     raise DataValidationError(
@@ -591,7 +594,10 @@ def execute_thread(  # type: ignore[reportGeneralTypeIssues]
                     quarantine_df_persisted = outcome.quarantine_df.persist(
                         StorageLevel.MEMORY_AND_DISK
                     )
-                    rows_quarantined = write_quarantine(spark, quarantine_df_persisted, target_path)
+                    write_quarantine(spark, quarantine_df_persisted, target_path)
+                    # Source rows, counted once each; the table holds one
+                    # row per failed rule.
+                    rows_quarantined = outcome.rows_quarantined
                     if capture_samples:
                         with contextlib.suppress(Exception):
                             quarantine_sample = (

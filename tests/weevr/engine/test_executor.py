@@ -337,6 +337,74 @@ class TestExecuteThreadValidation:
         with pytest.raises(DataValidationError):
             execute_thread(spark, thread)
 
+    def test_unevaluable_error_rule_fails_before_writing(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src = tmp_delta_path("unevaluable_src")
+        tgt = tmp_delta_path("unevaluable_tgt")
+        create_delta_table(spark, src, [{"id": 1, "amount": 100}])
+
+        rules = [
+            ValidationRule(rule=SparkExpr("amount_usd > 0"), severity="error", name="renamed_col")
+        ]
+        thread = _make_thread("unevaluable_thread", src, tgt, validations=rules)
+
+        with pytest.raises(DataValidationError) as exc:
+            execute_thread(spark, thread)
+        assert "renamed_col" in str(exc.value)
+        assert not (Path(tgt) / "_delta_log").exists()
+        assert not Path(f"{tgt}_quarantine").exists()
+
+    def test_unevaluable_warn_rule_runs_and_warns(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src = tmp_delta_path("unevaluable_warn_src")
+        tgt = tmp_delta_path("unevaluable_warn_tgt")
+        create_delta_table(spark, src, [{"id": 1, "amount": 100}, {"id": 2, "amount": -5}])
+
+        rules = [
+            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive"),
+            ValidationRule(rule=SparkExpr("amount_usd > 0"), severity="warn", name="renamed_col"),
+        ]
+        thread = _make_thread("unevaluable_warn_thread", src, tgt, validations=rules)
+        result = execute_thread(spark, thread)
+
+        assert result.status == "success"
+        assert result.rows_written == 1
+        assert result.warnings is not None
+        assert any("renamed_col" in w for w in result.warnings)
+        assert result.telemetry is not None
+        by_name = {r.rule_name: r for r in result.telemetry.validation_results}
+        assert by_name["renamed_col"].applied is False
+
+    def test_rows_quarantined_counts_source_rows(self, spark: SparkSession, tmp_delta_path) -> None:
+        src = tmp_delta_path("multi_rule_src")
+        tgt = tmp_delta_path("multi_rule_tgt")
+        create_delta_table(
+            spark,
+            src,
+            [
+                {"id": 1, "amount": -5},
+                {"id": 2, "amount": 3},
+                {"id": 3, "amount": -1},
+            ],
+        )
+        rules = [
+            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="amt_pos"),
+            ValidationRule(rule=SparkExpr("id = 2"), severity="error", name="only_two"),
+        ]
+        thread = _make_thread("multi_rule_thread", src, tgt, validations=rules)
+        result = execute_thread(spark, thread)
+
+        assert result.telemetry is not None
+        assert result.rows_written == 1
+        assert result.telemetry.rows_quarantined == 2
+        assert result.telemetry.rows_read == (
+            result.rows_written + result.telemetry.rows_quarantined
+        )
+        q_df = spark.read.format("delta").load(f"{tgt}_quarantine")
+        assert q_df.count() == 4  # one row per failed rule
+
 
 class TestExecuteThreadAssertions:
     """Assertion integration in execute_thread."""
@@ -2168,9 +2236,9 @@ class TestFindingsRegression:
     def test_dimension_rows_written_with_multi_rule_quarantine(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        # One row fails TWO error rules → quarantine explodes to 2 rows;
-        # rows_written must still count write-input rows (2), not
-        # rows_after_transforms − exploded (3 − 2 = 1)
+        # One row fails TWO error rules → the quarantine table gets 2 rows,
+        # rows_quarantined counts the 1 source row, and rows_written must
+        # still count write-input rows (2)
         src = tmp_delta_path("fr_dim_src")
         tgt = tmp_delta_path("fr_dim_tgt")
         spark.createDataFrame(
@@ -2208,7 +2276,7 @@ class TestFindingsRegression:
 
         telem = result2.telemetry
         assert telem is not None
-        assert telem.rows_quarantined == 2  # exploded per rule (existing semantic)
+        assert telem.rows_quarantined == 1  # C3, counted once though it fails both rules
         assert result2.rows_written == 2  # C1, C2 — never 1
 
     @pytest.mark.parametrize("explicit_group", [True, False], ids=["attrs_group", "unassigned"])

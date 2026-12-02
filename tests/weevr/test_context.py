@@ -2201,6 +2201,73 @@ write:
         ids = {r["id"] for r in result.preview_data["valprev1"].collect()}
         assert ids == {1, None}
 
+    def test_preview_fails_on_an_unevaluable_error_rule(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        src = str(tmp_path / "src_valbroken")
+        tgt = str(tmp_path / "tgt_valbroken")
+        spark.createDataFrame([{"id": 1}], "id INT").write.format("delta").save(src)
+        thread_dir = tmp_path / "threads"
+        thread_dir.mkdir(parents=True, exist_ok=True)
+        yaml_path = thread_dir / "valbroken.thread"
+        yaml_path.write_text(
+            f"""\
+config_version: "1.0"
+sources:
+  main:
+    type: delta
+    alias: "{src}"
+validations:
+  - name: renamed_col
+    rule: "amount_usd > 0"
+    severity: error
+target:
+  path: "{tgt}"
+write:
+  mode: overwrite
+"""
+        )
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        result = ctx.run(yaml_path, mode="preview")
+
+        assert result.status == "failure"
+        assert any("renamed_col" in w for w in result.warnings)
+
+    def test_preview_shows_data_with_an_unevaluable_warn_rule(
+        self, spark: SparkSession, tmp_path: Path, caplog
+    ) -> None:
+        caplog.set_level("WARNING", logger="weevr.operations.validation")
+        src = str(tmp_path / "src_valwarn")
+        tgt = str(tmp_path / "tgt_valwarn")
+        spark.createDataFrame([{"id": 1}, {"id": 2}], "id INT").write.format("delta").save(src)
+        thread_dir = tmp_path / "threads"
+        thread_dir.mkdir(parents=True, exist_ok=True)
+        yaml_path = thread_dir / "valwarn.thread"
+        yaml_path.write_text(
+            f"""\
+config_version: "1.0"
+sources:
+  main:
+    type: delta
+    alias: "{src}"
+validations:
+  - name: renamed_col
+    rule: "amount_usd > 0"
+    severity: warn
+target:
+  path: "{tgt}"
+write:
+  mode: overwrite
+"""
+        )
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        result = ctx.run(yaml_path, mode="preview")
+
+        assert result.status == "success"
+        assert result.preview_data is not None
+        assert result.preview_data["valwarn"].count() == 2
+        assert any("renamed_col" in r.getMessage() for r in caplog.records)
+
 
 @pytest.mark.spark
 class TestPreviewPartialMetadata:
