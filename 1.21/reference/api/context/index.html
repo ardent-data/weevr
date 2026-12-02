@@ -7894,10 +7894,13 @@ across location types always returns <code>False</code>.</p>
 
 
 
-        <p>Raised when a fatal-severity validation rule has failing rows.</p>
+        <p>Raised when a fatal-severity validation rule has failing rows, or a rule can't be evaluated.</p>
 <p>When any row fails a validation rule declared with <code>severity: fatal</code>,
 the thread aborts immediately without writing data. Downgrade to
 <code>severity: error</code> to quarantine failing rows instead of aborting.</p>
+<p>Also raised, before any data is read, when an error- or fatal-severity
+rule's expression cannot be evaluated (an unknown column or function, a
+syntax error). The message names the rule and Spark's reason.</p>
 
 
 
@@ -13916,7 +13919,9 @@ successful write's count could not be attributed (unknown).</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Rows written to the quarantine table.</p>
+                <p>Source rows sent to quarantine: rows that failed at
+least one error-severity rule, each counted once. The quarantine
+table holds one row per failed rule, so it can hold more.</p>
               </div>
             </td>
           </tr>

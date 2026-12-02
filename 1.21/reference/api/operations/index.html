@@ -3755,6 +3755,31 @@ error-severity rules exist or when a fatal rule triggered.</p>
               </div>
             </td>
           </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="weevr.operations.ValidationOutcome.warnings">warnings</span></code></td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>One message per warn- or info-severity rule that Spark
+could not evaluate, naming the rule and the reason. The rule was
+not applied.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="weevr.operations.ValidationOutcome.rows_quarantined">rows_quarantined</span></code></td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Source rows that failed at least one error-severity
+rule. A row failing several rules counts once, while
+<code>quarantine_df</code> holds one row per failed rule. 0 when results
+were not computed.</p>
+              </div>
+            </td>
+          </tr>
       </tbody>
     </table>
 
@@ -3783,7 +3808,7 @@ error-severity rules exist or when a fatal rule triggered.</p>
 
 
 <h4 id="weevr.operations.ValidationOutcome.__init__" class="doc doc-heading">
-            <code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="n">clean_df</span><span class="p">,</span> <span class="n">quarantine_df</span><span class="p">,</span> <span class="n">validation_results</span><span class="p">,</span> <span class="n">has_fatal</span><span class="p">)</span></code>
+            <code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="n">clean_df</span><span class="p">,</span> <span class="n">quarantine_df</span><span class="p">,</span> <span class="n">validation_results</span><span class="p">,</span> <span class="n">has_fatal</span><span class="p">,</span> <span class="n">warnings</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">rows_quarantined</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span></code>
 
 <a href="#weevr.operations.ValidationOutcome.__init__" class="headerlink" title="Permanent link">&para;</a></h4>
 
@@ -5271,6 +5296,10 @@ with pass/fail per rule, then routed based on severity:
 - info/warn: logged only, rows stay in clean_df
 - error: rows moved to quarantine_df (one row per failed rule)
 - fatal: has_fatal=True, no split performed (caller should abort)</p>
+<p>A rule whose expression Spark cannot analyse (an unknown column or
+function, a syntax error) is never skipped silently: at error or fatal
+severity it raises before any Spark job runs; at warn or info it is
+logged, reported as not applied, and listed in <code>warnings</code>.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -5356,6 +5385,30 @@ always runs. Execute-mode callers must keep the default.</p>
             <td>
               <div class="doc-md-description">
                 <p>ValidationOutcome with clean/quarantine split and per-rule results.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="DataValidationError (weevr.errors.DataValidationError)" href="../errors/#weevr.errors.DataValidationError">DataValidationError</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An error- or fatal-severity rule cannot be
+evaluated. Raised in preview (<code>compute_results=False</code>) too.</p>
               </div>
             </td>
           </tr>
