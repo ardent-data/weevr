@@ -128,7 +128,6 @@ def validate_dataframe(
                 raise DataValidationError(
                     f"Validation rule '{rule.name}' ({rule.severity}) cannot be evaluated: "
                     f"{reason}",
-                    cause=exc,
                 ) from exc
             message = (
                 f"Validation rule '{rule.name}' ({rule.severity}) cannot be evaluated "
