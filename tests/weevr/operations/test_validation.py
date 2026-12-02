@@ -203,6 +203,19 @@ class TestUnevaluableRules:
         assert outcome.clean_df.count() == 2
         assert outcome.quarantine_df is not None
 
+    def test_warn_rule_in_preview_warns_and_keeps_rows(self, sample_df, caplog):
+        """Preview (compute_results=False) warns for the rule and still splits rows."""
+        caplog.set_level("WARNING", logger="weevr.operations.validation")
+        rules = [
+            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive"),
+            ValidationRule(rule=SparkExpr("missing_col > 0"), severity="warn", name="bad_rule"),
+        ]
+        outcome = validate_dataframe(sample_df, rules, compute_results=False)
+        assert len(outcome.warnings) == 1
+        assert "bad_rule" in outcome.warnings[0]
+        assert any("bad_rule" in r.getMessage() for r in caplog.records)
+        assert outcome.clean_df.count() == 2
+
     def test_all_rules_evaluable_has_no_warnings(self, sample_df):
         rules = [ValidationRule(rule=SparkExpr("amount > 0"), severity="warn", name="positive")]
         assert validate_dataframe(sample_df, rules).warnings == []
