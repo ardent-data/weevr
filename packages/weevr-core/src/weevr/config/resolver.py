@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from weevr.config.audit_templates import HIERARCHY_CONTEXT_KEYS
+from weevr.config.conditions import render_references
 from weevr.config.locations import ConfigLocation
 from weevr.config.parser import TYPED_EXTENSIONS
 from weevr.errors import ConfigError, ConfigSchemaError, VariableResolutionError
@@ -224,6 +225,69 @@ def _resolved_at_execution(var_name: str) -> bool:
     return var_name in HIERARCHY_CONTEXT_KEYS
 
 
+_KEEP = object()
+"""An embedded reference left in place for execution time."""
+
+
+def _embedded_value(
+    match: re.Match[str], context: dict[str, Any], consumed_keys: set[str] | None
+) -> Any:
+    """The value of a reference embedded in a larger string, or ``_KEEP``.
+
+    Raises:
+        VariableResolutionError: The reference has no value and no default.
+    """
+    var_name = match.group(1).strip()
+    default_value = match.group(2)
+
+    # Skip runtime variable namespaces — resolved later at execution time
+    if var_name.startswith(("var.", "run.")):
+        return _KEEP
+
+    try:
+        # Try dotted key access first
+        value = _get_dotted_value(context, var_name)
+        if consumed_keys is not None:
+            consumed_keys.add(var_name)
+        return value
+    except KeyError as exc:
+        if default_value is not None:
+            return default_value
+        if _resolved_at_execution(var_name):
+            return _KEEP
+        raise VariableResolutionError(
+            _unresolved_variable_message(var_name, context),
+            config_key=var_name,
+        ) from exc
+
+
+def _resolve_condition(
+    condition: dict[str, Any], context: dict[str, Any], consumed_keys: set[str] | None
+) -> dict[str, Any]:
+    """Resolve an entry condition: each reference in ``when`` becomes one value.
+
+    A ``when`` that is a single reference resolves as any whole value does: the
+    param supplies the expression. Otherwise a reference inside a quoted string
+    adds its text to the string and one outside quotes becomes one literal, so a
+    param's value never changes the expression (:mod:`weevr.config.conditions`).
+    """
+    resolved = {
+        k: resolve_variables(v, context, consumed_keys) for k, v in condition.items() if k != "when"
+    }
+    when: str = condition["when"]
+    if WHOLE_VALUE_PATTERN.match(when.strip()):
+        resolved["when"] = resolve_variables(when, context, consumed_keys)
+    else:
+
+        def lookup(match: re.Match[str]) -> tuple[Any, str] | None:
+            """A reference's value and text, or ``None`` to leave it in place."""
+            value = _embedded_value(match, context, consumed_keys)
+            return None if value is _KEEP else (value, str(value))
+
+        resolved["when"] = render_references(when, VARIABLE_PATTERN, lookup)
+    return {k: resolved[k] for k in condition}
+
+
 def resolve_variables(
     config: dict[str, Any] | list[Any] | str | Any,
     context: dict[str, Any],
@@ -254,7 +318,12 @@ def resolve_variables(
         VariableResolutionError: If variable not found and no default provided
     """
     if isinstance(config, dict):
-        return {k: resolve_variables(v, context, consumed_keys) for k, v in config.items()}
+        return {
+            k: _resolve_condition(v, context, consumed_keys)
+            if k == "condition" and isinstance(v, dict) and isinstance(v.get("when"), str)
+            else resolve_variables(v, context, consumed_keys)
+            for k, v in config.items()
+        }
 
     elif isinstance(config, list):
         return [resolve_variables(item, context, consumed_keys) for item in config]
@@ -286,28 +355,8 @@ def resolve_variables(
 
         # Find all variable references in the string
         def replace_var(match: re.Match[str]) -> str:
-            var_name = match.group(1).strip()
-            default_value = match.group(2)
-
-            # Skip runtime variable namespaces — resolved later at execution time
-            if var_name.startswith(("var.", "run.")):
-                return match.group(0)
-
-            try:
-                # Try dotted key access first
-                value = _get_dotted_value(context, var_name)
-                if consumed_keys is not None:
-                    consumed_keys.add(var_name)
-                return str(value)
-            except KeyError as exc:
-                if default_value is not None:
-                    return default_value
-                if _resolved_at_execution(var_name):
-                    return match.group(0)
-                raise VariableResolutionError(
-                    _unresolved_variable_message(var_name, context),
-                    config_key=var_name,
-                ) from exc
+            value = _embedded_value(match, context, consumed_keys)
+            return match.group(0) if value is _KEEP else str(value)
 
         return VARIABLE_PATTERN.sub(replace_var, config)
 

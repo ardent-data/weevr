@@ -20,7 +20,8 @@ def parse_duration(value: str) -> timedelta:
 
     Raises:
         ValueError: If the string is empty, contains unknown units,
-            or does not match the expected format.
+            does not match the expected format, or is too large to
+            represent.
     """
     if not value or not value.strip():
         msg = f"Duration string must not be empty: {value!r}"
@@ -45,4 +46,8 @@ def parse_duration(value: str) -> timedelta:
     hours = int(hours_str) if hours_str else 0
     minutes = int(minutes_str) if minutes_str else 0
 
-    return timedelta(days=days, hours=hours, minutes=minutes)
+    try:
+        return timedelta(days=days, hours=hours, minutes=minutes)
+    except OverflowError as exc:
+        msg = f"Duration is too large to represent: {value!r}"
+        raise ValueError(msg) from exc
