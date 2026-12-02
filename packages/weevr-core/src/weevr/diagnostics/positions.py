@@ -39,7 +39,7 @@ def json_pointer(segments: Sequence[str | int]) -> str:
 
 
 def parse_pointer(pointer: str) -> Segments:
-    """Split a JSON pointer into segments; digit-only segments become indexes.
+    """Split a JSON pointer into segments; ASCII-digit segments become indexes.
 
     Args:
         pointer: A JSON pointer (``""`` or starting with ``/``).
@@ -52,7 +52,7 @@ def parse_pointer(pointer: str) -> Segments:
     segments: list[str | int] = []
     for part in pointer[1:].split("/"):
         text = part.replace("~1", "/").replace("~0", "~")
-        segments.append(int(text) if text.isdigit() else text)
+        segments.append(int(text) if text.isascii() and text.isdigit() else text)
     return tuple(segments)
 
 
