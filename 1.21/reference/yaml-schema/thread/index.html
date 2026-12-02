@@ -7428,7 +7428,7 @@ types with different fields.</p>
 <td><code>string</code></td>
 <td>no</td>
 <td><code>"hard_delete"</code></td>
-<td>Delete behavior: <code>"hard_delete"</code> or <code>"soft_delete"</code></td>
+<td>Delete behavior: <code>"hard_delete"</code> or <code>"soft_delete"</code>. With <code>"soft_delete"</code>, an insert or update for a deleted key restores the row and clears its flag.</td>
 </tr>
 </tbody>
 </table>
