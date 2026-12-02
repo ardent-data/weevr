@@ -21,6 +21,14 @@ Each validation rule has a severity that determines what happens when rows fail:
 | `error` | Failing rows are quarantined to `{target}_quarantine`. Clean rows proceed. |
 | `fatal` | Any failure aborts the thread. No data is written. |
 
+A rule that Spark can't evaluate (it names a column the data doesn't
+have, an unknown function, or has a syntax error) is never skipped
+silently. At `error` or `fatal` severity the thread fails before any
+data is read or written, with an error naming the rule and Spark's
+reason. At `warn` or `info` severity the thread runs, the rule is
+reported as not applied, and a warning naming it is logged and added to
+the result's warnings. Preview behaves the same way.
+
 ```d2
 direction: down
 
@@ -110,6 +118,9 @@ main DataFrame and written to a quarantine Delta table at
 All original data columns are preserved alongside these metadata columns, making
 it straightforward to inspect and reprocess quarantined records.
 
+The table holds one row per failed rule, so a source row that fails two
+`error` rules appears twice, once for each rule.
+
 !!! warning "Fatal rules abort early"
     If any `fatal`-severity rule has failing rows, the entire thread aborts
     immediately. No data is written to the target or quarantine table. Use
@@ -179,5 +190,8 @@ if result.telemetry:
         print(f"{ar.assertion_type}: {'PASS' if ar.passed else 'FAIL'} - {ar.details}")
 ```
 
-The telemetry object contains `rows_quarantined` to indicate how many rows were
-diverted to the quarantine table, alongside `rows_written` for the main target.
+The telemetry object contains `rows_quarantined`: the number of source rows
+diverted to quarantine, each counted once however many rules it failed. With
+`rows_written` for the main target, `rows_read` equals `rows_written` plus
+`rows_quarantined` for a plain write. The quarantine table itself can hold
+more rows, one per failed rule.
