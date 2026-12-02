@@ -848,8 +848,11 @@ def execute_cdc_merge(
                     raise ExecutionError(
                         "CDC soft_delete requires 'soft_delete_column' on write_config"
                     )
+                # A row that is already soft-deleted is left as it is.
                 merger = merger.whenMatchedUpdate(
-                    condition=f"source.{quoted_op} = '{escaped_del}'",
+                    condition=(
+                        f"source.{quoted_op} = '{escaped_del}' AND NOT ({soft_deleted_sql})"
+                    ),
                     set={write_config.soft_delete_column: F.lit(write_config.soft_delete_value)},
                 )
 
@@ -889,14 +892,28 @@ def execute_cdc_merge(
         # delete rows that match a target row before the merge changes it.
         soft_deleted = 0
         if cdc_config.on_delete == "soft_delete" and delete_val and op_counts.get(delete_val):
+            # Rows already soft-deleted aren't changed by the merge.
+            live_target = delta_table.toDF().filter(
+                ~F.col(write_config.soft_delete_column).eqNullSafe(
+                    F.lit(write_config.soft_delete_value)
+                )
+            )
             soft_deleted = _count_matched_deletes(
-                df, delta_table.toDF(), write_config.match_keys, op_col, delete_val
+                df, live_target, write_config.match_keys, op_col, delete_val
             )
 
         pre_version = handle.current_version()
         merger.execute()
         handle.mark_exists()
         metrics = handle.commit_metrics_after(pre_version)
+        if metrics is None and pre_version is not None:
+            # Delta writes no commit for a merge that changes nothing (a
+            # delete for a key the target doesn't hold). Read after the
+            # metrics lookup: a version read resets the handle's
+            # read-failure flag, which that lookup checks.
+            post_version = handle.current_version()
+            if post_version is not None and post_version == pre_version:
+                return {"inserts": 0, "updates": 0, "deletes": 0}
         return _cdc_merge_counts(metrics, soft_deleted, fallback=counts)
 
     except ExecutionError:
