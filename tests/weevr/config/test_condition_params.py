@@ -137,3 +137,10 @@ class TestRendering:
         caplog.set_level("WARNING")
         _loom_condition(tmp_path, "${param.p} == 'prod'", {"p": "prod"})
         assert not [r for r in caplog.records if "'p'" in r.getMessage()]
+
+    def test_several_references_with_a_leading_default_render_as_values(
+        self, tmp_path: Path
+    ) -> None:
+        cond = _loom_condition(tmp_path, "${param.q:-x} == ${param.p}", {"p": "y"})
+        assert cond.when == "'x' == 'y'"
+        assert evaluate_condition(cond) is False

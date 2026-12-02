@@ -1773,3 +1773,49 @@ class TestThreadParameterizationE2E:
         assert len(resolved) == 1
         assert "_entry_as" not in resolved[0]
         assert "_entry_params" not in resolved[0]
+
+
+class TestSeveralReferencesInOneString:
+    """A string holding several references is interpolated, never one whole value."""
+
+    CONTEXT = {"param": {"a": 1, "b": 2, "n": 7}}
+
+    @pytest.mark.parametrize(
+        ("context", "expected"),
+        [
+            ({"param": {"b": "y"}}, "x_y"),
+            ({"param": {"a": "A", "b": "y"}}, "A_y"),
+            ({"param": {"a": 5, "b": "y"}}, "5_y"),
+        ],
+    )
+    def test_fallback_then_another_reference(self, context, expected):
+        """Each reference resolves when the first has a default."""
+        assert resolve_variables("${param.a:-x}_${param.b}", context) == expected
+
+    def test_later_unresolved_reference_fails(self):
+        """A reference after a defaulted one is still checked."""
+        with pytest.raises(VariableResolutionError):
+            resolve_variables("${param.a:-x}_${param.missing}", {"param": {"a": "A"}})
+
+    def test_later_runtime_reference_is_left_in_place(self):
+        """A run-time reference after a defaulted one stays for execution."""
+        assert resolve_variables("${param.a:-x}_${run.id}", {"param": {}}) == "x_${run.id}"
+
+    def test_fallback_then_dotted_reference(self):
+        """A dotted reference after a defaulted one resolves."""
+        context = {"param": {"a": 1, "b": {"c": 2}}}
+        assert resolve_variables("${param.a:-x} and ${param.b.c}", context) == "1 and 2"
+
+    def test_fallback_then_bare_reference_fails(self):
+        """An unknown bare reference after a defaulted one fails."""
+        with pytest.raises(VariableResolutionError):
+            resolve_variables("${param.a:-x} ${bare}", self.CONTEXT)
+
+    def test_hierarchy_fallback_then_param(self):
+        """A hierarchy default followed by a param resolves both."""
+        assert resolve_variables("${thread.name:-d} ${param.a}", self.CONTEXT) == "d 1"
+
+    def test_whole_value_with_fallback_keeps_native_type(self):
+        """A string that is exactly one reference still returns the value itself."""
+        assert resolve_variables("${param.n:-5}", self.CONTEXT) == 7
+        assert resolve_variables("${param.m:-5}", self.CONTEXT) == "5"

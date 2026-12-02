@@ -210,8 +210,10 @@ def _unresolved_variable_message(var_name: str, context: dict[str, Any]) -> str:
 # Regex pattern for ${var} and ${var:-default}
 VARIABLE_PATTERN = re.compile(r"\$\{([^}:]+?)(?::-(.*?))?\}")
 
-# Matches a string that is entirely a single ${var} or ${var:-default} reference
-WHOLE_VALUE_PATTERN = re.compile(r"^\$\{([^}:]+?)(?::-(.*?))?\}$")
+# Matches a string that is entirely a single ${var} or ${var:-default} reference. The
+# default stops at the first ``}``, as in VARIABLE_PATTERN, so a string holding several
+# references is never one whole value.
+WHOLE_VALUE_PATTERN = re.compile(r"^\$\{([^}:]+?)(?::-([^}]*))?\}$")
 
 
 def _resolved_at_execution(var_name: str) -> bool:
