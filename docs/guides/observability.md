@@ -271,6 +271,8 @@ depends on what was executed:
 
 - **span** -- The thread's execution span
 - **rows_read**, **rows_written**, **rows_quarantined** -- Row counts.
+  `rows_quarantined` counts source rows sent to quarantine, once each,
+  though the quarantine table holds one row per failed rule.
   On single-pass write paths, `rows_read` and `rows_written` are
   computed as byproducts of the write itself (query observations and
   Delta commit metrics) rather than by separate Spark jobs; a
