@@ -29,9 +29,20 @@ class ValidationOutcome:
         warnings: One message per warn- or info-severity rule that Spark
             could not evaluate, naming the rule and the reason. The rule was
             not applied.
+        rows_quarantined: Source rows that failed at least one error-severity
+            rule. A row failing several rules counts once, while
+            ``quarantine_df`` holds one row per failed rule. 0 when results
+            were not computed.
     """
 
-    __slots__ = ("clean_df", "quarantine_df", "validation_results", "has_fatal", "warnings")
+    __slots__ = (
+        "clean_df",
+        "quarantine_df",
+        "validation_results",
+        "has_fatal",
+        "warnings",
+        "rows_quarantined",
+    )
 
     def __init__(
         self,
@@ -40,6 +51,7 @@ class ValidationOutcome:
         validation_results: list[ValidationResult],
         has_fatal: bool,
         warnings: list[str] | None = None,
+        rows_quarantined: int = 0,
     ) -> None:
         """Initialize with clean/quarantine splits and validation results."""
         self.clean_df = clean_df
@@ -47,6 +59,7 @@ class ValidationOutcome:
         self.validation_results = validation_results
         self.has_fatal = has_fatal
         self.warnings = warnings if warnings is not None else []
+        self.rows_quarantined = rows_quarantined
 
 
 def validate_dataframe(
@@ -135,10 +148,16 @@ def validate_dataframe(
         # be observed.
         tagged = tagged.withColumns(tag_exprs)
 
-    # Step 2: Compute validation results in a single aggregation
+    error_rules = [(i, col, rule) for i, col, rule in applied if rule.severity == "error"]
+
+    # Step 2: Compute validation results (and the quarantined source-row
+    # count) in a single aggregation
     validation_results: list[ValidationResult] = []
+    rows_quarantined = 0
     if compute_results:
-        validation_results = _compute_results(tagged, applied, unapplied)
+        validation_results, rows_quarantined = _compute_results(
+            tagged, applied, unapplied, error_rules
+        )
 
         # Step 3: Check for fatal failures
         has_fatal = any(vr.severity == "fatal" and vr.rows_failed > 0 for vr in validation_results)
@@ -149,11 +168,10 @@ def validate_dataframe(
                 validation_results=validation_results,
                 has_fatal=True,
                 warnings=warnings,
+                rows_quarantined=rows_quarantined,
             )
 
-    # Step 4: Identify error-severity rules for split
-    error_rules = [(i, col, rule) for i, col, rule in applied if rule.severity == "error"]
-
+    # Step 4: Split only on error-severity rules
     if not error_rules:
         clean_df = _drop_tag_columns(tagged, applied)
         return ValidationOutcome(
@@ -162,6 +180,7 @@ def validate_dataframe(
             validation_results=validation_results,
             has_fatal=False,
             warnings=warnings,
+            rows_quarantined=rows_quarantined,
         )
 
     # Step 5: Split clean/quarantine on error-severity rules
@@ -191,6 +210,7 @@ def validate_dataframe(
         validation_results=validation_results,
         has_fatal=False,
         warnings=warnings,
+        rows_quarantined=rows_quarantined,
     )
 
 
@@ -198,17 +218,31 @@ def _compute_results(
     tagged: DataFrame,
     applied: list[tuple[int, str, ValidationRule]],
     unapplied: list[tuple[int, ValidationRule]],
-) -> list[ValidationResult]:
-    """Aggregate pass/fail counts per rule in a single Spark action."""
+    error_rules: list[tuple[int, str, ValidationRule]],
+) -> tuple[list[ValidationResult], int]:
+    """Aggregate pass/fail counts per rule in a single Spark action.
+
+    Returns:
+        The per-rule results, and the number of source rows that failed at
+        least one error-severity rule (counted once each).
+    """
     results: list[ValidationResult] = []
+    rows_quarantined = 0
 
     if applied:
         agg_exprs = []
         for _, col_name, _ in applied:
             agg_exprs.append(F.sum(F.when(F.col(col_name), 1).otherwise(0)).alias(f"{col_name}_p"))
             agg_exprs.append(F.sum(F.when(~F.col(col_name), 1).otherwise(0)).alias(f"{col_name}_f"))
+        if error_rules:
+            all_error_pass = reduce(lambda a, b: a & b, [F.col(c) for _, c, _ in error_rules])
+            agg_exprs.append(
+                F.sum(F.when(~all_error_pass, 1).otherwise(0)).alias("__vr_quarantined")
+            )
 
         counts_row = tagged.agg(*agg_exprs).collect()[0]
+        if error_rules:
+            rows_quarantined = int(counts_row["__vr_quarantined"] or 0)
 
         for _, col_name, rule in applied:
             results.append(
@@ -233,7 +267,7 @@ def _compute_results(
             )
         )
 
-    return results
+    return results, rows_quarantined
 
 
 def _drop_tag_columns(

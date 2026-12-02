@@ -208,6 +208,48 @@ class TestUnevaluableRules:
         assert validate_dataframe(sample_df, rules).warnings == []
 
 
+@pytest.mark.spark
+class TestQuarantinedSourceRows:
+    """rows_quarantined counts source rows; the quarantine frame has one row per failed rule."""
+
+    def test_row_failing_two_rules_counts_once(self, spark: SparkSession):
+        df = spark.createDataFrame([(1, None, -5), (2, "b", 3)], "id int, name string, amount int")
+        rules = [
+            ValidationRule(rule=SparkExpr("name IS NOT NULL"), severity="error", name="name_nn"),
+            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="amt_pos"),
+        ]
+        outcome = validate_dataframe(df, rules)
+        assert outcome.rows_quarantined == 1
+        assert outcome.clean_df.count() == 1
+        assert outcome.quarantine_df is not None
+        assert outcome.quarantine_df.count() == 2
+
+    def test_all_clean_counts_zero(self, sample_df):
+        rules = [ValidationRule(rule=SparkExpr("id > 0"), severity="error", name="id_pos")]
+        assert validate_dataframe(sample_df, rules).rows_quarantined == 0
+
+    def test_no_error_rules_counts_zero(self, sample_df):
+        rules = [ValidationRule(rule=SparkExpr("amount > 0"), severity="warn", name="amt_pos")]
+        assert validate_dataframe(sample_df, rules).rows_quarantined == 0
+
+    def test_count_adds_no_job(self, spark: SparkSession, job_counter):
+        """The count rides on the per-rule results aggregation: same jobs as without it."""
+        df = spark.createDataFrame([(1, -5), (2, 3)], "id int, amount int")
+
+        def rules(severity: str) -> list[ValidationRule]:
+            return [
+                ValidationRule(rule=SparkExpr("amount > 0"), severity=severity, name="amt_pos"),
+                ValidationRule(rule=SparkExpr("id > 1"), severity=severity, name="id_gt"),
+            ]
+
+        with job_counter() as without_count:
+            validate_dataframe(df, rules("warn"))
+        with job_counter() as with_count:
+            outcome = validate_dataframe(df, rules("error"))
+        assert outcome.rows_quarantined == 1
+        assert with_count.jobs == without_count.jobs
+
+
 class TestValidationOutcome:
     def test_slots(self):
         """ValidationOutcome uses __slots__ for memory efficiency."""
@@ -239,7 +281,7 @@ class TestTagBatching:
         # from the per-rule analysis probes — which must be analysis-only
         from weevr.operations import validation as validation_mod
 
-        monkeypatch.setattr(validation_mod, "_compute_results", lambda *a, **k: [])
+        monkeypatch.setattr(validation_mod, "_compute_results", lambda *a, **k: ([], 0))
         df = spark.createDataFrame([{"v": 5}])
         rules = [
             ValidationRule(name="ok1", rule="v >= 0", severity="error"),
