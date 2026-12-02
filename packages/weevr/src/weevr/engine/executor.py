@@ -409,7 +409,7 @@ def execute_thread(
 
             # A successful write whose count could not be attributed reads
             # as unknown, never as zero — surface it to the caller.
-            thread_warnings: list[str] = []
+            thread_warnings: list[str] = list(shaped.warnings)
             if written.rows_written is None:
                 thread_warnings.append(
                     f"Thread '{thread.name}': rows written to '{target_path}' "
@@ -571,6 +571,7 @@ class _Shaped:
     df: Any
     validation_results: list[Any]
     rows_quarantined: int
+    warnings: list[str]
     quarantine_sample: list[dict[str, Any]] | None
     dim_builder: DimensionMergeBuilder | None
 
@@ -1059,12 +1060,14 @@ def _validate_and_key(
     """
     validation_results: list[Any] = []
     rows_quarantined = 0
+    warnings: list[str] = []
     quarantine_sample: list[dict[str, Any]] | None = None
 
     # Step 7 — run validation rules
     if thread.validations:
         outcome = validate_dataframe(df, thread.validations)
         validation_results = outcome.validation_results
+        warnings = [f"Thread '{thread.name}': {warning}" for warning in outcome.warnings]
 
         if outcome.has_fatal:
             raise DataValidationError(
@@ -1078,7 +1081,10 @@ def _validate_and_key(
         if outcome.quarantine_df is not None:
             quarantine_df = outcome.quarantine_df.persist(StorageLevel.MEMORY_AND_DISK)
             cleanup.quarantine_frame = quarantine_df
-            rows_quarantined = write_quarantine(spark, quarantine_df, target_path)
+            write_quarantine(spark, quarantine_df, target_path)
+            # Source rows, counted once each; the table holds one row per
+            # failed rule.
+            rows_quarantined = outcome.rows_quarantined
             if capture_samples:
                 with contextlib.suppress(Exception):
                     quarantine_sample = quarantine_df.limit(10).toPandas().to_dict("records")
@@ -1121,6 +1127,7 @@ def _validate_and_key(
         df=df,
         validation_results=validation_results,
         rows_quarantined=rows_quarantined,
+        warnings=warnings,
         quarantine_sample=quarantine_sample,
         dim_builder=dim_builder,
     )
