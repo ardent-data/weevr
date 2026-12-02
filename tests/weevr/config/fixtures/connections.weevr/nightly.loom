@@ -1,0 +1,27 @@
+kind: loom
+config_version: "2.0"
+connections:
+  loom_lake:
+    type: onelake
+    workspace: 55555555-5555-5555-5555-555555555555
+    lakehouse: 66666666-6666-6666-6666-666666666666
+  shared:
+    type: onelake
+    workspace: 77777777-7777-7777-7777-777777777777
+    lakehouse: 88888888-8888-8888-8888-888888888888
+    default_schema: gold
+lookups:
+  loom_dim:
+    source:
+      connection: loom_lake
+      table: dim_a
+    key: [id]
+column_sets:
+  loom_cs:
+    source:
+      type: delta
+      connection: shared
+      schema: maps
+      table: renames
+weaves:
+  - ref: weaves/sales.weave
