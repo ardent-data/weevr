@@ -577,6 +577,9 @@ def execute_thread(  # type: ignore[reportGeneralTypeIssues]
             if thread.validations:
                 outcome = validate_dataframe(df, thread.validations)
                 validation_results = outcome.validation_results
+                thread_warnings.extend(
+                    f"Thread '{thread.name}': {warning}" for warning in outcome.warnings
+                )
 
                 if outcome.has_fatal:
                     raise DataValidationError(

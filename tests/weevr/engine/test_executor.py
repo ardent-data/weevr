@@ -337,6 +337,46 @@ class TestExecuteThreadValidation:
         with pytest.raises(DataValidationError):
             execute_thread(spark, thread)
 
+    def test_unevaluable_error_rule_fails_before_writing(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src = tmp_delta_path("unevaluable_src")
+        tgt = tmp_delta_path("unevaluable_tgt")
+        create_delta_table(spark, src, [{"id": 1, "amount": 100}])
+
+        rules = [
+            ValidationRule(rule=SparkExpr("amount_usd > 0"), severity="error", name="renamed_col")
+        ]
+        thread = _make_thread("unevaluable_thread", src, tgt, validations=rules)
+
+        with pytest.raises(DataValidationError) as exc:
+            execute_thread(spark, thread)
+        assert "renamed_col" in str(exc.value)
+        assert not (Path(tgt) / "_delta_log").exists()
+        assert not Path(f"{tgt}_quarantine").exists()
+
+    def test_unevaluable_warn_rule_runs_and_warns(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src = tmp_delta_path("unevaluable_warn_src")
+        tgt = tmp_delta_path("unevaluable_warn_tgt")
+        create_delta_table(spark, src, [{"id": 1, "amount": 100}, {"id": 2, "amount": -5}])
+
+        rules = [
+            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive"),
+            ValidationRule(rule=SparkExpr("amount_usd > 0"), severity="warn", name="renamed_col"),
+        ]
+        thread = _make_thread("unevaluable_warn_thread", src, tgt, validations=rules)
+        result = execute_thread(spark, thread)
+
+        assert result.status == "success"
+        assert result.rows_written == 1
+        assert result.warnings is not None
+        assert any("renamed_col" in w for w in result.warnings)
+        assert result.telemetry is not None
+        by_name = {r.rule_name: r for r in result.telemetry.validation_results}
+        assert by_name["renamed_col"].applied is False
+
 
 class TestExecuteThreadAssertions:
     """Assertion integration in execute_thread."""

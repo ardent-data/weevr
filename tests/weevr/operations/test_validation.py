@@ -3,6 +3,7 @@
 import pytest
 from pyspark.sql import SparkSession
 
+from weevr.errors import DataValidationError
 from weevr.model.types import SparkExpr
 from weevr.model.validation import ValidationRule
 from weevr.operations.validation import ValidationOutcome, validate_dataframe
@@ -156,22 +157,55 @@ class TestValidateDataframeMultipleErrors:
 
 
 @pytest.mark.spark
-class TestValidateDataframeUnappliedRule:
-    def test_invalid_expression(self, sample_df):
-        """Invalid SQL expression marks rule as unapplied."""
+class TestUnevaluableRules:
+    """A rule Spark can't evaluate fails at error/fatal and warns at warn/info."""
+
+    @pytest.mark.parametrize("severity", ["error", "fatal"])
+    @pytest.mark.parametrize(
+        "expression", ["NONEXISTENT_COLUMN > 0", "nonsense_fn(amount)", "amount >"]
+    )
+    @pytest.mark.parametrize("compute_results", [True, False])
+    def test_error_and_fatal_raise(self, sample_df, severity, expression, compute_results):
+        """The error names the rule; preview (compute_results=False) raises too."""
         rules = [
-            ValidationRule(
-                rule=SparkExpr("NONEXISTENT_COLUMN > 0"),
-                severity="error",
-                name="bad_rule",
-            ),
+            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="ok"),
+            ValidationRule(rule=SparkExpr(expression), severity=severity, name="bad_rule"),
+        ]
+        with pytest.raises(DataValidationError) as exc:
+            validate_dataframe(sample_df, rules, compute_results=compute_results)
+        assert "bad_rule" in str(exc.value)
+
+    def test_raise_launches_no_job(self, sample_df, job_counter):
+        """The broken rule is found by analysis alone, before any Spark job."""
+        rules = [ValidationRule(rule=SparkExpr("missing_col > 0"), severity="fatal", name="bad")]
+        with job_counter() as jc, pytest.raises(DataValidationError):
+            validate_dataframe(sample_df, rules)
+        assert jc.jobs == 0
+
+    @pytest.mark.parametrize("severity", ["warn", "info"])
+    @pytest.mark.parametrize("expression", ["NONEXISTENT_COLUMN > 0", "amount >"])
+    def test_warn_and_info_warn(self, sample_df, severity, expression, caplog):
+        """The rule is reported unapplied, named in the outcome's warnings and the log."""
+        caplog.set_level("WARNING", logger="weevr.operations.validation")
+        rules = [
+            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive"),
+            ValidationRule(rule=SparkExpr(expression), severity=severity, name="bad_rule"),
         ]
         outcome = validate_dataframe(sample_df, rules)
-        assert len(outcome.validation_results) == 1
-        vr = outcome.validation_results[0]
-        assert vr.applied is False
-        assert vr.rows_passed == 0
-        assert vr.rows_failed == 0
+        by_name = {r.rule_name: r for r in outcome.validation_results}
+        assert by_name["bad_rule"].applied is False
+        assert by_name["bad_rule"].rows_passed == 0
+        assert by_name["bad_rule"].rows_failed == 0
+        assert len(outcome.warnings) == 1
+        assert "bad_rule" in outcome.warnings[0]
+        assert any("bad_rule" in r.getMessage() for r in caplog.records)
+        # Valid rules still split rows
+        assert outcome.clean_df.count() == 2
+        assert outcome.quarantine_df is not None
+
+    def test_all_rules_evaluable_has_no_warnings(self, sample_df):
+        rules = [ValidationRule(rule=SparkExpr("amount > 0"), severity="warn", name="positive")]
+        assert validate_dataframe(sample_df, rules).warnings == []
 
 
 class TestValidationOutcome:
@@ -188,7 +222,7 @@ class TestTagBatching:
         df = spark.createDataFrame([{"v": 5}, {"v": -1}])
         rules = [
             ValidationRule(name="ok1", rule="v >= 0", severity="error"),
-            ValidationRule(name="broken", rule="nonsense_fn(v)", severity="error"),
+            ValidationRule(name="broken", rule="nonsense_fn(v)", severity="warn"),
             ValidationRule(name="ok2", rule="v < 100", severity="error"),
         ]
         outcome = validate_dataframe(df, rules)
@@ -209,7 +243,7 @@ class TestTagBatching:
         df = spark.createDataFrame([{"v": 5}])
         rules = [
             ValidationRule(name="ok1", rule="v >= 0", severity="error"),
-            ValidationRule(name="broken", rule="nonsense_fn(v)", severity="error"),
+            ValidationRule(name="broken", rule="nonsense_fn(v)", severity="warn"),
         ]
         with job_counter() as jc:
             validate_dataframe(df, rules)
