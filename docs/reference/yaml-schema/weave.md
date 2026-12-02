@@ -47,7 +47,47 @@ Each entry in the `threads` list is either a plain string (shorthand) or a
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `when` | `string` | yes | -- | Condition expression. Supports `${param.x}` references, `table_exists()`, `table_empty()`, `row_count()`, and boolean operators. |
+| `when` | `string` | yes | -- | Condition expression. Supports `${param.x}` references, `table_exists()`, `table_empty()`, `row_count()`, and boolean operators. See [Condition expressions](#condition-expressions). |
+
+#### Condition expressions
+
+A condition is a small boolean expression. It has these parts:
+
+| Part | Forms |
+|------|-------|
+| Strings | `'text'` or `"text"`. Write a quote inside a string twice: `'it''s'`. |
+| Numbers | `100`, `-3`, `1.5` |
+| Booleans | `true`, `false` (any case) |
+| Comparisons | `==`, `!=`, `<`, `>`, `<=`, `>=` |
+| Logic | `not`, `and`, `or` (any case). `not` binds tightest, then `and`, then `or`. There are no parentheses. |
+| Built-in checks | `table_exists('schema.table')`, `table_empty('schema.table')`, `row_count('schema.table')` |
+
+Text inside quotes is always text, even when it looks like an operator:
+`'a or b' == 'a or b'` is true.
+
+Values compare by kind. Numbers compare with numbers and strings with
+strings. A boolean equals a string that spells it in any case, so
+`true == 'TRUE'` is true. Values of two other kinds are never equal, and
+ordering them (`true > 5`) is an error.
+
+A `${param.x}` reference is always one value and never part of the
+expression's syntax, whatever the param holds:
+
+- Inside quotes, the param's text becomes part of that string:
+  `'${param.env}_sales' == 'prod_sales'`.
+- Outside quotes, the param is one value. A boolean stays a boolean, a
+  number stays a number, and other text becomes a string. So
+  `${param.run_curated} == 'true'` and `${param.threshold} > 100` both work.
+
+A condition that is only a reference, `when: "${param.rule}"`, is
+different: the param's value is the whole expression.
+
+```yaml
+threads:
+  - ref: silver/orders.thread
+    condition:
+      when: "${param.env} == 'prod' and row_count('bronze.orders') > 0"
+```
 
 ---
 
