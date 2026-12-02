@@ -2554,3 +2554,244 @@ class TestCdcInsertOnlyContract:
                 load_config=LoadConfig(mode="cdc", cdc=self._CDC),
             )
         assert not DeltaTable.isDeltaTable(spark, tgt)
+
+
+@pytest.mark.spark
+class TestCdcSoftDeletedKeyComesBack:
+    """On a soft-delete CDC target, an insert or update for a deleted key restores the row."""
+
+    _SCHEMA = "id long, name string, op string, ts long"
+
+    @staticmethod
+    def _cdc(**overrides: Any) -> CdcConfig:
+        fields: dict[str, Any] = {
+            "operation_column": "op",
+            "insert_value": "I",
+            "update_value": "U",
+            "delete_value": "D",
+            "on_delete": "soft_delete",
+        }
+        fields.update(overrides)
+        return CdcConfig(**fields)
+
+    def _merge(
+        self,
+        spark: SparkSession,
+        tgt: str,
+        rows: list[tuple],
+        *,
+        active: bool | None,
+        cdc: CdcConfig | None = None,
+    ) -> dict[str, int]:
+        cdc = cdc or self._cdc()
+        write = WriteConfig(
+            mode="merge",
+            match_keys=["id"],
+            soft_delete_column="is_deleted",
+            soft_delete_value=True,
+            soft_delete_active_value=active,
+        )
+        load = LoadConfig(mode="cdc", cdc=cdc, watermark_column="ts", watermark_type="long")
+        window = spark.createDataFrame(rows, self._SCHEMA)
+        return execute_cdc_merge(spark, window, tgt, write, cdc, load_config=load)
+
+    @staticmethod
+    def _rows(spark: SparkSession, path: str) -> list[tuple]:
+        return sorted(tuple(r) for r in spark.read.format("delta").load(path).collect())
+
+    @pytest.mark.parametrize("active", [False, None])
+    def test_insert_revives_soft_deleted_key(
+        self, spark: SparkSession, tmp_delta_path, active: bool | None
+    ) -> None:
+        tgt = tmp_delta_path(f"revive_insert_{active}")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], active=active)
+        self._merge(spark, tgt, [(1, "A", "D", 2)], active=active)
+        counts = self._merge(spark, tgt, [(1, "A2", "I", 3)], active=active)
+        assert self._rows(spark, tgt) == [(1, "A2", 3, active)]
+        assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
+
+    @pytest.mark.parametrize("active", [False, None])
+    def test_update_revives_soft_deleted_key(
+        self, spark: SparkSession, tmp_delta_path, active: bool | None
+    ) -> None:
+        tgt = tmp_delta_path(f"revive_update_{active}")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], active=active)
+        self._merge(spark, tgt, [(1, "A", "D", 2)], active=active)
+        counts = self._merge(spark, tgt, [(1, "A3", "U", 3)], active=active)
+        assert self._rows(spark, tgt) == [(1, "A3", 3, active)]
+        assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
+
+    def test_replayed_revive_window_is_a_no_op(self, spark: SparkSession, tmp_delta_path) -> None:
+        tgt = tmp_delta_path("revive_replay")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], active=False)
+        self._merge(spark, tgt, [(1, "A", "D", 2)], active=False)
+        self._merge(spark, tgt, [(1, "A2", "I", 3)], active=False)
+        counts = self._merge(spark, tgt, [(1, "A2", "I", 3)], active=False)
+        assert self._rows(spark, tgt) == [(1, "A2", 3, False)]
+        assert counts == {"inserts": 0, "updates": 0, "deletes": 0}
+
+    def test_insert_for_live_key_is_still_a_no_op(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("revive_live_noop")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], active=False)
+        counts = self._merge(spark, tgt, [(1, "B", "I", 2)], active=False)
+        assert self._rows(spark, tgt) == [(1, "A", 1, False)]
+        assert counts == {"inserts": 0, "updates": 0, "deletes": 0}
+
+    def test_delete_then_insert_in_one_window_revives_soft_deleted_key(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("revive_replace")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], active=None)
+        self._merge(spark, tgt, [(1, "A", "D", 2)], active=None)
+        self._merge(spark, tgt, [(1, "A", "D", 3), (1, "A4", "I", 4)], active=None)
+        assert self._rows(spark, tgt) == [(1, "A4", 4, None)]
+
+    def test_insert_only_soft_delete_mapping_builds_no_revive_clause(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A mapping without insert_value has nothing to revive with."""
+        tgt = tmp_delta_path("revive_no_insert_value")
+        cdc = self._cdc(insert_value=None)
+        self._merge(spark, tgt, [(1, "A", "U", 1)], active=False, cdc=cdc)
+        self._merge(spark, tgt, [(1, "A", "D", 2)], active=False, cdc=cdc)
+        assert self._rows(spark, tgt) == [(1, "A", 1, True)]
+
+    def test_hard_delete_reinsert_still_inserts(self, spark: SparkSession, tmp_delta_path) -> None:
+        tgt = tmp_delta_path("revive_hard")
+        cdc = self._cdc(on_delete="hard_delete")
+        write = WriteConfig(mode="merge", match_keys=["id"])
+        load = LoadConfig(mode="cdc", cdc=cdc, watermark_column="ts", watermark_type="long")
+        for rows in ([(1, "A", "I", 1)], [(1, "A", "D", 2)], [(1, "A2", "I", 3)]):
+            execute_cdc_merge(
+                spark,
+                spark.createDataFrame(rows, self._SCHEMA),
+                tgt,
+                write,
+                cdc,
+                load_config=load,
+            )
+        assert self._rows(spark, tgt) == [(1, "A2", 3)]
+
+    def test_soft_deleted_key_comes_back_through_a_thread(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src, tgt, store = (tmp_delta_path(f"revive_e2e_{n}") for n in ("src", "tgt", "wm"))
+        thread = Thread.model_validate(
+            {
+                "name": "t",
+                "config_version": "1.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "target": {"path": tgt},
+                "write": {
+                    "mode": "merge",
+                    "match_keys": ["id"],
+                    "soft_delete_column": "is_deleted",
+                    "soft_delete_value": True,
+                    "soft_delete_active_value": False,
+                },
+                "load": {
+                    "mode": "cdc",
+                    "cdc": {
+                        "operation_column": "op",
+                        "insert_value": "I",
+                        "update_value": "U",
+                        "delete_value": "D",
+                        "on_delete": "soft_delete",
+                    },
+                    "watermark_column": "ts",
+                    "watermark_type": "long",
+                    "watermark_store": {"type": "metadata_table", "table_path": store},
+                },
+            }
+        )
+        for row in ((1, "A", "I", 1), (1, "A", "D", 2), (1, "A2", "I", 3)):
+            spark.createDataFrame([row], self._SCHEMA).write.format("delta").mode("append").save(
+                src
+            )
+            assert execute_thread(spark, thread).status == "success"
+        assert self._rows(spark, tgt) == [(1, "A2", 3, False)]
+
+
+@pytest.mark.spark
+class TestCdcCountsOnlyChangedRows:
+    """A CDC run counts only target rows the merge changed."""
+
+    _SCHEMA = "id long, name string, op string, ts long"
+
+    def _merge(
+        self, spark: SparkSession, tgt: str, rows: list[tuple], *, on_delete: str
+    ) -> dict[str, int]:
+        cdc = CdcConfig(
+            operation_column="op",
+            insert_value="I",
+            update_value="U",
+            delete_value="D",
+            on_delete=on_delete,  # type: ignore[arg-type]
+        )
+        write = WriteConfig(
+            mode="merge",
+            match_keys=["id"],
+            soft_delete_column="is_deleted" if on_delete == "soft_delete" else None,
+            soft_delete_value=True,
+            soft_delete_active_value=False if on_delete == "soft_delete" else None,
+        )
+        load = LoadConfig(mode="cdc", cdc=cdc, watermark_column="ts", watermark_type="long")
+        window = spark.createDataFrame(rows, self._SCHEMA)
+        return execute_cdc_merge(spark, window, tgt, write, cdc, load_config=load)
+
+    @staticmethod
+    def _rows(spark: SparkSession, path: str) -> list[tuple]:
+        return sorted(tuple(r) for r in spark.read.format("delta").load(path).collect())
+
+    @pytest.mark.parametrize("on_delete", ["soft_delete", "hard_delete"])
+    def test_phantom_delete_for_absent_key_counts_nothing(
+        self, spark: SparkSession, tmp_delta_path, on_delete: str
+    ) -> None:
+        tgt = tmp_delta_path(f"count_absent_{on_delete}")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], on_delete=on_delete)
+        before = TargetHandle(spark, tgt).current_version()
+        counts = self._merge(spark, tgt, [(9, "X", "D", 2)], on_delete=on_delete)
+        assert counts == {"inserts": 0, "updates": 0, "deletes": 0}
+        assert TargetHandle(spark, tgt).current_version() == before
+
+    def test_phantom_redelete_of_soft_deleted_row_counts_nothing(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("count_redelete")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], on_delete="soft_delete")
+        assert self._merge(spark, tgt, [(1, "A", "D", 2)], on_delete="soft_delete") == {
+            "inserts": 0,
+            "updates": 0,
+            "deletes": 1,
+        }
+        counts = self._merge(spark, tgt, [(1, "A", "D", 3)], on_delete="soft_delete")
+        assert counts == {"inserts": 0, "updates": 0, "deletes": 0}
+        assert self._rows(spark, tgt) == [(1, "A", 1, True)]
+
+    def test_count_falls_back_when_versions_are_unreadable(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A failed version read is never taken as 'nothing changed'."""
+        tgt = tmp_delta_path("count_unreadable")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], on_delete="hard_delete")
+        with patch.object(TargetHandle, "current_version", return_value=None):
+            counts = self._merge(spark, tgt, [(9, "X", "D", 2)], on_delete="hard_delete")
+        assert counts == {"inserts": 0, "updates": 0, "deletes": 1}
+
+    def test_count_falls_back_when_the_post_merge_version_is_unreadable(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("count_post_unreadable")
+        self._merge(spark, tgt, [(1, "A", "I", 1)], on_delete="hard_delete")
+        real = TargetHandle.current_version
+        calls: list[int] = []
+
+        def first_read_only(self: TargetHandle) -> int | None:
+            calls.append(1)
+            return real(self) if len(calls) == 1 else None
+
+        with patch.object(TargetHandle, "current_version", first_read_only):
+            counts = self._merge(spark, tgt, [(9, "X", "D", 2)], on_delete="hard_delete")
+        assert counts == {"inserts": 0, "updates": 0, "deletes": 1}

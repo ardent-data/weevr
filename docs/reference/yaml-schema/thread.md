@@ -1243,7 +1243,7 @@ Incremental load configuration with watermark tracking.
 | `insert_value` | `string` | no | `null` | Value indicating an insert operation |
 | `update_value` | `string` | no | `null` | Value indicating an update operation |
 | `delete_value` | `string` | no | `null` | Value indicating a delete operation |
-| `on_delete` | `string` | no | `"hard_delete"` | Delete behavior: `"hard_delete"` or `"soft_delete"` |
+| `on_delete` | `string` | no | `"hard_delete"` | Delete behavior: `"hard_delete"` or `"soft_delete"`. With `"soft_delete"`, an insert or update for a deleted key restores the row and clears its flag. |
 
 Either `preset` or `operation_column` must be set (but not both). When using
 explicit mapping, at least `insert_value` or `update_value` is required.
