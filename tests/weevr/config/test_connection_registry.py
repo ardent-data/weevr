@@ -6,7 +6,7 @@ import dataclasses
 
 import pytest
 
-from weevr.config.connection_registry import ConnectionRegistry
+from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.errors.exceptions import ConfigLocationError
 from weevr.model.connection import OneLakeConnection
 
@@ -75,3 +75,36 @@ class TestImmutability:
         registry = ConnectionRegistry({"lake": _lake()})
         with pytest.raises(dataclasses.FrozenInstanceError):
             registry.connections = {}  # type: ignore[misc]
+
+
+class TestSessionWorkspace:
+    """A connection may omit ``workspace``; it then means the session's workspace."""
+
+    def _no_ws(self) -> OneLakeConnection:
+        return OneLakeConnection.model_validate({"type": "onelake", "lakehouse": "SalesLake"})
+
+    def test_workspace_is_optional(self) -> None:
+        assert self._no_ws().workspace is None
+
+    def test_seed_fills_an_omitted_workspace(self) -> None:
+        registry = ConnectionRegistry({"lake": self._no_ws()}, seed=SessionSeed(workspace=WS))
+        assert registry.resolve("lake").workspace == WS
+        assert registry.location("lake", None, "t") == (
+            f"abfss://{WS}@{HOST}/SalesLake.Lakehouse/Tables/t"
+        )
+
+    def test_a_declared_workspace_beats_the_seed(self) -> None:
+        other = "33333333-3333-3333-3333-333333333333"
+        registry = ConnectionRegistry({"lake": _lake()}, seed=SessionSeed(workspace=other))
+        assert registry.resolve("lake").workspace == WS
+
+    @pytest.mark.parametrize("seed", [None, SessionSeed(), SessionSeed(lakehouse=LH)])
+    def test_no_session_workspace_is_r204(self, seed: SessionSeed | None) -> None:
+        registry = ConnectionRegistry({"lake": self._no_ws()}, seed=seed)
+        with pytest.raises(ConfigLocationError) as exc_info:
+            registry.location("lake", None, "t")
+        assert exc_info.value.diagnostics[0].code == "R204"
+
+    def test_registry_keeps_its_seed(self) -> None:
+        seed = SessionSeed(workspace=WS, lakehouse=LH)
+        assert ConnectionRegistry(seed=seed).seed == seed

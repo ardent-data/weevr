@@ -11,17 +11,27 @@ class OneLakeConnection(FrozenBase):
     """A OneLake connection declaration.
 
     Identifies the Fabric workspace and lakehouse that a source or target
-    resolves against at execution time.
+    resolves against at execution time. Each value is a name or a GUID, given
+    as a literal or through substitution (``${param.x}``, ``${fabric.*}``,
+    ``${param.x:-fallback}``), resolved at the tier that declares the
+    connection.
     """
 
     type: Literal["onelake"] = Field(
         description="Connection type identifier.",
     )
-    workspace: str = Field(
-        description="OneLake workspace GUID or variable reference.",
+    workspace: str | None = Field(
+        default=None,
+        description=(
+            "Workspace name or GUID. Omitted means the workspace the run's session is in. "
+            "Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}."
+        ),
     )
     lakehouse: str = Field(
-        description="OneLake lakehouse GUID or variable reference.",
+        description=(
+            "Lakehouse name or GUID; a name resolves to its '<name>.Lakehouse' item. "
+            "Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}."
+        ),
     )
     default_schema: str | None = Field(
         default=None,

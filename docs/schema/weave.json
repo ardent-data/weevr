@@ -530,7 +530,7 @@
       "type": "string"
     },
     "OneLakeConnection": {
-      "description": "A OneLake connection declaration.\n\nIdentifies the Fabric workspace and lakehouse that a source or target\nresolves against at execution time.",
+      "description": "A OneLake connection declaration.\n\nIdentifies the Fabric workspace and lakehouse that a source or target\nresolves against at execution time. Each value is a name or a GUID, given\nas a literal or through substitution (``${param.x}``, ``${fabric.*}``,\n``${param.x:-fallback}``), resolved at the tier that declares the\nconnection.",
       "properties": {
         "type": {
           "const": "onelake",
@@ -539,12 +539,20 @@
           "type": "string"
         },
         "workspace": {
-          "description": "OneLake workspace GUID or variable reference.",
-          "title": "Workspace",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Workspace name or GUID. Omitted means the workspace the run's session is in. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
+          "title": "Workspace"
         },
         "lakehouse": {
-          "description": "OneLake lakehouse GUID or variable reference.",
+          "description": "Lakehouse name or GUID; a name resolves to its '<name>.Lakehouse' item. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
           "title": "Lakehouse",
           "type": "string"
         },
@@ -564,7 +572,6 @@
       },
       "required": [
         "type",
-        "workspace",
         "lakehouse"
       ],
       "title": "OneLakeConnection",

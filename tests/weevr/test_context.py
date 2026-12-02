@@ -16,7 +16,7 @@ from pyspark.sql import SparkSession
 from documents import TEST_PROJECT_ID, project_yaml, write_document, write_project
 from weevr.context import Context
 from weevr.delta import resolve_delta_table
-from weevr.diagnostics import Diagnostic
+from weevr.diagnostics import Diagnostic, Severity
 from weevr.errors import ConfigError, ExecutionError
 from weevr.model.source import Source
 from weevr.model.target import Target
@@ -2164,6 +2164,23 @@ class TestValidateModeSourceProbes:
                 "target": {"path": tgt},
             }
         )
+
+    def test_omitted_workspace_without_a_session_is_r205_info(self, tmp_path: Path) -> None:
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=_project_dir(tmp_path))
+        thread = Thread.model_validate(
+            {
+                "name": "probe_t",
+                "config_version": "2.0",
+                "connections": {"lake": {"type": "onelake", "lakehouse": "SalesLake"}},
+                "sources": {"main": {"connection": "lake", "table": "orders"}},
+                "target": {"path": str(tmp_path / "tgt")},
+            }
+        )
+        (diag,) = ctx._source_existence_diagnostics({"t": thread})
+        assert diag.code == "R205"
+        assert diag.severity is Severity.INFO
+        assert not diag.is_error
+        assert diag.node == "t"
 
     def test_connection_source_that_exists_passes(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str, job_counter

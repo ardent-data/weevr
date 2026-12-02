@@ -83,7 +83,16 @@ def build_onelake_path(
 
     Returns:
         A fully-qualified ``abfss://`` URI for the given table.
+
+    Raises:
+        ValueError: The connection has no workspace (an unresolved connection
+            that omits it).
     """
+    if connection.workspace is None:
+        raise ValueError(
+            "connection has no workspace; resolve it through ConnectionRegistry, "
+            "which fills it from the session"
+        )
     effective_schema = schema or connection.default_schema
     base = f"{onelake_root(connection.workspace, connection.lakehouse)}/Tables"
     if effective_schema:

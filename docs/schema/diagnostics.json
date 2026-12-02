@@ -962,6 +962,26 @@
       "docs_anchor": "r201"
     },
     {
+      "code": "R204",
+      "name": "unseeded-session-workspace",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A connection omits workspace and the run has no session workspace to use.",
+      "docs_anchor": "r204"
+    },
+    {
+      "code": "R205",
+      "name": "session-seeded-connection",
+      "category": "config",
+      "severity": "info",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A reference resolves through a value the session supplies, so validate can't check it without one.",
+      "docs_anchor": "r205"
+    },
+    {
       "code": "S101",
       "name": "source-not-found",
       "category": "platform",

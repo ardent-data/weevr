@@ -58,7 +58,6 @@ from typing import Literal
 from uuid import UUID
 
 from weevr.config.connection_registry import ConnectionRegistry
-from weevr.config.onelake import onelake_root
 from weevr.config.sources import ConfigSource, LocalSource, UriSource
 from weevr.model.connection import OneLakeConnection
 from weevr.model.project import Project, RunStore
@@ -212,8 +211,7 @@ def _table(
 
 def _connection_base(name: str, connections: Mapping[str, OneLakeConnection] | None) -> str:
     """The lakehouse folder of the connection ``name``, or ``R201`` when undeclared."""
-    connection = ConnectionRegistry(connections).resolve(name)
-    return onelake_root(connection.workspace, connection.lakehouse)
+    return ConnectionRegistry(connections).root(name)
 
 
 def _container_base(root: ConfigSource | None) -> str | None:

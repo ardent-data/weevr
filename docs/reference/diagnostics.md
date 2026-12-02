@@ -640,6 +640,18 @@ A thread reads another thread's target and would add the audit columns that targ
 
 A source or target names a connection no scope declares.
 
+### R204
+
+`unseeded-session-workspace` · error · stable
+
+A connection omits workspace and the run has no session workspace to use.
+
+### R205
+
+`session-seeded-connection` · info · stable
+
+A reference resolves through a value the session supplies, so validate can't check it without one.
+
 ## S1xx — Source and target existence
 
 ### S101

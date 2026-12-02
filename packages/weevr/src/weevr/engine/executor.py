@@ -1458,16 +1458,15 @@ def _write_exports(
                     export_name=export.name,
                     export_type=export.type,
                 )
-            from weevr.config.paths import build_onelake_path
-
-            conn = connections[conn_name]
             if export.table is None:
                 raise ExportError(
                     f"Export '{export.name}' connection requires 'table'",
                     thread_name=thread.name,
                     export_name=export.name,
                 )
-            path = build_onelake_path(conn, export.schema_override, export.table)
+            path = ConnectionRegistry(connections).location(
+                conn_name, export.schema_override, export.table
+            )
             exp = export.model_copy(update={"path": path})
         result = write_export(spark, written.df, exp, row_count=written.rows_written)
         export_results.append(result)

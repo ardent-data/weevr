@@ -77,12 +77,13 @@ def _delta_source_size(
         if source.connection:
             if not connections or source.connection not in connections:
                 return None
-            from weevr.config.paths import build_onelake_path
+            from weevr.config.connection_registry import ConnectionRegistry
 
-            conn = connections[source.connection]
             if source.table is None:
                 return None
-            location = build_onelake_path(conn, source.schema_override, source.table)
+            location = ConnectionRegistry(connections).location(
+                source.connection, source.schema_override, source.table
+            )
             table = DeltaTable.forPath(spark, location)
         elif source.type == "delta" and source.alias is not None:
             from weevr.config.paths import resolve_fuse_path

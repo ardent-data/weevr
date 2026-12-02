@@ -87,6 +87,11 @@ def _config_warning(code: str, name: str, summary: str, **kwargs: Any) -> Regist
     return RegistryEntry(code, name, Category.CONFIG, Severity.WARNING, summary, **kwargs)
 
 
+def _config_info(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A config-category entry with info severity."""
+    return RegistryEntry(code, name, Category.CONFIG, Severity.INFO, summary, **kwargs)
+
+
 def _platform(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
     """A platform-category entry with error severity."""
     return RegistryEntry(code, name, Category.PLATFORM, Severity.ERROR, summary, **kwargs)
@@ -522,6 +527,17 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     # R2xx — connections
     _config(
         "R201", "undefined-connection", "A source or target names a connection no scope declares."
+    ),
+    _config(
+        "R204",
+        "unseeded-session-workspace",
+        "A connection omits workspace and the run has no session workspace to use.",
+    ),
+    _config_info(
+        "R205",
+        "session-seeded-connection",
+        "A reference resolves through a value the session supplies, so validate can't "
+        "check it without one.",
     ),
     # D1xx — plan and dependencies
     _config(

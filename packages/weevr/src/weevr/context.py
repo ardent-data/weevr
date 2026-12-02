@@ -32,7 +32,7 @@ from weevr.config.validation import (
     render_diagnostics,
 )
 from weevr.delta import probe_delta_table_exists
-from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.diagnostics.positions import json_pointer
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.executor import execute_thread, resolve_with_block
@@ -885,7 +885,9 @@ class Context:
         all_threads = self._collect_all_threads(loaded)
         source_errors = self._source_existence_diagnostics(all_threads)
         diagnostics.extend(source_errors)
-        validation_errors.extend(d.message for d in source_errors)
+        validation_errors.extend(
+            d.message for d in source_errors if d.severity is not Severity.INFO
+        )
 
         failed = any(d.is_error for d in diagnostics)
         return RunResult(
@@ -928,12 +930,25 @@ class Context:
                     location = self._source_location(source, thread.connections)
                 except ConfigLocationError as exc:
                     cause = exc.diagnostics[0]
+                    pointer = json_pointer(("sources", source_name))
+                    if cause.code == "R204":
+                        # Session-dependent, not wrong: report it, skip the probe.
+                        errors.append(
+                            diagnostic(
+                                "R205",
+                                f"Source '{source_name}' in thread '{thread_name}' uses "
+                                f"the session's workspace, which this run doesn't have: {exc}",
+                                node=thread_name,
+                                resolved_path=pointer,
+                            )
+                        )
+                        continue
                     errors.append(
                         replace(
                             cause,
                             message=f"Source '{source_name}' in thread '{thread_name}': {exc}",
                             node=thread_name,
-                            resolved_path=json_pointer(("sources", source_name)),
+                            resolved_path=pointer,
                         )
                     )
                     continue
