@@ -114,6 +114,29 @@ def test_parse_pointer() -> None:
     assert parse_pointer("/steps/0/a~1b/c~0d") == ("steps", 0, "a/b", "c~d")
 
 
+@pytest.mark.parametrize(
+    ("pointer", "expected"),
+    [("/\u00b2", ("\u00b2",)), ("/\u0663", ("\u0663",)), ("/12", (12,)), ("/a/0", ("a", 0))],
+)
+def test_parse_pointer_reads_only_ascii_digits_as_indexes(
+    pointer: str, expected: tuple[Any, ...]
+) -> None:
+    assert parse_pointer(pointer) == expected
+
+
+def test_diagnostic_under_a_non_ascii_digit_key_is_placed(tmp_path: Path) -> None:
+    body = {
+        "config_version": "2.0",
+        "sources": {"\u00b2": {"type": "delta"}},
+        "target": {"alias": "out.t"},
+    }
+    path = write_document(tmp_path / "t.thread", body)
+    with pytest.raises(ModelValidationError) as exc:
+        load_config(path, project_root=tmp_path)
+    (diag,) = exc.value.diagnostics
+    assert (diag.code, diag.pointer, diag.line, diag.column) == ("C403", "/sources/\u00b2", 4, 3)
+
+
 class TestPlace:
     """``place`` maps a resolved path to the authored pointer, line and column."""
 

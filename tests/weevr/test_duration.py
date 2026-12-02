@@ -88,3 +88,17 @@ class TestParseDurationInvalid:
         """Plain number without unit raises ValueError."""
         with pytest.raises(ValueError, match="Invalid duration format"):
             parse_duration("30")
+
+
+class TestParseDurationRange:
+    """Counts too large for a timedelta raise ValueError, like any other bad duration."""
+
+    @pytest.mark.parametrize("value", ["1000000000d", "99999999999999h", "9" * 30 + "m"])
+    def test_out_of_range_raises_value_error(self, value):
+        """No OverflowError escapes."""
+        with pytest.raises(ValueError, match="too large"):
+            parse_duration(value)
+
+    def test_largest_day_count_parses(self):
+        """The largest representable day count still parses."""
+        assert parse_duration("999999999d") == timedelta(days=999_999_999)
