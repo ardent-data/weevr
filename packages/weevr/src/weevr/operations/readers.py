@@ -12,7 +12,6 @@ from pyspark.sql.types import LongType, StructField, StructType
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.delta import is_table_alias, resolve_delta_table
 from weevr.errors.exceptions import ExecutionError
-from weevr.model.connection import OneLakeConnection
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.source import FILE_SOURCE_TYPES, DedupConfig, Source
 from weevr.state.hwm import hwm_literal, max_hwm
@@ -32,7 +31,7 @@ def read_source(
     spark: SparkSession,
     alias: str,
     source: Source,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
 ) -> DataFrame:
     """Read a single source into a DataFrame.
 
@@ -40,8 +39,8 @@ def read_source(
         spark: Active SparkSession.
         alias: Logical name for this source (used in error messages).
         source: Source configuration.
-        connections: Named connection declarations keyed by connection name.
-            Required when ``source.connection`` is set.
+        registry: The scope's connection registry, for a source that names a
+            connection; ``None`` when the scope sees none.
 
     Returns:
         DataFrame with source data, with dedup applied if configured.
@@ -50,7 +49,7 @@ def read_source(
         ExecutionError: If the source cannot be read or the type is unsupported.
     """
     try:
-        df = _read_raw(spark, source, connections)
+        df = _read_raw(spark, source, registry)
         if source.dedup is not None:
             df = _apply_dedup(df, source.dedup)
         return df
@@ -78,21 +77,20 @@ def apply_source_dedup(df: DataFrame, source: Source) -> DataFrame:
 def read_sources(
     spark: SparkSession,
     sources: dict[str, Source],
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
 ) -> dict[str, DataFrame]:
     """Read all sources into a mapping of alias -> DataFrame.
 
     Args:
         spark: Active SparkSession.
         sources: Mapping of alias -> Source config.
-        connections: Named connection declarations forwarded to each read.
+        registry: The scope's connection registry, for a source that names a
+            connection; ``None`` when the scope sees none.
 
     Returns:
         Mapping of alias -> DataFrame, in the same key order as ``sources``.
     """
-    return {
-        alias: read_source(spark, alias, source, connections) for alias, source in sources.items()
-    }
+    return {alias: read_source(spark, alias, source, registry) for alias, source in sources.items()}
 
 
 def _latest_delta_version(spark: SparkSession, location: str) -> int | None:
@@ -132,7 +130,7 @@ def _read_delta(spark: SparkSession, location: str, *, pinned: bool) -> DataFram
 def _read_raw(
     spark: SparkSession,
     source: Source,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
     *,
     pinned: bool = False,
 ) -> DataFrame:
@@ -146,7 +144,7 @@ def _read_raw(
     # Connection-based read: resolve to an abfss:// path via the named connection.
     if source.connection:
         try:
-            path = ConnectionRegistry(connections).location(
+            path = (registry or ConnectionRegistry()).location(
                 source.connection, source.schema_override, source.table
             )
         except ValueError as exc:
@@ -352,7 +350,7 @@ def read_source_incremental(
     source: Source,
     load_config: LoadConfig,
     prior_state: WatermarkState | None,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
 ) -> tuple[DataFrame, str | None]:
     """Read source with watermark filter and capture new HWM.
 
@@ -368,7 +366,8 @@ def read_source_incremental(
         source: Source configuration.
         load_config: Thread-level load configuration.
         prior_state: Previously persisted watermark state, or ``None``.
-        connections: Named connection declarations forwarded to the read.
+        registry: The scope's connection registry, for a source that names a
+            connection; ``None`` when the scope sees none.
 
     Returns:
         Tuple of ``(DataFrame, new_hwm_value)``. ``new_hwm_value`` is
@@ -380,7 +379,7 @@ def read_source_incremental(
     _require_watermark_type(load_config)
     # Pinned: the HWM below and the later write are separate actions and must
     # see the same snapshot, or a commit in between is written above the HWM.
-    df = _read_raw(spark, source, connections, pinned=True)
+    df = _read_raw(spark, source, registry, pinned=True)
 
     # Apply watermark filter if prior state exists
     if (
@@ -468,7 +467,7 @@ def read_cdc_source(
     *,
     load_config: LoadConfig | None = None,
     prior_state: WatermarkState | None = None,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
     compute_hwm: bool = True,
 ) -> tuple[DataFrame, str | None]:
     """Read a CDC source, optionally narrowed by a watermark filter.
@@ -505,8 +504,8 @@ def read_cdc_source(
         prior_state: Previously persisted watermark state, or ``None``
             for the first run. Only consulted when ``load_config`` has
             a ``watermark_column``.
-        connections: Named connection declarations forwarded to the
-            read.
+        registry: The scope's connection registry, for a source that names a
+            connection; ``None`` when the scope sees none.
         compute_hwm: When False the generic-preset HWM aggregation is
             skipped; the caller recomputes via :func:`compute_generic_cdc_hwm`
             against its persisted window.
@@ -551,7 +550,7 @@ def read_cdc_source(
     # same rows.
     if load_config is not None:
         _require_watermark_type(load_config)
-    df = _read_raw(spark, source, connections, pinned=True)
+    df = _read_raw(spark, source, registry, pinned=True)
 
     # Apply watermark filter on subsequent runs (matches read_source_incremental).
     if (

@@ -11,6 +11,7 @@ from pyspark.sql import Column, SparkSession
 from pyspark.sql import functions as F
 
 from spark_helpers import create_delta_table
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.connection import OneLakeConnection
 from weevr.model.load import CdcConfig, LoadConfig
@@ -309,11 +310,11 @@ class TestConnectionBasedRead:
         source = Source(connection="primary", table="customers")
         spark = MagicMock()
 
-        connections = {"primary": conn}
-        result = read_source(spark, "customers", source, connections=connections)
+        registry = ConnectionRegistry({"primary": conn})
+        result = read_source(spark, "customers", source, registry=registry)
 
         assert result is mock_df
-        mock_read_raw.assert_called_once_with(spark, source, connections)
+        mock_read_raw.assert_called_once_with(spark, source, registry)
 
     def test_connection_source_builds_abfss_path(self) -> None:
         """Source with connection + table builds correct abfss:// path."""
@@ -328,7 +329,7 @@ class TestConnectionBasedRead:
         spark.read.format.return_value.load.return_value = mock_df
 
         connections = {"primary": conn}
-        result = read_source(spark, "customers", source, connections=connections)
+        result = read_source(spark, "customers", source, registry=ConnectionRegistry(connections))
 
         spark.read.format.assert_called_with("delta")
         load_call_args = spark.read.format.return_value.load.call_args[0]
@@ -350,7 +351,7 @@ class TestConnectionBasedRead:
         spark.read.format.return_value.load.return_value = mock_df
 
         connections = {"primary": conn}
-        read_source(spark, "orders", source, connections=connections)
+        read_source(spark, "orders", source, registry=ConnectionRegistry(connections))
 
         load_call_args = spark.read.format.return_value.load.call_args[0]
         assert "gold/orders" in load_call_args[0]
@@ -369,7 +370,7 @@ class TestConnectionBasedRead:
         spark.read.format.return_value.load.return_value = mock_df
 
         connections = {"primary": conn}
-        read_source(spark, "events", source, connections=connections)
+        read_source(spark, "events", source, registry=ConnectionRegistry(connections))
 
         load_call_args = spark.read.format.return_value.load.call_args[0]
         assert "silver/events" in load_call_args[0]
@@ -380,7 +381,7 @@ class TestConnectionBasedRead:
         spark = MagicMock()
 
         with pytest.raises(ExecutionError, match="missing_conn"):
-            read_source(spark, "products", source, connections={})
+            read_source(spark, "products", source, registry=ConnectionRegistry({}))
 
     def test_connection_with_none_connections_raises(self) -> None:
         """Source with connection but no connections dict raises ExecutionError."""
@@ -388,7 +389,7 @@ class TestConnectionBasedRead:
         spark = MagicMock()
 
         with pytest.raises(ExecutionError, match="primary"):
-            read_source(spark, "products", source, connections=None)
+            read_source(spark, "products", source, registry=ConnectionRegistry(None))
 
     def test_non_connection_source_unaffected_by_connections_param(self) -> None:
         """Passing connections to a non-connection source has no effect."""
@@ -404,7 +405,7 @@ class TestConnectionBasedRead:
         source = Source(type="delta", alias="db.my_table")
         connections = {"primary": conn}
 
-        result = read_source(spark, "my_table", source, connections=connections)
+        result = read_source(spark, "my_table", source, registry=ConnectionRegistry(connections))
 
         spark.read.format.assert_called_with("delta")
         spark.read.format.return_value.table.assert_called_with("db.my_table")
@@ -1600,7 +1601,7 @@ class TestIncrementalReadPinnedToSnapshot:
             "weevr.config.connection_registry.ConnectionRegistry.location", return_value=path
         ):
             df, hwm = read_source_incremental(
-                spark, "s", source, _wm_load(), None, connections={"primary": conn}
+                spark, "s", source, _wm_load(), None, registry=ConnectionRegistry({"primary": conn})
             )
         _append_wm_row(spark, path, 2, 20)
 

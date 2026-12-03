@@ -642,7 +642,7 @@ def _prepare_thread_resources(
     # Materialize thread-level lookups and merge with weave-level
     if thread.lookups:
         thread_cached_lookups, thread_lookup_results = materialize_lookups(
-            spark, thread.lookups, connections=connections
+            spark, thread.lookups, registry=ConnectionRegistry(connections)
         )
         cleanup.thread_lookups = thread_cached_lookups
         all_cached: dict[str, Any] = {}
@@ -668,7 +668,7 @@ def _prepare_thread_resources(
             spark,
             dict(thread.column_sets),
             resolved_params or {},
-            connections=connections,
+            registry=ConnectionRegistry(connections),
         )
         resources.column_sets = {**(column_sets or {}), **thread_resolved_cs}
 
@@ -809,7 +809,7 @@ def _read_sources(
             weave_lookups or {},
             cached_lookups or {},
             spark,
-            connections=connections,
+            registry=ConnectionRegistry(connections),
             uk_memo=uk_memo,
         )
         resolve_meta = _meta_for_resolve(thread, lookup_meta)
@@ -824,7 +824,7 @@ def _read_sources(
             thread.sources[primary_alias],
             thread.load,
             prior_state,
-            connections=connections,
+            registry=ConnectionRegistry(connections),
         )
         sources_map = _with_secondary_sources(
             spark, thread, primary_alias, primary_df, lookup_dfs, connections, cache_registry
@@ -928,7 +928,7 @@ def _read_cdc_window(
         last_version,
         load_config=load,
         prior_state=prior_state,
-        connections=connections,
+        registry=ConnectionRegistry(connections),
         compute_hwm=False,
     )
     # Persist the change window: the version capture, the
@@ -2003,7 +2003,7 @@ def _read_source_via_registry(
         if hit is not None:
             logger.debug("Source '%s' served from cache registry", alias_name)
             return apply_source_dedup(hit, source)
-    return read_source(spark, alias_name, source, connections=connections)
+    return read_source(spark, alias_name, source, registry=ConnectionRegistry(connections))
 
 
 def _build_telemetry(

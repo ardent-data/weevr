@@ -2066,7 +2066,7 @@ class TestExecuteWeaveConnectionsForwarding:
 
         mock_materialize.assert_called_once()
         call_kwargs = mock_materialize.call_args.kwargs
-        assert call_kwargs.get("connections") is connections
+        assert call_kwargs["registry"].connections == connections
 
 
 # ---------------------------------------------------------------------------
@@ -2559,8 +2559,7 @@ class TestConnectionPropagation:
 
         mock_mat.assert_called_once()
         call_kwargs = mock_mat.call_args[1]
-        assert "connections" in call_kwargs
-        assert call_kwargs["connections"]["gold"] is fake_conn
+        assert call_kwargs["registry"].resolve("gold") is fake_conn
 
     @patch("weevr.engine.runner.execute_thread")
     @patch("weevr.engine.runner.materialize_lookups")
@@ -2616,8 +2615,7 @@ class TestConnectionPropagation:
 
         for call in mock_mat.call_args_list:
             call_kwargs = call[1]
-            assert "connections" in call_kwargs
-            assert call_kwargs["connections"]["gold"] is fake_conn
+            assert call_kwargs["registry"].resolve("gold") is fake_conn
 
 
 @pytest.mark.spark

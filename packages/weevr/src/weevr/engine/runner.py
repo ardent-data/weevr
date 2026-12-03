@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from pyspark.sql import SparkSession
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ResolvedDocument, ScopeRegistries, registry_as_dict
 from weevr.config.inheritance import merge_connections
 from weevr.engine.cache_manager import CacheManager
@@ -262,7 +263,7 @@ def execute_weave(
             subset,
             collector=collector,
             parent_span_id=weave_span_id,
-            connections=connections,
+            registry=ConnectionRegistry(connections),
         )
         cached_lookup_dfs.update(new_cached)
         all_lookup_results.extend(new_results)
@@ -300,7 +301,7 @@ def execute_weave(
                 lookups,
                 collector=collector,
                 parent_span_id=weave_span_id,
-                connections=connections,
+                registry=ConnectionRegistry(connections),
             )
             cached_lookup_dfs.update(new_cached)
 
@@ -325,7 +326,7 @@ def execute_weave(
                     params or {},
                     collector=collector,
                     parent_span_id=weave_span_id,
-                    connections=connections,
+                    registry=ConnectionRegistry(connections),
                 )
                 resolved_column_sets = {**(resolved_column_sets or {}), **weave_resolved}
                 all_column_set_results.extend(weave_cs_results)
@@ -838,7 +839,7 @@ def execute_loom(
                 params or {},
                 collector=collector,
                 parent_span_id=loom_span_id,
-                connections=loom_connections,
+                registry=ConnectionRegistry(loom_connections),
             )
 
         # Materialize loom-level lookups (shared across all weaves)
@@ -850,7 +851,7 @@ def execute_loom(
                 loom_lookups,
                 collector=collector,
                 parent_span_id=loom_span_id,
-                connections=loom_connections,
+                registry=ConnectionRegistry(loom_connections),
             )
 
         for weave_entry in loom.weaves:

@@ -6,6 +6,7 @@ import pytest
 from pyspark.sql import SparkSession
 
 from documents import write_document, write_project
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.column_sets import materialize_column_sets, resolve_column_set
 from weevr.errors.exceptions import ConfigError, ExecutionError
 from weevr.model.column_set import ColumnSet, ColumnSetSource
@@ -175,13 +176,15 @@ class TestResolveColumnSetConnectionSource:
         connections = {"ref": self._connection()}
         cs = ColumnSet(source=ColumnSetSource(type="delta", connection="ref", table="rename_map"))
 
-        result = resolve_column_set(spark, "my_cs", cs, {}, connections=connections)
+        result = resolve_column_set(
+            spark, "my_cs", cs, {}, registry=ConnectionRegistry(connections)
+        )
 
         assert result == {"src": "tgt"}
         # Verify read_source got the connections kwarg with our dict
         mock_read.assert_called_once()
         call_kwargs = mock_read.call_args.kwargs
-        assert call_kwargs.get("connections") is connections
+        assert call_kwargs["registry"].connections == connections
         # Verify the inner Source was built with connection + table (not alias)
         passed_source = mock_read.call_args.args[2]
         assert passed_source.connection == "ref"
@@ -213,7 +216,7 @@ class TestResolveColumnSetConnectionSource:
             )
         )
 
-        resolve_column_set(spark, "my_cs", cs, {}, connections=connections)
+        resolve_column_set(spark, "my_cs", cs, {}, registry=ConnectionRegistry(connections))
 
         passed_source = mock_read.call_args.args[2]
         assert passed_source.connection == "ref"
@@ -236,7 +239,7 @@ class TestResolveColumnSetConnectionSource:
         )
 
         with pytest.raises(ExecutionError) as exc_info:
-            resolve_column_set(spark, "my_cs", cs, {}, connections={})
+            resolve_column_set(spark, "my_cs", cs, {}, registry=ConnectionRegistry({}))
 
         # Column set name must appear in the surface message
         assert "my_cs" in str(exc_info.value)
@@ -262,7 +265,7 @@ class TestResolveColumnSetConnectionSource:
         )
 
         with caplog.at_level(logging.WARNING, logger="weevr.engine.column_sets"):
-            result = resolve_column_set(spark, "my_cs", cs, {}, connections={})
+            result = resolve_column_set(spark, "my_cs", cs, {}, registry=ConnectionRegistry({}))
 
         assert result == {}
         assert any("my_cs" in r.message for r in caplog.records)
@@ -318,12 +321,14 @@ class TestMaterializeColumnSetsWithConnections:
             ),
         }
 
-        resolved, _ = materialize_column_sets(spark, column_sets, {}, connections=connections)
+        resolved, _ = materialize_column_sets(
+            spark, column_sets, {}, registry=ConnectionRegistry(connections)
+        )
 
         assert "cs_a" in resolved and "cs_b" in resolved
         assert mock_read.call_count == 2
         for call in mock_read.call_args_list:
-            assert call.kwargs.get("connections") is connections
+            assert call.kwargs["registry"].connections == connections
 
 
 class TestResolveColumnSetParamSource:

@@ -597,7 +597,7 @@ class Context:
                     dict(project_column_sets),
                     self._params or {},
                     collector=thread_collector,
-                    connections=model.connections,
+                    registry=ConnectionRegistry(model.connections, self._session_seed()),
                 )
             engine_result = execute_thread(
                 self._spark,
@@ -1260,12 +1260,12 @@ class Context:
                     visible_lookups or {},
                     {},
                     self._spark,
-                    connections=thread.connections,
+                    registry=ConnectionRegistry(thread.connections, self._session_seed()),
                 )
                 read_dfs = read_sources(
                     self._spark,
                     {k: v for k, v in thread.sources.items() if k not in lookup_dfs},
-                    connections=thread.connections,
+                    registry=ConnectionRegistry(thread.connections, self._session_seed()),
                 )
                 frames = {**read_dfs, **lookup_dfs}
                 sources_map = {key: frames[key].limit(sample_rows) for key in thread.sources}
