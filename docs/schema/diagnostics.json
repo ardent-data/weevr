@@ -752,6 +752,26 @@
       "docs_anchor": "d104"
     },
     {
+      "code": "E112",
+      "name": "capture-failed",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A sample, row count or step-stats capture failed.",
+      "docs_anchor": "e112"
+    },
+    {
+      "code": "E113",
+      "name": "observation-harvest-timeout",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An observation read timed out.",
+      "docs_anchor": "e113"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

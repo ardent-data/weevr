@@ -1756,6 +1756,112 @@ class TestSummaryPreviewMetadata:
         assert "(unavailable)" not in s
 
 
+def _span() -> Any:
+    from weevr.telemetry.span import ExecutionSpan, SpanStatus
+
+    return ExecutionSpan(
+        trace_id="a" * 32,
+        span_id="b" * 16,
+        name="thread",
+        status=SpanStatus.OK,
+        start_time=datetime.now(UTC),
+        end_time=datetime.now(UTC),
+    )
+
+
+class TestSummarySteps:
+    """summary() lists each thread's pipeline steps with rows in and out."""
+
+    def _steps(self) -> list[Any]:
+        from weevr.telemetry.tree import StepRecord
+
+        return [
+            StepRecord(index=0, type="filter", label="amount > 0", rows_in=10, rows_out=8),
+            StepRecord(index=1, type="derive", label="total", rows_in=8, rows_out=None),
+        ]
+
+    def test_thread_run_lists_steps(self) -> None:
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode
+
+        node = ThreadNode(span=_span(), steps=self._steps())
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.EXECUTE,
+            config_type="thread",
+            config_name="orders",
+            telemetry=RunTelemetry(trace_id="a" * 32, root=node),
+        )
+        text = result.summary()
+        assert "Steps:" in text
+        assert "  orders" in text
+        assert "0  filter  amount > 0  10 \u2192 8 rows" in text
+        assert "1  derive  total  8 \u2192 \u2014 rows" in text
+
+    def test_weave_run_lists_steps_per_thread(self) -> None:
+        from weevr.telemetry.tree import RunTelemetry, StepRecord, ThreadNode, WeaveNode
+
+        cte = StepRecord(index=0, type="filter", label="x", scope="prepped", rows_in=1, rows_out=1)
+        weave = WeaveNode(
+            span=_span(),
+            threads={
+                "a": ThreadNode(span=_span(), steps=self._steps()),
+                "b": ThreadNode(span=_span()),
+                "c": ThreadNode(span=_span(), steps=[cte]),
+            },
+        )
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.EXECUTE,
+            config_type="weave",
+            config_name="w",
+            telemetry=RunTelemetry(trace_id="a" * 32, root=weave),
+        )
+        text = result.summary()
+        assert "  a\n" in text
+        assert "  b\n" not in text
+        assert "prepped.0  filter  x  1 \u2192 1 rows" in text
+
+    def test_uncounted_steps_omit_rows(self) -> None:
+        from weevr.telemetry.tree import RunTelemetry, StepRecord, ThreadNode
+
+        step = StepRecord(index=0, type="filter", label="amount > 0")
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.EXECUTE,
+            config_type="thread",
+            config_name="orders",
+            telemetry=RunTelemetry(trace_id="a" * 32, root=ThreadNode(span=_span(), steps=[step])),
+        )
+        text = result.summary()
+        assert "    0  filter  amount > 0\n" in text + "\n"
+        assert "rows" not in text.split("Steps:")[1]
+
+    def test_no_steps_no_section(self) -> None:
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode
+
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.EXECUTE,
+            config_type="thread",
+            config_name="orders",
+            telemetry=RunTelemetry(trace_id="a" * 32, root=ThreadNode(span=_span())),
+        )
+        assert "Steps:" not in result.summary()
+
+    def test_preview_lists_steps(self) -> None:
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.PREVIEW,
+            config_type="thread",
+            config_name="orders",
+            preview_data={"orders": object()},
+        )
+        result.preview_metadata = {"orders": {"steps": self._steps()}}
+        text = result.summary()
+        assert "Steps:" in text
+        assert "0  filter  amount > 0  10 \u2192 8 rows" in text
+
+
 def _plan_thread(name: str, target: str) -> Thread:
     return Thread(
         name=name,

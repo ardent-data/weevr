@@ -38,6 +38,7 @@ from weevr.model.thread import Thread
 from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, Weave
 from weevr.operations.pipeline._lookup_meta import LookupMeta
+from weevr.operations.pipeline._observations import ObservationReader
 from weevr.telemetry.collector import SpanCollector
 from weevr.telemetry.logging import configure_logging
 from weevr.telemetry.payloads import HookResult, LookupResult
@@ -169,6 +170,8 @@ def execute_weave(
     pre_column_set_results: list[ColumnSetResult] | None = None,
     effective_lookups: Mapping[str, Lookup] | None = None,
     thread_scopes: Mapping[str, ScopeRegistries] | None = None,
+    step_rows: bool = False,
+    reader: ObservationReader | None = None,
 ) -> WeaveResult:
     """Execute threads according to the execution plan.
 
@@ -238,12 +241,18 @@ def execute_weave(
         thread_scopes: Each thread's effective lookups and column sets from
             the resolved config tree, by thread name. A thread without one
             gets its registries cascaded from this weave's.
+        step_rows: Passed to each thread: count rows in and out of every
+            pipeline step. Off by default; the telemetry settings drive it later.
+        reader: The run's observation reader, shared by every thread so a
+            timed-out read parks at most one worker per run. ``None`` creates
+            one for this weave, closed when the weave ends.
 
     Returns:
         :class:`~weevr.engine.result.WeaveResult` with aggregate status and
         per-thread results.
     """
     start_ns = time.monotonic_ns()
+    run_reader = reader if reader is not None else ObservationReader()
     thread_states: dict[str, _ThreadState] = {name: "pending" for name in plan.threads}
     thread_results: list[ThreadResult] = []
     threads_skipped: list[str] = []
@@ -567,6 +576,8 @@ def execute_weave(
                                     threads[name].connections
                                 ),
                                 scope=(thread_scopes or {}).get(name),
+                                step_rows=step_rows,
+                                reader=run_reader,
                             )
                         ] = name
                     else:
@@ -595,6 +606,8 @@ def execute_weave(
                                     threads[name].connections
                                 ),
                                 scope=(thread_scopes or {}).get(name),
+                                step_rows=step_rows,
+                                reader=run_reader,
                             )
                         ] = name
 
@@ -704,6 +717,8 @@ def execute_weave(
         _weave_error = f"{type(exc).__name__}: {exc}"
         raise
     finally:
+        if reader is None:
+            run_reader.close()
         cache.cleanup()
         weave_owned = {k: v for k, v in cached_lookup_dfs.items() if parent_seeded.get(k) is not v}
         if len(weave_owned) != len(cached_lookup_dfs):
@@ -843,6 +858,8 @@ def execute_loom(
     document: ResolvedDocument | None = None,
     run_attributes: Mapping[str, str | int | float | bool] | None = None,
     registry: ConnectionRegistry | None = None,
+    step_rows: bool = False,
+    reader: ObservationReader | None = None,
 ) -> LoomResult:
     """Execute weaves sequentially in declared order.
 
@@ -871,12 +888,19 @@ def execute_loom(
             read: every scope's connections come from ``document`` (the loom's
             effective ones for its lookups, column sets and hooks, each
             weave's and thread's below). ``None`` runs without a seed.
+        step_rows: Passed to each weave's threads: count rows in and out of
+            every pipeline step. Off by default; the telemetry settings drive
+            it later.
+        reader: The run's observation reader, shared by every weave's threads
+            so a timed-out read parks at most one worker per run. ``None``
+            creates one for this loom, closed when the loom ends.
 
     Returns:
         :class:`~weevr.engine.result.LoomResult` with aggregate status and
         per-weave results.
     """
     start_ns = time.monotonic_ns()
+    run_reader = reader if reader is not None else ObservationReader()
     weave_results: list[WeaveResult] = []
     tree = (
         document
@@ -1077,6 +1101,8 @@ def execute_loom(
                     thread_scopes=thread_scopes,
                     registry=weave_registry,
                     execution=effective_execution,
+                    step_rows=step_rows,
+                    reader=run_reader,
                 )
             finally:
                 if override_level and log_level is not None:
@@ -1110,6 +1136,8 @@ def execute_loom(
         _loom_error = f"{type(exc).__name__}: {exc}"
         raise
     finally:
+        if reader is None:
+            run_reader.close()
         cleanup_lookups(loom_cached_lookup_dfs)
         if loom_span_builder is not None and collector is not None:
             if _loom_raised:

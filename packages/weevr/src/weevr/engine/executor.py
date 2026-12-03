@@ -20,6 +20,7 @@ from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ScopeRegistries
 from weevr.config.paths import resolve_fuse_path
 from weevr.delta import read_delta
+from weevr.diagnostics import Diagnostic
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.hooks import run_hook_steps, snapshot_row_counts
@@ -58,7 +59,11 @@ from weevr.operations.fact import check_fact_sentinels, validate_fact_schema
 from weevr.operations.hashing import compute_dimension_keys, compute_keys
 from weevr.operations.naming import normalize_columns
 from weevr.operations.pipeline import LookupMeta, ObservationRegistry, run_pipeline
-from weevr.operations.pipeline._observations import read_observation
+from weevr.operations.pipeline._observations import (
+    ObservationReader,
+    read_observation,
+    timeout_diagnostic,
+)
 from weevr.operations.quarantine import write_quarantine
 from weevr.operations.readers import (
     apply_source_dedup,
@@ -94,7 +99,7 @@ from weevr.telemetry.span import (
     generate_span_id,
     generate_trace_id,
 )
-from weevr.telemetry.tree import ThreadNode
+from weevr.telemetry.tree import StepRecord, ThreadNode
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +162,8 @@ def execute_thread(
     uk_memo: UniqueKeyMemo | None = None,
     scope: ScopeRegistries | None = None,
     links: Sequence[SpanLink] | None = None,
+    step_rows: bool = False,
+    reader: ObservationReader | None = None,
 ) -> ThreadResult:
     """Execute a single thread from sources through transforms to a Delta target.
 
@@ -228,6 +235,14 @@ def execute_thread(
         links: Links the thread span carries to the spans it depends on or
             read — upstream threads and lookup materializations. Ignored
             without a collector.
+        step_rows: Count the rows in and out of every pipeline step into
+            ``ThreadNode.steps``. Off by default: each count adds a
+            ``CollectMetrics`` node to the plan. An engine switch for now;
+            the telemetry settings drive it later.
+        reader: The run's observation reader. The thread reads through its
+            own ``scope()`` of it, so a timed-out read
+            parks at most one worker per run and the thread's E113 names only
+            its own reads. ``None`` gives the thread a reader of its own.
 
     Returns:
         :class:`ThreadResult` with status, row count, write mode, target path,
@@ -335,7 +350,7 @@ def execute_thread(
 
             # Step statistics attach as Observations (harvested after the
             # write); CTE sub-pipelines contribute under their own scopes.
-            obs_registry = ObservationRegistry(scope="main")
+            obs_registry = ObservationRegistry(scope="main", step_rows=step_rows)
 
             # Merge-terminal paths (dimension, CDC, merge write mode) fix
             # observations with ZERO rows — the merge's internal execution
@@ -473,9 +488,16 @@ def execute_thread(
 
             # Step 18 — build result. Harvest step observations — fulfilled
             # by the write (or the first action that executed the plan).
-            # Best-effort by design.
-            step_stats = obs_registry.harvest() or None
-            rows_read, rows_after_transforms = _harvest_row_counts(transformed)
+            # Best-effort by design: one reader per run, so a read that times
+            # out parks at most one worker and later reads are skipped (E113).
+            with reader.scope() if reader is not None else ObservationReader() as thread_reader:
+                steps = obs_registry.harvest_steps(thread_reader)
+                rows_read, rows_after_transforms = _harvest_row_counts(transformed, thread_reader)
+            harvest_timeout = timeout_diagnostic(
+                thread_reader.timed_out,
+                timeout=thread_reader.timeout,
+                node=thread.qualified_key or thread.name,
+            )
             drift_report = written.drift_report
             telemetry = _build_telemetry(
                 span_builder,
@@ -485,7 +507,8 @@ def execute_thread(
                 written.rows_written,
                 shaped.rows_quarantined,
                 collector=collector,
-                step_stats=step_stats,
+                steps=steps,
+                diagnostics=[harvest_timeout] if harvest_timeout is not None else [],
                 load_mode=load_mode,
                 watermark_column=thread.load.watermark_column if thread.load else None,
                 watermark_previous_value=prior_state.last_value if prior_state else None,
@@ -1496,15 +1519,19 @@ def _write_exports(
     return export_results
 
 
-def _harvest_row_counts(transformed: _Transformed) -> tuple[int, int]:
+def _harvest_row_counts(
+    transformed: _Transformed, reader: ObservationReader | None = None
+) -> tuple[int, int]:
     """Rows read and rows after transforms, from eager counts or observations."""
     rows_read = transformed.rows_read
     rows_after_transforms = transformed.rows_after_transforms
     if transformed.rows_read_obs is not None:
-        rr = read_observation(transformed.rows_read_obs)
+        rr = read_observation(transformed.rows_read_obs, reader, "rows_read")
         rows_read = int(rr["n"]) if rr and rr.get("n") is not None else 0
     if transformed.rows_after_transforms_obs is not None:
-        rat = read_observation(transformed.rows_after_transforms_obs)
+        rat = read_observation(
+            transformed.rows_after_transforms_obs, reader, "rows_after_transforms"
+        )
         rows_after_transforms = int(rat["n"]) if rat and rat.get("n") is not None else 0
     return rows_read, rows_after_transforms
 
@@ -1613,7 +1640,11 @@ def resolve_with_block(
                 f"Available: {sorted(enriched)}"
             )
         cte_df = enriched[cte.from_]
-        cte_registry = ObservationRegistry(scope=cte_name) if observations is not None else None
+        cte_registry = (
+            ObservationRegistry(scope=cte_name, step_rows=observations.step_rows)
+            if observations is not None
+            else None
+        )
         cte_df = run_pipeline(
             cte_df,
             cte.steps,
@@ -2054,7 +2085,8 @@ def _build_telemetry(
     drift_missing_columns: list[str] | None = None,
     drift_mode: str | None = None,
     drift_action_taken: str | None = None,
-    step_stats: dict[str, dict[str, Any]] | None = None,
+    steps: list[StepRecord] | None = None,
+    diagnostics: list[Diagnostic] | None = None,
 ) -> ThreadNode:
     """Build the thread's telemetry node and finalize the span if a builder is active.
 
@@ -2106,7 +2138,8 @@ def _build_telemetry(
         drift_missing_columns=drift_missing_columns or [],
         drift_mode=drift_mode,
         drift_action_taken=drift_action_taken,
-        step_stats=step_stats,
+        steps=steps or [],
+        diagnostics=diagnostics or [],
     )
 
 

@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from weevr.model.project import Project
     from weevr.model.thread import Thread
     from weevr.model.weave import Weave
-    from weevr.telemetry.tree import RunTelemetry
+    from weevr.telemetry.tree import RunTelemetry, StepRecord
 
 
 class FormattedText(str):
@@ -70,7 +70,7 @@ class PreviewThreadMetadata(TypedDict, total=False):
     output_schema: list[tuple[str, str]]
     row_count: int
     samples: dict[str, list[dict[str, Any]]]
-    step_stats: dict[str, dict[str, Any]]
+    steps: list[StepRecord]
 
 
 class RunResult:
@@ -100,7 +100,7 @@ class RunResult:
             config tree; reports and diagrams read sources, targets and
             steps from them. ``None`` when not populated.
         preview_metadata: Per-thread output schema, row count, samples and
-            step stats (preview mode only).
+            pipeline steps (preview mode only).
         project: The project the run loaded under (its ``weevr.yaml``);
             ``None`` without one.
         project_root: The project root the run resolved against; ``None``
@@ -488,7 +488,24 @@ class RunResult:
                     entry += f"  — {error}"
                 lines.append(entry)
 
+        lines.extend(_summary_steps(self._thread_nodes()))
         return lines
+
+    def _thread_nodes(self) -> list[tuple[str, Any]]:
+        """Each thread node of the telemetry tree with its name, in tree order."""
+        root = getattr(self.telemetry, "root", None)
+        if root is None:
+            return []
+        if self.config_type == "thread":
+            name = getattr(self.detail, "thread_name", None) or self.config_name
+            return [(name, root)]
+        weaves = getattr(root, "weaves", None)
+        weave_nodes = list(weaves.values()) if weaves is not None else [root]
+        return [
+            (name, node)
+            for weave in weave_nodes
+            for name, node in (getattr(weave, "threads", None) or {}).items()
+        ]
 
     def _collect_thread_errors(self) -> list[str]:
         """Extract error messages from failed threads in the detail tree."""
@@ -636,8 +653,43 @@ class RunResult:
                     lines.append(f"  {name}  {len(output_schema)} cols \u00d7 {rows} rows")
                 else:
                     lines.append(f"  {name}  (unavailable)")
+            lines.extend(
+                _summary_steps([(name, preview_meta.get(name) or {}) for name in self.preview_data])
+            )
 
         return lines
+
+
+def _step_rows(value: int | None) -> str:
+    """A step row count for the summary; an em dash when it was not collected."""
+    return "\u2014" if value is None else f"{value:,}"
+
+
+def _summary_steps(threads: Sequence[tuple[str, Any]]) -> list[str]:
+    """Summary lines listing each thread's pipeline steps; empty when none has steps.
+
+    Args:
+        threads: ``(thread name, holder)`` pairs, where the holder is a thread
+            node or a preview metadata dict carrying ``steps``.
+    """
+    lines: list[str] = []
+    for name, holder in threads:
+        steps = (
+            holder.get("steps") if isinstance(holder, Mapping) else getattr(holder, "steps", None)
+        )
+        if not steps:
+            continue
+        if not lines:
+            lines.extend(["", "Steps:"])
+        lines.append(f"  {name}")
+        for step in steps:
+            where = f"{step.index}" if step.scope == "main" else f"{step.scope}.{step.index}"
+            line = f"    {where}  {step.type}  {step.label}"
+            # Counts are collected only with per-step counting on.
+            if step.rows_in is not None or step.rows_out is not None:
+                line += f"  {_step_rows(step.rows_in)} \u2192 {_step_rows(step.rows_out)} rows"
+            lines.append(line)
+    return lines
 
 
 def _loaded_entries(weave: Any, threads: Mapping[str, Any]) -> list[Any]:

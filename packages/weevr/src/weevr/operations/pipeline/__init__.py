@@ -132,9 +132,12 @@ def run_pipeline(
         lookups: Cached lookup DataFrames keyed by name. Required for
             resolve steps that reference named lookups.
         observations: Registry for lazily observed step statistics. When
-            provided, stat-producing handlers attach Observations instead
-            of running eager aggregations; the caller harvests after its
-            terminal action.
+            provided, each step is recorded as it joins the plan, the rows
+            entering the pipeline and leaving each step are counted by
+            Observations when the registry's ``step_rows`` is on, and
+            stat-producing handlers attach Observations
+            instead of running eager aggregations; the caller harvests after
+            its terminal action.
         lookup_meta: Materialization-time lookup facts keyed by lookup
             name; resolve steps reuse unique-key outcomes to skip their
             duplicate pre-check when valid.
@@ -235,7 +238,11 @@ def run_pipeline(
         )
 
     result = df
+    if observations is not None and steps:
+        result = observations.observe_input(result)
     for i, step in enumerate(steps):
+        if observations is not None:
+            observations.begin_step(i, step)
         try:
             if isinstance(step, RenameStep):
                 step_result = _dispatch_rename(result, step)
@@ -257,6 +264,8 @@ def run_pipeline(
                     )
                 step_result = handler(result, step, sources)
                 result = step_result.df
+            if observations is not None:
+                result = observations.observe_step_output(result)
         except ExecutionError:
             raise
         except Exception as exc:

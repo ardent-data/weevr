@@ -2627,6 +2627,46 @@ def _render_validation_table(validation_results: list[Any] | None) -> str:
     return "\n".join(parts)
 
 
+def _fmt_step_rows(value: int | None) -> str:
+    """A step row count with thousands separators; an em dash when not collected."""
+    return "\u2014" if value is None else f"{value:,}"
+
+
+def _render_steps_table(steps: list[Any] | None) -> str:
+    """Render a thread's pipeline steps — position, type, label, rows in/out — as a table.
+
+    A ``with:`` CTE step's position reads ``<cte>.<index>``; a row count
+    that was not collected (per-step counting off, or the read failed)
+    reads as an em dash.
+    """
+    if not steps:
+        return ""
+    parts = [f'<h4 style="{_S_H4}">Pipeline Steps</h4>']
+    parts.append(f'<table style="{_S_TABLE}">')
+    parts.append(
+        f'<tr><th style="{_S_TH}">#</th>'
+        f'<th style="{_S_TH}">Step</th>'
+        f'<th style="{_S_TH}">Label</th>'
+        f'<th style="{_S_TH}">Rows In</th>'
+        f'<th style="{_S_TH}">Rows Out</th></tr>'
+    )
+    for step in steps:
+        index = getattr(step, "index", "")
+        scope = getattr(step, "scope", "main")
+        where = str(index) if scope == "main" else f"{scope}.{index}"
+        rows_in = getattr(step, "rows_in", None)
+        rows_out = getattr(step, "rows_out", None)
+        parts.append(
+            f'<tr><td style="{_S_TD}">{html.escape(where)}</td>'
+            f'<td style="{_S_TD}">{html.escape(str(getattr(step, "type", "")))}</td>'
+            f'<td style="{_S_TD}"><code>{html.escape(str(getattr(step, "label", "")))}</code></td>'
+            f'<td style="{_S_TD}">{_fmt_step_rows(rows_in)}</td>'
+            f'<td style="{_S_TD}">{_fmt_step_rows(rows_out)}</td></tr>'
+        )
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
 def _render_assertion_table(assertion_results: list[Any] | None) -> str:
     """Render post-execution assertion results as an HTML table."""
     if not assertion_results:
@@ -2992,6 +3032,11 @@ def _render_execute_thread_detail(
             parts.append(f"<div>{wf_svg}</div>")
         except Exception:
             pass  # SVG is best-effort; don't break the report
+
+    # Pipeline steps
+    steps_table = _render_steps_table(getattr(telemetry, "steps", None))
+    if steps_table:
+        parts.append(steps_table)
 
     # Validation rules
     if telemetry:
@@ -3454,6 +3499,11 @@ def _render_preview_html(result: Any) -> str:
                 parts.append(f"<div>{wf_svg}</div>")
             except Exception:
                 pass  # SVG is best-effort; don't break the report
+
+        # Pipeline steps (from preview metadata; sample-scoped counts)
+        steps_table = _render_steps_table(meta.get("steps"))
+        if steps_table:
+            parts.append(steps_table)
 
         # Variables (weave-level, from telemetry)
         if telemetry:

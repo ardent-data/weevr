@@ -455,6 +455,35 @@ class TestLoomRunner:
 # ---------------------------------------------------------------------------
 
 
+class TestStepRowsPassThrough:
+    """The per-step counting switch reaches every thread; off unless asked for."""
+
+    @pytest.mark.parametrize("step_rows", [None, False, True])
+    @patch("weevr.engine.runner.execute_thread")
+    def test_weave_passes_switch(self, mock_exec, step_rows: bool | None) -> None:
+        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("rows_weave", threads, _entries("A"))
+        if step_rows is None:
+            execute_weave(_MOCK_SPARK, plan, threads)
+        else:
+            execute_weave(_MOCK_SPARK, plan, threads, step_rows=step_rows)
+        assert mock_exec.call_args.kwargs["step_rows"] is bool(step_rows)
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_loom_passes_switch(self, mock_exec) -> None:
+        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
+        loom = Loom.model_validate({"name": "n", "config_version": "2.0", "weaves": ["dims"]})
+        weaves = {
+            "dims": Weave.model_validate(
+                {"config_version": "2.0", "name": "dims", "threads": ["dim_a"]}
+            )
+        }
+        threads = {"dims": {"dim_a": _make_thread("dim_a")}}
+        execute_loom(_MOCK_SPARK, loom, weaves, threads, step_rows=True)
+        assert mock_exec.call_args.kwargs["step_rows"] is True
+
+
 class TestParallelismCap:
     def _tracking_side_effect(self):
         """Return (side_effect, state) tracking peak concurrent executions."""

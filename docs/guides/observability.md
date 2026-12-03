@@ -164,7 +164,7 @@ legend: {
 
 Step-level work (read, transform, validate, write, assert) is not
 modeled as child spans — that detail lives in the `ThreadNode`
-fields and its `step_stats`.
+fields and its `steps` list.
 Hooks, lookups, column sets, and sub-pipeline CTEs do get their own
 spans, parented to the scope that ran them; each tree node keeps them
 in its `child_spans`.
@@ -322,15 +322,27 @@ every v1 field to its new home.
   successfully persisted after write
 - **watermark_first_run** -- Whether this is the first run with
   no prior watermark state
-- **step_stats** -- Per-step pipeline statistics (resolve match
-  rates, validate-mode map counts), keyed `<scope>.<step>.<name>`.
-  Collected as a byproduct of the write rather than by extra Spark
-  jobs, and harvested best-effort: a failed harvest logs a warning
-  and leaves the field absent, never failing the thread. This field
-  is engine-internal — its key set and value shapes are unstable
-  and may change without notice. In preview mode the values are
-  sample-scoped (they reflect the sampled rows, not the full
-  source), and are present only when sample capture succeeded.
+- **steps** -- The thread's pipeline steps in plan order (`with:`
+  CTE steps first, then the main pipeline), one `StepRecord` each:
+  `index` (zero-based within its pipeline), `type`, `label`,
+  `scope` (`main` or the CTE name), `settings` (the step's resolved
+  settings), `rows_in` and `rows_out`. The row counts are filled
+  only when per-step counting is enabled, which a telemetry setting
+  will control; otherwise they are null. When enabled they come
+  from Spark observed metrics fulfilled by the write, so they cost
+  no extra Spark jobs, but each count adds a node to the Spark plan
+  that splits code generation and stops filters being pushed below
+  it. Steps get no spans and carry no timings, because a step is a
+  lazy transformation. `extras` holds step-specific
+  statistics (resolve match rates, validate-mode map counts) keyed
+  by stat name; it is experimental and its keys and value shapes
+  may change in a minor release. Collection is best-effort: an
+  observation read that fails leaves its count `None`, and a read
+  that times out adds an `E113` diagnostic to the thread node's
+  `diagnostics`, never failing the thread. In preview mode the
+  counts are sample-scoped (they reflect the sampled rows, not the
+  full source) and present only when sample capture succeeded; a
+  failed capture is reported as `E112` in `RunResult.diagnostics`.
 - **resolved_params** -- Runtime parameter values that drove this
   execution (populated on the outermost node)
 - **warp_name**, **warp_source**, **warp_enforcement** -- Which warp
