@@ -107,7 +107,9 @@
     "weaves",
     "weevr",
     "Weev",
-    "xxhash"
+    "xxhash",
+    "uncoded",
+    "unevaluable"
   ],
   "ignorePaths": [
     "**/*.py",

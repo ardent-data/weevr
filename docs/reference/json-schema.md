@@ -25,7 +25,11 @@ always reflect the accepted configuration surface.
 
 Run outputs have schemas too, under `output/`:
 [`run-summary.json`][run-summary] for the run summary and
-[`telemetry.json`][telemetry] for the full run telemetry.
+[`telemetry.json`][telemetry] for the full run telemetry tree. They
+describe the JSON as serialized (`model_dump_json()`), so a consumer in
+any language can validate a stored run. The summary schema carries the
+summary's `version`; fields marked experimental in it may change in a
+minor release.
 
 [run-summary]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/run-summary.json
 [telemetry]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/telemetry.json
@@ -49,8 +53,8 @@ https://raw.githubusercontent.com/ardent-data/weevr/main/docs/schema/thread.json
 
 ## Regenerating
 
-Schemas are committed as static files and verified by CI.
-To regenerate after model changes:
+Schemas, the output schemas included, are committed as static files and
+verified by CI. To regenerate after model changes:
 
 ```bash
 uv run python scripts/generate_schema.py

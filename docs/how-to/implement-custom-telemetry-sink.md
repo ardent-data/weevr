@@ -4,6 +4,11 @@
 external system such as a Delta table, a monitoring dashboard, or a logging
 service.
 
+This how-to post-processes the finished `RunResult`: your code runs after
+`ctx.run()` returns and reads the telemetry tree. A later 2.0 prerelease
+adds sinks the engine calls itself while a run executes; the tree you read
+here is the same one they receive.
+
 ## Prerequisites
 
 - A working weevr pipeline that produces a `RunResult`
@@ -53,6 +58,15 @@ its count could not be attributed to the engine's own commit. Sinks
 should carry the null through (and alert on it) rather than coalescing
 it to zero, which would read as "wrote nothing".
 
+A failed thread has a node too, with `status == "failure"`, the error text
+in `error`, and the coded error in `diagnostics`. A thread skipped by a
+condition has no node; its weave lists it in `threads_skipped`.
+
+For a compact record that needs no tree walk, `result.run_summary` holds
+the run's status, per-thread entries, totals and diagnostics as a versioned
+`RunSummary`. It is `None` outside execute mode. See the
+[observability guide](../guides/observability.md#run-summary).
+
 ## Step 2 -- Write telemetry to a Delta table
 
 Flatten the telemetry hierarchy into rows and write to a dedicated telemetry
@@ -61,6 +75,7 @@ table:
 ```python
 from datetime import datetime, UTC
 
+# This example assumes a loom run, whose root is a LoomNode.
 rows = []
 for weave_name, weave in telemetry.root.weaves.items():
     for thread_name, t in weave.threads.items():
@@ -69,7 +84,7 @@ for weave_name, weave in telemetry.root.weaves.items():
             "loom": result.config_name,
             "weave": weave_name,
             "thread": thread_name,
-            "status": result.status,
+            "status": t.status,
             "rows_read": t.rows_read,
             "rows_written": t.rows_written,
             "rows_quarantined": t.rows_quarantined,
@@ -81,6 +96,18 @@ for weave_name, weave in telemetry.root.weaves.items():
 df = spark.createDataFrame(rows)
 df.write.format("delta").mode("append").save("Tables/weevr_telemetry")
 ```
+
+To ship spans to a tracing backend, flatten the tree:
+
+```python
+for span in telemetry.to_spans():
+    print(span.name, span.status, span.duration_ms, span.parent_span_id)
+```
+
+`to_spans()` returns every span in tree order: each node's span, then its
+`child_spans` (read, validation, write and export actions, hooks, lookups),
+then its children's. Each span's `links` point at the upstream threads and
+lookups it depended on.
 
 ## Step 3 -- Configure structured logging
 
@@ -111,6 +138,8 @@ weevr_logger.addHandler(your_custom_handler)
 Validation and assertion results are available per-thread:
 
 ```python
+thread_telem = telemetry.root.weaves["my_weave"].threads["my_thread"]  # any ThreadNode
+
 for vr in thread_telem.validation_results:
     print(f"Rule: {vr.rule_name}, passed: {vr.rows_passed}, failed: {vr.rows_failed}")
 
@@ -118,5 +147,19 @@ for ar in thread_telem.assertion_results:
     print(f"Assertion: {ar.assertion_type}, status: {ar.status}, details: {ar.details}")
 ```
 
+An assertion's `status` is `passed`, `failed` (it was evaluated and did not
+hold) or `errored` (it could not be evaluated; an `E111` diagnostic is on the
+thread's node). Alert on both of the last two.
+
+Coded problems are on each node's `diagnostics`; `telemetry.all_diagnostics()`
+lists them for the whole run:
+
+```python
+for d in telemetry.all_diagnostics():
+    print(d.code, d.severity, d.node, d.message)
+```
+
 These objects are Pydantic models, so you can serialize them to JSON with
 `vr.model_dump_json()` for ingestion into monitoring tools or alerting systems.
+The whole tree serializes with `telemetry.model_dump_json()` and reads back with
+`RunTelemetry.model_validate_json()`, with weevr-core alone.
