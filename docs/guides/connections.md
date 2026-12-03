@@ -10,6 +10,7 @@ it by a short name.
 
 | Pattern | Use this |
 |---------|----------|
+| A table in the attached lakehouse, by table name | `table:` alone (the `default` connection) |
 | Single-lakehouse thread, tables registered in the metastore | `alias:` |
 | Single-lakehouse thread, raw OneLake path | `alias:` for Delta sources, `path:` for targets and file sources |
 | Reading from or writing to a different workspace or lakehouse | `connections:` |
@@ -36,12 +37,93 @@ connections:
 | Field | Required | Description |
 |-------|----------|-------------|
 | `type` | Yes | Connection type. Only `onelake` is supported. |
-| `workspace` | Yes | OneLake workspace GUID or `${fabric.workspace_id}`. |
-| `lakehouse` | Yes | OneLake lakehouse GUID or `${fabric.lakehouse_id}`. |
+| `workspace` | No | Workspace name or GUID. Omitted, it is the workspace the run's session is in. |
+| `lakehouse` | Yes | Lakehouse name or GUID. |
 | `default_schema` | No | Default schema for tables in this connection. |
+
+Every field accepts a literal, `${param.x}`, `${param.x:-fallback}` or `${fabric.*}`
+(see [The environment seam](#project-connections-and-the-environment-seam)).
 
 Once declared, a connection is referenced from a source or target using
 `connection: <name>` together with `table: <table_name>`.
+
+## Names or GUIDs
+
+`workspace` and `lakehouse` take either a name or a GUID, from a literal or
+through a param:
+
+- A value shaped like a GUID (`8-4-4-4-12` hex digits) is used as is.
+- A lakehouse given by name resolves to its OneLake item, `<name>.Lakehouse`;
+  weevr adds the suffix unless the name already ends with it.
+- A workspace name is used as is.
+
+```yaml
+connections:
+  sales:
+    type: onelake
+    workspace: Sales-Prod            # resolves to abfss://Sales-Prod@onelake.../SalesLake.Lakehouse
+    lakehouse: SalesLake
+```
+
+OneLake looks names up when the path is used; weevr calls no Fabric API to
+resolve them. A rename breaks a name reference, so where a reference must
+survive renames, pass the GUID through a param. Names with unusual characters
+are yours to test.
+
+## Omitting the workspace
+
+A connection without `workspace:` means the workspace the run's session is
+in. It suits a lakehouse that has the same name in every stage's workspace:
+
+```yaml
+connections:
+  sales:
+    type: onelake
+    lakehouse: SalesLake    # SalesLake in whatever workspace runs this
+```
+
+Many layouts keep notebooks and data in separate workspaces, so the
+session's workspace is not the data's. Then set `workspace:` (usually
+through a param) rather than omitting it. Outside a Fabric session, a
+connection without `workspace:` fails when it is used (`R204`); `validate`
+reports it as `R205` instead of failing.
+
+## The `default` connection
+
+Every run has a connection named `default`: the lakehouse attached to the
+session. Without an attached lakehouse, the `workspace` and `lakehouse`
+passed to `Context` take its place. A source, target, export or Delta
+column set that gives `table:` without `connection:` uses it:
+
+```yaml
+sources:
+  orders:
+    table: orders           # the attached lakehouse's orders table
+    schema: raw
+
+target:
+  table: fact_orders        # same as connection: default
+```
+
+Declaring a connection named `default` at any tier replaces the session's,
+like any other name. With neither an attached lakehouse, `Context`
+arguments nor a declaration, using it fails with `R203`.
+
+## How sources and targets address a table
+
+| Form | Resolves through | Read and write | Canonical use |
+|------|------------------|----------------|---------------|
+| `alias: schema.table` | The Spark catalog of the session | `spark.table` / `saveAsTable` | Tables registered in the attached lakehouse |
+| `path:` (relative, `Tables/...`, `Files/...`) | Spark, against the attached lakehouse | Path read / write | Files and folders in the attached lakehouse |
+| `path: /lakehouse/default/...` | The session's mounted lakehouse, as `abfss://` | Path read / write | Avoid; use `table:` or a relative path |
+| `connection:` + `table:` | The named connection | `abfss://` path read / write | Any lakehouse, any workspace |
+| `table:` alone | The `default` connection | `abfss://` path read / write | A table in the attached lakehouse, by name |
+
+`alias:` and relative `path:` don't go through `default`: Spark resolves them
+itself, so a `default` you declare doesn't move them. A `/lakehouse/...` mount
+path always means the session's mounted lakehouse; a `default` you declare
+doesn't move it either. Targets and exports given a mount path warn at load
+(`R206`), because weevr 1.x wrote them somewhere else.
 
 ## Project connections and the environment seam
 
@@ -55,7 +137,16 @@ The project's `params:` are the seam between environments. The project
 declares the connection once, and each environment supplies the values that
 differ. The invoker supplies runtime params; weevr reads no Variable Library
 itself, so a Notebook or pipeline that wants Variable Library values fetches
-them and passes them in (`Context(params=...)`).
+them and passes them in (`Context(params=...)`). A Notebook scheduled under a
+service principal can't read a Variable Library through `notebookutils`; pass
+the values from a pipeline instead.
+
+A connection field resolves where the connection is declared, with that
+scope's bindings: a runtime param beats the declared default, and a
+`${param.x:-fallback}` applies only when nothing binds `x`. A param pinned on
+an entry below the declaring tier doesn't change the connection (`P122`); to
+specialize it for one weave or thread, declare a connection of the same name
+there.
 
 ```text
 # weevr.yaml
@@ -186,6 +277,37 @@ sources:
 
 The `schema:` field on a source or target always takes precedence over
 `default_schema` on the connection.
+
+## Checks and where values come from
+
+Connection names are checked when the config loads, before any data is read
+and without a Spark session:
+
+| Code | When |
+|------|------|
+| `R201` | A source, target, export, lookup or column set names a connection its scope doesn't declare. |
+| `R202` | A thread loaded on its own names a connection that only a weave or loom could declare (warning). |
+| `R203` | `default` is used with no attached lakehouse, `Context` arguments or declaration. |
+| `R204` | A connection omits `workspace` and the run has no session workspace. |
+| `R205` | `validate` can't check a reference whose value the session supplies (info). |
+| `R206` | A target or export path is a `/lakehouse/` mount path (warning). |
+
+`validate` and `plan` results list each connection the config uses: the tier
+and file that declare it, and for each field whether its value is a literal,
+a param (with the param's source), `${fabric.*}`, or the session's.
+`result.summary()` prints it, and the plan view shows it as a table.
+
+## Platform notes
+
+- **OneLake security.** Admin, Member and Contributor roles bypass it.
+  weevr neither enforces nor honours OneLake security; run writes as an
+  identity whose targets aren't restricted.
+- **Outbound access protection.** In a workspace with it on, reading a
+  lakehouse in another workspace needs a managed private endpoint to it.
+- **Shortcuts and mirrored tables.** A connection to a lakehouse reads
+  shortcut tables like any other; point it at the lakehouse that holds the
+  shortcut. Mirrored tables are read-only, and writing through a shortcut
+  is untested.
 
 ## Source, target, and export references
 

@@ -61,7 +61,7 @@ subsequent steps (e.g. in join, union). The value is a `Source` object.
 | `dedup` | `DedupConfig` | no | `null` | Deduplication applied immediately after reading |
 | `connection` | `string` | conditional | `null` | Name of a connection declared in `connections:`. Requires `table`. Mutually exclusive with `alias`. Connection sources read Delta tables only: omit `type` or set it to `"delta"`. |
 | `schema` | `string` | no | `null` | Schema override within the connection's lakehouse. Overrides `connection.default_schema`. |
-| `table` | `string` | conditional | `null` | Table name within the connection's lakehouse. Required when `connection` is set. |
+| `table` | `string` | conditional | `null` | Table name within the connection's lakehouse. Required when `connection` is set; without `connection` (and without `alias` or `path`), a table in the [`default` connection](../../guides/connections.md#the-default-connection). |
 | `start` | `string` \| `int` | conditional | -- | Range start (inclusive). Required for generated types (`date_sequence`, `int_sequence`). |
 | `end` | `string` \| `int` | conditional | -- | Range end (inclusive). Required for generated types (`date_sequence`, `int_sequence`). |
 | `column` | `string` | conditional | -- | Output column name. Required for generated types (`date_sequence`, `int_sequence`). |
@@ -911,7 +911,7 @@ Defines where the thread writes its output.
 | `path` | `string` | cond. | `null` | Path of the Delta table to write. Used as given, never joined to the project root; see [How relative locations resolve](#how-relative-locations-resolve). |
 | `connection` | `string` | cond. | `null` | Name of a connection declared in `connections:`. Requires `table`. Mutually exclusive with `alias`. |
 | `schema` | `string` | no | `null` | Schema override within the connection's lakehouse. Overrides `connection.default_schema`. |
-| `table` | `string` | cond. | `null` | Table name within the connection's lakehouse. Required when `connection` is set. |
+| `table` | `string` | cond. | `null` | Table name within the connection's lakehouse. Required when `connection` is set; alone, a table in the [`default` connection](../../guides/connections.md#the-default-connection). |
 | `mapping_mode` | `string` | no | `"auto"` | Column mapping: `"auto"` or `"explicit"`. `"auto"` passes every column to a new table and keeps an existing table's columns; `schema_drift: adaptive` adds new ones. |
 | `columns` | `dict[string, ColumnMapping]` | no | `null` | Per-column mapping specifications |
 | `partition_by` | `list[string]` | no | `null` | Partition columns for the output table |
@@ -930,7 +930,7 @@ Defines where the thread writes its output.
 | `schema_drift` | `"lenient" \| "strict" \| "adaptive"` | no | `"lenient"` | Schema drift handling mode. `"lenient"` reports drift and writes as configured; `"strict"` applies the `on_drift` action to extra and missing columns; `"adaptive"` adds new columns to the Delta table and extends auto-generated warps. See [Schema Drift](../../guides/schema-drift.md). |
 | `on_drift` | `"error" \| "warn" \| "ignore"` | no | `"warn"` | Severity action for strict drift mode. `"error"` aborts the thread; `"warn"` drops extra columns and writes missing ones as null, with a warning; `"ignore"` does the same silently. |
 
-At least one of `alias`, `path`, or `connection` + `table` is required.
+At least one of `alias`, `path`, `connection` + `table`, or `table` alone is required.
 
 !!! warning "FUSE paths on targets"
     A source `path` or `alias` that starts with `/lakehouse/` is rewritten to
@@ -1591,8 +1591,8 @@ at multiple levels, the most-specific level wins.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `type` | `string` | yes | -- | Connection type. Currently only `"onelake"` is supported. |
-| `workspace` | `string` | yes | -- | OneLake workspace GUID, a `${param.*}` reference to a declared param, or `${fabric.workspace_id}`. |
-| `lakehouse` | `string` | yes | -- | OneLake lakehouse GUID, a `${param.*}` reference to a declared param, or `${fabric.lakehouse_id}`. |
+| `workspace` | `string` | no | session workspace | Workspace name or GUID, a `${param.*}` reference to a declared param, or `${fabric.workspace_id}`. Omitted, the workspace the run's session is in. |
+| `lakehouse` | `string` | yes | -- | Lakehouse name or GUID (a name resolves to `<name>.Lakehouse`), a `${param.*}` reference to a declared param, or `${fabric.lakehouse_id}`. |
 | `default_schema` | `string` | no | `null` | Default schema for tables in this connection. Can be overridden per-source or per-target with `schema:`. |
 
 `${fabric.workspace_id}`, `${fabric.lakehouse_id}`, and

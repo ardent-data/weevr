@@ -29,7 +29,7 @@ exports:
   - name: parquet_archive
     description: "Daily archive for external consumers"
     type: parquet
-    path: /lakehouse/archive/${thread.name}/${run.timestamp}/
+    path: Files/archive/${thread.name}/${run.timestamp}/
     partition_by: [region, date]
     on_failure: warn
     options:
@@ -51,7 +51,7 @@ exports:
 | `alias` | Conditional | — | Metastore alias. Delta type only. |
 | `connection` | Conditional | — | Name of a connection declared in `connections:`. Delta type only; requires `table`. |
 | `schema` | No | — | Schema override within the connection's lakehouse. |
-| `table` | Conditional | — | Table name within the connection's lakehouse; requires `connection`. |
+| `table` | Conditional | — | Table name within the connection's lakehouse; without `connection`, the `default` connection's. |
 | `description` | No | — | Human-readable label shown in `explain()` output. |
 | `mode` | No | `overwrite` | Write mode. Only `overwrite` in v1. |
 | `partition_by` | No | — | Partition columns, independent of primary target. |
