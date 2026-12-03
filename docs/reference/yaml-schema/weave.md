@@ -171,19 +171,20 @@ runtime parameter. A column set must have exactly one of `source` or
 
 ### column_sets.source (ColumnSetSource)
 
-A `delta` source can be addressed two ways: by **registered table alias**
-(default Spark catalog) or by **named connection plus table** (resolves
-through the lakehouse referenced by a `connections:` entry on the loom
-or weave). The two modes are mutually exclusive.
+A `delta` source can be addressed by **registered table alias** (default
+Spark catalog), by **named connection plus table** (resolves through a
+`connections:` entry on the project, loom or weave), or by **`table` alone**
+(the [`default` connection](../../guides/connections.md#the-default-connection)).
+The alias and connection forms are mutually exclusive.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `type` | `string` | yes | -- | Source type: `"delta"` or `"yaml"` |
-| `alias` | `string` | cond. | `null` | Lakehouse table alias. One of `alias` or `connection` is required when `type="delta"`. Mutually exclusive with `connection`. |
+| `alias` | `string` | cond. | `null` | Lakehouse table alias. One of `alias`, `connection` or `table` alone is required when `type="delta"`. Mutually exclusive with `connection`. |
 | `path` | `string` | cond. | `null` | File path. Required when `type="yaml"`. |
 | `connection` | `string` | cond. | `null` | Reference to a named connection defined at the project, loom, or weave level. Only valid for `type="delta"`. Mutually exclusive with `alias`. |
 | `schema` | `string` | no | `null` | Schema name within the connection's lakehouse. Only valid alongside `connection`. |
-| `table` | `string` | cond. | `null` | Table name within the connection's lakehouse. Required when `connection` is set. |
+| `table` | `string` | cond. | `null` | Table name within the connection's lakehouse. Required when `connection` is set; alone, the `default` connection's. |
 | `from_column` | `string` | no | `"source_name"` | Column containing the original (raw) column names |
 | `to_column` | `string` | no | `"target_name"` | Column containing the target (friendly) column names |
 | `filter` | `string` | no | `null` | SQL WHERE expression applied before collecting mappings |

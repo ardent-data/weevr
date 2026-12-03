@@ -196,7 +196,8 @@ connections:
 ```
 
 `table:` without `connection:` names a table in the attached lakehouse without
-any `${fabric.*}` reference (see the
+any `${fabric.*}` reference; with no lakehouse attached, the `workspace` and
+`lakehouse` passed to `Context` take its place (see the
 [Connections guide](connections.md#the-default-connection)).
 
 These values come only from the session; runtime params never supply them.

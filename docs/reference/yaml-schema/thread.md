@@ -932,12 +932,13 @@ Defines where the thread writes its output.
 
 At least one of `alias`, `path`, `connection` + `table`, or `table` alone is required.
 
-!!! warning "FUSE paths on targets"
-    A source `path` or `alias` that starts with `/lakehouse/` is rewritten to
-    its `abfss://` OneLake URI. Target and export paths are not rewritten in
-    v1, so the same `/lakehouse/...` path can point at different physical
-    locations as a source and as a target. Use an `alias`, a connection, or an
-    `abfss://` path for targets.
+!!! note "Mount paths (`/lakehouse/...`)"
+    A source, lookup, column set, target or export location that starts with
+    `/lakehouse/<mount>/` resolves to the session's mounted lakehouse as an
+    `abfss://` URI, so the same path means the same table for a reader and a
+    writer. A target or export given a mount path warns at load
+    ([`R206`](../diagnostics.md#r206)): weevr 1.x could not write such paths.
+    Prefer `table:` (the attached lakehouse) or `connection:` + `table:`.
 
 ### How relative locations resolve
 
@@ -948,12 +949,13 @@ of the project; tables live in the lakehouse.
 |-------|---------------------------------|
 | Source `path` (csv, json, parquet), on a thread source or a lookup's source at any level | The project root, the folder that holds the project's configs. In Fabric, a project under the default lakehouse resolves to a `Files/...` path in that lakehouse. |
 | YAML column set `path`, at any level | The project root, the same as a source `path`. |
-| Delta source `alias`, target `alias` or `path` | Spark's default filesystem, unchanged. In a Fabric notebook that is the attached default lakehouse, so `Tables/stg_customers` is that lakehouse's table. Run locally, it is the process's working directory. |
+| Delta source `alias`, target `alias` or `path` | Spark's default filesystem, unchanged (a `/lakehouse/<mount>/` path excepted, see above). In a Fabric notebook that is the attached default lakehouse, so `Tables/stg_customers` is that lakehouse's table. Run locally, it is the process's working directory. |
 
 A value with no `/` and no `://`, such as `staging.stg_customers`, is a table name
 that Spark resolves through the metastore. Absolute paths and URIs such as
-`abfss://...` are used as given, except that a source read from a
-`/lakehouse/default/...` path is translated to its `abfss://` form. To address a
+`abfss://...` are used as given, except that a `/lakehouse/<mount>/...` path, for
+a source, lookup, column set, target or export, resolves to the session's mounted
+lakehouse as an `abfss://` URI. To address a
 table in another lakehouse, use a [connection](../../guides/connections.md)
 instead of a path.
 
@@ -1581,9 +1583,10 @@ post_steps:
 ## connections
 
 Named OneLake connection declarations. Connections identify a Fabric workspace
-and lakehouse by GUID or variable reference. Sources, targets, and exports can
-then refer to a connection by name instead of embedding raw GUIDs or
-`abfss://` paths inline.
+and lakehouse by name or by GUID (both the same form, `R207` otherwise), as
+literals, `${param.*}` or `${fabric.*}` references. Sources, targets, exports,
+lookups and column sets can then refer to a connection by name instead of
+embedding GUIDs or `abfss://` paths inline.
 
 Connections cascade from project to loom to weave to thread. When the same name is defined
 at multiple levels, the most-specific level wins.

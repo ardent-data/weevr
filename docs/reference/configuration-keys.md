@@ -120,7 +120,7 @@ The project document, `weevr.yaml` (`kind: project`). See
 | `run_store` | `RunStore` | `None` | Run-store settings; omitted means the container default |
 | `params` | `dict[str, ParamSpec]` | `None` | Typed params every loom, weave and thread sees |
 | `strict_params` | `bool` | `None` | Enforce the params contract project-wide (`P120`, `P121`) |
-| `connections` | `dict[str, Connection]` | `None` | Named connections every config sees |
+| `connections` | `dict[str, OneLakeConnection]` | `None` | Named connections every config sees |
 | `audit_templates` | `dict[str, AuditTemplate]` | `None` | Named audit column templates every config sees |
 | `defaults` | `dict[str, any]` | `None` | Defaults cascaded into every loom, weave and thread |
 | `lookups` | `dict[str, Lookup]` | `None` | Named lookups every config sees |
@@ -723,7 +723,7 @@ project, loom or weave). The two modes are mutually exclusive.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | `Literal["delta", "yaml"]` | *required* | Source type |
-| `alias` | `str` | `None` | Registered table alias. One of `alias` or `connection` is required when `type="delta"`. Mutually exclusive with `connection`. |
+| `alias` | `str` | `None` | Registered table alias. One of `alias`, `connection` or `table` alone is required when `type="delta"`. Mutually exclusive with `connection`. |
 | `path` | `str` | `None` | File path to the YAML mapping file. Required when `type="yaml"`. |
 | `connection` | `str` | `None` | Reference to a named connection defined at the project, loom, or weave level. Only valid for `type="delta"`. Mutually exclusive with `alias`. |
 | `schema` | `str` | `None` | Schema name within the connection's lakehouse. Only valid alongside `connection`. |

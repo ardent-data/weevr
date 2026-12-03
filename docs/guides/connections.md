@@ -335,7 +335,8 @@ exports:
 ```
 
 !!! note "Export connections"
-    The `connection` field on exports is only valid when `type: delta`.
+    The `connection` field on exports, and `table:` alone, are only valid when
+    `type: delta`.
     Parquet, CSV, JSON, and ORC exports use `path:` instead.
 
 ## Cascade and override
