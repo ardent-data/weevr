@@ -248,37 +248,34 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> dict[str, Any]:
 
 
 def _write_stored_run(result: Any) -> None:
-    """Write the loom run as the stored-run fixture: its tree plus the rest of the facade.
+    """Write the loom run as the stored-run fixture: its tree, summary and thread models.
 
-    ``telemetry.json`` is the run's ``RunTelemetry``. ``run_facade.json`` holds what the
-    renderer reads beyond telemetry (status, the engine result without its telemetry,
-    the thread models); ``test_tree.py`` re-attaches the tree's nodes to it.
+    ``telemetry.json`` is the run's ``RunTelemetry`` and ``run-summary.json`` its
+    ``RunSummary``. ``thread_models.json`` holds the only part of the render that
+    is not in the tree: the config-derived thread models. ``test_tree.py``
+    rebuilds the result from the tree and renders it.
     """
+    from weevr.telemetry.summary import RunSummary
+
     STORED_RUN.mkdir(parents=True, exist_ok=True)
     (STORED_RUN / "telemetry.json").write_text(
         result.telemetry.model_dump_json(indent=2) + "\n", encoding="utf-8"
     )
-    no_telemetry = {
-        "telemetry": True,
-        "weave_results": {
-            "__all__": {"telemetry": True, "thread_results": {"__all__": {"telemetry"}}}
-        },
+    summary = RunSummary.from_telemetry(
+        result.telemetry,
+        config_name=result.config_name,
+        config_kind=result.config_type,
+        config_version="2.0",
+    )
+    (STORED_RUN / "run-summary.json").write_text(
+        summary.model_dump_json(indent=2) + "\n", encoding="utf-8"
+    )
+    thread_models = {
+        name: model.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        for name, model in result.thread_models.items()
     }
-    facade = {
-        "status": result.status,
-        "mode": str(result.mode),
-        "config_type": result.config_type,
-        "config_name": result.config_name,
-        "duration_ms": result.duration_ms,
-        "diagnostics": [d.to_dict() for d in result.diagnostics],
-        "detail": result.detail.model_dump(mode="json", exclude=no_telemetry),
-        "thread_models": {
-            name: model.model_dump(mode="json", by_alias=True, exclude_unset=True)
-            for name, model in result.thread_models.items()
-        },
-    }
-    (STORED_RUN / "run_facade.json").write_text(
-        json.dumps(facade, indent=2) + "\n", encoding="utf-8"
+    (STORED_RUN / "thread_models.json").write_text(
+        json.dumps(thread_models, indent=2) + "\n", encoding="utf-8"
     )
 
 

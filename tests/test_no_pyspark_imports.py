@@ -406,3 +406,18 @@ def test_telemetry_tree_without_engine_wheel() -> None:
     with _block_engine_wheel():
         tree = importlib.import_module("weevr.telemetry.tree")
         assert {"RunTelemetry", "LoomNode", "WeaveNode", "ThreadNode"} <= set(dir(tree))
+
+
+@pytest.mark.parametrize("blocker", [_block_pyspark, _block_engine_wheel])
+def test_run_summary_without_engine_wheel(blocker) -> None:
+    """The run summary derives from a tree in a core-only install, without Spark."""
+    with blocker():
+        span_mod = importlib.import_module("weevr.telemetry.span")
+        tree_mod = importlib.import_module("weevr.telemetry.tree")
+        summary_mod = importlib.import_module("weevr.telemetry.summary")
+        span = span_mod.ExecutionSpan(trace_id="a" * 32, span_id="b" * 16, name="thread:t")
+        tree = tree_mod.RunTelemetry(
+            trace_id="a" * 32, root=tree_mod.ThreadNode(span=span, status="success")
+        )
+        summary = summary_mod.RunSummary.from_telemetry(tree, config_name="t", config_kind="thread")
+        assert summary.status == "success"

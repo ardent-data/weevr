@@ -2,7 +2,8 @@
 """Generate JSON Schema files from weevr Pydantic models.
 
 Exports Thread, Weave, Loom, Warp and Project schemas to docs/schema/ as individual
-JSON files plus a combined weevr.json bundle.
+JSON files plus a combined weevr.json bundle, and the output-artifact schemas (the
+run summary and the run telemetry tree, as serialized) to docs/schema/output/.
 
 Usage:
     python scripts/generate_schema.py          # Generate schema files
@@ -16,6 +17,7 @@ import sys
 from pathlib import Path
 
 SCHEMA_DIR = Path(__file__).resolve().parent.parent / "docs" / "schema"
+OUTPUT_DIR = SCHEMA_DIR / "output"
 
 MODELS = {
     "thread": "weevr.model.thread:Thread",
@@ -23,6 +25,13 @@ MODELS = {
     "loom": "weevr.model.loom:Loom",
     "warp": "weevr.model.warp:WarpConfig",
     "project": "weevr.model.project:Project",
+}
+
+# Output artifacts: what a run writes, described as serialized (computed fields
+# included). Plain strict shapes, not part of the combined config bundle.
+OUTPUT_MODELS = {
+    "run-summary": "weevr.telemetry.summary:RunSummary",
+    "telemetry": "weevr.telemetry.tree:RunTelemetry",
 }
 
 
@@ -33,17 +42,53 @@ def _import_model(dotted: str) -> type:
     return getattr(module, class_name)
 
 
-def generate() -> dict[str, dict]:
-    """Generate JSON Schema dicts for all registered models."""
+def _schemas(models: dict[str, str], mode: str) -> dict[str, dict]:
+    """JSON Schema dicts of ``models`` in pydantic's ``mode`` (validation or serialization)."""
     schemas: dict[str, dict] = {}
-    for name, dotted in MODELS.items():
+    for name, dotted in models.items():
         try:
             model_cls = _import_model(dotted)
         except (ImportError, AttributeError) as exc:
             print(f"ERROR: failed to import {dotted}: {exc}", file=sys.stderr)
             sys.exit(1)
-        schemas[name] = model_cls.model_json_schema()
+        schemas[name] = model_cls.model_json_schema(mode=mode)
     return schemas
+
+
+def generate() -> dict[str, dict]:
+    """Generate JSON Schema dicts for all registered config models."""
+    return _schemas(MODELS, "validation")
+
+
+def generate_output() -> dict[str, dict]:
+    """Generate JSON Schema dicts for the output artifacts, as serialized."""
+    return _schemas(OUTPUT_MODELS, "serialization")
+
+
+def _render(schema: dict) -> str:
+    """A schema as its committed file text."""
+    return json.dumps(schema, indent=2, sort_keys=False) + "\n"
+
+
+def write_output_schemas(schemas: dict[str, dict]) -> None:
+    """Write the output-artifact schema files to docs/schema/output/."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    for name, schema in schemas.items():
+        (OUTPUT_DIR / f"{name}.json").write_text(_render(schema), encoding="utf-8")
+
+
+def check_output_schemas(schemas: dict[str, dict]) -> bool:
+    """Compare the output-artifact schemas against committed files. True if up-to-date."""
+    all_ok = True
+    for name, schema in schemas.items():
+        path = OUTPUT_DIR / f"{name}.json"
+        if not path.exists():
+            print(f"MISSING: {path}")
+            all_ok = False
+        elif path.read_text(encoding="utf-8") != _render(schema):
+            print(f"STALE:   {path}")
+            all_ok = False
+    return all_ok
 
 
 def write_schemas(schemas: dict[str, dict]) -> None:
@@ -94,14 +139,17 @@ def main() -> None:
     """Generate or check JSON Schema files."""
     check_mode = "--check" in sys.argv
     schemas = generate()
+    output = generate_output()
 
     if check_mode:
-        if check_schemas(schemas):
+        config_ok = check_schemas(schemas)
+        if check_output_schemas(output) and config_ok:
             print("JSON schemas are up-to-date.")
         else:
             print(
                 "\nJSON schemas are out of date. This usually means a model "
-                "file under packages/weevr/src/weevr/model/ was changed without regenerating "
+                "file under packages/weevr-core/src/weevr/model/ or a telemetry model under "
+                "packages/weevr-core/src/weevr/telemetry/ was changed without regenerating "
                 "the schemas.\n\n"
                 "To fix, run locally:\n\n"
                 "    uv run python scripts/generate_schema.py\n\n"
@@ -111,7 +159,11 @@ def main() -> None:
             sys.exit(1)
     else:
         write_schemas(schemas)
-        print(f"Generated {len(schemas) + 1} schema files in {SCHEMA_DIR}/")
+        write_output_schemas(output)
+        print(
+            f"Generated {len(schemas) + 1} schema files in {SCHEMA_DIR}/ "
+            f"and {len(output)} in {OUTPUT_DIR}/"
+        )
 
 
 if __name__ == "__main__":

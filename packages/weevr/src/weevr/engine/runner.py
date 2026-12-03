@@ -677,6 +677,7 @@ def execute_weave(
                                     thread_collectors.get(name),
                                     weave_span_id,
                                     failure_diagnostics(exc),
+                                    error=error_msg,
                                 ),
                                 error=error_msg,
                             )
@@ -789,6 +790,8 @@ def execute_weave(
         variables=variable_ctx.snapshot(),
         resolved_params=params,
         diagnostics=weave_diagnostics,
+        status=status,
+        threads_skipped=threads_skipped,
     )
 
     logger.debug(
@@ -812,6 +815,7 @@ def failed_thread_node(
     collector: SpanCollector | None,
     parent_span_id: str | None,
     diagnostics: list[Diagnostic],
+    error: str | None = None,
 ) -> ThreadNode | None:
     """The node of a thread that raised: its ERROR span, the spans under it, its errors.
 
@@ -820,6 +824,7 @@ def failed_thread_node(
         parent_span_id: The span the thread span was opened under (its
             weave's, or ``None`` for a thread run on its own).
         diagnostics: The error diagnostics that failed the thread.
+        error: The error text recorded on the node.
 
     Returns:
         The node, or ``None`` when the run is traceless or the thread
@@ -838,7 +843,11 @@ def failed_thread_node(
     if span is None:
         return None
     return ThreadNode(
-        span=span, child_spans=collector.descendants(span.span_id), diagnostics=diagnostics
+        span=span,
+        child_spans=collector.descendants(span.span_id),
+        diagnostics=diagnostics,
+        status="failure",
+        error=error,
     )
 
 
@@ -852,12 +861,16 @@ def _build_weave_telemetry(
     variables: dict[str, Any] | None = None,
     resolved_params: dict[str, Any] | None = None,
     diagnostics: list[Diagnostic] | None = None,
+    status: Literal["success", "failure", "partial"] | None = None,
+    threads_skipped: list[str] | None = None,
 ) -> WeaveNode | None:
     """Build the weave's telemetry node from its thread results.
 
     The node's child spans are the collector's spans recorded under the
     weave span outside its threads (hook, lookup and column-set spans);
-    *diagnostics* are the ones raised at weave level.
+    *diagnostics* are the ones raised at weave level. *status* and
+    *threads_skipped* are the weave's outcome; the skip reasons are read
+    from the skipped threads' results.
     """
     if collector is None:
         return None
@@ -897,6 +910,13 @@ def _build_weave_telemetry(
         variables=variables or {},
         resolved_params=resolved_params,
         diagnostics=diagnostics or [],
+        status=status,
+        threads_skipped=threads_skipped or [],
+        skip_reasons={
+            tr.thread_name: tr.skip_reason
+            for tr in thread_results
+            if tr.status == "skipped" and tr.skip_reason is not None
+        },
     )
 
 
@@ -1235,6 +1255,7 @@ def execute_loom(
             collector,
             resolved_params=params,
             diagnostics=loom_diagnostics,
+            status=loom_status,
         )
 
     logger.debug(
@@ -1259,12 +1280,15 @@ def _build_loom_telemetry(
     collector: SpanCollector,
     resolved_params: dict[str, Any] | None = None,
     diagnostics: list[Diagnostic] | None = None,
+    status: Literal["success", "failure", "partial"] | None = None,
 ) -> LoomNode:
     """Build the loom's telemetry node from its weave results.
 
     The node's child spans are the collector's spans recorded under the
     loom span outside its weaves (loom hook, lookup and column-set spans);
-    *diagnostics* are the ones raised at loom level.
+    *diagnostics* are the ones raised at loom level. *status* is the loom's
+    outcome; skipped weaves and their reasons are read from the weave
+    results.
     """
     from weevr.telemetry.span import ExecutionSpan, generate_span_id
 
@@ -1297,4 +1321,11 @@ def _build_loom_telemetry(
         weaves=weaves,
         resolved_params=resolved_params,
         diagnostics=diagnostics or [],
+        status=status,
+        weaves_skipped=[wr.weave_name for wr in weave_results if wr.status == "skipped"],
+        skip_reasons={
+            wr.weave_name: wr.skip_reason
+            for wr in weave_results
+            if wr.status == "skipped" and wr.skip_reason is not None
+        },
     )

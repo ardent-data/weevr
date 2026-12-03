@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, PlainSerializer, PlainValidator, WithJsonSchema
 
+from weevr.config.param_provenance import ParamProvenance, ParamSource, ParamTier
 from weevr.diagnostics.record import Diagnostic
 from weevr.model.base import FrozenBase
 from weevr.telemetry.payloads import HookResult, LookupResult
@@ -173,6 +174,60 @@ class StepRecord(FrozenBase):
         )
 
 
+class ParamOrigin(FrozenBase):
+    """Where the run root's value for one param came from. Holds no value.
+
+    Read from the load's param provenance
+    (:class:`weevr.config.param_provenance.ParamProvenance`): names, tiers
+    and locations only.
+
+    Attributes:
+        source: Where the value came from: ``runtime``, ``pin``,
+            ``inherited``, ``default`` or ``fallback``.
+        tier: The kind of config whose declaration won (``project``,
+            ``loom``, ``weave`` or ``thread``); ``None`` when no config
+            declares the name or the tier is unknown.
+        file: The declaring file; ``None`` when undeclared or unknown.
+        pointer: The JSON pointer of the declaration in ``file``; ``None``
+            when undeclared.
+        pin_entry: The entry that pinned the value, when it traces to a
+            pin; else ``None``.
+        pin_file: The file holding that entry; ``None`` without a pin or
+            when unknown.
+        pin_pointer: The JSON pointer of the pin in ``pin_file``; ``None``
+            without a pin.
+    """
+
+    source: ParamSource
+    tier: ParamTier | None = None
+    file: str | None = None
+    pointer: str | None = None
+    pin_entry: str | None = None
+    pin_file: str | None = None
+    pin_pointer: str | None = None
+
+    @classmethod
+    def of(cls, record: ParamProvenance) -> ParamOrigin:
+        """Copy a load-time param provenance record into its telemetry form.
+
+        Args:
+            record: The param's provenance at the run root.
+
+        Returns:
+            The origin, with the declaration and pin flattened.
+        """
+        spec, pin = record.spec, record.pin
+        return cls(
+            source=record.source,
+            tier=spec.tier if spec else None,
+            file=spec.file if spec else None,
+            pointer=spec.pointer if spec else None,
+            pin_entry=pin.entry if pin else None,
+            pin_file=pin.file if pin else None,
+            pin_pointer=pin.pointer if pin else None,
+        )
+
+
 class _Node(FrozenBase):
     """Fields and behavior every tree node shares.
 
@@ -247,6 +302,10 @@ class ThreadNode(_Node):
         cdc_deletes: Target rows the CDC merge deleted or soft-deleted.
         resolved_params: Runtime parameter values that drove this execution.
             Populated on the outermost node only (thread-level runs).
+        param_provenance: By param name, where the run root's value came
+            from (names and locations, never values). Set on the outermost
+            node of a run started through ``Context.run``; ``None``
+            otherwise.
         audit_columns_applied: Names of audit columns injected into the output
             DataFrame for this thread.
         export_results: Per-export write results, one per export configured
@@ -263,6 +322,23 @@ class ThreadNode(_Node):
         steps: The thread's pipeline steps in plan order — ``with:`` CTE
             steps first, then the main pipeline; row counts only when
             per-step counting is on.
+        status: Outcome of the thread: ``"success"`` or ``"failure"``
+            (a skipped thread has no node; its weave lists it in
+            ``threads_skipped``). ``None`` for a node built outside the
+            engine.
+        error: The error text of a failed thread (the coded error is in
+            ``diagnostics``); ``None`` otherwise.
+        write_mode: The write mode used (``overwrite``, ``append``,
+            ``merge``); ``None`` when the thread did not write.
+        target_path: Physical path of the table written; ``None`` when the
+            thread did not write.
+        output_schema: Column names and Spark type strings of the output,
+            captured before the write; ``None`` when not captured.
+
+    A thread's connections and the other registry entries it sees carry
+    their declaring tier as ``weevr.registry.<block>.<name>.tier``
+    attributes on its span (``weevr.registry.connections.<name>.tier`` for
+    a connection), set when the run's tree is assembled by ``Context.run``.
     """
 
     kind: Literal["thread"] = "thread"
@@ -282,6 +358,7 @@ class ThreadNode(_Node):
     cdc_updates: int | None = None
     cdc_deletes: int | None = None
     resolved_params: dict[str, Any] | None = None
+    param_provenance: dict[str, ParamOrigin] | None = None
     audit_columns_applied: list[str] = []
     export_results: list[ExportResult] = []
     warp_name: str | None = None
@@ -293,6 +370,11 @@ class ThreadNode(_Node):
     drift_mode: str | None = None
     drift_action_taken: str | None = None
     steps: list[StepRecord] = []
+    status: Literal["success", "failure"] | None = None
+    error: str | None = None
+    write_mode: str | None = None
+    target_path: str | None = None
+    output_schema: list[tuple[str, str]] | None = None
 
 
 class WeaveNode(_Node):
@@ -307,6 +389,17 @@ class WeaveNode(_Node):
         variables: Final variable values at end of weave execution.
         resolved_params: Runtime parameter values that drove this execution.
             Populated on the outermost node only (weave-level runs).
+        param_provenance: By param name, where the run root's value came
+            from; see :attr:`ThreadNode.param_provenance`.
+        status: Outcome of the weave: ``"success"``, ``"failure"`` or
+            ``"partial"`` (a weave skipped by its condition has no node; its
+            loom lists it in ``weaves_skipped``). ``None`` for a node built
+            outside the engine.
+        threads_skipped: Names of the threads that did not run — skipped by
+            their condition or after an upstream failure — in skip order.
+            They have no node.
+        skip_reasons: By thread name, the condition expression that skipped
+            the thread; threads skipped after a failure are not listed.
     """
 
     kind: Literal["weave"] = "weave"
@@ -316,6 +409,10 @@ class WeaveNode(_Node):
     column_set_results: list[ColumnSetResult] = []
     variables: dict[str, Any] = {}
     resolved_params: dict[str, Any] | None = None
+    param_provenance: dict[str, ParamOrigin] | None = None
+    status: Literal["success", "failure", "partial"] | None = None
+    threads_skipped: list[str] = []
+    skip_reasons: dict[str, str] = {}
 
     def _children(self) -> list[_Node]:
         """Thread nodes in insertion order."""
@@ -330,11 +427,23 @@ class LoomNode(_Node):
         weaves: Per-weave nodes keyed by weave name.
         resolved_params: Runtime parameter values that drove this execution.
             Populated on the outermost node only (loom-level runs).
+        param_provenance: By param name, where the run root's value came
+            from; see :attr:`ThreadNode.param_provenance`.
+        status: Outcome of the loom: ``"success"``, ``"failure"`` or
+            ``"partial"``; ``None`` for a node built outside the engine.
+        weaves_skipped: Names of the weaves their condition skipped, in
+            loom order. They have no node.
+        skip_reasons: By weave name, the condition expression that skipped
+            the weave.
     """
 
     kind: Literal["loom"] = "loom"
     weaves: dict[str, WeaveNode] = {}
     resolved_params: dict[str, Any] | None = None
+    param_provenance: dict[str, ParamOrigin] | None = None
+    status: Literal["success", "failure", "partial"] | None = None
+    weaves_skipped: list[str] = []
+    skip_reasons: dict[str, str] = {}
 
     def _children(self) -> list[_Node]:
         """Weave nodes in insertion order."""

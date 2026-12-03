@@ -1,0 +1,93 @@
+{
+  "version": "1",
+  "run_id": "2c5ffdbe1f82d44ce586a8f3b33ffed2",
+  "correlation_id": null,
+  "project_id": null,
+  "project_name": null,
+  "config_name": "l_loom",
+  "config_kind": "loom",
+  "source_kind": null,
+  "engine_version": null,
+  "config_version": "2.0",
+  "mode": "execute",
+  "status": "success",
+  "started_at": "2026-12-03T22:41:42.663005Z",
+  "ended_at": "2026-12-03T22:41:45.880096Z",
+  "duration_ms": 3217.091,
+  "error": null,
+  "weaves": [
+    {
+      "name": "l_weave",
+      "path": "l_loom/l_weave",
+      "status": "success",
+      "duration_ms": 3216.831,
+      "threads": 2,
+      "threads_failed": 0,
+      "threads_skipped": 0,
+      "skip_reason": null,
+      "error": null
+    }
+  ],
+  "threads": [
+    {
+      "name": "l_a",
+      "path": "l_loom/l_weave/l_a",
+      "weave": "l_weave",
+      "status": "success",
+      "duration_ms": 2039.052,
+      "rows_read": 3,
+      "rows_written": 2,
+      "rows_quarantined": 1,
+      "load_mode": "full",
+      "write_mode": "overwrite",
+      "mode_reason": "full",
+      "target": "/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_a",
+      "validations_failed": 1,
+      "assertions_failed": 0,
+      "assertions_errored": 0,
+      "skip_reason": null,
+      "error": null
+    },
+    {
+      "name": "l_b",
+      "path": "l_loom/l_weave/l_b",
+      "weave": "l_weave",
+      "status": "success",
+      "duration_ms": 598.895,
+      "rows_read": 2,
+      "rows_written": 2,
+      "rows_quarantined": 0,
+      "load_mode": "full",
+      "write_mode": "overwrite",
+      "mode_reason": "full",
+      "target": "/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_b",
+      "validations_failed": 0,
+      "assertions_failed": 0,
+      "assertions_errored": 0,
+      "skip_reason": null,
+      "error": null
+    }
+  ],
+  "totals": {
+    "weaves": 1,
+    "threads": 2,
+    "threads_succeeded": 2,
+    "threads_failed": 0,
+    "threads_skipped": 0,
+    "rows_read": 5,
+    "rows_written": 4,
+    "rows_written_unknown": 0,
+    "rows_quarantined": 1,
+    "validations_failed": 1,
+    "assertions_failed": 0,
+    "assertions_errored": 0
+  },
+  "diagnostics": [],
+  "diagnostic_counts": {
+    "error": 0,
+    "warning": 0,
+    "info": 0
+  },
+  "sink_errors": 0,
+  "artifacts": {}
+}

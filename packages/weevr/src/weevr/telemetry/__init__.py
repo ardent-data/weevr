@@ -76,6 +76,7 @@ from weevr.telemetry.span import (  # noqa: E402
     generate_span_id,
     generate_trace_id,
 )
+from weevr.telemetry.summary import RunSummary  # noqa: E402
 from weevr.telemetry.tree import (  # noqa: E402
     LoomNode,
     RunTelemetry,
@@ -120,4 +121,6 @@ __all__ = [
     "LoomNode",
     "WeaveNode",
     "ThreadNode",
+    # Run summary
+    "RunSummary",
 ]

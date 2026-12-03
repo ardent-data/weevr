@@ -1020,6 +1020,72 @@ class TestLoomTelemetry:
         assert "w2" in result.telemetry.weaves
 
 
+class TestNodeOutcome:
+    """Weave, loom and failed-thread nodes record their outcome."""
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_failed_thread_node_holds_status_and_error(self, mock_exec):
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        mock_exec.side_effect = _failing_thread(RuntimeError("boom"))
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("w", threads, _entries("A"))
+        result = execute_weave(
+            _MOCK_SPARK, plan, threads, collector=SpanCollector(generate_trace_id())
+        )
+        node = result.thread_results[0].telemetry
+        assert node is not None
+        assert node.status == "failure"
+        assert node.error == result.thread_results[0].error
+        assert result.telemetry is not None
+        assert result.telemetry.status == "failure"
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_weave_node_lists_skipped_threads_and_reasons(self, mock_exec):
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        mock_exec.side_effect = lambda spark, thread, **kw: _make_result(thread.name)
+        threads = {"A": _make_thread("A"), "B": _make_thread("B")}
+        plan = build_plan("w", threads, _entries("A", "B"))
+        result = execute_weave(
+            _MOCK_SPARK,
+            plan,
+            threads,
+            thread_conditions={"B": ConditionSpec(when="false")},
+            collector=SpanCollector(generate_trace_id()),
+        )
+        node = result.telemetry
+        assert node is not None
+        assert node.status == "success"
+        assert node.threads_skipped == ["B"]
+        assert node.skip_reasons == {"B": "false"}
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_loom_node_lists_skipped_weaves(self, mock_exec):
+        mock_exec.side_effect = lambda spark, thread, **kw: _make_result(thread.name)
+        loom = Loom.model_validate(
+            {
+                "name": "l",
+                "config_version": "2.0",
+                "weaves": ["w1", {"name": "w2", "condition": {"when": "false"}}],
+            }
+        )
+        weaves = {
+            "w1": Weave.model_validate({"config_version": "2.0", "name": "w1", "threads": ["t1"]}),
+            "w2": Weave.model_validate({"config_version": "2.0", "name": "w2", "threads": ["t2"]}),
+        }
+        threads = {"w1": {"t1": _make_thread("t1")}, "w2": {"t2": _make_thread("t2")}}
+        result = execute_loom(_MOCK_SPARK, loom, weaves, threads)
+        node = result.telemetry
+        assert node is not None
+        assert node.status == "success"
+        assert node.weaves_skipped == ["w2"]
+        assert node.skip_reasons == {"w2": "false"}
+        assert node.weaves["w1"].status == "success"
+
+
 # ---------------------------------------------------------------------------
 # CacheManager unit tests
 # ---------------------------------------------------------------------------
