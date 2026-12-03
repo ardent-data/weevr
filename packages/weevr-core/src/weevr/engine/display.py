@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -13,6 +14,8 @@ from weevr.model.pipeline import STEP_TYPES
 
 if TYPE_CHECKING:
     from weevr.model.thread import Thread
+
+logger = logging.getLogger(__name__)
 
 # Plans are duck-typed here: the shape is weevr.engine.planner.ExecutionPlan, but
 # planner imports this module for its dag() and notebook rendering, so an import
@@ -2416,6 +2419,7 @@ def render_plan_html(
                 flow_svg = render_flow_svg(thread_model)
                 parts.append(f"<div>{flow_svg}</div>")
             except Exception:
+                logger.debug("Plan flow diagram unavailable for '%s'", tname, exc_info=True)
                 parts.append(f'<span style="{_S_NONE}">(flow diagram unavailable)</span>')
             parts.append(_render_plan_warp_summary(thread_model))
             parts.append("</div></details>")
@@ -2438,6 +2442,13 @@ _STATUS_BADGE_MAP = {
     "failure": _S_BADGE_FAILURE,
     "partial": _S_BADGE_PARTIAL,
     "skipped": _S_BADGE_SKIPPED,
+}
+
+# Errored (could not evaluate) reads amber, apart from failed (did not hold).
+_ASSERTION_BADGE_MAP = {
+    "passed": _S_BADGE_SUCCESS,
+    "failed": _S_BADGE_FAILURE,
+    "errored": _S_BADGE_PARTIAL,
 }
 
 
@@ -2682,9 +2693,10 @@ def _render_assertion_table(assertion_results: list[Any] | None) -> str:
     for ar in assertion_results:
         atype = html.escape(str(getattr(ar, "assertion_type", "")))
         severity = html.escape(str(getattr(ar, "severity", "")))
-        passed = getattr(ar, "passed", False)
+        status = str(getattr(ar, "status", ""))
         details = html.escape(str(getattr(ar, "details", "")))
-        result_badge = _status_badge("success" if passed else "failure")
+        style = _ASSERTION_BADGE_MAP.get(status, _S_BADGE)
+        result_badge = f'<span style="{style}">{html.escape(status)}</span>'
         parts.append(
             f'<tr><td style="{_S_TD}">{atype}</td>'
             f'<td style="{_S_TD}">{severity}</td>'
@@ -3023,7 +3035,7 @@ def _render_execute_thread_detail(
             flow_svg = render_flow_svg(thread_model)
             parts.append(f"<div>{flow_svg}</div>")
         except Exception:
-            pass  # SVG is best-effort; don't break the report
+            logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
     # Data flow waterfall SVG
     if telemetry:
@@ -3031,7 +3043,7 @@ def _render_execute_thread_detail(
             wf_svg = render_waterfall_svg(tr, telemetry, mode="execute")
             parts.append(f"<div>{wf_svg}</div>")
         except Exception:
-            pass  # SVG is best-effort; don't break the report
+            logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
     # Pipeline steps
     steps_table = _render_steps_table(getattr(telemetry, "steps", None))
@@ -3155,7 +3167,7 @@ def _render_execute_html(result: Any) -> str:
             parts.append(f'<h4 style="{_S_H4}">Execution DAG</h4>')
             parts.append(f"<div>{dag_svg}</div>")
         except Exception:
-            pass  # SVG is best-effort; don't break the report
+            logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
     # Execution timeline (weave/loom)
     if config_type == "weave" and detail:
@@ -3167,7 +3179,7 @@ def _render_execute_html(result: Any) -> str:
             parts.append(f'<h4 style="{_S_H4}">Execution Timeline</h4>')
             parts.append(f"<div>{tl_svg}</div>")
         except Exception:
-            pass  # SVG is best-effort; don't break the report
+            logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
     elif config_type == "loom" and detail:
         # Render timeline for each weave in the loom
         weave_results = getattr(detail, "weave_results", []) or []
@@ -3184,7 +3196,7 @@ def _render_execute_html(result: Any) -> str:
                 parts.append(f'<h4 style="{_S_H4}">Timeline: {wname_esc}</h4>')
                 parts.append(f"<div>{tl_svg}</div>")
             except Exception:
-                pass  # SVG is best-effort; don't break the report
+                logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
     # Thread results summary table
     if thread_results:
@@ -3483,7 +3495,7 @@ def _render_preview_html(result: Any) -> str:
                 flow_svg = render_flow_svg(thread_model)
                 parts.append(f"<div>{flow_svg}</div>")
             except Exception:
-                pass  # SVG is best-effort; don't break the report
+                logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
         # Data flow waterfall SVG (partial: preview mode)
         if meta:
@@ -3498,7 +3510,7 @@ def _render_preview_html(result: Any) -> str:
                 wf_svg = render_waterfall_svg(pr, pt, mode="preview")
                 parts.append(f"<div>{wf_svg}</div>")
             except Exception:
-                pass  # SVG is best-effort; don't break the report
+                logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
         # Pipeline steps (from preview metadata; sample-scoped counts)
         steps_table = _render_steps_table(meta.get("steps"))

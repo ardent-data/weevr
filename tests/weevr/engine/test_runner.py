@@ -245,6 +245,28 @@ class TestWeaveRunnerFailureHandling:
         assert result.status == "failure"
 
     @patch("weevr.engine.runner.execute_thread")
+    def test_thread_failure_logged_at_error_with_traceback(self, mock_exec, caplog):
+        """A failed thread is logged at ERROR with its exception attached."""
+        import logging
+
+        def side_effect(spark, thread, **kwargs):
+            raise ExecutionError(f"{thread.name} failed", thread_name=thread.name)
+
+        mock_exec.side_effect = side_effect
+        with caplog.at_level(logging.ERROR, logger="weevr.engine.runner"):
+            result = _run_weave({"A": _make_thread("A")})
+
+        assert result.status == "failure"
+        failed = [
+            r
+            for r in caplog.records
+            if r.name == "weevr.engine.runner" and r.levelno == logging.ERROR
+        ]
+        assert len(failed) == 1
+        assert failed[0].exc_info is not None
+        assert isinstance(failed[0].exc_info[1], ExecutionError)
+
+    @patch("weevr.engine.runner.execute_thread")
     def test_mix_success_and_failure_partial_status(self, mock_exec):
         """Some succeed, some fail → status='partial'."""
 

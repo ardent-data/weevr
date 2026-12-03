@@ -653,6 +653,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "rows-written-unknown",
         "A successful write's row count could not be attributed, so it is reported as unknown.",
     ),
+    # E120–E123 are reserved for the telemetry sinks and run files.
+    _platform_warning(
+        "E124",
+        "advisory-check-failed",
+        "A post-write advisory check could not run; the exception class is in `expected`.",
+    ),
     # Q2xx — validation rules
     _data(
         "Q201",

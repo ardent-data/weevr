@@ -118,6 +118,8 @@ class RemoteSource(UriSource):
             except Exception as exc:  # commons-io missing or read failed
                 raise OSError(f"Failed to read {self._uri}: {exc}") from exc
         finally:
+            # Silenced: the read already succeeded or is raising; a failed
+            # close of a read-only stream has nothing left to report.
             with contextlib.suppress(Exception):
                 stream.close()
 

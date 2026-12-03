@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from weevr.telemetry.results import (
     AssertionResult,
+    AssertionStatus,
     ExportResult,
     ValidationResult,
 )
@@ -51,22 +52,39 @@ class TestAssertionResult:
         ar = AssertionResult(
             assertion_type="row_count",
             severity="warn",
-            passed=True,
+            status=AssertionStatus.PASSED,
             details="Row count 1000 within bounds [100, 10000]",
         )
-        assert ar.passed is True
+        assert ar.status is AssertionStatus.PASSED
         assert ar.columns is None
 
     def test_with_columns(self) -> None:
         ar = AssertionResult(
             assertion_type="column_not_null",
             severity="fatal",
-            passed=False,
+            status="failed",
             details="Column 'email' has 3 nulls",
             columns=["email"],
         )
         assert ar.columns == ["email"]
         assert ar.severity == "fatal"
+        assert ar.status is AssertionStatus.FAILED
+
+    def test_status_values(self) -> None:
+        # Errored (could not evaluate) is distinct from failed (evaluated, false).
+        assert [s.value for s in AssertionStatus] == ["passed", "failed", "errored"]
+
+    def test_status_round_trips_as_string(self) -> None:
+        ar = AssertionResult(
+            assertion_type="row_count", severity="warn", status="errored", details="x"
+        )
+        assert ar.model_dump(mode="json")["status"] == "errored"
+        assert AssertionResult.model_validate_json(ar.model_dump_json()) == ar
+
+    def test_status_is_required(self) -> None:
+        # The v1 ``passed`` boolean is gone; an outcome must name its status.
+        with pytest.raises(ValidationError):
+            AssertionResult(assertion_type="row_count", severity="warn", details="x")  # type: ignore[call-arg]
 
 
 class TestExportResult:

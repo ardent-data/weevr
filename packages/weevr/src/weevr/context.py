@@ -1290,8 +1290,6 @@ class Context:
         sample_rows: int = 100,
     ) -> RunResult:
         """Execute with sampled data — no writes, no assertions."""
-        import contextlib
-
         from weevr.operations.hashing import compute_keys
         from weevr.operations.pipeline import ObservationRegistry, run_pipeline
         from weevr.operations.pipeline._observations import (
@@ -1399,11 +1397,13 @@ class Context:
                 meta: PreviewThreadMetadata = {
                     "output_schema": [(name, str(dtype)) for name, dtype in df.dtypes],
                 }
-                with contextlib.suppress(Exception):
+                try:
                     meta["samples"] = {"output": df.limit(10).toPandas().to_dict("records")}
+                except Exception as exc:
+                    run_problems.append(_preview_capture_failed(thread_name, "sample", exc))
                 # Harvest the steps after the sampling action fulfilled the
                 # observations. Sample-scoped by construction (no write in
-                # preview). Deliberately OUTSIDE the samples suppress with
+                # preview). Deliberately OUTSIDE the samples guard with
                 # its own guard: a harvest failure records E112 and degrades — it
                 # must never demote the thread to errors. Skipped entirely
                 # when the sample capture failed: no action executed the
@@ -1429,14 +1429,17 @@ class Context:
                     if harvest_timeout is not None:
                         run_problems.append(harvest_timeout)
                 # Row count captured once here so rendering never has to
-                # compute it. Rides its own suppress — a flaky count must
-                # degrade to a missing key (renderers show "(unavailable)"),
-                # never demote the whole thread to errors via the outer try.
-                # Unlike the harvest above, deliberately NOT gated on the
-                # sample capture: every metadata key degrades independently,
-                # so a thread can render a count without a sample table.
-                with contextlib.suppress(Exception):
+                # compute it. Rides its own guard — a flaky count must
+                # degrade to a missing key (renderers show "(unavailable)")
+                # and an E112, never demote the whole thread to errors via
+                # the outer try. Unlike the harvest above, deliberately NOT
+                # gated on the sample capture: every metadata key degrades
+                # independently, so a thread can render a count without a
+                # sample table.
+                try:
                     meta["row_count"] = df.count()
+                except Exception as exc:
+                    run_problems.append(_preview_capture_failed(thread_name, "row count", exc))
                 preview_metadata[thread_name] = meta
             except Exception as exc:
                 failed = True
@@ -1569,6 +1572,27 @@ def _engine_version() -> str | None:
         return importlib.metadata.version("weevr")
     except importlib.metadata.PackageNotFoundError:
         return None
+
+
+def _preview_capture_failed(thread_name: str, what: str, exc: Exception) -> Diagnostic:
+    """E112 for a preview metadata capture that failed; the key is left absent.
+
+    Args:
+        thread_name: The previewed thread.
+        what: What was being captured, for the message.
+        exc: The exception the capture raised.
+
+    Returns:
+        The run-level ``E112`` diagnostic, naming the thread as its node.
+    """
+    logger.debug("Preview %s capture failed for thread '%s'", what, thread_name, exc_info=True)
+    return diagnostic(
+        "E112",
+        f"Preview {what} capture failed for thread '{thread_name}'; it is absent: "
+        f"{failure_reason(exc)}",
+        node=thread_name,
+        expected=[type(exc).__name__],
+    )
 
 
 def _display_kind(location: ConfigSource) -> str:

@@ -1,5 +1,7 @@
 """Tests for fact target validation."""
 
+import logging
+
 import pytest
 from pyspark.sql import SparkSession
 from pyspark.sql.types import IntegerType, StructField, StructType
@@ -199,9 +201,11 @@ class TestCheckFactSentinels:
         assert all(d.expected == ("sk_customer",) for d in diagnostics)
         assert spark_action_counter["total"] == 1
 
-    def test_aggregation_failure_swallowed_as_advisory(self, spark: SparkSession, monkeypatch):
-        """A failing sentinel aggregation returns no diagnostics and
-        raises nothing — the check is advisory only."""
+    def test_aggregation_failure_recorded_as_advisory(
+        self, spark: SparkSession, monkeypatch, caplog
+    ):
+        """A failing sentinel aggregation raises nothing — the check is
+        advisory only — but records why as an E124 warning."""
         from spark_helpers import dataframe_class
 
         DataFrame = dataframe_class()
@@ -214,8 +218,10 @@ class TestCheckFactSentinels:
 
         monkeypatch.setattr(DataFrame, "agg", _boom)
         fact_config = FactConfig(foreign_keys=["sk_customer"])
-        diagnostics = check_fact_sentinels(df, fact_config)
-        assert diagnostics == []
+        with caplog.at_level(logging.WARNING, logger="weevr.operations.fact"):
+            diagnostics = check_fact_sentinels(df, fact_config)
+        assert [(d.code, d.expected) for d in diagnostics] == [("E124", ("RuntimeError",))]
+        assert any(r.levelno == logging.WARNING and r.exc_info for r in caplog.records)
 
     def test_absent_fk_columns_skipped(
         self, spark: SparkSession, spark_action_counter: dict[str, int]

@@ -681,7 +681,7 @@ def execute_weave(
                                 error=error_msg,
                             )
                         )
-                        logger.debug("Thread '%s' failed: %s", name, exc)
+                        logger.error("Thread '%s' failed: %s", name, exc, exc_info=exc)
 
                         # Resolve on_failure: use thread config, fall back to abort_weave
                         thread_cfg = threads[name]

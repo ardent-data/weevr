@@ -2212,6 +2212,36 @@ write:
         assert "samples" not in meta
         assert "steps" not in meta
         assert result.preview_data is not None and "pdeg" in result.preview_data
+        # The failed sample is recorded, not silent.
+        e112 = [d for d in result.diagnostics if d.code == "E112"]
+        assert [(d.node, d.expected) for d in e112] == [("pdeg", ("RuntimeError",))]
+
+    def test_preview_row_count_failure_records_e112(
+        self,
+        spark: SparkSession,
+        tmp_path: Path,
+        one_row_src: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # A failed row count degrades to a missing key, recorded as E112.
+        from spark_helpers import dataframe_class
+
+        DataFrame = dataframe_class()
+
+        def _boom(self):  # type: ignore[no-untyped-def]
+            raise RuntimeError("count unavailable")
+
+        _sample_without_pandas(monkeypatch)
+        monkeypatch.setattr(DataFrame, "count", _boom)
+        tgt = str(tmp_path / "tgt_prc112")
+        yaml_path = _create_thread_yaml(tmp_path, "prc112", one_row_src, tgt)
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        result = ctx.run(yaml_path, mode="preview")
+
+        assert result.status == "success", result.warnings
+        assert "row_count" not in (result.preview_metadata or {}).get("prc112", {})
+        e112 = [d for d in result.diagnostics if d.code == "E112"]
+        assert [(d.node, d.expected) for d in e112] == [("prc112", ("RuntimeError",))]
 
     def test_preview_harvest_failure_records_e112(
         self,

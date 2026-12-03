@@ -1,5 +1,6 @@
 """Telemetry result models — validation, assertion, export and column-set results."""
 
+from enum import StrEnum
 from typing import Literal
 
 from weevr.model.base import FrozenBase
@@ -29,20 +30,34 @@ class ValidationResult(FrozenBase):
     applied: bool = True
 
 
+class AssertionStatus(StrEnum):
+    """Outcome of a single post-execution assertion.
+
+    ``errored`` means the assertion could not be evaluated (the target could
+    not be read, or evaluating it raised); it is distinct from ``failed``,
+    where the assertion was evaluated and did not hold.
+    """
+
+    PASSED = "passed"
+    FAILED = "failed"
+    ERRORED = "errored"
+
+
 class AssertionResult(FrozenBase):
     """Outcome of a single post-execution assertion.
 
     Attributes:
         assertion_type: Type of assertion (row_count, column_not_null, unique, expression).
         severity: Configured severity level.
-        passed: Whether the assertion passed.
+        status: Passed, failed (evaluated and did not hold), or errored
+            (could not be evaluated).
         details: Human-readable outcome description.
         columns: Columns involved, if applicable.
     """
 
     assertion_type: str
     severity: Severity
-    passed: bool
+    status: AssertionStatus
     details: str
     columns: list[str] | None = None
 

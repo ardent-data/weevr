@@ -588,6 +588,12 @@ Preview failed for a thread; the run's status is partial or failure.
 
 A successful write's row count could not be attributed, so it is reported as unknown.
 
+### E124
+
+`advisory-check-failed` · warning · stable
+
+A post-write advisory check could not run; the exception class is in `expected`.
+
 ## P1xx — Variables and parameters
 
 ### P101

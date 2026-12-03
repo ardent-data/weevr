@@ -115,7 +115,7 @@ for vr in thread_telem.validation_results:
     print(f"Rule: {vr.rule_name}, passed: {vr.rows_passed}, failed: {vr.rows_failed}")
 
 for ar in thread_telem.assertion_results:
-    print(f"Assertion: {ar.assertion_type}, passed: {ar.passed}, details: {ar.details}")
+    print(f"Assertion: {ar.assertion_type}, status: {ar.status}, details: {ar.details}")
 ```
 
 These objects are Pydantic models, so you can serialize them to JSON with

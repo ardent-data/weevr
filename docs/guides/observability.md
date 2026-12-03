@@ -336,7 +336,10 @@ every v1 field to its new home.
   `RunResult.warnings`. Merge-based paths (dimensions, CDC, merge
   write mode) retain direct counts.
 - **validation_results** -- Per-rule pass/fail counts and severity
-- **assertion_results** -- Post-write assertion outcomes
+- **assertion_results** -- Post-write assertion outcomes; each `status`
+  is `passed`, `failed`, or `errored` (the assertion could not be
+  evaluated, recorded as `E111` on the thread's node). Assertions report
+  only: neither `failed` nor `errored` changes the thread's status
 - **load_mode** -- The load mode used (full, incremental, CDC)
 - **watermark_column**, **watermark_previous_value**,
   **watermark_new_value** -- Watermark state for incremental loads

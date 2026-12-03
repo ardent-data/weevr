@@ -266,6 +266,7 @@ def read_observation(
     try:
         return active.read(observation, label)
     except Exception:
+        logger.debug("Observation read failed for '%s'", label, exc_info=True)
         return None
     finally:
         if own:

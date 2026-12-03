@@ -641,6 +641,8 @@ class TestFactValidation:
         assert result.status == "success"
         assert spark.read.format("delta").load(tgt).count() == 1
         assert any(r.name == "weevr.operations.fact" for r in caplog.records)
+        assert result.telemetry is not None
+        assert [(d.code, d.node) for d in result.telemetry.diagnostics] == [("E114", "fact_warn")]
 
     def test_advisory_evaluates_written_table_not_pipeline_frame(
         self, spark: SparkSession, tmp_delta_path, fact_src, caplog
@@ -694,8 +696,8 @@ class TestFactValidation:
     def test_advisory_read_failure_never_fails_run(
         self, spark: SparkSession, tmp_delta_path, fact_src, caplog, monkeypatch
     ) -> None:
-        """A failing post-write table read degrades to a debug log; the
-        run still succeeds."""
+        """A failing post-write table read never fails the run; it is
+        recorded as an E124 warning on the thread's node."""
         import weevr.engine.executor as executor_mod
 
         tgt = tmp_delta_path("fact_boom_tgt")
@@ -706,13 +708,17 @@ class TestFactValidation:
         monkeypatch.setattr(executor_mod, "read_delta", _unreadable)
 
         thread = self._fact_thread("fact_boom", fact_src, tgt, ["sk_customer"])
-        with caplog.at_level(logging.WARNING, logger="weevr.operations.fact"):
+        with caplog.at_level(logging.WARNING, logger="weevr.engine.executor"):
             result = execute_thread(spark, thread)
 
         assert result.status == "success"
         assert spark.read.format("delta").load(tgt).count() == 1
-        assert not any(
-            r.name == "weevr.operations.fact" and r.levelno == logging.WARNING
+        assert result.telemetry is not None
+        assert [(d.code, d.node, d.expected) for d in result.telemetry.diagnostics] == [
+            ("E124", "fact_boom", ("RuntimeError",))
+        ]
+        assert any(
+            r.name == "weevr.engine.executor" and r.levelno == logging.WARNING and r.exc_info
             for r in caplog.records
         )
 

@@ -892,6 +892,16 @@
       "docs_anchor": "e119"
     },
     {
+      "code": "E124",
+      "name": "advisory-check-failed",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A post-write advisory check could not run; the exception class is in `expected`.",
+      "docs_anchor": "e124"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

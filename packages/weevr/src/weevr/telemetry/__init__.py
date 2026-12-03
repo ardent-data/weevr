@@ -61,6 +61,7 @@ from weevr.telemetry.payloads import (  # noqa: E402
 )
 from weevr.telemetry.results import (  # noqa: E402
     AssertionResult,
+    AssertionStatus,
     ExportResult,
     ValidationResult,
 )
@@ -111,6 +112,7 @@ __all__ = [
     # Telemetry results
     "ValidationResult",
     "AssertionResult",
+    "AssertionStatus",
     "ExportResult",
     # Telemetry tree
     "RunTelemetry",

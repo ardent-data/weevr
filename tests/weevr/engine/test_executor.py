@@ -422,7 +422,64 @@ class TestExecuteThreadAssertions:
 
         assert result.telemetry is not None
         assert len(result.telemetry.assertion_results) == 1
-        assert result.telemetry.assertion_results[0].passed is True
+        assert result.telemetry.assertion_results[0].status == "passed"
+
+    def test_failed_assertion_does_not_fail_thread(
+        self, spark: SparkSession, tmp_delta_path, two_row_src
+    ) -> None:
+        # Assertions report; they never change the thread's status, even at
+        # error severity. No diagnostic: the assertion was evaluated.
+        tgt = tmp_delta_path("assert_fail_tgt")
+        assertions = [Assertion(type="row_count", max=1, severity="error")]
+        thread = _make_thread("assert_fail", two_row_src, tgt, assertions=assertions)
+        result = execute_thread(spark, thread)
+
+        assert result.status == "success"
+        assert result.telemetry is not None
+        assert result.telemetry.assertion_results[0].status == "failed"
+        assert result.telemetry.diagnostics == []
+
+    def test_errored_assertion_records_e111_on_thread_node(
+        self, spark: SparkSession, tmp_delta_path, two_row_src
+    ) -> None:
+        # An assertion that cannot be evaluated is errored, not failed, and is
+        # recorded on the thread's node; like a failed one it leaves the
+        # thread's status alone.
+        tgt = tmp_delta_path("assert_err_tgt")
+        assertions = [
+            Assertion(type="expression", expression=SparkExpr("INVALID_SQL !!!"), severity="error"),
+            Assertion(type="row_count", min=1),
+        ]
+        thread = _make_thread("assert_err", two_row_src, tgt, assertions=assertions)
+        result = execute_thread(spark, thread)
+
+        assert result.status == "success"
+        assert result.telemetry is not None
+        statuses = [r.status for r in result.telemetry.assertion_results]
+        assert statuses == ["errored", "passed"]
+        e111 = [d for d in result.telemetry.diagnostics if d.code == "E111"]
+        assert len(e111) == 1
+        assert e111[0].node == "assert_err"
+        assert e111[0].expected == ("ParseException",)
+
+    def test_unreadable_target_errors_every_assertion(
+        self, spark: SparkSession, tmp_delta_path, two_row_src, monkeypatch
+    ) -> None:
+        from weevr.operations import assertions as assertions_mod
+
+        def _unreadable(spark_arg, path_arg):  # type: ignore[no-untyped-def]
+            raise RuntimeError("target unreadable")
+
+        monkeypatch.setattr(assertions_mod, "read_delta", _unreadable)
+        tgt = tmp_delta_path("assert_unread_tgt")
+        assertions = [Assertion(type="row_count", min=1), Assertion(type="unique", columns=["id"])]
+        thread = _make_thread("assert_unread", two_row_src, tgt, assertions=assertions)
+        result = execute_thread(spark, thread)
+
+        assert result.telemetry is not None
+        assert [r.status for r in result.telemetry.assertion_results] == ["errored", "errored"]
+        e111 = [d for d in result.telemetry.diagnostics if d.code == "E111"]
+        assert [(d.node, d.expected) for d in e111] == [("assert_unread", ("RuntimeError",))]
 
 
 class TestExecuteThreadLookups:
@@ -642,6 +699,35 @@ class TestExecuteThreadExports:
 
 class TestThreadResourceLifecycle:
     """Thread-level resource lifecycle in execute_thread."""
+
+    def test_cleanup_logs_failed_unpersist_and_releases_the_rest(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Release stays best-effort, but a failed unpersist leaves a trace.
+        import logging
+
+        from weevr.engine.executor import _ThreadCleanup
+
+        released: list[str] = []
+
+        class _Frame:
+            def __init__(self, name: str, fails: bool) -> None:
+                self.name, self.fails = name, fails
+
+            def unpersist(self) -> None:
+                if self.fails:
+                    raise RuntimeError("unpersist failed")
+                released.append(self.name)
+
+        cleanup = _ThreadCleanup(
+            cdc_window=_Frame("cdc", fails=True), working_frame=_Frame("working", fails=False)
+        )
+        with caplog.at_level(logging.DEBUG, logger="weevr.engine.executor"):
+            cleanup.release()
+
+        assert released == ["working"]
+        failed = [r for r in caplog.records if r.levelno == logging.DEBUG and r.exc_info]
+        assert len(failed) == 1
 
     def test_thread_pre_steps_run_before_execution(
         self, spark: SparkSession, tmp_delta_path, one_row_src
@@ -1984,6 +2070,60 @@ class TestCaptureSamplesGate:
         # The attempt is what the flag governs; content requires pandas
         # (present on Fabric, optional in dev) and stays suppressed-on-error
         assert len(topandas_spy) >= 1
+
+    @staticmethod
+    def _sampling_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+        from spark_helpers import dataframe_class
+
+        def _boom(self):  # type: ignore[no-untyped-def]
+            raise RuntimeError("sampling unavailable")
+
+        monkeypatch.setattr(dataframe_class(), "toPandas", _boom)
+
+    def test_output_sample_failure_records_e112(
+        self, spark: SparkSession, tmp_delta_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A failed sample degrades to no sample, recorded on the thread's node.
+        self._sampling_fails(monkeypatch)
+        src = tmp_delta_path("cs_src_e112")
+        tgt = tmp_delta_path("cs_tgt_e112")
+        spark.createDataFrame([{"id": 1}]).write.format("delta").save(src)
+
+        result = execute_thread(spark, self._thread(src, tgt), capture_samples=True)
+
+        assert result.status == "success"
+        assert result.samples is None or "output" not in result.samples
+        assert result.telemetry is not None
+        assert [(d.code, d.node, d.expected) for d in result.telemetry.diagnostics] == [
+            ("E112", "sample_t", ("RuntimeError",))
+        ]
+
+    def test_quarantine_sample_failure_records_e112(
+        self, spark: SparkSession, tmp_delta_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._sampling_fails(monkeypatch)
+        src = tmp_delta_path("cs_src_q112")
+        tgt = tmp_delta_path("cs_tgt_q112")
+        spark.createDataFrame([{"id": 1}, {"id": -1}]).write.format("delta").save(src)
+        thread = Thread.model_validate(
+            {
+                "name": "sample_q",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [],
+                "validations": [{"rule": "id > 0", "severity": "error", "name": "pos"}],
+                "target": {"path": tgt},
+                "write": {"mode": "overwrite"},
+            }
+        )
+
+        result = execute_thread(spark, thread, capture_samples=True)
+
+        assert result.status == "success"
+        assert result.telemetry is not None
+        codes = [(d.code, d.node) for d in result.telemetry.diagnostics]
+        # One for the quarantine sample, one for the output sample.
+        assert codes == [("E112", "sample_q"), ("E112", "sample_q")]
 
     def test_display_hint_when_samples_absent(self, spark: SparkSession, tmp_delta_path) -> None:
         src = tmp_delta_path("cs_src_hint")

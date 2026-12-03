@@ -94,7 +94,7 @@ class TestThreadNode:
             ],
             assertion_results=[
                 AssertionResult(
-                    assertion_type="row_count", severity="warn", passed=True, details="ok"
+                    assertion_type="row_count", severity="warn", status="passed", details="ok"
                 )
             ],
             export_results=[
@@ -109,7 +109,7 @@ class TestThreadNode:
             ],
         )
         assert node.validation_results[0].rows_failed == 1
-        assert node.assertion_results[0].passed
+        assert node.assertion_results[0].status == "passed"
         assert node.export_results[0].name == "archive"
 
     def test_duration_delegates_to_span(self) -> None:

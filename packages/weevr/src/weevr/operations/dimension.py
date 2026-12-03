@@ -7,7 +7,6 @@ target configuration.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -628,8 +627,11 @@ def _execute_versioned_merge(
         merger.execute()
     finally:
         for frame in cached:
-            with contextlib.suppress(Exception):
+            try:
                 frame.unpersist()
+            except Exception:
+                # Best-effort: a frame left cached costs memory, never correctness.
+                logger.debug("Unpersisting a dimension merge frame failed", exc_info=True)
     if handle is not None:
         handle.mark_exists()
     return _populate_merge_result(result, handle, pre_version, versioned=True, closes=closes)

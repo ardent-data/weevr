@@ -122,7 +122,11 @@ by each node's `child_spans`.
 `ColumnSetResult` stay in `weevr.telemetry.results`. `HookResult`,
 `LookupResult` and `GateResult` are in `weevr.telemetry.payloads`.
 `HookResult.status` is the `HookStatus` enum; its values are the same
-strings as before. For an `expression` gate, `GateResult.measured_value`
+strings as before. `AssertionResult.passed` is replaced by
+`AssertionResult.status`, the `AssertionStatus` enum: `passed`, `failed`
+(evaluated and did not hold), or `errored` (could not be evaluated, with
+an `E111` diagnostic on the thread's node). `passed` is
+`status == "passed"`. For an `expression` gate, `GateResult.measured_value`
 is a string when Spark returns a value with no JSON form (a decimal or
 a date, for example).
 
@@ -137,7 +141,7 @@ a date, for example).
 | `AssertionResult` | `assertion_type` | `AssertionResult.assertion_type` (unchanged) |
 | `AssertionResult` | `columns` | `AssertionResult.columns` (unchanged) |
 | `AssertionResult` | `details` | `AssertionResult.details` (unchanged) |
-| `AssertionResult` | `passed` | `AssertionResult.passed` (unchanged) |
+| `AssertionResult` | `passed` | `AssertionResult.status` (the `AssertionStatus` enum: `passed`, `failed`, or `errored` when the assertion could not be evaluated) |
 | `AssertionResult` | `severity` | `AssertionResult.severity` (unchanged) |
 | `ExportResult` | `duration_ms` | `ExportResult.duration_ms` (unchanged) |
 | `ExportResult` | `error` | `ExportResult.error` (unchanged) |
