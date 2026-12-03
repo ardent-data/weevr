@@ -131,4 +131,4 @@ Exports only run after a successful primary write. If the primary write fails, n
 - **summary()**: shows per-export results with row count and status.
 - **Flow SVG**: export nodes appear as destinations fanning out from the preparation stage.
 - **Sankey waterfall**: export bands shown alongside the target band.
-- **Telemetry**: each export produces an `ExportResult` on `ThreadTelemetry`.
+- **Telemetry**: each export produces an `ExportResult` on the thread's `ThreadNode`.

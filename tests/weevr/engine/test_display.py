@@ -903,7 +903,7 @@ def _fake_span(*, start_ms: int = 0, end_ms: int = 1000) -> object:
     )()
 
 
-def _fake_thread_telemetry(
+def _fake_thread_node(
     *,
     rows_read: int = 100,
     rows_written: int = 90,
@@ -915,7 +915,7 @@ def _fake_thread_telemetry(
     assertion_results: list[object] | None = None,
     resolved_params: dict[str, object] | None = None,
 ) -> object:
-    """Build a duck-typed ThreadTelemetry."""
+    """Build a duck-typed ThreadNode."""
     return type(
         "TT",
         (),
@@ -1258,7 +1258,7 @@ class TestRenderTimelineSvg:
             tr = _fake_thread_result(
                 thread_name=name,
                 status=statuses[i],
-                telemetry=_fake_thread_telemetry(
+                telemetry=_fake_thread_node(
                     span=_fake_span(start_ms=i * 100, end_ms=(i + 1) * 200)
                 ),
             )
@@ -1324,7 +1324,7 @@ class TestRenderTimelineSvg:
 class TestRenderWaterfallSvg:
     def test_execute_mode_full(self) -> None:
         tr = _fake_thread_result(rows_written=90)
-        tt = _fake_thread_telemetry(rows_read=100, rows_after_transforms=95, rows_quarantined=5)
+        tt = _fake_thread_node(rows_read=100, rows_after_transforms=95, rows_quarantined=5)
         svg = render_waterfall_svg(tr, tt, mode="execute")
         assert "Rows read" in svg
         assert "After transforms" in svg
@@ -1333,14 +1333,14 @@ class TestRenderWaterfallSvg:
 
     def test_execute_mode_no_quarantine(self) -> None:
         tr = _fake_thread_result(rows_written=100)
-        tt = _fake_thread_telemetry(rows_read=100, rows_after_transforms=100, rows_quarantined=0)
+        tt = _fake_thread_node(rows_read=100, rows_after_transforms=100, rows_quarantined=0)
         svg = render_waterfall_svg(tr, tt, mode="execute")
         assert "Quarantined" not in svg
         assert "Target" in svg
 
     def test_preview_mode(self) -> None:
         tr = _fake_thread_result(rows_written=0)
-        tt = _fake_thread_telemetry(rows_read=50, rows_after_transforms=45)
+        tt = _fake_thread_node(rows_read=50, rows_after_transforms=45)
         svg = render_waterfall_svg(tr, tt, mode="preview")
         assert "Rows read" in svg
         assert "After transforms" in svg
@@ -1348,32 +1348,32 @@ class TestRenderWaterfallSvg:
 
     def test_zero_rows(self) -> None:
         tr = _fake_thread_result(rows_written=0)
-        tt = _fake_thread_telemetry(rows_read=0, rows_after_transforms=0)
+        tt = _fake_thread_node(rows_read=0, rows_after_transforms=0)
         svg = render_waterfall_svg(tr, tt, mode="execute")
         assert "<svg" in svg
 
     def test_valid_xml(self) -> None:
         tr = _fake_thread_result(rows_written=90)
-        tt = _fake_thread_telemetry()
+        tt = _fake_thread_node()
         svg = render_waterfall_svg(tr, tt, mode="execute")
         ET.fromstring(svg)
 
     def test_thousands_separator(self) -> None:
         tr = _fake_thread_result(rows_written=1_500_000)
-        tt = _fake_thread_telemetry(rows_read=2_000_000, rows_after_transforms=1_800_000)
+        tt = _fake_thread_node(rows_read=2_000_000, rows_after_transforms=1_800_000)
         svg = render_waterfall_svg(tr, tt, mode="execute")
         assert "2,000,000" in svg
         assert "1,500,000" in svg
 
     def test_dark_mode_css(self) -> None:
         tr = _fake_thread_result(rows_written=90)
-        tt = _fake_thread_telemetry()
+        tt = _fake_thread_node()
         svg = render_waterfall_svg(tr, tt, mode="execute")
         assert "prefers-color-scheme:dark" in svg
 
     def test_forced_dark(self) -> None:
         tr = _fake_thread_result(rows_written=90)
-        tt = _fake_thread_telemetry()
+        tt = _fake_thread_node()
         svg = render_waterfall_svg(tr, tt, mode="execute", dark=True)
         assert "prefers-color-scheme:dark" not in svg
 
@@ -1381,7 +1381,7 @@ class TestRenderWaterfallSvg:
         """Sankey shows export bands alongside target."""
         er = _fake_export_result(name="archive", rows_written=90)
         tr = _fake_thread_result(rows_written=90)
-        tt = _fake_thread_telemetry(rows_read=100, rows_after_transforms=95)
+        tt = _fake_thread_node(rows_read=100, rows_after_transforms=95)
         tt.export_results = [er]  # type: ignore[attr-defined]
         svg = render_waterfall_svg(tr, tt, mode="execute")
         assert "Target" in svg
@@ -1389,7 +1389,7 @@ class TestRenderWaterfallSvg:
 
     def test_forced_light(self) -> None:
         tr = _fake_thread_result(rows_written=90)
-        tt = _fake_thread_telemetry()
+        tt = _fake_thread_node()
         svg = render_waterfall_svg(tr, tt, mode="execute", dark=False)
         assert "prefers-color-scheme:dark" not in svg
 
@@ -1401,10 +1401,10 @@ class TestRenderAnnotatedDagSvg:
         )
         trs = {
             "a": _fake_thread_result(
-                thread_name="a", status="success", telemetry=_fake_thread_telemetry()
+                thread_name="a", status="success", telemetry=_fake_thread_node()
             ),
             "b": _fake_thread_result(
-                thread_name="b", status="failure", telemetry=_fake_thread_telemetry()
+                thread_name="b", status="failure", telemetry=_fake_thread_node()
             ),
         }
         svg = render_annotated_dag_svg(plan, trs)
@@ -1417,7 +1417,7 @@ class TestRenderAnnotatedDagSvg:
         trs = {
             "a": _fake_thread_result(
                 thread_name="a",
-                telemetry=_fake_thread_telemetry(span=_fake_span(start_ms=0, end_ms=2500)),
+                telemetry=_fake_thread_node(span=_fake_span(start_ms=0, end_ms=2500)),
             )
         }
         svg = render_annotated_dag_svg(plan, trs)
@@ -1427,14 +1427,14 @@ class TestRenderAnnotatedDagSvg:
         plan = _make_plan(
             threads=["a", "b"], dependencies={"a": [], "b": ["a"]}, execution_order=[["a"], ["b"]]
         )
-        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_telemetry())}
+        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_node())}
         svg = render_annotated_dag_svg(plan, trs)
         # Should render without error — "b" has no badge
         assert "<svg" in svg
 
     def test_valid_xml(self) -> None:
         plan = _make_plan(threads=["a"], execution_order=[["a"]])
-        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_telemetry())}
+        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_node())}
         svg = render_annotated_dag_svg(plan, trs)
         ET.fromstring(svg)
 
@@ -1445,19 +1445,19 @@ class TestRenderAnnotatedDagSvg:
 
     def test_dark_mode_css(self) -> None:
         plan = _make_plan(threads=["a"], execution_order=[["a"]])
-        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_telemetry())}
+        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_node())}
         svg = render_annotated_dag_svg(plan, trs)
         assert "prefers-color-scheme:dark" in svg
 
     def test_forced_dark(self) -> None:
         plan = _make_plan(threads=["a"], execution_order=[["a"]])
-        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_telemetry())}
+        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_node())}
         svg = render_annotated_dag_svg(plan, trs, dark=True)
         assert "prefers-color-scheme:dark" not in svg
 
     def test_forced_light(self) -> None:
         plan = _make_plan(threads=["a"], execution_order=[["a"]])
-        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_telemetry())}
+        trs = {"a": _fake_thread_result(thread_name="a", telemetry=_fake_thread_node())}
         svg = render_annotated_dag_svg(plan, trs, dark=False)
         assert "prefers-color-scheme:dark" not in svg
 
@@ -1711,7 +1711,7 @@ class TestHtmlSectionRenderers:
     def test_row_counts(self) -> None:
         from weevr.engine.display import _render_row_counts
 
-        telem = _fake_thread_telemetry(rows_read=100, rows_after_transforms=95, rows_quarantined=5)
+        telem = _fake_thread_node(rows_read=100, rows_after_transforms=95, rows_quarantined=5)
         html_out = _render_row_counts(telem, rows_written=90)
         assert "Row Counts" in html_out
         assert "100" in html_out
@@ -1733,7 +1733,7 @@ class TestHtmlSectionRenderers:
 
 class TestCollapsibleLayout:
     def test_details_elements_in_execute(self) -> None:
-        tr = _fake_thread_result(telemetry=_fake_thread_telemetry())
+        tr = _fake_thread_result(telemetry=_fake_thread_node())
         detail = type("WR", (), {"thread_results": [tr]})()
         result = type(
             "R",
@@ -1756,7 +1756,7 @@ class TestCollapsibleLayout:
         assert "<summary" in html_out
 
     def test_failed_thread_auto_expanded(self) -> None:
-        tr = _fake_thread_result(status="failure", error="boom", telemetry=_fake_thread_telemetry())
+        tr = _fake_thread_result(status="failure", error="boom", telemetry=_fake_thread_node())
         detail = type("WR", (), {"thread_results": [tr]})()
         result = type(
             "R",
@@ -1778,7 +1778,7 @@ class TestCollapsibleLayout:
         assert "open" in html_out
 
     def test_successful_thread_collapsed(self) -> None:
-        tr = _fake_thread_result(status="success", telemetry=_fake_thread_telemetry())
+        tr = _fake_thread_result(status="success", telemetry=_fake_thread_node())
         detail = type("WR", (), {"thread_results": [tr]})()
         result = type(
             "R",
@@ -1832,7 +1832,7 @@ class TestCollapsibleLayout:
 
 class TestModeMatrix:
     def test_execute_mode_sections(self) -> None:
-        telem = _fake_thread_telemetry(
+        telem = _fake_thread_node(
             validation_results=[
                 type(
                     "VR",
@@ -2004,12 +2004,12 @@ class TestDataModelFields:
         assert tr.output_schema is None
         assert tr.samples is None
 
-    def test_thread_telemetry_new_fields(self) -> None:
-        from weevr.telemetry.results import ThreadTelemetry
+    def test_thread_node_fields(self) -> None:
         from weevr.telemetry.span import ExecutionSpan
+        from weevr.telemetry.tree import ThreadNode
 
         span = ExecutionSpan(trace_id="a" * 32, span_id="b" * 16, name="test")
-        tt = ThreadTelemetry(
+        tt = ThreadNode(
             span=span,
             rows_after_transforms=500,
             resolved_params={"env": "prod"},
@@ -2017,23 +2017,23 @@ class TestDataModelFields:
         assert tt.rows_after_transforms == 500
         assert tt.resolved_params == {"env": "prod"}
 
-    def test_weave_telemetry_resolved_params(self) -> None:
-        from weevr.telemetry.results import WeaveTelemetry
+    def test_weave_node_resolved_params(self) -> None:
         from weevr.telemetry.span import ExecutionSpan
+        from weevr.telemetry.tree import WeaveNode
 
         span = ExecutionSpan(trace_id="a" * 32, span_id="b" * 16, name="test")
-        wt = WeaveTelemetry(
+        wt = WeaveNode(
             span=span,
             resolved_params={"batch": "daily"},
         )
         assert wt.resolved_params == {"batch": "daily"}
 
-    def test_loom_telemetry_resolved_params(self) -> None:
-        from weevr.telemetry.results import LoomTelemetry
+    def test_loom_node_resolved_params(self) -> None:
         from weevr.telemetry.span import ExecutionSpan
+        from weevr.telemetry.tree import LoomNode
 
         span = ExecutionSpan(trace_id="a" * 32, span_id="b" * 16, name="test")
-        lt = LoomTelemetry(
+        lt = LoomNode(
             span=span,
             resolved_params={"region": "us"},
         )
@@ -2051,7 +2051,7 @@ class TestPartialData:
             status="failure",
             error="Connection timeout",
             rows_written=0,
-            telemetry=_fake_thread_telemetry(rows_read=0, rows_after_transforms=0),
+            telemetry=_fake_thread_node(rows_read=0, rows_after_transforms=0),
         )
         detail = type("WR", (), {"thread_results": [tr]})()
         result = type(
@@ -2075,7 +2075,7 @@ class TestPartialData:
 
     def test_missing_sections_omitted(self) -> None:
         # Thread with no schema, no samples, no watermark, no CDC
-        tr = _fake_thread_result(telemetry=_fake_thread_telemetry())
+        tr = _fake_thread_result(telemetry=_fake_thread_node())
         detail = type("WR", (), {"thread_results": [tr]})()
         result = type(
             "R",
@@ -2126,7 +2126,7 @@ class TestPartialData:
             status="failure",
             error="Write failed",
             rows_written=0,
-            telemetry=_fake_thread_telemetry(rows_read=100, rows_after_transforms=95),
+            telemetry=_fake_thread_node(rows_read=100, rows_after_transforms=95),
         )
         detail = type("WR", (), {"thread_results": [tr]})()
         result = type(

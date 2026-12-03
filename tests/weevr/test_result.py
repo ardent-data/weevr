@@ -1639,8 +1639,9 @@ class TestSummaryExports:
 
     def test_summary_shows_export_results(self) -> None:
         """Export results appear in execute summary."""
-        from weevr.telemetry.results import ExportResult, ThreadTelemetry
+        from weevr.telemetry.results import ExportResult
         from weevr.telemetry.span import ExecutionSpan, SpanStatus
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode
 
         span = ExecutionSpan(
             trace_id="a" * 32,
@@ -1658,7 +1659,7 @@ class TestSummaryExports:
             duration_ms=100.0,
             status="success",
         )
-        telem = ThreadTelemetry(
+        telem = ThreadNode(
             span=span,
             rows_read=500,
             rows_written=500,
@@ -1669,7 +1670,7 @@ class TestSummaryExports:
             mode=ExecutionMode.EXECUTE,
             config_type="thread",
             config_name="stg_orders",
-            telemetry=telem,
+            telemetry=RunTelemetry(trace_id=span.trace_id, root=telem),
         )
         text = result.summary()
         assert "Exports:" in text
@@ -1679,8 +1680,8 @@ class TestSummaryExports:
 
     def test_summary_no_exports(self) -> None:
         """No exports section when no export results."""
-        from weevr.telemetry.results import ThreadTelemetry
         from weevr.telemetry.span import ExecutionSpan, SpanStatus
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode
 
         span = ExecutionSpan(
             trace_id="a" * 32,
@@ -1690,13 +1691,13 @@ class TestSummaryExports:
             start_time=datetime.now(UTC),
             end_time=datetime.now(UTC),
         )
-        telem = ThreadTelemetry(span=span, rows_read=10, rows_written=10)
+        telem = ThreadNode(span=span, rows_read=10, rows_written=10)
         result = RunResult(
             status="success",
             mode=ExecutionMode.EXECUTE,
             config_type="thread",
             config_name="test",
-            telemetry=telem,
+            telemetry=RunTelemetry(trace_id=span.trace_id, root=telem),
         )
         text = result.summary()
         assert "Exports:" not in text

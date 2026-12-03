@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from weevr.model.project import Project
     from weevr.model.thread import Thread
     from weevr.model.weave import Weave
-    from weevr.telemetry.results import LoomTelemetry, ThreadTelemetry, WeaveTelemetry
+    from weevr.telemetry.tree import RunTelemetry
 
 
 class FormattedText(str):
@@ -87,7 +87,8 @@ class RunResult:
         config_name: Name derived from the config file path.
         duration_ms: Wall-clock duration in milliseconds.
         detail: Underlying engine result (execute mode only).
-        telemetry: Structured telemetry data (execute mode only).
+        telemetry: The run's telemetry tree, rooted at the node of the config
+            that ran (execute mode only).
         execution_plan: Resolved execution plans (plan mode only).
         preview_data: Output DataFrames keyed by thread name (preview mode only).
         diagnostics: Coded config problems: load warnings in every mode, and
@@ -151,7 +152,7 @@ class RunResult:
         config_name: str,
         duration_ms: int = 0,
         detail: ThreadResult | WeaveResult | LoomResult | None = None,
-        telemetry: ThreadTelemetry | WeaveTelemetry | LoomTelemetry | None = None,
+        telemetry: RunTelemetry | None = None,
         execution_plan: list[ExecutionPlan] | None = None,
         preview_data: dict[str, Any] | None = None,
         validation_errors: list[str] | None = None,
@@ -534,14 +535,15 @@ class RunResult:
                     )
                 )
 
+        root = getattr(self.telemetry, "root", None)
         if self.config_type == "thread":
-            _extract_from_thread_telem(self.telemetry)
+            _extract_from_thread_telem(root)
         elif self.config_type == "weave":
-            for tt in getattr(self.telemetry, "thread_telemetry", {}).values():
+            for tt in getattr(root, "threads", {}).values():
                 _extract_from_thread_telem(tt)
         elif self.config_type == "loom":
-            for wt in getattr(self.telemetry, "weave_telemetry", {}).values():
-                for tt in getattr(wt, "thread_telemetry", {}).values():
+            for wt in getattr(root, "weaves", {}).values():
+                for tt in getattr(wt, "threads", {}).values():
                     _extract_from_thread_telem(tt)
 
         return results

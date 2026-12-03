@@ -22,9 +22,10 @@ only after thread completion.
 - **SpanCollector** — A mutable container that holds finished spans for a
   given scope (thread, weave, or loom). Collectors merge upward after
   execution completes.
-- **Telemetry tree** — The `LoomTelemetry` → `WeaveTelemetry` →
-  `ThreadTelemetry` hierarchy returned on `RunResult.telemetry`. Each level
-  carries its own span, giving navigable parent-child access to the run.
+- **Telemetry tree** — The `RunTelemetry` returned on
+  `RunResult.telemetry`, rooted at a `LoomNode`, `WeaveNode` or
+  `ThreadNode`. Each node carries its own span, giving navigable
+  parent-child access to the run.
 
 ## How it works
 
@@ -124,20 +125,23 @@ The same pattern repeats at the weave → loom boundary.
 
 ### Telemetry tree composition
 
-The `telemetry.results` module provides the tree that execution attaches
+The `telemetry.tree` module provides the tree that execution attaches
 to the result objects returned by `ctx.run()`:
 
 | Model | Contains | Used for |
 |-------|----------|----------|
-| `LoomTelemetry` | Loom span + `dict[str, WeaveTelemetry]` | Root of the tree |
-| `WeaveTelemetry` | Weave span + `dict[str, ThreadTelemetry]` + hook/lookup/column-set results | Intermediate level |
-| `ThreadTelemetry` | Thread span + full metrics | Leaf nodes |
+| `RunTelemetry` | `trace_id`, `source_kind`, `correlation_id` + `root` node | The run |
+| `LoomNode` | Loom span + `weaves: dict[str, WeaveNode]` | Loom level |
+| `WeaveNode` | Weave span + `threads: dict[str, ThreadNode]` + hook/lookup/column-set results | Weave level |
+| `ThreadNode` | Thread span + full metrics | Leaf nodes |
 
-`ThreadTelemetry` carries the leaf detail: row counts
-(read/written/quarantined), validation and assertion results, watermark
-state, and CDC operation counts. Walking the tree gives navigable
-parent-child access; collecting each level's `span` attribute yields a
-flat list of `ExecutionSpan` objects suitable for export to
+`root` is whichever node matches the config that ran; each node's
+`kind` tells them apart when the tree is read back from JSON. Every
+node also keeps `child_spans`: the hook, lookup, column-set and CTE
+spans recorded under it. `ThreadNode` carries the leaf detail: row
+counts (read/written/quarantined), validation and assertion results,
+watermark state, and CDC operation counts. `to_spans()` flattens the
+tree into a list of `ExecutionSpan` objects suitable for export to
 OTel-compatible backends (see the custom telemetry sink how-to).
 
 ### Structured logging
@@ -169,10 +173,10 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 |--------|---------|----------------|
 | `telemetry/span.py` | weevr-core | `ExecutionSpan`, `SpanEvent`, `SpanStatus`, ID generators |
 | `telemetry/collector.py` | weevr | `SpanBuilder` (mutable), `SpanCollector` (accumulator) |
-| `telemetry/trace.py` | weevr-core | Legacy tree wrappers — not constructed by the engine; use the telemetry tree |
 | `telemetry/logging.py` | weevr | `StructuredJsonFormatter`, `configure_logging`, and the `LogLevel` → Python level mapping (`LogLevel` itself is defined in `weevr.model.execution` and re-exported from `weevr.telemetry`) |
 | `telemetry/payloads.py` | weevr-core | `HookResult`, `HookStatus`, `LookupResult`, `GateResult` |
-| `telemetry/results.py` | weevr-core | `ThreadTelemetry`, `WeaveTelemetry`, `LoomTelemetry`, `ValidationResult`, `AssertionResult`, `ExportResult`, `ColumnSetResult` |
+| `telemetry/tree.py` | weevr-core | `RunTelemetry`, `LoomNode`, `WeaveNode`, `ThreadNode` |
+| `telemetry/results.py` | weevr-core | `ValidationResult`, `AssertionResult`, `ExportResult`, `ColumnSetResult` |
 | `telemetry/events.py` | weevr-core | `LogEvent` model, `create_log_event` factory |
 
 ## Design decisions
@@ -188,10 +192,10 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
   sharing across threads and inclusion in result objects. `SpanBuilder`
   provides a natural accumulation API during execution. The `finish()` method
   enforces the transition from mutable to immutable.
-- **Two views of the same data** — The telemetry tree (`LoomTelemetry` →
-  `WeaveTelemetry` → `ThreadTelemetry`) provides hierarchical navigation
-  for programmatic access; collecting each level's span yields the flat
-  list used for serialization and export.
+- **Two views of the same data** — The telemetry tree (`LoomNode` →
+  `WeaveNode` → `ThreadNode`) provides hierarchical navigation for
+  programmatic access; `to_spans()` yields the flat list used for
+  serialization and export.
 
 ## Further reading
 

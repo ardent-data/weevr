@@ -73,6 +73,7 @@ from weevr.result import (
     with_derived_load_warnings,
 )
 from weevr.telemetry.logging import configure_logging
+from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
 
 logger = logging.getLogger(__name__)
 
@@ -519,6 +520,24 @@ class Context:
                 )
             )
 
+    def _run_telemetry(
+        self, root: LoomNode | WeaveNode | ThreadNode | None, correlation_id: str | None
+    ) -> RunTelemetry | None:
+        """Wrap the outermost telemetry node of an execute run as its ``RunTelemetry``.
+
+        Returns:
+            The run's telemetry, or ``None`` for a run that recorded none
+            (a traceless weave or loom).
+        """
+        if root is None:
+            return None
+        return RunTelemetry(
+            trace_id=root.span.trace_id,
+            root=root,
+            source_kind=self._project_root.kind,
+            correlation_id=correlation_id,
+        )
+
     def _run_attributes(
         self, correlation_id: str | None = None
     ) -> dict[str, str | int | float | bool]:
@@ -619,7 +638,7 @@ class Context:
                 config_type="thread",
                 config_name=loaded.config_name,
                 detail=engine_result,
-                telemetry=engine_result.telemetry,
+                telemetry=self._run_telemetry(engine_result.telemetry, correlation_id),
                 warnings=self._collect_thread_warnings(engine_result),
             )
             result.thread_models = MappingProxyType({loaded.config_name: model})
@@ -703,7 +722,7 @@ class Context:
                 config_type="weave",
                 config_name=loaded.config_name,
                 detail=engine_result,
-                telemetry=engine_result.telemetry,
+                telemetry=self._run_telemetry(engine_result.telemetry, correlation_id),
                 warnings=warnings + self._collect_thread_warnings(engine_result),
             )
             result.thread_models = MappingProxyType(dict(weave_threads))
@@ -760,7 +779,7 @@ class Context:
             config_type="loom",
             config_name=loaded.config_name,
             detail=engine_result,
-            telemetry=engine_result.telemetry,
+            telemetry=self._run_telemetry(engine_result.telemetry, correlation_id),
             warnings=all_warnings + self._collect_thread_warnings(engine_result),
         )
         merged_threads: dict[str, Any] = {}

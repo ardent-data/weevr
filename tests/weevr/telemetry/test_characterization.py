@@ -1,48 +1,55 @@
-"""Characterization goldens for the telemetry contract as it stands today.
+"""Characterization goldens for the telemetry contract.
 
-Pins four things so a later reshape is measured, not assumed:
+Recorded against the v1 shapes (``*Telemetry`` plus the ``*Trace`` wrappers) and
+kept unchanged since, so the unified tree is measured against them:
 
 * Span structure (``test_span_structure_*``): name, parent (as the parent's span
   name), status, sorted attribute keys and events for a thread-, weave- and
-  loom-root run. Spans come from ``ThreadTrace`` / ``WeaveTrace`` / ``LoomTrace``
-  ``.to_spans()``, built from the run's telemetry (the engine does not build
-  traces itself). Span ids, timestamps and attribute values are not recorded.
+  loom-root run. The v1 ``*Trace`` family carried only loom, weave and thread
+  spans; the tree's ``to_spans()`` restricted to those node spans must match
+  ``spans_<root>.json`` (span parity). Span ids, timestamps and attribute values
+  are not recorded.
 * Collector spans (``test_collector_span_structure``): the same structure from
   ``SpanCollector.get_spans()`` of the run's root collector, which also holds the
-  hook, lookup, CTE and column-set spans that the ``*Trace`` family does not.
-  The loom's collector is captured by wrapping ``SpanCollector`` in the runner.
+  hook, lookup, CTE and column-set spans. The tree carries those as each node's
+  ``child_spans``, so the tree's full ``to_spans()`` must match too
+  (``test_tree_span_structure``). The loom's collector is captured by wrapping
+  ``SpanCollector`` in the runner.
 * Rendered output (``test_render_*``): ``RunResult.summary()`` and
   ``render_result_html`` for the same runs (the weave and loom runs use two
   dependent threads, a materialized lookup, a CTE and pre/post hooks), with
   durations, timestamps, ids and temp paths normalized.
-* Public field inventory (``test_public_field_inventory``): every public field of
-  the telemetry/result classes, checked in as ``v1_public_fields.json``. Spark-free.
 
-Regenerating: set ``WEEVR_REGEN_GOLDENS=1`` to rewrite the golden files and the
-inventory from current behavior instead of asserting against them, e.g.
+The v1 public field inventory, ``v1_public_fields.json``, is a frozen record of
+the classes before the reshape; most of them no longer exist, so it is no longer
+regenerated. ``test_mapping_completeness.py`` checks the migration table covers it.
+
+Regenerating: set ``WEEVR_REGEN_GOLDENS=1`` to rewrite the golden files from
+current behavior instead of asserting against them, e.g.
 ``WEEVR_REGEN_GOLDENS=1 uv run pytest tests/weevr/telemetry/test_characterization.py -m ""``.
+The same run rewrites the stored-run fixture (``tests/fixtures/telemetry/``) from
+the loom run.
 """
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
-import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from weevr.telemetry.span import ExecutionSpan
-from weevr.telemetry.trace import LoomTrace, ThreadTrace, WeaveTrace
+from telemetry_goldens import (
+    GOLDENS,
+    STORED_RUN,
+    TMP_BASENAME,
+    node_spans,
+    normalize,
+    span_structure,
+)
 
-HERE = Path(__file__).parent
-GOLDENS = HERE / "goldens"
-# Shared by the tmp-dir fixture and the path normalizer; keep them in step.
-_TMP_BASENAME = "characterization"
-INVENTORY = HERE / "v1_public_fields.json"
 REGEN = os.environ.get("WEEVR_REGEN_GOLDENS") == "1"
 
 
@@ -59,121 +66,6 @@ def _check_text(path: Path, actual: str) -> None:
         pytest.skip(f"golden regenerated: {path.name}")
     assert path.exists(), f"missing golden {path}; run with WEEVR_REGEN_GOLDENS=1"
     assert actual == path.read_text(encoding="utf-8")
-
-
-# ---------------------------------------------------------------------------
-# Public field inventory (Spark-free)
-# ---------------------------------------------------------------------------
-
-_MODELS: list[tuple[str, str]] = [
-    ("ThreadTelemetry", "weevr.telemetry.results"),
-    ("WeaveTelemetry", "weevr.telemetry.results"),
-    ("LoomTelemetry", "weevr.telemetry.results"),
-    ("ThreadTrace", "weevr.telemetry.trace"),
-    ("WeaveTrace", "weevr.telemetry.trace"),
-    ("LoomTrace", "weevr.telemetry.trace"),
-    ("ExecutionSpan", "weevr.telemetry.span"),
-    ("SpanEvent", "weevr.telemetry.span"),
-    ("LogEvent", "weevr.telemetry.events"),
-    ("ValidationResult", "weevr.telemetry.results"),
-    ("AssertionResult", "weevr.telemetry.results"),
-    ("ExportResult", "weevr.telemetry.results"),
-    ("ColumnSetResult", "weevr.telemetry.results"),
-    ("HookResult", "weevr.telemetry.payloads"),
-    ("LookupResult", "weevr.telemetry.payloads"),
-    ("GateResult", "weevr.telemetry.payloads"),
-]
-
-
-def _generate_inventory() -> dict[str, dict[str, Any]]:
-    inventory: dict[str, dict[str, Any]] = {}
-    for name, module in _MODELS:
-        cls = getattr(importlib.import_module(module), name)
-        inventory[name] = {"module": module, "fields": sorted(cls.model_fields)}
-    # ThreadResult and RunResult are pinned for their ``warnings`` field only: it is the
-    # one field of theirs the telemetry reshape moves (warnings become diagnostics).
-    inventory["ThreadResult"] = {"module": "weevr.engine.result", "fields": ["warnings"]}
-    from weevr.engine.result import ThreadResult
-    from weevr.result import RunResult
-
-    assert "warnings" in ThreadResult.model_fields
-
-    assert "warnings" in RunResult.__slots__
-    inventory["RunResult"] = {"module": "weevr.result", "fields": ["warnings"]}
-    return dict(sorted(inventory.items()))
-
-
-def test_public_field_inventory() -> None:
-    _check_json(INVENTORY, _generate_inventory())
-
-
-# ---------------------------------------------------------------------------
-# Span-structure goldens (Spark)
-# ---------------------------------------------------------------------------
-
-
-def _span_structure(spans: list[ExecutionSpan]) -> list[dict[str, Any]]:
-    by_id = {s.span_id: s.name for s in spans}
-    rows = [
-        {
-            "name": s.name,
-            "parent": by_id.get(s.parent_span_id) if s.parent_span_id else None,
-            "status": str(s.status),
-            "attribute_keys": sorted(s.attributes),
-            "events": sorted(
-                [{"name": e.name, "attribute_keys": sorted(e.attributes)} for e in s.events],
-                key=lambda e: e["name"],
-            ),
-        }
-        for s in spans
-    ]
-    return sorted(rows, key=lambda r: (r["name"], r["parent"] or ""))
-
-
-def _thread_trace(tel: Any) -> ThreadTrace:
-    return ThreadTrace(span=tel.span, telemetry=tel)
-
-
-def _weave_trace(tel: Any) -> WeaveTrace:
-    return WeaveTrace(
-        span=tel.span,
-        threads={n: _thread_trace(t) for n, t in tel.thread_telemetry.items()},
-    )
-
-
-def _loom_trace(tel: Any) -> LoomTrace:
-    return LoomTrace(
-        span=tel.span,
-        weaves={n: _weave_trace(w) for n, w in tel.weave_telemetry.items()},
-    )
-
-
-# ---------------------------------------------------------------------------
-# Normalization for rendered output
-# ---------------------------------------------------------------------------
-
-_SUBS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"/[^\s\"'<>]*pytest-[^\s\"'<>]*"), "<TMP>"),
-    # Truncated tmp paths ("…9/characterization0/x") lose the pytest- prefix.
-    (re.compile(rf"[^\s\"'<>]*{_TMP_BASENAME}\d+/"), "<TMP>/"),
-    (re.compile(r"\b[0-9a-f]{32}\b"), "<TRACE_ID>"),
-    (re.compile(r"\b[0-9a-f]{16}\b"), "<SPAN_ID>"),
-    (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?"), "<TS>"),
-    (re.compile(r"\b\d+(\.\d+)?\s?(ms|s|m|h)\b"), "<DUR>"),
-    (re.compile(r"\b\d+m \d+s\b"), "<DUR>"),
-]
-
-
-_SVG = re.compile(r"<svg.*?</svg>", re.DOTALL)
-_SVG_NUM_ATTR = re.compile(r'="-?\d+(\.\d+)?"')
-
-
-def _normalize(text: str) -> str:
-    # Timeline bars are positioned from durations: blank numeric attributes inside SVG.
-    text = _SVG.sub(lambda m: _SVG_NUM_ATTR.sub('="N"', m.group(0)), text)
-    for pattern, repl in _SUBS:
-        text = pattern.sub(repl, text)
-    return text
 
 
 # ---------------------------------------------------------------------------
@@ -197,6 +89,10 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> dict[str, Any]:
     from weevr.result import ExecutionMode, RunResult
     from weevr.telemetry.collector import SpanCollector
     from weevr.telemetry.span import generate_trace_id
+    from weevr.telemetry.tree import RunTelemetry
+
+    def _run_telemetry(root: Any) -> RunTelemetry:
+        return RunTelemetry(trace_id=root.span.trace_id, root=root)
 
     def make_thread(name: str) -> Thread:
         src = tmp_delta_path(f"{name}_src")
@@ -227,7 +123,7 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> dict[str, Any]:
         config_name="t_thread",
         duration_ms=1,
         detail=t_res,
-        telemetry=t_res.telemetry,
+        telemetry=_run_telemetry(t_res.telemetry),
         thread_models={"t_thread": t_thread},
     )
 
@@ -318,7 +214,7 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> dict[str, Any]:
         config_name=weave.name,
         duration_ms=1,
         detail=w_res,
-        telemetry=w_res.telemetry,
+        telemetry=_run_telemetry(w_res.telemetry),
         thread_models=w_threads,
     )
 
@@ -342,16 +238,53 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> dict[str, Any]:
         config_name="l_loom",
         duration_ms=1,
         detail=l_res,
-        telemetry=l_res.telemetry,
+        telemetry=_run_telemetry(l_res.telemetry),
         thread_models=l_threads,
     )
     runs["_collectors"] = collectors
+    if REGEN:
+        _write_stored_run(runs["loom"])
     return runs
+
+
+def _write_stored_run(result: Any) -> None:
+    """Write the loom run as the stored-run fixture: its tree plus the rest of the facade.
+
+    ``telemetry.json`` is the run's ``RunTelemetry``. ``run_facade.json`` holds what the
+    renderer reads beyond telemetry (status, the engine result without its telemetry,
+    the thread models); ``test_tree.py`` re-attaches the tree's nodes to it.
+    """
+    STORED_RUN.mkdir(parents=True, exist_ok=True)
+    (STORED_RUN / "telemetry.json").write_text(
+        result.telemetry.model_dump_json(indent=2) + "\n", encoding="utf-8"
+    )
+    no_telemetry = {
+        "telemetry": True,
+        "weave_results": {
+            "__all__": {"telemetry": True, "thread_results": {"__all__": {"telemetry"}}}
+        },
+    }
+    facade = {
+        "status": result.status,
+        "mode": str(result.mode),
+        "config_type": result.config_type,
+        "config_name": result.config_name,
+        "duration_ms": result.duration_ms,
+        "warnings": list(result.warnings),
+        "detail": result.detail.model_dump(mode="json", exclude=no_telemetry),
+        "thread_models": {
+            name: model.model_dump(mode="json", by_alias=True, exclude_unset=True)
+            for name, model in result.thread_models.items()
+        },
+    }
+    (STORED_RUN / "run_facade.json").write_text(
+        json.dumps(facade, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 @pytest.fixture(scope="module")
 def runs(spark: Any, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    base = tmp_path_factory.mktemp(_TMP_BASENAME)
+    base = tmp_path_factory.mktemp(TMP_BASENAME)
 
     def tmp_delta_path(name: str) -> str:
         p = base / name
@@ -364,22 +297,33 @@ def runs(spark: Any, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]
 @pytest.mark.spark
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
 def test_span_structure(runs: dict[str, Any], root: str) -> None:
-    tel = runs[root].telemetry
-    trace = {"thread": _thread_trace, "weave": _weave_trace, "loom": _loom_trace}[root](tel)
-    _check_json(GOLDENS / f"spans_{root}.json", _span_structure(trace.to_spans()))
+    """Span parity: the tree's node spans match the v1 ``*Trace`` span set."""
+    spans = node_spans(runs[root].telemetry.to_spans())
+    _check_json(GOLDENS / f"spans_{root}.json", span_structure(spans))
 
 
 @pytest.mark.spark
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
 def test_collector_span_structure(runs: dict[str, Any], root: str) -> None:
     spans = runs["_collectors"][root].get_spans()
-    _check_json(GOLDENS / f"collector_spans_{root}.json", _span_structure(spans))
+    _check_json(GOLDENS / f"collector_spans_{root}.json", span_structure(spans))
+
+
+@pytest.mark.spark
+@pytest.mark.parametrize("root", ["thread", "weave", "loom"])
+def test_tree_span_structure(runs: dict[str, Any], root: str) -> None:
+    """The tree's full span set (node and child spans) matches the collector's."""
+    if REGEN:
+        pytest.skip("checks against the collector golden; nothing to regenerate")
+    spans = runs[root].telemetry.to_spans()
+    expected = json.loads((GOLDENS / f"collector_spans_{root}.json").read_text(encoding="utf-8"))
+    assert span_structure(spans) == expected
 
 
 @pytest.mark.spark
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
 def test_render_summary(runs: dict[str, Any], root: str) -> None:
-    _check_text(GOLDENS / f"summary_{root}.txt", _normalize(str(runs[root].summary())) + "\n")
+    _check_text(GOLDENS / f"summary_{root}.txt", normalize(str(runs[root].summary())) + "\n")
 
 
 @pytest.mark.spark
@@ -387,4 +331,4 @@ def test_render_summary(runs: dict[str, Any], root: str) -> None:
 def test_render_html(runs: dict[str, Any], root: str) -> None:
     from weevr.engine.display import render_result_html
 
-    _check_text(GOLDENS / f"html_{root}.html", _normalize(render_result_html(runs[root])) + "\n")
+    _check_text(GOLDENS / f"html_{root}.html", normalize(render_result_html(runs[root])) + "\n")

@@ -16,6 +16,8 @@ REMOVED_MODULES = [
     "weevr.config.duration",
     # reserved-word presets and resolve_effective_words -> weevr.reserved_words
     "weevr.operations.reserved_words",
+    # LoomTrace / WeaveTrace / ThreadTrace -> the tree nodes in weevr.telemetry.tree
+    "weevr.telemetry.trace",
 ]
 
 
@@ -72,3 +74,25 @@ def test_operations_package_no_longer_reexports_audit_templates(name: str) -> No
     assert name not in operations.__all__
     with pytest.raises(AttributeError):
         getattr(operations, name)
+
+
+# ThreadTelemetry / WeaveTelemetry / LoomTelemetry -> ThreadNode / WeaveNode / LoomNode
+# in weevr.telemetry.tree; the *Trace wrappers went with them.
+TELEMETRY_REMOVED_NAMES = [
+    "ThreadTelemetry",
+    "WeaveTelemetry",
+    "LoomTelemetry",
+    "ThreadTrace",
+    "WeaveTrace",
+    "LoomTrace",
+]
+
+
+@pytest.mark.parametrize("name", TELEMETRY_REMOVED_NAMES)
+def test_v1_telemetry_classes_are_gone(name: str) -> None:
+    """Neither the package exports nor the results module defines a v1 telemetry class."""
+    package = importlib.import_module("weevr.telemetry")
+    results = importlib.import_module("weevr.telemetry.results")
+    assert name not in package.__all__
+    assert not hasattr(package, name)
+    assert not hasattr(results, name)

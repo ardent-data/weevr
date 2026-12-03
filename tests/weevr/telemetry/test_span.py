@@ -1,6 +1,7 @@
 """Tests for ExecutionSpan, SpanStatus, and SpanEvent models."""
 
-from datetime import UTC, datetime
+import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
@@ -102,6 +103,52 @@ class TestExecutionSpan:
         assert span.attributes["int_val"] == 42
         assert span.attributes["float_val"] == 3.14
         assert span.attributes["bool_val"] is True
+
+
+class TestDuration:
+    def test_duration_from_start_and_end(self) -> None:
+        start = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+        span = ExecutionSpan(
+            trace_id="a" * 32,
+            span_id="b" * 16,
+            name="test",
+            start_time=start,
+            end_time=start + timedelta(milliseconds=1500),
+        )
+        assert span.duration_ms == 1500.0
+
+    def test_duration_none_while_open(self) -> None:
+        span = ExecutionSpan(trace_id="a" * 32, span_id="b" * 16, name="test")
+        assert span.duration_ms is None
+
+    def test_duration_serialized(self) -> None:
+        start = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+        span = ExecutionSpan(
+            trace_id="a" * 32,
+            span_id="b" * 16,
+            name="test",
+            start_time=start,
+            end_time=start + timedelta(milliseconds=250),
+        )
+        assert json.loads(span.model_dump_json())["duration_ms"] == 250.0
+        assert span.model_dump()["duration_ms"] == 250.0
+
+    def test_open_span_serializes_null_duration(self) -> None:
+        span = ExecutionSpan(trace_id="a" * 32, span_id="b" * 16, name="test")
+        assert json.loads(span.model_dump_json())["duration_ms"] is None
+
+    def test_round_trip_ignores_serialized_duration(self) -> None:
+        start = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+        span = ExecutionSpan(
+            trace_id="a" * 32,
+            span_id="b" * 16,
+            name="test",
+            start_time=start,
+            end_time=start + timedelta(seconds=2),
+        )
+        restored = ExecutionSpan.model_validate_json(span.model_dump_json())
+        assert restored == span
+        assert restored.duration_ms == 2000.0
 
 
 class TestIdGeneration:

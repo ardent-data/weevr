@@ -4,7 +4,7 @@ import secrets
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from pydantic import Field
+from pydantic import Field, computed_field
 
 from weevr.model.base import FrozenBase
 
@@ -42,6 +42,9 @@ class ExecutionSpan(FrozenBase):
         end_time: UTC timestamp when the span ended, or None if still open.
         attributes: Key-value metric attributes (row counts, durations, etc.).
         events: Timestamped events that occurred within this span.
+        duration_ms: Milliseconds from ``start_time`` to ``end_time``, or None
+            while the span is open. Computed; serialized with the span and
+            ignored when a span is read back.
     """
 
     trace_id: str
@@ -53,6 +56,14 @@ class ExecutionSpan(FrozenBase):
     end_time: datetime | None = None
     attributes: dict[str, str | int | float | bool] = {}
     events: list[SpanEvent] = []
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def duration_ms(self) -> float | None:
+        """Milliseconds from ``start_time`` to ``end_time``; None while the span is open."""
+        if self.end_time is None:
+            return None
+        return (self.end_time - self.start_time).total_seconds() * 1000
 
 
 def generate_trace_id() -> str:

@@ -11,15 +11,15 @@ service.
 
 ## Telemetry overview
 
-Every `ctx.run()` call returns a `RunResult` with a `telemetry` attribute. The
-telemetry object is structured hierarchically to match the config type that was
-executed:
+Every `ctx.run()` call in execute mode returns a `RunResult` whose `telemetry`
+attribute is a `RunTelemetry`. Its `root` is a tree node matching the config type
+that was executed:
 
-| Config type | Telemetry type | Contents |
+| Config type | Root node | Contents |
 |---|---|---|
-| Thread | `ThreadTelemetry` | Execution span, validation results, assertion results, row counts, watermark state |
-| Weave | `WeaveTelemetry` | Execution span, per-thread telemetry keyed by thread name |
-| Loom | `LoomTelemetry` | Execution span, per-weave telemetry keyed by weave name |
+| Thread | `ThreadNode` | Execution span, validation results, assertion results, row counts, watermark state |
+| Weave | `WeaveNode` | Execution span, per-thread nodes in `threads`, keyed by thread name |
+| Loom | `LoomNode` | Execution span, per-weave nodes in `weaves`, keyed by weave name |
 
 ## Step 1 -- Extract telemetry from a RunResult
 
@@ -34,15 +34,14 @@ if telemetry is None:
     print("No telemetry available (non-execute mode)")
 ```
 
-For a loom execution, drill into per-weave and per-thread telemetry:
+For a loom execution, drill into per-weave and per-thread nodes:
 
 ```python
-for weave_name, weave_telem in telemetry.weave_telemetry.items():
-    span = weave_telem.span
-    elapsed = (span.end_time - span.start_time).total_seconds()
-    print(f"Weave: {weave_name}, duration: {elapsed:.1f}s")
+loom = telemetry.root
+for weave_name, weave in loom.weaves.items():
+    print(f"Weave: {weave_name}, duration: {weave.duration_ms / 1000:.1f}s")
 
-    for thread_name, thread_telem in weave_telem.thread_telemetry.items():
+    for thread_name, thread_telem in weave.threads.items():
         print(f"  Thread: {thread_name}")
         print(f"    Rows read:    {thread_telem.rows_read}")
         print(f"    Rows written: {thread_telem.rows_written}")
@@ -63,9 +62,8 @@ table:
 from datetime import datetime, UTC
 
 rows = []
-for weave_name, weave_telem in telemetry.weave_telemetry.items():
-    for thread_name, t in weave_telem.thread_telemetry.items():
-        duration = t.span.end_time - t.span.start_time
+for weave_name, weave in telemetry.root.weaves.items():
+    for thread_name, t in weave.threads.items():
         row = {
             "run_timestamp": datetime.now(UTC).isoformat(),
             "loom": result.config_name,
@@ -75,7 +73,7 @@ for weave_name, weave_telem in telemetry.weave_telemetry.items():
             "rows_read": t.rows_read,
             "rows_written": t.rows_written,
             "rows_quarantined": t.rows_quarantined,
-            "duration_ms": int(duration.total_seconds() * 1000),
+            "duration_ms": int(t.duration_ms or 0),
             "load_mode": t.load_mode,
         }
         rows.append(row)
