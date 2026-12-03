@@ -12,6 +12,7 @@ from pyspark.sql import SparkSession
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ResolvedDocument, ScopeRegistries, registry_as_dict
+from weevr.diagnostics import Diagnostic
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.conditions import evaluate_condition
@@ -28,6 +29,7 @@ from weevr.engine.project_usage import used_project_registries, without_unused_p
 from weevr.engine.result import LoomResult, ThreadResult, WeaveResult
 from weevr.engine.target_identity import resolve_target_identity
 from weevr.engine.variables import VariableContext
+from weevr.errors import failure_diagnostics
 from weevr.errors.exceptions import HookError
 from weevr.model.column_set import ColumnSet
 from weevr.model.execution import ExecutionConfig, LogLevel, resolve_effective_execution
@@ -267,6 +269,8 @@ def execute_weave(
             for writer in writer_names:
                 conditional_writer_target[writer] = path
     conditional_survivors: dict[str, str] = {}
+    # Collects weave-level diagnostics raised during execution; they land on the weave's node.
+    weave_diagnostics: list[Diagnostic] = []
     _weave_raised = False
     _weave_error: str | None = None
     max_parallel_threads = execution.max_parallel_threads if execution is not None else None
@@ -655,7 +659,8 @@ def execute_weave(
                         if name in thread_collectors and collector is not None:
                             collector.merge(thread_collectors[name])
 
-                        # Record a failure result with the error message
+                        # Record a failure result with the error message; its
+                        # node holds the error diagnostics that failed it.
                         error_msg = f"{type(exc).__name__}: {exc}"
                         thread_results.append(
                             ThreadResult(
@@ -664,6 +669,11 @@ def execute_weave(
                                 rows_written=0,
                                 write_mode="",
                                 target_path="",
+                                telemetry=failed_thread_node(
+                                    thread_collectors.get(name),
+                                    weave_span_id,
+                                    failure_diagnostics(exc),
+                                ),
                                 error=error_msg,
                             )
                         )
@@ -774,6 +784,7 @@ def execute_weave(
         column_set_results=all_column_set_results,
         variables=variable_ctx.snapshot(),
         resolved_params=params,
+        diagnostics=weave_diagnostics,
     )
 
     logger.debug(
@@ -793,6 +804,40 @@ def execute_weave(
     )
 
 
+def failed_thread_node(
+    collector: SpanCollector | None,
+    parent_span_id: str | None,
+    diagnostics: list[Diagnostic],
+) -> ThreadNode | None:
+    """The node of a thread that raised: its ERROR span, the spans under it, its errors.
+
+    Args:
+        collector: The thread's own collector; ``None`` in a traceless run.
+        parent_span_id: The span the thread span was opened under (its
+            weave's, or ``None`` for a thread run on its own).
+        diagnostics: The error diagnostics that failed the thread.
+
+    Returns:
+        The node, or ``None`` when the run is traceless or the thread
+        raised before opening its span.
+    """
+    if collector is None:
+        return None
+    span = next(
+        (
+            s
+            for s in collector.get_spans()
+            if s.parent_span_id == parent_span_id and s.name.startswith("thread:")
+        ),
+        None,
+    )
+    if span is None:
+        return None
+    return ThreadNode(
+        span=span, child_spans=collector.descendants(span.span_id), diagnostics=diagnostics
+    )
+
+
 def _build_weave_telemetry(
     weave_name: str,
     thread_results: list[ThreadResult],
@@ -802,11 +847,13 @@ def _build_weave_telemetry(
     column_set_results: list[ColumnSetResult] | None = None,
     variables: dict[str, Any] | None = None,
     resolved_params: dict[str, Any] | None = None,
+    diagnostics: list[Diagnostic] | None = None,
 ) -> WeaveNode | None:
     """Build the weave's telemetry node from its thread results.
 
     The node's child spans are the collector's spans recorded under the
-    weave span outside its threads (hook, lookup and column-set spans).
+    weave span outside its threads (hook, lookup and column-set spans);
+    *diagnostics* are the ones raised at weave level.
     """
     if collector is None:
         return None
@@ -845,6 +892,7 @@ def _build_weave_telemetry(
         column_set_results=column_set_results or [],
         variables=variables or {},
         resolved_params=resolved_params,
+        diagnostics=diagnostics or [],
     )
 
 
@@ -936,6 +984,8 @@ def execute_loom(
     # Loom-level resource lifecycle
     loom_variable_ctx = VariableContext(dict(loom.variables) if loom.variables else None)
     loom_cached_lookup_dfs: dict[str, Any] = {}
+    # Collects loom-level diagnostics raised during execution; they land on the loom's node.
+    loom_diagnostics: list[Diagnostic] = []
     _loom_raised = False
     _loom_error: str | None = None
 
@@ -1174,7 +1224,11 @@ def execute_loom(
     loom_telemetry = None
     if collector is not None:
         loom_telemetry = _build_loom_telemetry(
-            loom_span_label, weave_results, collector, resolved_params=params
+            loom_span_label,
+            weave_results,
+            collector,
+            resolved_params=params,
+            diagnostics=loom_diagnostics,
         )
 
     logger.debug(
@@ -1198,11 +1252,13 @@ def _build_loom_telemetry(
     weave_results: list[WeaveResult],
     collector: SpanCollector,
     resolved_params: dict[str, Any] | None = None,
+    diagnostics: list[Diagnostic] | None = None,
 ) -> LoomNode:
     """Build the loom's telemetry node from its weave results.
 
     The node's child spans are the collector's spans recorded under the
-    loom span outside its weaves (loom hook, lookup and column-set spans).
+    loom span outside its weaves (loom hook, lookup and column-set spans);
+    *diagnostics* are the ones raised at loom level.
     """
     from weevr.telemetry.span import ExecutionSpan, generate_span_id
 
@@ -1234,4 +1290,5 @@ def _build_loom_telemetry(
         ),
         weaves=weaves,
         resolved_params=resolved_params,
+        diagnostics=diagnostics or [],
     )

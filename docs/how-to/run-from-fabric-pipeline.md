@@ -101,9 +101,11 @@ Inspect the `RunResult` and decide how to surface outcomes:
 print(result.summary())
 
 if result.status == "failure":
-    # Log details for operational visibility
-    for warning in result.warnings:
-        print(f"WARNING: {warning}")
+    # Log details for operational visibility: the error that ended the
+    # run is an error diagnostic on the result
+    for diagnostic in result.diagnostics:
+        if diagnostic.is_error:
+            print(f"ERROR: {diagnostic}")
 
     # Optionally raise to signal failure to the pipeline
     raise RuntimeError(f"Loom execution failed: {result.config_name}")

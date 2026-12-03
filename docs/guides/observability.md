@@ -331,7 +331,8 @@ every v1 field to its new home.
   own commit exactly even when concurrent writers interleave. In the
   rare case where attribution is truly impossible (the history read
   itself fails), `rows_written` is `None` — unknown, never a false
-  zero — and a warning naming the thread and target is surfaced on
+  zero — and an `E119` warning naming the thread and target is
+  recorded on the thread's node (`diagnostics`) and listed in
   `RunResult.warnings`. Merge-based paths (dimensions, CDC, merge
   write mode) retain direct counts.
 - **validation_results** -- Per-rule pass/fail counts and severity

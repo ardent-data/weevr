@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Self
 
-from weevr.diagnostics import Diagnostic
+from weevr.diagnostics import Diagnostic, diagnostic
 
 if TYPE_CHECKING:
     from weevr.model.warp import DriftReport
@@ -16,6 +16,37 @@ def _render(diagnostics: list[Diagnostic]) -> str:
         return str(diagnostics[0])
     lines = "\n".join(f"  - {d}" for d in diagnostics)
     return f"{len(diagnostics)} config problems:\n{lines}"
+
+
+def failure_diagnostics(exc: BaseException) -> list[Diagnostic]:
+    """The coded diagnostics of an exception that failed a thread or a run.
+
+    An error that carries diagnostics keeps them. Any other exception is
+    reported as ``E103`` with the first line of its text and its class in
+    ``expected``, so a failure always has a code.
+
+    Args:
+        exc: The exception that ended the thread or the run.
+
+    Returns:
+        One or more error diagnostics.
+    """
+    if isinstance(exc, WeevError) and exc.diagnostics:
+        return list(exc.diagnostics)
+    return [diagnostic("E103", failure_reason(exc), expected=[type(exc).__name__])]
+
+
+def failure_reason(exc: BaseException) -> str:
+    """One line naming why *exc* failed: its text's first line, else its class name.
+
+    Args:
+        exc: The exception.
+
+    Returns:
+        The reason, never empty.
+    """
+    text = str(exc)
+    return text.splitlines()[0] if text else type(exc).__name__
 
 
 class WeevError(Exception):

@@ -27,10 +27,9 @@ class ValidationOutcome:
             error-severity rules exist or when a fatal rule triggered.
         validation_results: Per-rule pass/fail counts.
         has_fatal: True if any fatal-severity rule had failures.
-        warnings: One message per warn- or info-severity rule that Spark
-            could not evaluate, naming the rule and the reason. The rule was
-            not applied.
-        diagnostics: One ``Q202`` diagnostic per rule in ``warnings``.
+        diagnostics: One ``Q202`` warning per warn- or info-severity rule
+            that Spark could not evaluate, naming the rule and the reason.
+            The rule was not applied.
         rows_quarantined: Source rows that failed at least one error-severity
             rule. A row failing several rules counts once, while
             ``quarantine_df`` holds one row per failed rule. 0 when results
@@ -42,7 +41,6 @@ class ValidationOutcome:
         "quarantine_df",
         "validation_results",
         "has_fatal",
-        "warnings",
         "diagnostics",
         "rows_quarantined",
     )
@@ -53,7 +51,6 @@ class ValidationOutcome:
         quarantine_df: DataFrame | None,
         validation_results: list[ValidationResult],
         has_fatal: bool,
-        warnings: list[str] | None = None,
         rows_quarantined: int = 0,
         diagnostics: list[Diagnostic] | None = None,
     ) -> None:
@@ -62,7 +59,6 @@ class ValidationOutcome:
         self.quarantine_df = quarantine_df
         self.validation_results = validation_results
         self.has_fatal = has_fatal
-        self.warnings = warnings if warnings is not None else []
         self.rows_quarantined = rows_quarantined
         self.diagnostics = diagnostics if diagnostics is not None else []
 
@@ -83,7 +79,7 @@ def validate_dataframe(
     A rule whose expression Spark cannot analyse (an unknown column or
     function, a syntax error) is never skipped silently: at error or fatal
     severity it raises before any Spark job runs; at warn or info it is
-    logged, reported as not applied, and listed in ``warnings``.
+    logged, reported as not applied, and listed in ``diagnostics`` (``Q202``).
 
     Args:
         df: Input DataFrame to validate.
@@ -120,7 +116,6 @@ def validate_dataframe(
     # applied=False granularity without a per-rule analyzer pass on the
     # growing plan.
     tag_exprs: dict[str, Column] = {}
-    warnings: list[str] = []
     unapplied_diagnostics: list[Diagnostic] = []
     for i, rule in enumerate(rules):
         col_name = f"__vr_{i}"
@@ -143,7 +138,6 @@ def validate_dataframe(
                 f"and was not applied: {reason}"
             )
             logger.warning(message)
-            warnings.append(message)
             unapplied_diagnostics.append(diagnostic("Q202", message, expected=[rule.name]))
             unapplied.append((i, rule))
             continue
@@ -176,7 +170,6 @@ def validate_dataframe(
                 quarantine_df=None,
                 validation_results=validation_results,
                 has_fatal=True,
-                warnings=warnings,
                 diagnostics=unapplied_diagnostics,
                 rows_quarantined=rows_quarantined,
             )
@@ -189,7 +182,6 @@ def validate_dataframe(
             quarantine_df=None,
             validation_results=validation_results,
             has_fatal=False,
-            warnings=warnings,
             diagnostics=unapplied_diagnostics,
             rows_quarantined=rows_quarantined,
         )
@@ -220,7 +212,6 @@ def validate_dataframe(
         quarantine_df=quarantine_df,
         validation_results=validation_results,
         has_fatal=False,
-        warnings=warnings,
         diagnostics=unapplied_diagnostics,
         rows_quarantined=rows_quarantined,
     )

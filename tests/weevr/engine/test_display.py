@@ -2301,3 +2301,74 @@ class TestPreviewZeroRows:
         html_out = _render_preview_html(result)
         assert ">0<" in html_out
         assert "(unavailable)" not in html_out
+
+
+class TestRunErrorDiagnostics:
+    """Error diagnostics on the result render as errors, never as warnings."""
+
+    def test_execute_failure_renders_its_error_diagnostic(self) -> None:
+        from weevr.diagnostics import diagnostic
+        from weevr.engine.display import render_result_html
+        from weevr.result import ExecutionMode, RunResult
+
+        result = RunResult(
+            status="failure",
+            mode=ExecutionMode.EXECUTE,
+            config_type="thread",
+            config_name="t",
+            run_diagnostics=[diagnostic("E103", "Thread 't' failed unexpectedly: boom")],
+        )
+        html_out = render_result_html(result)
+        assert "Errors" in html_out
+        assert "E103 execution-failed: Thread &#x27;t&#x27; failed unexpectedly: boom" in html_out
+        assert "Warnings" not in html_out
+
+    def test_preview_failure_renders_its_error_diagnostic(self) -> None:
+        from weevr.diagnostics import diagnostic
+        from weevr.engine.display import render_result_html
+        from weevr.result import ExecutionMode, RunResult
+
+        result = RunResult(
+            status="failure",
+            mode=ExecutionMode.PREVIEW,
+            config_type="thread",
+            config_name="t",
+            run_diagnostics=[diagnostic("E118", "Preview failed for thread 't': boom")],
+        )
+        html_out = render_result_html(result)
+        assert "Errors" in html_out
+        assert "E118 preview-thread-failed" in html_out
+        assert "Warnings" not in html_out
+
+    def test_failed_thread_node_error_renders_once(self) -> None:
+        from weevr.diagnostics import diagnostic
+        from weevr.engine.display import render_result_html
+        from weevr.engine.result import ThreadResult
+        from weevr.result import ExecutionMode, RunResult
+        from weevr.telemetry.span import ExecutionSpan, SpanStatus
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode
+
+        span = ExecutionSpan(
+            trace_id="a" * 32, span_id="b" * 16, name="thread:t", status=SpanStatus.ERROR
+        )
+        node = ThreadNode(span=span, diagnostics=[diagnostic("E101", "Duplicate keys")])
+        detail = ThreadResult(
+            status="failure",
+            thread_name="t",
+            rows_written=0,
+            write_mode="",
+            target_path="",
+            telemetry=node,
+            error="ExecutionError: Duplicate keys",
+        )
+        result = RunResult(
+            status="failure",
+            mode=ExecutionMode.EXECUTE,
+            config_type="thread",
+            config_name="t",
+            detail=detail,
+            telemetry=RunTelemetry(trace_id="a" * 32, root=node),
+        )
+        html_out = render_result_html(result)
+        assert html_out.count("E101 duplicate-batch-keys") == 1
+        assert "[t] ExecutionError" not in html_out

@@ -186,7 +186,7 @@ class TestUnevaluableRules:
     @pytest.mark.parametrize("severity", ["warn", "info"])
     @pytest.mark.parametrize("expression", ["NONEXISTENT_COLUMN > 0", "amount >"])
     def test_warn_and_info_warn(self, sample_df, severity, expression, caplog):
-        """The rule is reported unapplied, named in the outcome's warnings and the log."""
+        """The rule is reported unapplied, as a Q202 diagnostic and in the log."""
         caplog.set_level("WARNING", logger="weevr.operations.validation")
         rules = [
             ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive"),
@@ -197,7 +197,7 @@ class TestUnevaluableRules:
         assert by_name["bad_rule"].applied is False
         assert by_name["bad_rule"].rows_passed == 0
         assert by_name["bad_rule"].rows_failed == 0
-        assert len(outcome.warnings) == 1
+        assert not hasattr(outcome, "warnings")
         assert [d.code for d in outcome.diagnostics] == ["Q202"]
         assert outcome.diagnostics[0].expected == ("bad_rule",)
         assert any(r.name == "weevr.operations.validation" for r in caplog.records)
@@ -213,7 +213,7 @@ class TestUnevaluableRules:
             ValidationRule(rule=SparkExpr("missing_col > 0"), severity="warn", name="bad_rule"),
         ]
         outcome = validate_dataframe(sample_df, rules, compute_results=False)
-        assert len(outcome.warnings) == 1
+        assert not hasattr(outcome, "warnings")
         assert [d.code for d in outcome.diagnostics] == ["Q202"]
         assert any(r.name == "weevr.operations.validation" for r in caplog.records)
         assert outcome.clean_df.count() == 2
@@ -221,7 +221,6 @@ class TestUnevaluableRules:
     def test_all_rules_evaluable_has_no_warnings(self, sample_df):
         rules = [ValidationRule(rule=SparkExpr("amount > 0"), severity="warn", name="positive")]
         outcome = validate_dataframe(sample_df, rules)
-        assert outcome.warnings == []
         assert outcome.diagnostics == []
 
 

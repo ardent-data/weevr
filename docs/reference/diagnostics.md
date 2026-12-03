@@ -520,7 +520,7 @@ A CDC window has rows with null match keys.
 
 `execution-failed` · error · stable
 
-An uncoded exception failed a thread; the exception class is in `expected`.
+An uncoded exception failed a thread or the run; the exception class is in `expected`.
 
 ### E104
 
@@ -557,6 +557,36 @@ An observation read timed out.
 `fact-sentinel-missing` · warning · stable
 
 A fact foreign-key column holds no sentinel values.
+
+### E115
+
+`no-threads-matched` · warning · stable
+
+The `tags` or `threads` filter matched no thread.
+
+### E116
+
+`orphan-warps-skipped` · warning · stable
+
+The unused-warp check was skipped for a remote project.
+
+### E117
+
+`preview-thread-skipped` · warning · stable
+
+Preview skipped a thread that reads a table this run has not written yet.
+
+### E118
+
+`preview-thread-failed` · error · stable
+
+Preview failed for a thread; the run's status is partial or failure.
+
+### E119
+
+`rows-written-unknown` · warning · stable
+
+A successful write's row count could not be attributed, so it is reported as unknown.
 
 ## P1xx — Variables and parameters
 

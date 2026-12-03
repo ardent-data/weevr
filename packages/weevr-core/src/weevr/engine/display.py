@@ -3519,6 +3519,12 @@ def _render_preview_html(result: Any) -> str:
 
         parts.append("</div></details>")
 
+    errors = _result_errors(result)
+    if errors:
+        parts.append(f'<h4 style="{_S_H4}">Errors</h4>')
+        for err in errors:
+            parts.append(f'<div style="{_S_ERROR_BOX}">{html.escape(err)}</div>')
+
     if warnings:
         parts.append(f'<h4 style="{_S_H4}">Warnings</h4>')
         for w in warnings:
@@ -3580,11 +3586,22 @@ def _collect_thread_results(result: Any) -> list[Any]:
 
 
 def _collect_errors(result: Any) -> list[str]:
-    """Extract error messages from failed threads."""
-    errors: list[str] = []
+    """The result's error diagnostics, then failed threads whose node holds none.
+
+    A failed thread's node error is in the result's diagnostics already, so
+    its error text is not repeated.
+    """
+    errors = _result_errors(result)
     for tr in _collect_thread_results(result):
         error = getattr(tr, "error", None)
-        if error:
+        node = getattr(tr, "telemetry", None)
+        node_errors = [d for d in getattr(node, "diagnostics", None) or [] if d.is_error]
+        if error and not node_errors:
             name = getattr(tr, "thread_name", "unknown")
             errors.append(f"[{name}] {error}")
     return errors
+
+
+def _result_errors(result: Any) -> list[str]:
+    """The result's error diagnostics, node errors included, as text."""
+    return [str(d) for d in getattr(result, "diagnostics", None) or [] if d.is_error]
