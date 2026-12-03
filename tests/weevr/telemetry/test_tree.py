@@ -327,6 +327,64 @@ class TestRunTelemetry:
         assert run.correlation_id is None
 
 
+def _diagnosed_loom_run() -> RunTelemetry:
+    """A loom run with a diagnostic on the root, the loom, the weave and each thread."""
+    tree = _loom_tree()
+    weave = tree.weaves["dim"]
+    threads = {
+        name: node.model_copy(update={"diagnostics": [diagnostic("E113", f"timeout in {name}")]})
+        for name, node in weave.threads.items()
+    }
+    weave = weave.model_copy(
+        update={"threads": threads, "diagnostics": [diagnostic("E114", "weave advisory")]}
+    )
+    loom = tree.model_copy(
+        update={"weaves": {"dim": weave}, "diagnostics": [diagnostic("E103", "loom failed")]}
+    )
+    return RunTelemetry(
+        trace_id="a" * 32, root=loom, diagnostics=[diagnostic("E112", "run advisory")]
+    )
+
+
+class TestNodeDiagnostics:
+    @pytest.mark.parametrize(
+        "node",
+        [
+            _thread("customer", "t1"),
+            WeaveNode(span=_span("weave:dim", "w1")),
+            LoomNode(span=_span("loom:nightly", "l1")),
+        ],
+    )
+    def test_every_node_defaults_to_none(self, node: object) -> None:
+        assert node.diagnostics == []  # type: ignore[attr-defined]
+
+    def test_run_telemetry_defaults_to_none(self) -> None:
+        assert RunTelemetry(trace_id="a" * 32, root=_thread("c", "t1")).diagnostics == []
+
+    def test_json_round_trip_is_lossless_at_every_level(self) -> None:
+        run = _diagnosed_loom_run()
+        data = json.loads(run.model_dump_json())
+        assert data["diagnostics"][0]["code"] == "E112"
+        assert data["root"]["diagnostics"][0]["code"] == "E103"
+        assert data["root"]["weaves"]["dim"]["diagnostics"][0]["code"] == "E114"
+        restored = RunTelemetry.model_validate_json(run.model_dump_json())
+        assert restored == run
+        assert isinstance(restored.root, LoomNode)
+        assert isinstance(restored.root.weaves["dim"].diagnostics[0], Diagnostic)
+
+    def test_all_diagnostics_lists_root_then_tree_depth_first(self) -> None:
+        run = _diagnosed_loom_run()
+        assert [d.code for d in run.all_diagnostics()] == ["E112", "E103", "E114", "E113", "E113"]
+        assert [d.message for d in run.all_diagnostics()[-2:]] == [
+            "timeout in customer",
+            "timeout in orders",
+        ]
+
+    def test_node_all_diagnostics_covers_its_subtree_only(self) -> None:
+        weave = _diagnosed_loom_run().root.weaves["dim"]  # type: ignore[union-attr]
+        assert [d.code for d in weave.all_diagnostics()] == ["E114", "E113", "E113"]
+
+
 # ---------------------------------------------------------------------------
 # Stored-run lock
 # ---------------------------------------------------------------------------
@@ -349,6 +407,7 @@ engine_src = sys.argv[1]
 sys.path[:] = [p for p in sys.path if p.rstrip("/") != engine_src.rstrip("/")]
 from pathlib import Path
 from weevr.telemetry.tree import RunTelemetry
+from weevr.diagnostics import Diagnostic
 from weevr.engine.result import LoomResult
 from weevr.model.thread import Thread
 from weevr.result import ExecutionMode, RunResult
@@ -376,7 +435,7 @@ result = RunResult(
     duration_ms=facade["duration_ms"],
     detail=detail,
     telemetry=run,
-    warnings=facade["warnings"],
+    diagnostics=[Diagnostic.from_dict(d) for d in facade["diagnostics"]],
     thread_models={n: Thread.model_validate(t) for n, t in facade["thread_models"].items()},
 )
 html = render_result_html(result)

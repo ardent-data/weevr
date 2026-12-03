@@ -612,7 +612,7 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform(
         "E103",
         "execution-failed",
-        "An uncoded exception failed a thread; the exception class is in `expected`.",
+        "An uncoded exception failed a thread or the run; the exception class is in `expected`.",
     ),
     _platform(
         "E104", "fact-fk-column-missing", "A fact foreign-key column is absent from the output."
@@ -628,6 +628,30 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform_warning("E113", "observation-harvest-timeout", "An observation read timed out."),
     _platform_warning(
         "E114", "fact-sentinel-missing", "A fact foreign-key column holds no sentinel values."
+    ),
+    # E115–E118 are run-level: raised by Context, held by the result or the tree's root.
+    _platform_warning(
+        "E115", "no-threads-matched", "The `tags` or `threads` filter matched no thread."
+    ),
+    _platform_warning(
+        "E116",
+        "orphan-warps-skipped",
+        "The unused-warp check was skipped for a remote project.",
+    ),
+    _platform_warning(
+        "E117",
+        "preview-thread-skipped",
+        "Preview skipped a thread that reads a table this run has not written yet.",
+    ),
+    _platform(
+        "E118",
+        "preview-thread-failed",
+        "Preview failed for a thread; the run's status is partial or failure.",
+    ),
+    _platform_warning(
+        "E119",
+        "rows-written-unknown",
+        "A successful write's row count could not be attributed, so it is reported as unknown.",
     ),
     # Q2xx — validation rules
     _data(

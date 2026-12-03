@@ -20,8 +20,10 @@ class ThreadResult(FrozenBase):
             the engine's own commit (unknown, never a false 0).
         write_mode: The write mode used (``"overwrite"``, ``"append"``, or ``"merge"``).
         target_path: Physical path of the Delta table that was written.
-        telemetry: The thread's telemetry node: span, validation/assertion results
-            and row counts.
+        telemetry: The thread's telemetry node: span, validation/assertion results,
+            row counts and the diagnostics raised while the thread ran. A
+            failed thread's node holds the error that failed it; ``None``
+            for a skipped thread, and for a failed one in a traceless run.
         skip_reason: The condition expression that caused the thread to be skipped.
         error: Error message when the thread failed, ``None`` on success or skip.
         output_schema: Column names and Spark data types captured from the output
@@ -34,8 +36,6 @@ class ThreadResult(FrozenBase):
         warp_findings: Warp enforcement findings from this run — each entry names
             a column and the mismatch reason. ``None`` when warp enforcement is
             not configured for the target.
-        warnings: Non-fatal messages surfaced to the caller (e.g. an
-            unattributable write count). Merged into ``RunResult.warnings``.
     """
 
     status: Literal["success", "failure", "skipped"]
@@ -50,7 +50,6 @@ class ThreadResult(FrozenBase):
     samples: dict[str, list[dict[str, Any]]] | None = None
     drift_report: dict[str, Any] | None = None
     warp_findings: list[dict[str, str]] | None = None
-    warnings: list[str] | None = None
 
 
 class WeaveResult(FrozenBase):

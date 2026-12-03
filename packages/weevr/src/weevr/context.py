@@ -50,12 +50,15 @@ from weevr.engine.project_usage import (
     used_project_registries,
     without_unused_project_column_sets,
 )
-from weevr.engine.runner import execute_loom, execute_weave
+from weevr.engine.result import LoomResult, ThreadResult, WeaveResult
+from weevr.engine.runner import execute_loom, execute_weave, failed_thread_node
 from weevr.errors import (
     ConfigError,
     ConfigLocationError,
     DataValidationError,
     ExecutionError,
+    failure_diagnostics,
+    failure_reason,
 )
 from weevr.model.connection import OneLakeConnection
 from weevr.model.execution import LogLevel, resolve_effective_execution
@@ -450,8 +453,7 @@ class Context:
 
         start_ns = time.monotonic_ns()
         if resolved_mode is ExecutionMode.VALIDATE:
-            result = self._with_project(self._validate(path), correlation_id)
-            self._check_orphan_warps(result, orphan_warps)
+            result = self._with_project(self._validate(path, orphan_warps), correlation_id)
             result.param_manifest = self._param_manifest(path)
             result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
             return result
@@ -489,32 +491,42 @@ class Context:
                     config_type=loaded.config_type,
                     config_name=loaded.config_name,
                     duration_ms=duration_ms,
-                    warnings=[str(exc)],
                     diagnostics=loaded.diagnostics,
+                    # A run that aborts here (a weave or loom abort, or a
+                    # plan or preview failure) has no tree, so the failure's
+                    # diagnostics are run-level ones on the result.
+                    run_diagnostics=failure_diagnostics(exc),
                 ),
                 correlation_id,
             )
 
         result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
-        result.diagnostics = [*loaded.diagnostics, *result.diagnostics]
         return self._with_project(result, correlation_id)
 
-    def _check_orphan_warps(self, result: RunResult, orphan_warps: bool | None) -> None:
-        """Add a ``C315`` warning per unused ``.warp`` file to a validate result."""
+    def _orphan_warps(self, orphan_warps: bool | None) -> tuple[list[Diagnostic], list[Diagnostic]]:
+        """The validate run's unused-warp check.
+
+        Returns:
+            A ``C315`` warning per unused ``.warp`` file, and the run-level
+            ``E116`` warning when the check was skipped for a remote project.
+        """
         from weevr.config.warp import find_orphan_warps
 
         root = self._project_root
         if orphan_warps is False:
-            return
+            return [], []
         if orphan_warps is None and root.kind == "remote":
-            result.warnings.append(
-                "Orphan warp check skipped for a remote project (one read per config file); "
-                "pass orphan_warps=True to run it"
+            skipped = diagnostic(
+                "E116",
+                "Orphan warp check skipped for a remote project (one read per config "
+                "file); pass orphan_warps=True to run it",
+                origin=__name__,
             )
-            return
+            return [], [skipped]
+        unused: list[Diagnostic] = []
         for rel in find_orphan_warps(root):
             message = f"Warp file '{rel}' is not used by any thread in the project"
-            result.diagnostics.append(
+            unused.append(
                 diagnostic(
                     "C315",
                     message,
@@ -524,11 +536,44 @@ class Context:
                     origin=__name__,
                 )
             )
+        return unused, []
+
+    def _execute_result(
+        self,
+        engine_result: ThreadResult | WeaveResult | LoomResult,
+        loaded: LoadedConfig,
+        correlation_id: str | None,
+        run_diagnostics: list[Diagnostic],
+    ) -> RunResult:
+        """Wrap an engine result as the execute run's result.
+
+        Run-level diagnostics go on the tree's root; a traceless weave or
+        loom run has no tree, so they go on the result.
+        """
+        telemetry = self._run_telemetry(engine_result.telemetry, correlation_id, run_diagnostics)
+        return RunResult(
+            status=engine_result.status,  # type: ignore[arg-type]
+            mode=ExecutionMode.EXECUTE,
+            config_type=loaded.config_type,
+            config_name=loaded.config_name,
+            detail=engine_result,
+            telemetry=telemetry,
+            diagnostics=loaded.diagnostics,
+            run_diagnostics=run_diagnostics if telemetry is None else (),
+        )
 
     def _run_telemetry(
-        self, root: LoomNode | WeaveNode | ThreadNode | None, correlation_id: str | None
+        self,
+        root: LoomNode | WeaveNode | ThreadNode | None,
+        correlation_id: str | None,
+        diagnostics: list[Diagnostic],
     ) -> RunTelemetry | None:
         """Wrap the outermost telemetry node of an execute run as its ``RunTelemetry``.
+
+        Args:
+            root: The outermost node, or ``None`` when the run recorded none.
+            correlation_id: The id the caller passed to ``Context.run``.
+            diagnostics: Run-level diagnostics, held on the tree's root.
 
         Returns:
             The run's telemetry, or ``None`` for a run that recorded none
@@ -542,6 +587,7 @@ class Context:
             source_kind=self._project_root.kind,
             correlation_id=correlation_id,
             scope=InstrumentationScope(name="weevr", version=_engine_version()),
+            diagnostics=diagnostics,
         )
 
     def _run_attributes(
@@ -616,29 +662,36 @@ class Context:
             # Project column sets the thread renames resolve in the thread,
             # under its span, where a weave would resolve them.
             project_column_sets = used_project_registries(loaded.document).column_sets
-            engine_result = execute_thread(
-                self._spark,
-                model,
-                collector=thread_collector,
-                resolved_params=self._params,
-                registry=self._registry(model.connections),
-                scope=loaded.document.effective,
-                unresolved_column_sets=project_column_sets,
-                step_rows=self._step_rows,
-            )
+            try:
+                engine_result = execute_thread(
+                    self._spark,
+                    model,
+                    collector=thread_collector,
+                    resolved_params=self._params,
+                    registry=self._registry(model.connections),
+                    scope=loaded.document.effective,
+                    unresolved_column_sets=project_column_sets,
+                    step_rows=self._step_rows,
+                )
+            except (ExecutionError, DataValidationError) as exc:
+                # The failed thread is the tree: its node holds the error.
+                node = failed_thread_node(thread_collector, None, failure_diagnostics(exc))
+                if node is None:
+                    raise
+                engine_result = ThreadResult(
+                    status="failure",
+                    thread_name=model.name,
+                    rows_written=0,
+                    write_mode="",
+                    target_path="",
+                    telemetry=node,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
             if engine_result.status not in ("success", "failure"):
                 raise ExecutionError(
                     f"Unexpected thread execution status: '{engine_result.status}'"
                 )
-            result = RunResult(
-                status=engine_result.status,  # type: ignore[arg-type]
-                mode=ExecutionMode.EXECUTE,
-                config_type="thread",
-                config_name=loaded.config_name,
-                detail=engine_result,
-                telemetry=self._run_telemetry(engine_result.telemetry, correlation_id),
-                warnings=self._collect_thread_warnings(engine_result),
-            )
+            result = self._execute_result(engine_result, loaded, correlation_id, [])
             result.thread_models = MappingProxyType({loaded.config_name: model})
             return result
 
@@ -647,7 +700,7 @@ class Context:
             if not isinstance(model, Weave):
                 raise TypeError(f"Expected Weave, got {type(model).__name__}")
             weave_threads = loaded.document.weave_threads().get(loaded.config_name, {})
-            weave_threads, warnings = self._filter_threads(
+            weave_threads, filter_misses = self._filter_threads(
                 weave_threads, tags=tags, thread_names=thread_names
             )
 
@@ -657,7 +710,8 @@ class Context:
                     mode=ExecutionMode.EXECUTE,
                     config_type="weave",
                     config_name=loaded.config_name,
-                    warnings=warnings,
+                    diagnostics=loaded.diagnostics,
+                    run_diagnostics=filter_misses,
                 )
 
             filtered_entries = [e for e in model.threads if e.name in weave_threads]
@@ -715,15 +769,7 @@ class Context:
             )
             if engine_result.status not in ("success", "failure", "partial"):
                 raise ExecutionError(f"Unexpected weave execution status: '{engine_result.status}'")
-            result = RunResult(
-                status=engine_result.status,  # type: ignore[arg-type]
-                mode=ExecutionMode.EXECUTE,
-                config_type="weave",
-                config_name=loaded.config_name,
-                detail=engine_result,
-                telemetry=self._run_telemetry(engine_result.telemetry, correlation_id),
-                warnings=warnings + self._collect_thread_warnings(engine_result),
-            )
+            result = self._execute_result(engine_result, loaded, correlation_id, filter_misses)
             result.thread_models = MappingProxyType(dict(weave_threads))
             return result
 
@@ -731,7 +777,7 @@ class Context:
         model = loaded.model
         if not isinstance(model, Loom):
             raise TypeError(f"Expected Loom, got {type(model).__name__}")
-        all_warnings: list[str] = []
+        filter_misses: list[Diagnostic] = []
 
         filtered_weaves: dict[str, Weave] = {}
         filtered_threads: dict[str, dict[str, Thread]] = {}
@@ -743,8 +789,8 @@ class Context:
             if weave is None:
                 continue
             wt = weave_threads.get(weave_name, {})
-            wt, warnings = self._filter_threads(wt, tags=tags, thread_names=thread_names)
-            all_warnings.extend(warnings)
+            wt, misses = self._filter_threads(wt, tags=tags, thread_names=thread_names)
+            filter_misses.extend(misses)
             if wt:
                 filtered_weaves[weave_name] = weave
                 filtered_threads[weave_name] = wt
@@ -755,7 +801,8 @@ class Context:
                 mode=ExecutionMode.EXECUTE,
                 config_type="loom",
                 config_name=loaded.config_name,
-                warnings=all_warnings,
+                diagnostics=loaded.diagnostics,
+                run_diagnostics=filter_misses,
             )
 
         # Baseline for per-weave log-level overrides; None suppresses YAML
@@ -773,15 +820,7 @@ class Context:
             registry=self._registry(loaded.document.effective.connections),
             step_rows=self._step_rows,
         )
-        result = RunResult(
-            status=engine_result.status,
-            mode=ExecutionMode.EXECUTE,
-            config_type="loom",
-            config_name=loaded.config_name,
-            detail=engine_result,
-            telemetry=self._run_telemetry(engine_result.telemetry, correlation_id),
-            warnings=all_warnings + self._collect_thread_warnings(engine_result),
-        )
+        result = self._execute_result(engine_result, loaded, correlation_id, filter_misses)
         merged_threads: dict[str, Any] = {}
         for thread_map in filtered_threads.values():
             merged_threads.update(thread_map)
@@ -793,37 +832,17 @@ class Context:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _collect_thread_warnings(detail: Any) -> list[str]:
-        """Gather per-thread warnings from an engine result detail tree.
-
-        Threads surface non-fatal conditions (e.g. an unattributable
-        write count) on ``ThreadResult.warnings``; they must reach
-        ``RunResult.warnings`` at every scope.
-        """
-        threads: list[Any]
-        if hasattr(detail, "weave_results"):
-            threads = [tr for wr in detail.weave_results for tr in wr.thread_results]
-        elif hasattr(detail, "thread_results"):
-            threads = list(detail.thread_results)
-        else:
-            threads = [detail]
-        collected: list[str] = []
-        for tr in threads:
-            if getattr(tr, "warnings", None):
-                collected.extend(tr.warnings)
-        return collected
-
-    @staticmethod
     def _filter_threads(
         all_threads: dict[str, Thread],
         *,
         tags: list[str] | None = None,
         thread_names: list[str] | None = None,
-    ) -> tuple[dict[str, Thread], list[str]]:
+    ) -> tuple[dict[str, Thread], list[Diagnostic]]:
         """Filter threads by tags or explicit names.
 
         Returns:
-            A tuple of (filtered threads dict, warning messages).
+            A tuple of (filtered threads dict, diagnostics): an ``E115``
+            warning when a filter was given and matched no thread.
         """
         if tags is None and thread_names is None:
             return all_threads, []
@@ -841,23 +860,24 @@ class Context:
                 if t.tags is not None and requested_tags & set(t.tags)
             }
 
-        warnings: list[str] = []
-        if not filtered:
-            warnings.append("No threads matched filter")
-        return filtered, warnings
+        if filtered:
+            return filtered, []
+        return filtered, [diagnostic("E115", "No threads matched filter", origin=__name__)]
 
     # ------------------------------------------------------------------
     # Validate mode
     # ------------------------------------------------------------------
 
-    def _validate(self, path: str | Path) -> RunResult:
+    def _validate(self, path: str | Path, orphan_warps: bool | None) -> RunResult:
         """Validate mode: report every config, plan and source problem; raise for none.
 
         Files that fail to load are reported and left out; the plan and
         source checks run on the rest. Only failures that aren't config
-        problems (a lost Spark session) raise.
+        problems (a lost Spark session) raise. The unused-warp check
+        (``C315``, or ``E116`` when skipped) runs whatever the outcome.
         """
         loaded, errors = self._load_for_validate(path)
+        unused_warps, warp_check_skipped = self._orphan_warps(orphan_warps)
         if loaded is None:
             return RunResult(
                 status="failure",
@@ -865,7 +885,8 @@ class Context:
                 config_type=_display_kind(self._resolve_config_path(path)),
                 config_name=Path(str(path)).stem,
                 validation_errors=[d.message for d in errors] or None,
-                diagnostics=errors,
+                diagnostics=[*errors, *unused_warps],
+                run_diagnostics=warp_check_skipped,
             )
         try:
             self._check_standalone_column_sets(loaded, path)
@@ -873,15 +894,15 @@ class Context:
             errors.extend(diagnostics_of([exc]))
         self._apply_effective_log_level(loaded)
         try:
-            return self._run_validate(loaded, errors)
+            return self._run_validate(loaded, errors, unused_warps, warp_check_skipped)
         except (ExecutionError, DataValidationError) as exc:
             return RunResult(
                 status="failure",
                 mode=ExecutionMode.VALIDATE,
                 config_type=loaded.config_type,
                 config_name=loaded.config_name,
-                warnings=[str(exc)],
-                diagnostics=[*errors, *loaded.diagnostics],
+                diagnostics=[*errors, *loaded.diagnostics, *unused_warps],
+                run_diagnostics=[*failure_diagnostics(exc), *warp_check_skipped],
             )
 
     def _param_manifest(self, path: str | Path) -> ParamManifest | None:
@@ -895,8 +916,18 @@ class Context:
             logger.debug("No param manifest for %s: %s", path, exc)
             return None
 
-    def _run_validate(self, loaded: LoadedConfig, load_errors: list[Diagnostic]) -> RunResult:
-        """Check the DAG and source existence of a loaded config, beside its load problems."""
+    def _run_validate(
+        self,
+        loaded: LoadedConfig,
+        load_errors: list[Diagnostic],
+        unused_warps: list[Diagnostic],
+        warp_check_skipped: list[Diagnostic],
+    ) -> RunResult:
+        """Check the DAG and source existence of a loaded config, beside its load problems.
+
+        *unused_warps* and *warp_check_skipped* are the unused-warp check's
+        findings, listed last.
+        """
         diagnostics: list[Diagnostic] = [*load_errors, *loaded.diagnostics]
         validation_errors: list[str] = [d.message for d in load_errors]
 
@@ -928,7 +959,8 @@ class Context:
             config_type=loaded.config_type,
             config_name=loaded.config_name,
             validation_errors=validation_errors if validation_errors else None,
-            diagnostics=diagnostics,
+            diagnostics=[*diagnostics, *unused_warps],
+            run_diagnostics=warp_check_skipped,
             thread_models=_thread_models(loaded),
             connection_bindings=with_seed(
                 loaded.document.connection_bindings, self._session_seed()
@@ -1168,7 +1200,7 @@ class Context:
     ) -> RunResult:
         """Build and return execution plans without executing."""
         plans: list[Any] = []
-        all_warnings: list[str] = []
+        filter_misses: list[Diagnostic] = []
 
         bindings = with_seed(loaded.document.connection_bindings, self._session_seed())
         if loaded.config_type == "thread":
@@ -1178,6 +1210,7 @@ class Context:
                 config_type="thread",
                 config_name=loaded.config_name,
                 execution_plan=None,
+                diagnostics=loaded.diagnostics,
                 connection_bindings=bindings,
             )
 
@@ -1186,8 +1219,8 @@ class Context:
             if not isinstance(model, Weave):
                 raise TypeError(f"Expected Weave, got {type(model).__name__}")
             wt = loaded.document.weave_threads().get(loaded.config_name, {})
-            wt, warnings = self._filter_threads(wt, tags=tags, thread_names=thread_names)
-            all_warnings.extend(warnings)
+            wt, misses = self._filter_threads(wt, tags=tags, thread_names=thread_names)
+            filter_misses.extend(misses)
             if wt:
                 filtered_entries = [e for e in model.threads if e.name in wt]
                 plans.append(
@@ -1214,8 +1247,8 @@ class Context:
                 if weave is None:
                     continue
                 wt = weave_threads.get(weave_name, {})
-                wt, warnings = self._filter_threads(wt, tags=tags, thread_names=thread_names)
-                all_warnings.extend(warnings)
+                wt, misses = self._filter_threads(wt, tags=tags, thread_names=thread_names)
+                filter_misses.extend(misses)
                 if wt:
                     filtered_entries = [e for e in weave.threads if e.name in wt]
                     plans.append(
@@ -1233,7 +1266,8 @@ class Context:
             config_type=loaded.config_type,
             config_name=loaded.config_name,
             execution_plan=plans if plans else None,
-            warnings=all_warnings,
+            diagnostics=loaded.diagnostics,
+            run_diagnostics=filter_misses,
             connection_bindings=bindings,
         )
 
@@ -1269,7 +1303,7 @@ class Context:
         from weevr.operations.writers import apply_target_mapping
 
         all_threads = self._collect_all_threads(loaded)
-        all_threads, warnings = self._filter_threads(
+        all_threads, run_problems = self._filter_threads(
             all_threads, tags=tags, thread_names=thread_names
         )
         scopes = _thread_scopes(loaded)
@@ -1278,8 +1312,7 @@ class Context:
 
         preview_data: dict[str, Any] = {}
         preview_metadata: dict[str, PreviewThreadMetadata] = {}
-        errors: list[str] = []
-        capture_problems: list[Diagnostic] = []
+        failed = False
         # One reader for the whole preview: a timed-out observation read
         # parks at most one worker for the run.
         reader = ObservationReader()
@@ -1299,9 +1332,14 @@ class Context:
                 if waiting is not None:
                     path, writers = waiting
                     produced_by = ", ".join(f"thread '{w}'" for w in writers)
-                    warnings.append(
-                        f"Preview skipped thread '{thread_name}': reads {path}, produced by "
-                        f"{produced_by} in this run; not materialized yet"
+                    run_problems.append(
+                        diagnostic(
+                            "E117",
+                            f"Preview skipped thread '{thread_name}': reads {path}, produced "
+                            f"by {produced_by} in this run; not materialized yet",
+                            node=thread_name,
+                            origin=__name__,
+                        )
                     )
                     continue
                 lookup_dfs, resolve_lookups = resolve_lookup_frames(
@@ -1376,7 +1414,7 @@ class Context:
                         if steps:
                             meta["steps"] = steps
                     except Exception as exc:
-                        capture_problems.append(
+                        run_problems.append(
                             diagnostic(
                                 "E112",
                                 f"Preview step-stats capture failed for thread "
@@ -1389,7 +1427,7 @@ class Context:
                         reader.drain_timeouts(), timeout=reader.timeout, node=thread_name
                     )
                     if harvest_timeout is not None:
-                        capture_problems.append(harvest_timeout)
+                        run_problems.append(harvest_timeout)
                 # Row count captured once here so rendering never has to
                 # compute it. Rides its own suppress — a flaky count must
                 # degrade to a missing key (renderers show "(unavailable)"),
@@ -1401,11 +1439,20 @@ class Context:
                     meta["row_count"] = df.count()
                 preview_metadata[thread_name] = meta
             except Exception as exc:
-                errors.append(f"Preview failed for thread '{thread_name}': {exc}")
+                failed = True
+                run_problems.append(
+                    diagnostic(
+                        "E118",
+                        f"Preview failed for thread '{thread_name}': {failure_reason(exc)}",
+                        node=thread_name,
+                        expected=[type(exc).__name__],
+                        origin=__name__,
+                    )
+                )
         reader.close()
 
-        status = "failure" if errors and not preview_data else "success"
-        if errors and preview_data:
+        status = "failure" if failed and not preview_data else "success"
+        if failed and preview_data:
             status = "partial"
 
         result = RunResult(
@@ -1414,8 +1461,8 @@ class Context:
             config_type=loaded.config_type,
             config_name=loaded.config_name,
             preview_data=preview_data if preview_data else None,
-            warnings=warnings + errors,
-            diagnostics=capture_problems,
+            diagnostics=loaded.diagnostics,
+            run_diagnostics=run_problems,
         )
         result.preview_metadata = preview_metadata if preview_metadata else None
         result.thread_models = MappingProxyType(dict(all_threads))

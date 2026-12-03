@@ -270,7 +270,7 @@ def _write_stored_run(result: Any) -> None:
         "config_type": result.config_type,
         "config_name": result.config_name,
         "duration_ms": result.duration_ms,
-        "warnings": list(result.warnings),
+        "diagnostics": [d.to_dict() for d in result.diagnostics],
         "detail": result.detail.model_dump(mode="json", exclude=no_telemetry),
         "thread_models": {
             name: model.model_dump(mode="json", by_alias=True, exclude_unset=True)

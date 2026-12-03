@@ -18,11 +18,12 @@ from weevr.config.connection_registry import SessionSeed
 from weevr.context import Context
 from weevr.delta import resolve_delta_table
 from weevr.diagnostics import Diagnostic, Severity
-from weevr.errors import ConfigError, ExecutionError
+from weevr.errors import ConfigError, DataValidationError, ExecutionError
 from weevr.model.source import Source
 from weevr.model.target import Target
 from weevr.model.thread import Thread
 from weevr.result import ExecutionMode, RunResult
+from weevr.telemetry.tree import ThreadNode
 
 # ---------------------------------------------------------------------------
 # Unit tests — no Spark required
@@ -351,8 +352,36 @@ class TestRunErrorHandling:
         assert result.mode == ExecutionMode.EXECUTE
         assert result.config_type == "thread"
         assert result.config_name == "dim_test"
-        assert any("Spark write failed" in w for w in result.warnings)
         assert result.duration_ms >= 0
+        # The failure is an error diagnostic, never a warning string.
+        assert result.warnings == []
+        assert [d.code for d in result.diagnostics] == ["E103"]
+        assert result.diagnostics[0].expected == ("ExecutionError",)
+        assert result.telemetry is None
+
+    @pytest.mark.parametrize("mode", ["execute", "plan", "preview"])
+    def test_coded_failure_keeps_its_codes(self, tmp_path: Path, mode: str) -> None:
+        from weevr.diagnostics import diagnostic
+
+        mock_spark = MagicMock(spec=SparkSession)
+        project_dir = write_project(tmp_path / "test.weevr")
+        ctx = Context(spark=mock_spark, project=str(project_dir))
+        load_warning = diagnostic("P121", "Param 'x' is supplied but unused")
+        coded = DataValidationError("bad rule", diagnostics=[diagnostic("Q201", "bad rule")])
+        runner = {"execute": "_run_execute", "plan": "_run_plan", "preview": "_run_preview"}
+
+        with (
+            patch.object(ctx, "_load") as mock_load,
+            patch.object(ctx, runner[mode], side_effect=coded),
+        ):
+            mock_load.return_value = MagicMock(
+                config_type="thread", config_name="t", diagnostics=[load_warning]
+            )
+            result = ctx.run("threads/t.thread", mode=mode)
+
+        assert result.status == "failure"
+        assert [d.code for d in result.diagnostics] == ["P121", "Q201"]
+        assert result.warnings == []
 
 
 class TestFilterThreads:
@@ -407,13 +436,13 @@ class TestFilterThreads:
     def test_filter_no_match_returns_warning(self, thread_map: dict[str, Thread]) -> None:
         filtered, warnings = Context._filter_threads(thread_map, thread_names=["nonexistent"])
         assert filtered == {}
-        assert len(warnings) == 1
-        assert "No threads matched" in warnings[0]
+        assert [d.code for d in warnings] == ["E115"]
+        assert warnings[0].severity == "warning"
 
     def test_filter_by_tags_no_match(self, thread_map: dict[str, Thread]) -> None:
         filtered, warnings = Context._filter_threads(thread_map, tags=["nonexistent_tag"])
         assert filtered == {}
-        assert "No threads matched" in warnings[0]
+        assert [d.code for d in warnings] == ["E115"]
 
 
 class TestLoomDeclaredParamsViaContext:
@@ -982,6 +1011,11 @@ def _errors(result: RunResult) -> list[str] | None:
     return [d.message for d in result.diagnostics if d.is_error] or None
 
 
+def _preview_failures(result: RunResult) -> dict[str, Diagnostic]:
+    """The preview's ``E118`` diagnostics, keyed by the thread that failed."""
+    return {d.node or "": d for d in result.diagnostics if d.code == "E118"}
+
+
 def _project_dir(tmp_path: Path) -> Path:
     """Create and return a .weevr project directory in tmp_path."""
     return write_project(tmp_path / "test.weevr")
@@ -1135,7 +1169,56 @@ class TestContextRunExecute:
         assert result.status == "success"
         assert result.detail is not None
         assert result.detail.rows_written is None
-        assert any("t_unattr" in w and tgt in w for w in result.warnings)
+        assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.root.diagnostics] == ["E119"]
+        assert result.warnings == [result.telemetry.root.diagnostics[0].message]
+
+    def test_thread_run_failure_is_a_failed_node_and_a_result_error(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        """A thread run that raises: the failed node holds the error, the result lists it once."""
+        project = _project_dir(tmp_path)
+        thread_yaml = _create_thread_yaml(
+            project, "t_broken", "no_such_table_a8", str(tmp_path / "tgt_broken")
+        )
+        result = Context(spark=spark, project=project).run(thread_yaml)
+
+        assert result.status == "failure"
+        assert result.telemetry is not None
+        root = result.telemetry.root
+        assert isinstance(root, ThreadNode)
+        assert root.span.status == "ERROR"
+        node_errors = [d for d in root.diagnostics if d.is_error]
+        assert [d.code for d in node_errors] == ["E103"]
+        result_errors = [d for d in result.diagnostics if d.is_error]
+        assert [d.code for d in result_errors] == ["E103"]
+        assert result_errors[0] is node_errors[0]
+        assert result.warnings == []
+        assert result.summary().count(str(node_errors[0])) == 1
+
+    def test_failed_thread_in_weave_holds_its_error_on_its_node(
+        self, spark: SparkSession, tmp_path: Path, one_row_src: str
+    ) -> None:
+        project = _project_dir(tmp_path)
+        _create_thread_yaml(project, "t_ok", one_row_src, str(tmp_path / "tgt_ok"))
+        bad = _create_thread_yaml(project, "t_bad", "no_such_table_a8", str(tmp_path / "tgt_bad"))
+        # Let the healthy thread run even though its sibling fails.
+        bad.write_text(bad.read_text() + "failure:\n  on_failure: continue\n")
+        weave_yaml = _create_weave_yaml(project, "w_mixed", ["t_ok", "t_bad"])
+        result = Context(spark=spark, project=project).run(weave_yaml)
+
+        assert result.status == "partial", result.diagnostics
+        assert result.telemetry is not None
+        failed = result.telemetry.root.threads["t_bad"]  # type: ignore[union-attr]
+        assert [d.code for d in failed.diagnostics] == ["E103"]
+        assert result.telemetry.root.threads["t_ok"].diagnostics == []  # type: ignore[union-attr]
+        result_errors = [d for d in result.diagnostics if d.is_error]
+        assert [d.code for d in result_errors] == ["E103"]
+        assert result_errors[0] is failed.diagnostics[0]
+        assert result.warnings == []
+        summary = result.summary()
+        assert summary.count("E103") == 1
+        assert summary.count("[t_bad]") == 0
 
     def test_aliased_entry_condition_gates_the_thread(
         self, spark: SparkSession, tmp_path: Path, id_val_src: str
@@ -1261,7 +1344,8 @@ threads:
         result = ctx.run(weave_yaml, threads=["nonexistent"])
 
         assert result.status == "success"
-        assert any("No threads matched" in w for w in result.warnings)
+        assert [d.code for d in result.diagnostics if d.code == "E115"] == ["E115"]
+        assert result.warnings == ["No threads matched filter"]
 
 
 @pytest.mark.spark
@@ -2616,7 +2700,7 @@ write:
         )
         # Not skipped: the normal read runs and reports the missing table
         assert result.status == "partial"
-        assert any("Preview failed for thread 'fact_orders'" in w for w in result.warnings)
+        assert "fact_orders" in _preview_failures(result)
 
     def test_existing_in_run_table_is_read(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str
@@ -2642,7 +2726,7 @@ write:
         )
 
         assert result.status == "failure"
-        assert any("Preview failed for thread 'fact_orders'" in w for w in result.warnings)
+        assert "fact_orders" in _preview_failures(result)
 
     def test_tags_filter_excluding_producer_reports_missing_table(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str
@@ -2655,7 +2739,7 @@ write:
 
         assert result.preview_data is None
         assert result.status == "failure"
-        assert any("Preview failed for thread 'fact_orders'" in w for w in result.warnings)
+        assert "fact_orders" in _preview_failures(result)
 
     def test_genuine_failure_elsewhere_is_still_partial(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str
@@ -2671,7 +2755,7 @@ write:
         assert result.status == "partial"
         assert result.preview_data is not None
         assert set(result.preview_data) == {"silver_orders"}
-        assert any("Preview failed for thread 'broken'" in w for w in result.warnings)
+        assert "broken" in _preview_failures(result)
         assert any("fact_orders" in w and "skipped" in w for w in result.warnings)
 
     def test_failed_producer_and_skipped_reader_is_failure(
@@ -2685,7 +2769,7 @@ write:
 
         assert result.status == "failure"
         assert result.preview_data is None
-        assert any("Preview failed for thread 'silver_orders'" in w for w in result.warnings)
+        assert "silver_orders" in _preview_failures(result)
         assert any("fact_orders" in w and "skipped" in w for w in result.warnings)
 
 
@@ -2736,7 +2820,7 @@ class TestPreviewRenderPurity:
         result = ctx.run(yaml_path, mode="preview")
 
         assert result.status == "success"
-        assert not [w for w in (result.warnings or []) if "Preview failed" in w]
+        assert _preview_failures(result) == {}
         assert result.preview_metadata is not None
         meta = result.preview_metadata["prevd1"]
         assert "row_count" not in meta
@@ -2835,7 +2919,9 @@ write:
         result = ctx.run(yaml_path, mode="preview")
 
         assert result.status == "failure"
-        assert any("renamed_col" in w for w in result.warnings)
+        [failure] = _preview_failures(result).values()
+        assert failure.expected == ("DataValidationError",)
+        assert result.warnings == []
 
     def test_preview_shows_data_with_an_unevaluable_warn_rule(
         self, spark: SparkSession, tmp_path: Path, caplog
@@ -3186,7 +3272,7 @@ class TestPreviewLookups:
         assert "ok" in result.preview_data
         assert "fact" not in result.preview_data
         assert result.status == "partial"
-        assert any("fact" in w for w in result.warnings)
+        assert list(_preview_failures(result)) == ["fact"]
 
 
 @pytest.mark.spark
@@ -3306,7 +3392,7 @@ class TestPreviewWithBlocks:
         result = self._preview(spark, project, "w.weave")
         assert result.status == "partial"
         assert "good" in result.preview_data
-        assert any("bad" in warning for warning in result.warnings)
+        assert list(_preview_failures(result)) == ["bad"]
 
     def test_cte_resolution_passes_no_collector(
         self, spark: SparkSession, tmp_path: Path, orders: str
@@ -3538,7 +3624,8 @@ class TestOrphanWarpValidation:
         ctx = Context(spark=MagicMock(spec=SparkSession), project=source)
         skipped = self._validate(ctx)
         assert [d for d in skipped.diagnostics if d.code == "C315"] == []
-        assert any("orphan_warps=True" in w for w in skipped.warnings)
+        assert [d.code for d in skipped.diagnostics if d.code == "E116"] == ["E116"]
+        assert len(skipped.warnings) == 1
         forced = self._validate(ctx, orphan_warps=True)
         assert [d.code for d in forced.diagnostics if d.code == "C315"] == ["C315"]
 

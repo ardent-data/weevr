@@ -180,10 +180,14 @@ class _Node(FrozenBase):
         span: The execution span of this node.
         child_spans: Spans recorded under this node that are not another
             node's span — hook, lookup, CTE and column-set spans.
+        diagnostics: Coded problems raised while this node ran, such as an
+            observation read that timed out (E113) on a thread or the error
+            that failed it (E103).
     """
 
     span: ExecutionSpan
     child_spans: list[ExecutionSpan] = []
+    diagnostics: list[NodeDiagnostic] = []
 
     @property
     def duration_ms(self) -> float | None:
@@ -205,6 +209,17 @@ class _Node(FrozenBase):
         for child in self._children():
             spans.extend(child.to_spans())
         return spans
+
+    def all_diagnostics(self) -> list[Diagnostic]:
+        """Every diagnostic in this subtree, depth-first.
+
+        Returns:
+            This node's diagnostics, then each child node's in insertion order.
+        """
+        found = list(self.diagnostics)
+        for child in self._children():
+            found.extend(child.all_diagnostics())
+        return found
 
 
 class ThreadNode(_Node):
@@ -248,8 +263,6 @@ class ThreadNode(_Node):
         steps: The thread's pipeline steps in plan order — ``with:`` CTE
             steps first, then the main pipeline; row counts only when
             per-step counting is on.
-        diagnostics: Coded problems recorded while the thread ran, such as
-            an observation read that timed out (E113).
     """
 
     kind: Literal["thread"] = "thread"
@@ -280,7 +293,6 @@ class ThreadNode(_Node):
     drift_mode: str | None = None
     drift_action_taken: str | None = None
     steps: list[StepRecord] = []
-    diagnostics: list[NodeDiagnostic] = []
 
 
 class WeaveNode(_Node):
@@ -349,6 +361,9 @@ class RunTelemetry(FrozenBase):
             populated yet.
         scope: The OTel InstrumentationScope — ``weevr`` and the engine
             version; ``None`` when the run was not built by the engine.
+        diagnostics: Run-level diagnostics that belong to no single node,
+            such as a thread filter that matched nothing in one of a loom's
+            weaves (E115).
     """
 
     trace_id: str
@@ -357,7 +372,12 @@ class RunTelemetry(FrozenBase):
     correlation_id: str | None = None
     resource: Resource = Resource()
     scope: InstrumentationScope | None = None
+    diagnostics: list[NodeDiagnostic] = []
 
     def to_spans(self) -> list[ExecutionSpan]:
         """Flatten the whole tree into spans in tree order (see :meth:`_Node.to_spans`)."""
         return self.root.to_spans()
+
+    def all_diagnostics(self) -> list[Diagnostic]:
+        """Every diagnostic of the run: run-level ones, then the tree's depth-first."""
+        return [*self.diagnostics, *self.root.all_diagnostics()]

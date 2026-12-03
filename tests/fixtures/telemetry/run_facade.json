@@ -4,7 +4,7 @@
   "config_type": "loom",
   "config_name": "l_loom",
   "duration_ms": 1,
-  "warnings": [],
+  "diagnostics": [],
   "detail": {
     "status": "success",
     "loom_name": "l_loom",
@@ -18,7 +18,7 @@
             "thread_name": "l_a",
             "rows_written": 2,
             "write_mode": "overwrite",
-            "target_path": "/tmp/pytest-of-vscode/pytest-2383/characterization0/l_tgt_a",
+            "target_path": "/tmp/pytest-of-vscode/pytest-2430/characterization0/l_tgt_a",
             "skip_reason": null,
             "error": null,
             "output_schema": [
@@ -33,15 +33,14 @@
             ],
             "samples": null,
             "drift_report": null,
-            "warp_findings": null,
-            "warnings": null
+            "warp_findings": null
           },
           {
             "status": "success",
             "thread_name": "l_b",
             "rows_written": 2,
             "write_mode": "overwrite",
-            "target_path": "/tmp/pytest-of-vscode/pytest-2383/characterization0/l_tgt_b",
+            "target_path": "/tmp/pytest-of-vscode/pytest-2430/characterization0/l_tgt_b",
             "skip_reason": null,
             "error": null,
             "output_schema": [
@@ -60,16 +59,15 @@
             ],
             "samples": null,
             "drift_report": null,
-            "warp_findings": null,
-            "warnings": null
+            "warp_findings": null
           }
         ],
         "threads_skipped": [],
-        "duration_ms": 2767,
+        "duration_ms": 2995,
         "skip_reason": null
       }
     ],
-    "duration_ms": 2767
+    "duration_ms": 2995
   },
   "thread_models": {
     "l_a": {
@@ -78,7 +76,7 @@
       "sources": {
         "main": {
           "type": "delta",
-          "alias": "/tmp/pytest-of-vscode/pytest-2383/characterization0/l_src_a"
+          "alias": "/tmp/pytest-of-vscode/pytest-2430/characterization0/l_src_a"
         }
       },
       "with": {
@@ -103,7 +101,7 @@
         }
       ],
       "target": {
-        "path": "/tmp/pytest-of-vscode/pytest-2383/characterization0/l_tgt_a"
+        "path": "/tmp/pytest-of-vscode/pytest-2430/characterization0/l_tgt_a"
       },
       "validations": [
         {
@@ -125,7 +123,7 @@
       "sources": {
         "main": {
           "type": "delta",
-          "alias": "/tmp/pytest-of-vscode/pytest-2383/characterization0/l_tgt_a"
+          "alias": "/tmp/pytest-of-vscode/pytest-2430/characterization0/l_tgt_a"
         },
         "lk": {
           "lookup": "labels"
@@ -146,7 +144,7 @@
         }
       ],
       "target": {
-        "path": "/tmp/pytest-of-vscode/pytest-2383/characterization0/l_tgt_b"
+        "path": "/tmp/pytest-of-vscode/pytest-2430/characterization0/l_tgt_b"
       }
     }
   }

@@ -869,6 +869,70 @@ class TestWeaveTelemetry:
         )
 
 
+def _failing_thread(error: Exception):
+    """An execute_thread stand-in that records an ERROR thread span, then raises *error*."""
+    from weevr.telemetry.span import SpanStatus
+
+    def run(spark: Any, thread: Thread, **kwargs: Any) -> ThreadResult:
+        collector = kwargs.get("collector")
+        if collector is not None:
+            builder = collector.start_span(
+                f"thread:{thread.name}", parent_span_id=kwargs.get("parent_span_id")
+            )
+            collector.add_span(builder.finish(status=SpanStatus.ERROR))
+        raise error
+
+    return run
+
+
+class TestFailedThreadNode:
+    """A failed thread's node holds the error diagnostics that failed it."""
+
+    def _run(self, mock_exec: Any, error: Exception, *, traced: bool = True) -> WeaveResult:
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        mock_exec.side_effect = _failing_thread(error)
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("fail_weave", threads, _entries("A"))
+        collector = SpanCollector(generate_trace_id()) if traced else None
+        return execute_weave(_MOCK_SPARK, plan, threads, collector=collector)
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_coded_error_lands_on_the_failed_thread_node(self, mock_exec):
+        from weevr.diagnostics import diagnostic
+
+        result = self._run(
+            mock_exec, ExecutionError("merge failed", diagnostics=[diagnostic("E101", "dup")])
+        )
+
+        assert result.status == "failure"
+        failed = result.thread_results[0]
+        assert failed.status == "failure"
+        assert failed.telemetry is not None
+        assert [d.code for d in failed.telemetry.diagnostics] == ["E101"]
+        assert failed.telemetry.span.name == "thread:A"
+        assert result.telemetry is not None
+        assert result.telemetry.threads["A"] is failed.telemetry
+        assert all(s.name != "thread:A" for s in result.telemetry.child_spans)
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_uncoded_error_lands_as_e103(self, mock_exec):
+        result = self._run(mock_exec, RuntimeError("boom"))
+
+        node = result.thread_results[0].telemetry
+        assert node is not None
+        assert [d.code for d in node.diagnostics] == ["E103"]
+        assert node.diagnostics[0].expected == ("RuntimeError",)
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_traceless_run_has_no_failed_node(self, mock_exec):
+        result = self._run(mock_exec, RuntimeError("boom"), traced=False)
+
+        assert result.thread_results[0].telemetry is None
+        assert result.thread_results[0].error is not None
+
+
 class TestLoomTelemetry:
     @patch("weevr.engine.runner.execute_thread")
     def test_loom_telemetry_always_populated(self, mock_exec):

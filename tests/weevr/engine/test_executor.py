@@ -155,8 +155,8 @@ class TestUnknownRowsWritten:
         assert result.rows_written is None
         assert result.telemetry is not None
         assert result.telemetry.rows_written is None
-        assert result.warnings is not None
-        assert any("unknown_rows" in w and tgt in w for w in result.warnings)
+        assert [d.code for d in result.telemetry.diagnostics] == ["E119"]
+        assert result.telemetry.diagnostics[0].node == "unknown_rows"
 
     def test_success_path_reports_exact_int_without_warning(
         self, spark: SparkSession, tmp_delta_path, two_row_src
@@ -167,7 +167,8 @@ class TestUnknownRowsWritten:
         result = execute_thread(spark, thread)
 
         assert result.rows_written == 2
-        assert not result.warnings
+        assert result.telemetry is not None
+        assert result.telemetry.diagnostics == []
 
 
 class TestExecuteThreadResult:
@@ -372,9 +373,9 @@ class TestExecuteThreadValidation:
 
         assert result.status == "success"
         assert result.rows_written == 1
-        assert result.warnings is not None
-        assert any("renamed_col" in w for w in result.warnings)
         assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.diagnostics] == ["Q202"]
+        assert result.telemetry.diagnostics[0].expected == ("renamed_col",)
         by_name = {r.rule_name: r for r in result.telemetry.validation_results}
         assert by_name["renamed_col"].applied is False
 

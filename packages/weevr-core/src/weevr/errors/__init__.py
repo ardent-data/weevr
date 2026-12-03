@@ -20,6 +20,8 @@ from weevr.errors.exceptions import (
     VariableResolutionError,
     WarpEnforcementError,
     WeevError,
+    failure_diagnostics,
+    failure_reason,
 )
 
 __all__ = [
@@ -42,4 +44,6 @@ __all__ = [
     "DataValidationError",
     "WarpEnforcementError",
     "SchemaDriftError",
+    "failure_diagnostics",
+    "failure_reason",
 ]

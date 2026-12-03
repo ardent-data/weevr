@@ -6,7 +6,7 @@ import contextlib
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,6 +34,7 @@ from weevr.engine.lookups import (
 from weevr.engine.result import ThreadResult
 from weevr.engine.target_identity import resolve_target_identity
 from weevr.engine.variables import VariableContext
+from weevr.errors import failure_reason
 from weevr.errors.exceptions import (
     ConfigLocationError,
     DataValidationError,
@@ -500,14 +501,20 @@ def execute_thread(
                 if write_span is not None and written.rows_written is not None:
                     write_span.set_attribute("weevr.rows.written", written.rows_written)
 
+            # Diagnostics raised while the thread runs land on its node.
+            node_path = thread.qualified_key or thread.name
+            thread_diagnostics: list[Diagnostic] = list(shaped.diagnostics)
             # A successful write whose count could not be attributed reads
             # as unknown, never as zero — surface it to the caller.
-            thread_warnings: list[str] = list(shaped.warnings)
             if written.rows_written is None:
-                thread_warnings.append(
-                    f"Thread '{thread.name}': rows written to '{target_path}' "
-                    f"could not be attributed to the engine's commit; "
-                    f"reported as unknown"
+                thread_diagnostics.append(
+                    diagnostic(
+                        "E119",
+                        f"Thread '{thread.name}': rows written to '{target_path}' "
+                        f"could not be attributed to the engine's commit; "
+                        f"reported as unknown",
+                        node=node_path,
+                    )
                 )
 
             # Steps 13b-13c — fact sentinel advisory, auto warp generation
@@ -564,10 +571,10 @@ def execute_thread(
                 steps = obs_registry.harvest_steps(thread_reader)
                 rows_read, rows_after_transforms = _harvest_row_counts(transformed, thread_reader)
             harvest_timeout = timeout_diagnostic(
-                thread_reader.timed_out,
-                timeout=thread_reader.timeout,
-                node=thread.qualified_key or thread.name,
+                thread_reader.timed_out, timeout=thread_reader.timeout, node=node_path
             )
+            if harvest_timeout is not None:
+                thread_diagnostics.append(harvest_timeout)
             drift_report = written.drift_report
             telemetry = _build_telemetry(
                 span_builder,
@@ -578,7 +585,7 @@ def execute_thread(
                 shaped.rows_quarantined,
                 collector=collector,
                 steps=steps,
-                diagnostics=[harvest_timeout] if harvest_timeout is not None else [],
+                diagnostics=thread_diagnostics,
                 load_mode=load_mode,
                 watermark_column=thread.load.watermark_column if thread.load else None,
                 watermark_previous_value=prior_state.last_value if prior_state else None,
@@ -613,7 +620,6 @@ def execute_thread(
                 samples=_result_samples(written.output_sample, shaped.quarantine_sample),
                 drift_report=_drift_report_dict(drift_report),
                 warp_findings=written.warp_findings or None,
-                warnings=thread_warnings or None,
             )
 
         except DataValidationError as exc:
@@ -643,7 +649,7 @@ def execute_thread(
             _finish_error_span(span_builder, collector, f"{type(exc).__name__}: {exc}")
             message = f"Thread '{thread.name}' failed unexpectedly"
             # The diagnostic stands alone: it names the underlying reason, not just the failure.
-            reason = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+            reason = failure_reason(exc)
             raise ExecutionError(
                 message,
                 cause=exc,
@@ -731,7 +737,7 @@ class _Shaped:
     df: Any
     validation_results: list[Any]
     rows_quarantined: int
-    warnings: list[str]
+    diagnostics: list[Diagnostic]
     quarantine_sample: list[dict[str, Any]] | None
     dim_builder: DimensionMergeBuilder | None
 
@@ -1315,7 +1321,7 @@ def _validate_and_key(
     """
     validation_results: list[Any] = []
     rows_quarantined = 0
-    warnings: list[str] = []
+    unapplied: list[Diagnostic] = []
     quarantine_sample: list[dict[str, Any]] | None = None
 
     # Step 7 — run validation rules
@@ -1328,7 +1334,15 @@ def _validate_and_key(
         ) as validation_span:
             outcome = validate_dataframe(df, thread.validations)
             validation_results = outcome.validation_results
-            warnings = [f"Thread '{thread.name}': {warning}" for warning in outcome.warnings]
+            # Q202 on the thread's node, prefixed so the message names the thread.
+            unapplied = [
+                replace(
+                    found,
+                    message=f"Thread '{thread.name}': {found.message}",
+                    node=thread.qualified_key or thread.name,
+                )
+                for found in outcome.diagnostics
+            ]
 
             if outcome.has_fatal:
                 raise DataValidationError(
@@ -1390,7 +1404,7 @@ def _validate_and_key(
         df=df,
         validation_results=validation_results,
         rows_quarantined=rows_quarantined,
-        warnings=warnings,
+        diagnostics=unapplied,
         quarantine_sample=quarantine_sample,
         dim_builder=dim_builder,
     )

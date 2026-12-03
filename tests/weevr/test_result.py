@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -184,25 +185,258 @@ class TestRunResult:
         )
         assert result.warnings == []
 
-    def test_warnings_provided(self) -> None:
+    def test_warnings_lists_run_level_warnings_whatever_their_category(self) -> None:
+        load_warning = diagnostic("P121", "Param 'x' is supplied but unused")
+        run_config_warning = diagnostic("C315", "Warp file 'w.warp' is not used")
         result = RunResult(
             status="success",
             mode=ExecutionMode.EXECUTE,
-            config_type="thread",
-            config_name="t",
-            warnings=["No threads matched filter"],
+            config_type="weave",
+            config_name="w",
+            diagnostics=[load_warning],
+            run_diagnostics=[
+                diagnostic("E115", "No threads matched filter"),
+                run_config_warning,
+                diagnostic("E103", "Thread 't' failed unexpectedly: boom"),
+            ],
         )
-        assert result.warnings == ["No threads matched filter"]
+        # A config-category warning raised at run time is listed; a load
+        # warning is not; errors never are.
+        assert result.warnings == ["No threads matched filter", run_config_warning.message]
+        assert [d.code for d in result.diagnostics] == ["P121", "E115", "C315", "E103"]
 
-    def test_warnings_mutable(self) -> None:
+    def test_warnings_view_walks_the_tree_after_result_level(self) -> None:
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode, WeaveNode
+
+        thread = ThreadNode(
+            span=_span(),
+            diagnostics=[
+                diagnostic("Q202", "Thread 't': rule 'r' not applied"),
+                diagnostic("E103", "Thread 't' failed unexpectedly: boom"),
+            ],
+        )
+        weave = WeaveNode(span=_span(), threads={"t": thread})
+        telemetry = RunTelemetry(
+            trace_id="a" * 32,
+            root=weave,
+            diagnostics=[diagnostic("E115", "No threads matched filter in weave 'w2'")],
+        )
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.EXECUTE,
+            config_type="weave",
+            config_name="w",
+            telemetry=telemetry,
+            run_diagnostics=[diagnostic("E116", "Orphan warp check skipped")],
+        )
+        assert result.warnings == [
+            "Orphan warp check skipped",
+            "No threads matched filter in weave 'w2'",
+            "Thread 't': rule 'r' not applied",
+        ]
+
+    def test_warnings_view_reads_thread_nodes_of_a_traceless_run(self) -> None:
+        from weevr.telemetry.tree import ThreadNode
+
+        node = ThreadNode(span=_span(), diagnostics=[diagnostic("E119", "rows unknown")])
+        weave = WeaveResult(
+            status="success",
+            weave_name="w",
+            thread_results=[
+                ThreadResult(
+                    status="success",
+                    thread_name="t",
+                    rows_written=None,
+                    write_mode="append",
+                    target_path="/t",
+                    telemetry=node,
+                )
+            ],
+            threads_skipped=[],
+            duration_ms=1,
+        )
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.EXECUTE,
+            config_type="weave",
+            config_name="w",
+            detail=weave,
+        )
+        assert result.warnings == ["rows unknown"]
+
+    def _failed_weave(self) -> tuple[Any, Any]:
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode, WeaveNode
+
+        error = diagnostic("E101", "Duplicate keys in batch")
+        advisory = diagnostic("Q202", "Thread 'ok': rule 'r' not applied")
+        failed = ThreadNode(span=_span(), diagnostics=[error])
+        ok = ThreadNode(span=_span(), diagnostics=[advisory])
+        detail = WeaveResult(
+            status="partial",
+            weave_name="w",
+            thread_results=[
+                ThreadResult(
+                    status="failure",
+                    thread_name="bad",
+                    rows_written=0,
+                    write_mode="",
+                    target_path="",
+                    telemetry=failed,
+                    error="ExecutionError: Duplicate keys in batch",
+                ),
+                ThreadResult(
+                    status="success",
+                    thread_name="ok",
+                    rows_written=1,
+                    write_mode="append",
+                    target_path="/ok",
+                    telemetry=ok,
+                ),
+            ],
+            threads_skipped=[],
+            duration_ms=1,
+        )
+        root = WeaveNode(span=_span(), threads={"bad": failed, "ok": ok})
+        return detail, RunTelemetry(trace_id="a" * 32, root=root)
+
+    def test_node_errors_are_listed_in_diagnostics_once(self) -> None:
+        detail, telemetry = self._failed_weave()
+        node_error = telemetry.root.threads["bad"].diagnostics[0]
+        result = RunResult(
+            status="partial",
+            mode=ExecutionMode.EXECUTE,
+            config_type="weave",
+            config_name="w",
+            detail=detail,
+            telemetry=telemetry,
+            run_diagnostics=[node_error],
+        )
+        assert [d.code for d in result.diagnostics] == ["E101"]
+        assert result.warnings == ["Thread 'ok': rule 'r' not applied"]
+
+    def test_diagnostics_is_a_view_not_assignable(self) -> None:
+        load_warning = diagnostic("P121", "Param 'x' is supplied but unused")
+        supplied = [load_warning]
         result = RunResult(
             status="success",
             mode=ExecutionMode.EXECUTE,
             config_type="thread",
             config_name="t",
+            diagnostics=supplied,
         )
-        result.warnings.append("warning 1")
-        assert result.warnings == ["warning 1"]
+        result.diagnostics.append(diagnostic("E115", "x"))
+        result.warnings.append("x")
+        assert result.diagnostics == [load_warning]
+        assert result.warnings == []
+        assert supplied == [load_warning]
+        with pytest.raises(AttributeError):
+            result.diagnostics = []  # type: ignore[misc]
+
+    def test_round_tripped_errors_are_listed_once(self) -> None:
+        """Equal-but-not-identical diagnostics (read back from JSON) are listed once."""
+        from weevr.diagnostics import Diagnostic
+        from weevr.engine.display import render_result_html
+        from weevr.telemetry.tree import RunTelemetry
+
+        detail, telemetry = self._failed_weave()
+        node_error = telemetry.root.threads["bad"].diagnostics[0]
+        load_warning = diagnostic("P121", "Param 'x' is supplied but unused")
+        stored = json.loads(json.dumps([node_error.to_dict(), load_warning.to_dict()]))
+        restored_tree = RunTelemetry.model_validate_json(telemetry.model_dump_json())
+        restored = [Diagnostic.from_dict(d) for d in stored]
+        assert restored[0] == node_error
+        assert restored[0] is not node_error
+        result = RunResult(
+            status="partial",
+            mode=ExecutionMode.EXECUTE,
+            config_type="weave",
+            config_name="w",
+            detail=detail,
+            telemetry=restored_tree,
+            diagnostics=restored,
+        )
+        assert [d.code for d in result.diagnostics] == ["E101", "P121"]
+        errors_section = result.summary().split("Errors:")[1]
+        assert errors_section.count("E101") == 1
+        assert render_result_html(result).count("E101 duplicate-batch-keys") == 1
+
+    def test_summary_lists_a_node_error_once(self) -> None:
+        detail, telemetry = self._failed_weave()
+        result = RunResult(
+            status="partial",
+            mode=ExecutionMode.EXECUTE,
+            config_type="weave",
+            config_name="w",
+            detail=detail,
+            telemetry=telemetry,
+        )
+        assert [d.code for d in result.diagnostics] == ["E101"]
+        s = result.summary()
+        assert s.count("E101") == 1
+        assert "[bad]" not in s
+        assert s.count("Q202") == 1
+
+    def test_failed_thread_without_a_node_keeps_its_error_text(self) -> None:
+        detail = ThreadResult(
+            status="failure",
+            thread_name="bad",
+            rows_written=0,
+            write_mode="",
+            target_path="",
+            error="overlap",
+        )
+        result = RunResult(
+            status="failure",
+            mode=ExecutionMode.EXECUTE,
+            config_type="thread",
+            config_name="bad",
+            detail=detail,
+        )
+        assert "[bad] overlap" in result.summary()
+
+    def test_warnings_is_read_only_and_ctor_takes_no_warnings(self) -> None:
+        result = RunResult(
+            status="success", mode=ExecutionMode.EXECUTE, config_type="thread", config_name="t"
+        )
+        with pytest.raises(AttributeError):
+            result.warnings = ["x"]  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            RunResult(
+                status="success",
+                mode=ExecutionMode.EXECUTE,
+                config_type="thread",
+                config_name="t",
+                warnings=["x"],  # type: ignore[call-arg]
+            )
+
+    def test_summary_lists_error_diagnostics_outside_validate(self) -> None:
+        result = RunResult(
+            status="failure",
+            mode=ExecutionMode.EXECUTE,
+            config_type="thread",
+            config_name="t",
+            run_diagnostics=[diagnostic("E103", "Thread 't' failed unexpectedly: boom")],
+        )
+        s = result.summary()
+        assert "Errors:" in s
+        assert "E103 execution-failed: Thread 't' failed unexpectedly: boom" in s
+        assert "Warnings:" not in s
+
+    def test_summary_lists_tree_warnings_with_codes(self) -> None:
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode
+
+        node = ThreadNode(span=_span(), diagnostics=[diagnostic("E119", "rows unknown")])
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.EXECUTE,
+            config_type="thread",
+            config_name="t",
+            telemetry=RunTelemetry(trace_id="a" * 32, root=node),
+        )
+        s = result.summary()
+        assert "Warnings:" in s
+        assert "E119 rows-written-unknown: rows unknown" in s
+        assert s.count("rows unknown") == 1
 
     def test_summary_execute_thread(self) -> None:
         result = RunResult(
@@ -286,7 +520,9 @@ class TestRunResult:
             config_name="dims",
             duration_ms=100,
             detail=weave,
-            warnings=["Thread 'b': rows written to '/data/b' could not be attributed"],
+            run_diagnostics=[
+                diagnostic("E119", "Thread 'b': rows written could not be attributed")
+            ],
         )
         s = result.summary()
         assert "15 written" in s
@@ -356,7 +592,7 @@ class TestRunResult:
             mode=ExecutionMode.EXECUTE,
             config_type="weave",
             config_name="dims",
-            warnings=["No threads matched filter"],
+            run_diagnostics=[diagnostic("E115", "No threads matched filter")],
         )
         s = result.summary()
         assert "Warnings:" in s
