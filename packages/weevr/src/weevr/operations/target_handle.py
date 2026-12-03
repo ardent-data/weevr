@@ -245,7 +245,7 @@ class TargetHandle:
             # fresh table — remember the difference so the metrics guard
             # reports the right cause instead of a phantom foreign commit
             self._version_read_failed = True
-            logger.warning("Could not read current version for '%s'", self.path)
+            logger.warning("Could not read current version for '%s'", self.path, exc_info=True)
             return None
 
     def commit_metrics_after(
@@ -285,7 +285,7 @@ class TargetHandle:
                 .collect()
             )
         except Exception:
-            logger.warning("Commit metrics unavailable for '%s'", self.path)
+            logger.warning("Commit metrics unavailable for '%s'", self.path, exc_info=True)
             return None
         if not rows:
             logger.warning("Commit metrics unavailable for '%s'", self.path)
@@ -323,7 +323,7 @@ class TargetHandle:
                 .collect()
             )
         except Exception:
-            logger.warning("Commit metrics unavailable for '%s'", self.path)
+            logger.warning("Commit metrics unavailable for '%s'", self.path, exc_info=True)
             return None
         own = [row for row in rows if stamp.matches(row["userMetadata"])]
         if not own:

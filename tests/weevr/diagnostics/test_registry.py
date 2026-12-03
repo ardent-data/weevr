@@ -154,6 +154,7 @@ class TestExecutionAndValidationCodes:
             ("E117", Category.PLATFORM, Severity.WARNING),
             ("E118", Category.PLATFORM, Severity.ERROR),
             ("E119", Category.PLATFORM, Severity.WARNING),
+            ("E124", Category.PLATFORM, Severity.WARNING),
             ("Q201", Category.DATA, Severity.ERROR),
             ("Q202", Category.DATA, Severity.WARNING),
         ],

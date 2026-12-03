@@ -1604,7 +1604,7 @@ class TestHtmlSectionRenderers:
                 {
                     "assertion_type": "row_count",
                     "severity": "error",
-                    "passed": True,
+                    "status": "passed",
                     "details": "count=500, min=1",
                 },
             )(),
@@ -1612,6 +1612,28 @@ class TestHtmlSectionRenderers:
         html_out = _render_assertion_table(assertions)
         assert "Assertions" in html_out
         assert "row_count" in html_out
+        assert ">passed</span>" in html_out
+
+    def test_assertion_table_distinguishes_errored_from_failed(self) -> None:
+        from weevr.engine.display import (
+            _S_BADGE_FAILURE,
+            _S_BADGE_PARTIAL,
+            _render_assertion_table,
+        )
+        from weevr.telemetry.results import AssertionResult
+
+        html_out = _render_assertion_table(
+            [
+                AssertionResult(
+                    assertion_type="row_count", severity="warn", status="failed", details="a"
+                ),
+                AssertionResult(
+                    assertion_type="unique", severity="warn", status="errored", details="b"
+                ),
+            ]
+        )
+        assert f'<span style="{_S_BADGE_FAILURE}">failed</span>' in html_out
+        assert f'<span style="{_S_BADGE_PARTIAL}">errored</span>' in html_out
 
     def test_schema_table(self) -> None:
         from weevr.engine.display import _render_schema_table
@@ -1853,7 +1875,7 @@ class TestModeMatrix:
                     {
                         "assertion_type": "row_count",
                         "severity": "error",
-                        "passed": True,
+                        "status": "passed",
                         "details": "ok",
                     },
                 )(),
@@ -2372,3 +2394,24 @@ class TestRunErrorDiagnostics:
         html_out = render_result_html(result)
         assert html_out.count("E101 duplicate-batch-keys") == 1
         assert "[t] ExecutionError" not in html_out
+
+
+class TestBestEffortDiagrams:
+    """A diagram that fails to render leaves the report intact and a debug trace."""
+
+    def test_failed_flow_svg_is_logged(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        from weevr.engine.display import _render_execute_thread_detail
+
+        def _boom(thread: object) -> str:
+            raise RuntimeError("svg failed")
+
+        monkeypatch.setattr("weevr.engine.display.render_flow_svg", _boom)
+        with caplog.at_level(logging.DEBUG, logger="weevr.engine.display"):
+            html_out = _render_execute_thread_detail(_fake_thread_result(), None, _fake_thread())
+
+        assert "dim_cust" in html_out
+        assert any(r.levelno == logging.DEBUG and r.exc_info for r in caplog.records)

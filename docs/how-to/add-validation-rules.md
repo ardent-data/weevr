@@ -189,7 +189,7 @@ if result.telemetry:
         print(f"{vr.rule_name}: {vr.rows_passed} passed, {vr.rows_failed} failed")
 
     for ar in thread.assertion_results:
-        print(f"{ar.assertion_type}: {'PASS' if ar.passed else 'FAIL'} - {ar.details}")
+        print(f"{ar.assertion_type}: {ar.status} - {ar.details}")
 ```
 
 The telemetry object contains `rows_quarantined`: the number of source rows

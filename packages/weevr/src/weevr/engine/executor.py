@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
@@ -123,14 +122,17 @@ class _ThreadCleanup:
         """Release thread-level lookups, then every persisted frame.
 
         Lookup cleanup is not suppressed; each frame release suppresses its
-        own failure.
+        own failure, logged at debug with its traceback.
         """
         if self.thread_lookups:
             cleanup_lookups(self.thread_lookups)
         for frame in (self.cdc_window, self.working_frame, self.quarantine_frame):
             if frame is not None:
-                with contextlib.suppress(Exception):
+                try:
                     frame.unpersist()
+                except Exception:
+                    # Best-effort: a frame left cached costs memory, never correctness.
+                    logger.debug("Unpersisting a thread frame failed", exc_info=True)
 
 
 @dataclass
@@ -503,7 +505,7 @@ def execute_thread(
 
             # Diagnostics raised while the thread runs land on its node.
             node_path = thread.qualified_key or thread.name
-            thread_diagnostics: list[Diagnostic] = list(shaped.diagnostics)
+            thread_diagnostics: list[Diagnostic] = [*shaped.diagnostics, *write_ctx.diagnostics]
             # A successful write whose count could not be attributed reads
             # as unknown, never as zero — surface it to the caller.
             if written.rows_written is None:
@@ -518,7 +520,11 @@ def execute_thread(
                 )
 
             # Steps 13b-13c — fact sentinel advisory, auto warp generation
-            _run_post_write_checks(spark, thread, written, target_path, resolved_warp)
+            thread_diagnostics.extend(
+                _run_post_write_checks(
+                    spark, thread, written, target_path, resolved_warp, node=node_path
+                )
+            )
 
             # Step 14 — persist watermark state
             watermark_persisted = _persist_watermark(
@@ -528,7 +534,15 @@ def execute_thread(
             # Step 15 — run post-write assertions
             assertion_results: list[Any] = []
             if thread.assertions:
-                assertion_results = evaluate_assertions(spark, thread.assertions, target_path)
+                assertions = evaluate_assertions(spark, thread.assertions, target_path)
+                assertion_results = assertions.results
+                # E111 on the thread's node, prefixed so the message names the thread.
+                thread_diagnostics.extend(
+                    replace(
+                        found, message=f"Thread '{thread.name}': {found.message}", node=node_path
+                    )
+                    for found in assertions.diagnostics
+                )
 
             # Step 16 — write exports (secondary outputs)
             export_results: list[ExportResult] = []
@@ -755,6 +769,8 @@ class _WriteContext:
     run_timestamp: str
     capture_samples: bool
     cleanup: _ThreadCleanup
+    # Diagnostics a write route raises without failing, for the thread's node.
+    diagnostics: list[Diagnostic] = field(default_factory=list)
 
 
 @dataclass
@@ -1322,6 +1338,7 @@ def _validate_and_key(
     validation_results: list[Any] = []
     rows_quarantined = 0
     unapplied: list[Diagnostic] = []
+    capture_problems: list[Diagnostic] = []
     quarantine_sample: list[dict[str, Any]] | None = None
 
     # Step 7 — run validation rules
@@ -1361,8 +1378,10 @@ def _validate_and_key(
                 # failed rule.
                 rows_quarantined = outcome.rows_quarantined
                 if capture_samples:
-                    with contextlib.suppress(Exception):
+                    try:
                         quarantine_sample = quarantine_df.limit(10).toPandas().to_dict("records")
+                    except Exception as exc:
+                        capture_problems.append(_capture_failed(thread, "quarantine sample", exc))
 
             # Continue with clean_df
             df = outcome.clean_df
@@ -1404,7 +1423,7 @@ def _validate_and_key(
         df=df,
         validation_results=validation_results,
         rows_quarantined=rows_quarantined,
-        diagnostics=unapplied,
+        diagnostics=unapplied + capture_problems,
         quarantine_sample=quarantine_sample,
         dim_builder=dim_builder,
     )
@@ -1432,9 +1451,31 @@ def _capture_output(
     output_schema = [(name, str(dtype)) for name, dtype in df.dtypes]
     output_sample: list[dict[str, Any]] | None = None
     if ctx.capture_samples:
-        with contextlib.suppress(Exception):
+        try:
             output_sample = df.limit(10).toPandas().to_dict("records")
+        except Exception as exc:
+            ctx.diagnostics.append(_capture_failed(thread, "output sample", exc))
     return df, output_schema, output_sample
+
+
+def _capture_failed(thread: Thread, what: str, exc: Exception) -> Diagnostic:
+    """E112 for a sample capture that failed; the run degrades to no sample.
+
+    Args:
+        thread: The thread whose capture failed.
+        what: What was being captured, for the message.
+        exc: The exception the capture raised.
+
+    Returns:
+        The ``E112`` diagnostic for the thread's node.
+    """
+    logger.debug("Thread '%s': %s capture failed", thread.name, what, exc_info=True)
+    return diagnostic(
+        "E112",
+        f"Thread '{thread.name}': {what} capture failed; it is absent: {failure_reason(exc)}",
+        node=thread.qualified_key or thread.name,
+        expected=[type(exc).__name__],
+    )
 
 
 def _write_dimension(
@@ -1630,8 +1671,17 @@ def _run_post_write_checks(
     written: _WriteOutcome,
     target_path: str,
     resolved_warp: WarpConfig | None,
-) -> None:
-    """Run the fact sentinel advisory and auto Warp generation after a write."""
+    *,
+    node: str,
+) -> list[Diagnostic]:
+    """Run the fact sentinel advisory and auto Warp generation after a write.
+
+    Returns:
+        The advisory diagnostics for the thread's node: ``E114`` per FK
+        column with no sentinel values, ``E124`` when the advisory could not
+        run.
+    """
+    found: list[Diagnostic] = []
     # Step 13b — post-write fact sentinel advisory. Runs against
     # the written table, where columnar stats make per-column
     # scans cheap. Advisory only: failures never block the run.
@@ -1639,15 +1689,20 @@ def _run_post_write_checks(
     if fact_config is not None and target_path:
         try:
             written_df = read_delta(spark, target_path)
-            # Return value intentionally unused: the check logs its
-            # own WARNs, and advisory diagnostics are not stored.
-            check_fact_sentinels(written_df, fact_config)
-        except Exception:
-            logger.debug(
+            found = check_fact_sentinels(written_df, fact_config)
+        except Exception as exc:
+            logger.warning(
                 "Post-write fact sentinel advisory failed for thread '%s'",
                 thread.name,
                 exc_info=True,
             )
+            found = [
+                diagnostic(
+                    "E124",
+                    f"FK sentinel advisory check could not run: {failure_reason(exc)}",
+                    expected=[type(exc).__name__],
+                )
+            ]
 
     # Auto-generate warp after successful write (all paths)
     if thread.target.warp_mode == "auto":
@@ -1661,6 +1716,11 @@ def _run_post_write_checks(
                 destination[0],
                 adaptive=thread.target.schema_drift == "adaptive",
             )
+    # Prefixed so the message names the thread, as the other node diagnostics do.
+    return [
+        replace(problem, message=f"Thread '{thread.name}': {problem.message}", node=node)
+        for problem in found
+    ]
 
 
 def _persist_watermark(

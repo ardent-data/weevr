@@ -6,6 +6,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.errors import failure_reason
 from weevr.model.fact import FactConfig
 
 logger = logging.getLogger(__name__)
@@ -44,7 +45,8 @@ def check_fact_sentinels(df: DataFrame, fact_config: FactConfig) -> list[Diagnos
     cost does not scale with FK count. The check is exact — every row is
     considered, not a sample. FK columns absent from the DataFrame are
     skipped (existence is ``validate_fact_schema``'s job). Advisory only:
-    failures are swallowed and logged at debug level.
+    a failing check never raises; it is recorded as an ``E124`` warning
+    (exception class in ``expected``) and logged with its traceback.
 
     Args:
         df: DataFrame to check — the pipeline output or the written table.
@@ -52,7 +54,8 @@ def check_fact_sentinels(df: DataFrame, fact_config: FactConfig) -> list[Diagnos
             sentinel value conventions.
 
     Returns:
-        One advisory ``E114`` diagnostic per FK column with no sentinel values.
+        One advisory ``E114`` diagnostic per FK column with no sentinel values,
+        or one ``E124`` when the check could not run.
     """
     diagnostics: list[Diagnostic] = []
     df_columns = set(df.columns)
@@ -86,8 +89,14 @@ def check_fact_sentinels(df: DataFrame, fact_config: FactConfig) -> list[Diagnos
                 )
                 diagnostics.append(found)
                 logger.warning(found.message)
-    except Exception:
-        logger.debug("FK sentinel advisory check failed", exc_info=True)
+    except Exception as exc:
+        failed = diagnostic(
+            "E124",
+            f"FK sentinel advisory check could not run: {failure_reason(exc)}",
+            expected=[type(exc).__name__],
+        )
+        diagnostics.append(failed)
+        logger.warning(failed.message, exc_info=True)
 
     return diagnostics
 

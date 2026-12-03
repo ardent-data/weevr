@@ -243,7 +243,7 @@ class TestLoomExecutionIntegration:
         assert len(t_tel.validation_results) == 1
         assert t_tel.validation_results[0].rows_failed == 1
         assert len(t_tel.assertion_results) == 1
-        assert t_tel.assertion_results[0].passed is True
+        assert t_tel.assertion_results[0].status == "passed"
 
         # Quarantine table written
         q_df = spark.read.format("delta").load(f"{tgt}_quarantine")

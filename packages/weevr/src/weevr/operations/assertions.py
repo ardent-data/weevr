@@ -9,8 +9,23 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from weevr.delta import read_delta
+from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.errors import failure_reason
 from weevr.model.validation import Assertion
-from weevr.telemetry.results import AssertionResult
+from weevr.telemetry.results import AssertionResult, AssertionStatus
+
+
+class AssertionOutcome(NamedTuple):
+    """Assertion results plus the diagnostics their evaluation raised.
+
+    Attributes:
+        results: One result per input assertion, in input order.
+        diagnostics: One ``E111`` per evaluation that could not run — a
+            single one when the target could not be read.
+    """
+
+    results: list[AssertionResult]
+    diagnostics: list[Diagnostic]
 
 
 class _SentinelCheck(NamedTuple):
@@ -26,12 +41,16 @@ def evaluate_assertions(
     spark: SparkSession,
     assertions: list[Assertion],
     target_path: str,
-) -> list[AssertionResult]:
+) -> AssertionOutcome:
     """Evaluate post-write assertions against a Delta target table.
 
-    Supports four assertion types: row_count, column_not_null, unique,
-    and expression. Each assertion produces an AssertionResult with
-    pass/fail status, details, and the configured severity.
+    Supports row_count, column_not_null, unique, expression and
+    fk_sentinel_rate assertions. Each assertion produces an AssertionResult
+    with its status, details, and the configured severity: ``passed`` or
+    ``failed`` when it was evaluated, ``errored`` when it could not be (the
+    target could not be read, or evaluating it raised). Every errored
+    evaluation is recorded as an ``E111`` diagnostic carrying the exception
+    class in ``expected``.
 
     The target is read once and shared across all assertions; each
     assertion type answers its question in a single aggregation.
@@ -42,38 +61,49 @@ def evaluate_assertions(
         target_path: Path to the Delta table to assert against.
 
     Returns:
-        List of AssertionResult, one per input assertion.
+        The results, one per input assertion, and the ``E111`` diagnostics.
     """
-    results: list[AssertionResult] = []
-
     try:
         df = read_delta(spark, target_path)
     except Exception as exc:
-        return [
-            AssertionResult(
-                assertion_type=assertion.type,
-                severity=assertion.severity,
-                passed=False,
-                details=f"Evaluation error: {exc}",
-                columns=assertion.columns,
-            )
-            for assertion in assertions
-        ]
+        details = f"Evaluation error: {exc}"
+        unevaluated = [_errored(assertion, details) for assertion in assertions]
+        problem = diagnostic(
+            "E111",
+            f"{len(assertions)} assertion(s) could not be evaluated: target "
+            f"'{target_path}' could not be read: {failure_reason(exc)}",
+            expected=[type(exc).__name__],
+        )
+        return AssertionOutcome(unevaluated, [problem])
 
+    results: list[AssertionResult] = []
+    problems: list[Diagnostic] = []
     for assertion in assertions:
         try:
             result = _evaluate_one(spark, assertion, df)
         except Exception as exc:
-            result = AssertionResult(
-                assertion_type=assertion.type,
-                severity=assertion.severity,
-                passed=False,
-                details=f"Evaluation error: {exc}",
-                columns=assertion.columns,
+            result = _errored(assertion, f"Evaluation error: {exc}")
+            problems.append(
+                diagnostic(
+                    "E111",
+                    f"Assertion '{assertion.type}' could not be evaluated: {failure_reason(exc)}",
+                    expected=[type(exc).__name__],
+                )
             )
         results.append(result)
 
-    return results
+    return AssertionOutcome(results, problems)
+
+
+def _errored(assertion: Assertion, details: str) -> AssertionResult:
+    """Result for an assertion whose evaluation could not run."""
+    return AssertionResult(
+        assertion_type=assertion.type,
+        severity=assertion.severity,
+        status=AssertionStatus.ERRORED,
+        details=details,
+        columns=assertion.columns,
+    )
 
 
 def _evaluate_one(
@@ -95,7 +125,7 @@ def _evaluate_one(
     return AssertionResult(
         assertion_type=assertion.type,
         severity=assertion.severity,
-        passed=False,
+        status=AssertionStatus.FAILED,
         details=f"Unknown assertion type: {assertion.type}",
     )
 
@@ -111,20 +141,20 @@ def _eval_row_count(
         return AssertionResult(
             assertion_type="row_count",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details=f"Row count {count} below minimum {assertion.min}",
         )
     if assertion.max is not None and count > assertion.max:
         return AssertionResult(
             assertion_type="row_count",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details=f"Row count {count} above maximum {assertion.max}",
         )
     return AssertionResult(
         assertion_type="row_count",
         severity=assertion.severity,
-        passed=True,
+        status=AssertionStatus.PASSED,
         details=f"Row count {count} within bounds",
     )
 
@@ -139,7 +169,7 @@ def _eval_column_not_null(
         return AssertionResult(
             assertion_type="column_not_null",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details="No columns specified for column_not_null assertion",
         )
 
@@ -164,14 +194,14 @@ def _eval_column_not_null(
         return AssertionResult(
             assertion_type="column_not_null",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details=f"Null values found: {', '.join(details_parts)}",
             columns=columns,
         )
     return AssertionResult(
         assertion_type="column_not_null",
         severity=assertion.severity,
-        passed=True,
+        status=AssertionStatus.PASSED,
         details=f"No nulls in columns: {', '.join(columns)}",
         columns=columns,
     )
@@ -187,7 +217,7 @@ def _eval_unique(
         return AssertionResult(
             assertion_type="unique",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details="No columns specified for unique assertion",
         )
 
@@ -210,14 +240,14 @@ def _eval_unique(
         return AssertionResult(
             assertion_type="unique",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details=f"{duplicates} duplicate rows on columns: {', '.join(columns)}",
             columns=columns,
         )
     return AssertionResult(
         assertion_type="unique",
         severity=assertion.severity,
-        passed=True,
+        status=AssertionStatus.PASSED,
         details=f"All rows unique on columns: {', '.join(columns)}",
         columns=columns,
     )
@@ -235,7 +265,7 @@ def _eval_expression(
         return AssertionResult(
             assertion_type="expression",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details="No expression provided for expression assertion",
         )
 
@@ -246,18 +276,18 @@ def _eval_expression(
         result_df = spark.sql(f"SELECT ({expr}) AS __result FROM {view_name} LIMIT 1")
         rows = result_df.collect()
         if not rows or rows[0]["__result"] is None:
-            passed = False
+            held = False
             details = f"Expression returned no result: {expr}"
         else:
-            passed = bool(rows[0]["__result"])
-            details = f"Expression '{expr}' evaluated to {passed}"
+            held = bool(rows[0]["__result"])
+            details = f"Expression '{expr}' evaluated to {held}"
     finally:
         spark.catalog.dropTempView(view_name)
 
     return AssertionResult(
         assertion_type="expression",
         severity=assertion.severity,
-        passed=passed,
+        status=AssertionStatus.PASSED if held else AssertionStatus.FAILED,
         details=details,
     )
 
@@ -310,7 +340,7 @@ def _eval_fk_sentinel_rate(
         return AssertionResult(
             assertion_type="fk_sentinel_rate",
             severity=assertion.severity,
-            passed=True,
+            status=AssertionStatus.PASSED,
             details="Empty table — 0% sentinel rate",
             columns=assertion.columns or ([assertion.column] if assertion.column else None),
         )
@@ -319,7 +349,7 @@ def _eval_fk_sentinel_rate(
         return AssertionResult(
             assertion_type="fk_sentinel_rate",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details="fk_sentinel_rate requires column or columns to be set",
         )
 
@@ -340,7 +370,7 @@ def _eval_fk_sentinel_rate(
         return AssertionResult(
             assertion_type="fk_sentinel_rate",
             severity=assertion.severity,
-            passed=False,
+            status=AssertionStatus.FAILED,
             details=f"{msg}: {'; '.join(failures)}",
             columns=check_cols,
         )
@@ -348,7 +378,7 @@ def _eval_fk_sentinel_rate(
     return AssertionResult(
         assertion_type="fk_sentinel_rate",
         severity=assertion.severity,
-        passed=True,
+        status=AssertionStatus.PASSED,
         details=f"FK sentinel rates within thresholds for {', '.join(check_cols)}",
         columns=check_cols,
     )
