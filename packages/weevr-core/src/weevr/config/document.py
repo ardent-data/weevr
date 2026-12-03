@@ -30,7 +30,7 @@ from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, ThreadEntry
 
 if TYPE_CHECKING:
-    from weevr.config.connection_bindings import ConnectionBinding
+    from weevr.config.connection_binding_types import ConnectionBinding
 
 ConfigKind = Literal["thread", "weave", "loom"]
 _KINDS: dict[str, ConfigKind] = {"thread": "thread", "weave": "weave", "loom": "loom"}

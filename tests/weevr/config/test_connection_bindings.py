@@ -7,7 +7,8 @@ from typing import Any
 
 from documents import write_document, write_project
 from weevr.config import load_resolved
-from weevr.config.connection_bindings import ConnectionBinding, describe, with_seed
+from weevr.config.connection_binding_types import ConnectionBinding
+from weevr.config.connection_bindings import describe, with_seed
 from weevr.config.connection_registry import SessionSeed
 from weevr.engine.display import render_plan_html
 from weevr.result import ExecutionMode, RunResult

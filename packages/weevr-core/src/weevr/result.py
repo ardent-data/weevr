@@ -12,7 +12,7 @@ from weevr.engine.formatting import format_duration as _format_duration
 from weevr.engine.formatting import format_project as _format_project
 
 if TYPE_CHECKING:
-    from weevr.config.connection_bindings import ConnectionBinding
+    from weevr.config.connection_binding_types import ConnectionBinding
     from weevr.config.document import ResolvedDocument
     from weevr.config.manifest_types import ParamManifest
     from weevr.config.warp import WarpUse
