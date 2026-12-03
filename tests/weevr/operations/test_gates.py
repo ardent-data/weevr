@@ -6,7 +6,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from weevr.operations.gates import (
-    GateResult,
     _quote_table_ref,
     check_expression,
     check_row_count,
@@ -14,6 +13,7 @@ from weevr.operations.gates import (
     check_source_freshness,
     check_table_exists,
 )
+from weevr.telemetry.payloads import GateResult
 
 
 class TestGateResult:

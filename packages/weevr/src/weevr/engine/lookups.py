@@ -13,11 +13,11 @@ from pyspark.sql import functions as F
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.planner import resolve_lookup_names
 from weevr.errors.exceptions import LookupResolutionError
-from weevr.model.base import FrozenBase
 from weevr.model.lookup import Lookup
 from weevr.model.source import Source
 from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.operations.readers import read_source
+from weevr.telemetry.payloads import LookupResult
 from weevr.telemetry.span import SpanStatus
 
 if TYPE_CHECKING:
@@ -27,37 +27,6 @@ if TYPE_CHECKING:
     from weevr.telemetry.collector import SpanCollector
 
 logger = logging.getLogger("weevr.engine.lookups")
-
-
-class LookupResult(FrozenBase):
-    """Result of a single lookup materialization.
-
-    Attributes:
-        name: Lookup name.
-        materialized: Whether the lookup was pre-materialized.
-        strategy: Materialization strategy used (broadcast or cache).
-        row_count: Number of rows in the materialized DataFrame.
-        duration_ms: Materialization time in milliseconds.
-        key_columns: Key columns declared on the lookup, if any.
-        value_columns: Value columns declared on the lookup, if any.
-        filter_applied: Whether a filter expression was applied.
-        unique_key_checked: Whether a unique-key check was performed.
-        unique_key_passed: Result of the unique-key check, if performed.
-        source_size_bytes: Delta snapshot size of the source table, when
-            resolvable — evidence for the broadcast hint policy.
-    """
-
-    name: str
-    materialized: bool = False
-    strategy: str = "cache"
-    row_count: int = 0
-    duration_ms: float = 0.0
-    key_columns: list[str] | None = None
-    value_columns: list[str] | None = None
-    filter_applied: bool = False
-    unique_key_checked: bool = False
-    unique_key_passed: bool | None = None
-    source_size_bytes: int | None = None
 
 
 def _delta_source_size(

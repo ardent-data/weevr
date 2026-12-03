@@ -53,6 +53,12 @@ from weevr.telemetry.logging import (  # noqa: E402
     StructuredJsonFormatter,
     configure_logging,
 )
+from weevr.telemetry.payloads import (  # noqa: E402
+    GateResult,
+    HookResult,
+    HookStatus,
+    LookupResult,
+)
 from weevr.telemetry.results import (  # noqa: E402
     AssertionResult,
     ExportResult,
@@ -86,6 +92,11 @@ __all__ = [
     "LogLevel",
     "StructuredJsonFormatter",
     "configure_logging",
+    # Hook, lookup and gate payloads
+    "GateResult",
+    "HookResult",
+    "HookStatus",
+    "LookupResult",
     # Telemetry results
     "ValidationResult",
     "AssertionResult",

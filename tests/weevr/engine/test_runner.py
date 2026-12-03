@@ -1210,9 +1210,9 @@ class TestWeaveLookupIntegration:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_lookups_materialized(self, mock_mat, mock_exec):
         """Lookups are materialized before thread execution."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1240,9 +1240,9 @@ class TestWeaveLookupIntegration:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_lookups_cleaned_up(self, mock_mat, mock_cleanup, mock_exec):
         """Lookups are cleaned up after execution."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1272,9 +1272,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_deferred_lookup_materialized_at_scheduled_group(self, mock_mat, mock_exec):
         """Internal lookup is materialized after its producer group, not upfront."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         # Track call ordering to verify materialization happens after producer
         call_order: list[str] = []
@@ -1331,9 +1331,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_no_schedule_falls_back_to_upfront(self, mock_mat, mock_exec):
         """Without lookup_schedule, all lookups are materialized upfront."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1362,9 +1362,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_external_lookup_materialized_at_group_0(self, mock_mat, mock_exec):
         """External lookup (no producer) is materialized before first group."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1402,9 +1402,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_cleanup_handles_deferred_lookups(self, mock_mat, mock_cleanup, mock_exec):
         """Cleanup receives all cached lookups regardless of materialization timing."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1441,9 +1441,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_mixed_lookups_materialized_at_different_groups(self, mock_mat, mock_exec):
         """External lookup at group 0, internal lookup deferred to after producer."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         call_log: list[dict] = []
 
@@ -1501,9 +1501,9 @@ class TestLoomSeededLookupOwnership:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_weave_cleanup_excludes_loom_seeded_lookups(self, mock_mat, mock_cleanup, mock_exec):
         """Loom-seeded entries are excluded from the weave's cleanup call."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         loom_df = MagicMock()
         weave_df = MagicMock()
@@ -1545,9 +1545,9 @@ class TestLoomSeededLookupOwnership:
         exclusion is by object identity, not by name, so the weave-materialized
         DataFrame must not leak.
         """
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         loom_df = MagicMock()
         weave_df = MagicMock()
@@ -1590,9 +1590,9 @@ class TestLoomSeededLookupOwnership:
         keep loom-seeded entries available to threads and still exclude them
         from the weave's cleanup.
         """
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         loom_df = MagicMock()
         weave_df = MagicMock()
@@ -2090,11 +2090,11 @@ class TestWeaveLifecycleOrder:
         self, mock_hooks, mock_mat_lookups, mock_mat_cs, mock_exec
     ):
         """Pre-steps must execute before lookups and column sets are materialized."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.column_set import ColumnSet, ColumnSetSource
         from weevr.model.hooks import LogMessageStep
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         call_order: list[str] = []
 
@@ -2278,9 +2278,9 @@ class TestLoomResourceLifecycle:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_loom_lookups_materialize_and_cleanup(self, mock_mat, mock_cleanup, mock_weave_exec):
         """Loom lookups are materialized before weaves and cleaned up after."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -2313,9 +2313,9 @@ class TestLoomResourceLifecycle:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_loom_lookups_passed_as_pre_cached(self, mock_mat, mock_weave_exec):
         """Loom cached lookup DFs are passed to execute_weave as pre_cached_lookups."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -2352,9 +2352,9 @@ class TestLoomResourceLifecycle:
         Regression for the multi-weave case: weave 1's cleanup used to
         unpersist the shared loom cache, forcing weaves 2..N to recompute.
         """
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         loom_df = MagicMock()
         mock_mat.return_value = (
@@ -2421,9 +2421,9 @@ class TestLoomResourceLifecycle:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_loom_cleanup_runs_on_failure(self, mock_mat, mock_cleanup, mock_weave_exec):
         """Loom lookup cleanup runs even when a weave fails."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -2529,9 +2529,9 @@ class TestConnectionPropagation:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_weave_upfront_lookups_receive_connections(self, mock_mat, mock_exec):
         """Upfront materialize_lookups receives connections from execute_weave."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -2566,9 +2566,9 @@ class TestConnectionPropagation:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_weave_scheduled_lookups_receive_connections(self, mock_mat, mock_exec):
         """Scheduled materialize_lookups receives connections from execute_weave."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         call_order: list[str] = []
         mock_df = MagicMock()
