@@ -32,13 +32,13 @@ exports:
   - name: parquet_archive
     description: "Daily Parquet archive for external consumers"
     type: parquet
-    path: /lakehouse/archive/orders/${run.timestamp}/
+    path: Files/archive/orders/${run.timestamp}/
     partition_by: [order_year]
 
   - name: csv_extract
     description: "Pipe-delimited CSV for legacy system"
     type: csv
-    path: /lakehouse/exports/orders_latest/
+    path: Files/exports/orders_latest/
     on_failure: warn
     options:
       header: "true"

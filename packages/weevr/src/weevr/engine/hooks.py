@@ -7,6 +7,7 @@ import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.param_types import param_text
 from weevr.engine.variables import VariableContext
 from weevr.errors.exceptions import ExecutionError, HookError
@@ -260,6 +261,7 @@ def run_hook_steps(
     collector: SpanCollector | None = None,
     parent_span_id: str | None = None,
     row_counts: dict[str, int | None] | None = None,
+    registry: ConnectionRegistry | None = None,
 ) -> list[HookResult]:
     """Execute hook steps sequentially in declared order.
 
@@ -277,6 +279,9 @@ def run_hook_steps(
         row_counts: Pre-snapshot row counts for row_count_delta checks, from
             :func:`snapshot_row_counts`. A target missing from it compares
             against 0; a ``None`` value fails that gate.
+        registry: The connection registry of the scope the steps run in (loom,
+            weave or thread). No step kind reads a connection yet; it is
+            passed so one can without changing every call site.
 
     Returns:
         List of HookResult objects, one per step.

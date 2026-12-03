@@ -113,7 +113,7 @@ SOURCE_CASES = [
         "",
     ),
     (Source, {"connection": "c"}, "C403", ""),
-    (Source, {"table": "t"}, "C403", ""),
+    (Source, {"type": "delta", "alias": "a", "table": "t"}, "C403", ""),
     (Source, {"type": "date_sequence", "start": "2024-01-01", "end": "2024-02-01"}, "C403", ""),
     (Source, {"type": "date_sequence", "column": "d", "end": "2024-02-01"}, "C403", ""),
     (Source, {"type": "date_sequence", "column": "d", "start": "2024-01-01"}, "C403", ""),
@@ -223,7 +223,7 @@ EXPORT_CASES = [
     (Export, _exp(type="delta", path=None, connection="c", table="t", alias="a"), "C402", ""),
     (Export, _exp(type="delta", connection="c", table="t"), "C402", ""),
     (Export, _exp(type="delta", path=None, connection="c"), "C403", ""),
-    (Export, _exp(type="delta", path=None, table="t"), "C403", ""),
+    (Export, _exp(type="delta", table="t"), "C403", ""),
     (Export, _exp(path=None), "C403", ""),
     (Export, _exp(alias="a", type="delta"), "C402", ""),
 ]

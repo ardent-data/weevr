@@ -14,9 +14,10 @@ import pytest
 from pyspark.sql import SparkSession
 
 from documents import TEST_PROJECT_ID, project_yaml, write_document, write_project
+from weevr.config.connection_registry import SessionSeed
 from weevr.context import Context
 from weevr.delta import resolve_delta_table
-from weevr.diagnostics import Diagnostic
+from weevr.diagnostics import Diagnostic, Severity
 from weevr.errors import ConfigError, ExecutionError
 from weevr.model.source import Source
 from weevr.model.target import Target
@@ -968,6 +969,9 @@ target:
 # ---------------------------------------------------------------------------
 
 
+LH_GUID = "22222222-2222-2222-2222-222222222222"
+
+
 def _messages(diagnostics: list[Diagnostic]) -> list[str]:
     """The messages of the given diagnostics."""
     return [d.message for d in diagnostics]
@@ -1608,7 +1612,10 @@ class TestContextRunStore:
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
         ctx.load("stub.loom")
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh.Lakehouse"
+        )
 
     def test_loading_a_config_without_connections_keeps_the_registry(self, tmp_path: Path) -> None:
         project = self._project(tmp_path, {"connection": "central"})
@@ -1622,7 +1629,10 @@ class TestContextRunStore:
         ctx.load("stub.loom")
         ctx.load("stub.weave")
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh.Lakehouse"
+        )
 
     def _project_with_connection(self, tmp_path: Path, workspace: str, **extra: Any) -> Path:
         project = _stub_execution_project(tmp_path)
@@ -1643,7 +1653,10 @@ class TestContextRunStore:
         project = self._project_with_connection(tmp_path, "proj-ws")
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh.Lakehouse"
+        )
 
     def test_project_connection_reads_context_params(self, tmp_path: Path) -> None:
         ws = {"ws": {"name": "ws", "type": "string", "required": False, "default": "dev-ws"}}
@@ -1676,7 +1689,10 @@ class TestContextRunStore:
         write_document(project / "weevr.yaml", body, kind="project")
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh.Lakehouse"
+        )
 
     def test_loaded_config_connection_wins_by_name(self, tmp_path: Path) -> None:
         project = self._project_with_connection(tmp_path, "proj-ws")
@@ -1689,7 +1705,10 @@ class TestContextRunStore:
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
         ctx.load("stub.loom")
         assert ctx.run_store is not None
-        assert ctx.run_store.base == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh"
+        assert (
+            ctx.run_store.base
+            == "abfss://ops-ws@onelake.dfs.fabric.microsoft.com/central-lh.Lakehouse"
+        )
 
 
 class TestLogLevelWiring:
@@ -2150,13 +2169,63 @@ class TestValidateModeSourceProbes:
             }
         )
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {
+                "connections": {
+                    "lake": {"type": "onelake", "workspace": "Sales-Prod", "lakehouse": LH_GUID}
+                },
+                "sources": {"main": {"connection": "lake", "table": "orders"}},
+            },
+            {"sources": {"main": {"table": "orders"}}},
+            {"sources": {"main": {"connection": "nope", "table": "orders"}}},
+        ],
+        ids=["mixed-forms", "unseeded-default", "undefined"],
+    )
+    def test_location_errors_reported_elsewhere_are_not_probed(
+        self, tmp_path: Path, body: dict
+    ) -> None:
+        # R205 comes from the session check and R201 from the load, once each.
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=_project_dir(tmp_path))
+        thread = Thread.model_validate(
+            {"name": "probe_t", "config_version": "2.0", "target": {"path": "/tmp/t"}, **body}
+        )
+        assert ctx._source_existence_diagnostics({"t": thread}) == []
+
+    def test_validate_reports_session_dependent_sources_as_r205(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        project = _project_dir(tmp_path)
+        path = write_document(
+            project / "seeded.thread",
+            'config_version: "2.0"\nsources:\n  main:\n    table: orders\n'
+            "target:\n  path: /tmp/out_seeded\n",
+        )
+        result = Context(spark=spark, project=project).run(path, mode="validate")
+        (info,) = [d for d in result.diagnostics or [] if d.code == "R205"]
+        assert info.severity is Severity.INFO
+        assert result.status == "success"
+
+    def test_validate_reports_an_undefined_connection_once(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        project = _project_dir(tmp_path)
+        path = write_document(
+            project / "undef.thread",
+            'config_version: "2.0"\nsources:\n  main:\n    connection: nope\n'
+            "    table: orders\ntarget:\n  path: /tmp/out_undef\n",
+        )
+        result = Context(spark=spark, project=project).run(path, mode="validate")
+        assert [d.code for d in result.diagnostics or [] if d.code.startswith("R2")] == ["R202"]
+
     def test_connection_source_that_exists_passes(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str, job_counter
     ) -> None:
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
         threads = {"t": self._connection_thread(str(tmp_path / "tgt"))}
         with (
-            patch("weevr.context.resolve_connection_path", return_value=one_row_src),
+            patch("weevr.context.ConnectionRegistry.location", return_value=one_row_src),
             job_counter() as jc,
         ):
             assert _messages(ctx._source_existence_diagnostics(threads)) == []
@@ -2168,19 +2237,10 @@ class TestValidateModeSourceProbes:
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
         missing = str(tmp_path / "no_table")
         threads = {"t": self._connection_thread(str(tmp_path / "tgt"))}
-        with patch("weevr.context.resolve_connection_path", return_value=missing):
+        with patch("weevr.context.ConnectionRegistry.location", return_value=missing):
             errors = _messages(ctx._source_existence_diagnostics(threads))
         assert len(errors) == 1
         assert all(text in errors[0] for text in ("'main'", "'t'", "not found", missing))
-
-    def test_undefined_connection_is_reported_not_raised(
-        self, spark: SparkSession, tmp_path: Path
-    ) -> None:
-        ctx = Context(spark=spark, project=_project_dir(tmp_path))
-        thread = self._connection_thread(str(tmp_path / "tgt"), connection="nope")
-        errors = _messages(ctx._source_existence_diagnostics({"t": thread}))
-        assert len(errors) == 1
-        assert "undefined connection 'nope'" in errors[0]
 
     @pytest.mark.parametrize("source_type", ["csv", "delta"])
     def test_failed_probe_is_not_reported_as_missing(
@@ -2229,20 +2289,13 @@ class TestValidateModeSourceProbes:
         assert diag.code == "S102"
         assert diag.node == "t"
 
-    def test_unresolvable_connection_is_coded(self, spark: SparkSession, tmp_path: Path) -> None:
-        ctx = Context(spark=spark, project=_project_dir(tmp_path))
-        thread = self._connection_thread(str(tmp_path / "tgt"), connection="nope")
-        (diag,) = ctx._source_existence_diagnostics({"t": thread})
-        assert diag.code == "R201"
-        assert diag.node == "t"
-
     def test_shared_connection_location_is_probed_once(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str
     ) -> None:
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
         thread = self._connection_thread(str(tmp_path / "tgt"))
         with (
-            patch("weevr.context.resolve_connection_path", return_value=one_row_src),
+            patch("weevr.context.ConnectionRegistry.location", return_value=one_row_src),
             patch.object(ctx, "_source_location_exists", return_value=True) as probe,
         ):
             _messages(ctx._source_existence_diagnostics({"a": thread, "b": thread}))
@@ -3039,7 +3092,9 @@ class TestPreviewLookups:
         lake = {"type": "onelake", "workspace": "ws", "lakehouse": "lh"}
         dim = {"source": {"connection": "lake", "table": "dim"}}
         self._write(project, self._thread(orders, lookups={"dim": dim}, connections={"lake": lake}))
-        with patch("weevr.config.paths.resolve_connection_path", return_value=dim_path):
+        with patch(
+            "weevr.config.connection_registry.ConnectionRegistry.location", return_value=dim_path
+        ):
             sks = self._sks(self._preview(spark, project, "fact.thread"))
         assert all(sk >= 1000 for sk in sks)
 
@@ -3465,3 +3520,29 @@ class TestCorrelationIdOnSpans:
             assert "weevr.correlation_id" not in attributes
         else:
             assert attributes["weevr.correlation_id"] == correlation_id
+
+
+class TestSessionSeed:
+    """The connection registry's session seed is read once per Context."""
+
+    def _spark(self, conf: dict[str, str]) -> MagicMock:
+        spark = MagicMock(spec=SparkSession)
+        spark.conf.get.side_effect = lambda key, default=None: conf.get(key, default)
+        return spark
+
+    def test_read_once(self, tmp_path: Path) -> None:
+        ctx = Context(spark=self._spark({}), project=_project_dir(tmp_path))
+        with patch("weevr.config.fabric.build_session_seed", return_value=None) as build:
+            ctx._session_seed()
+            ctx._session_seed()
+        build.assert_called_once()
+
+    def test_attached_lakehouse(self, tmp_path: Path) -> None:
+        conf = {"trident.workspace.id": "ws", "trident.lakehouse.id": "lh"}
+        ctx = Context(spark=self._spark(conf), project=_project_dir(tmp_path))
+        assert ctx._session_seed() == SessionSeed(workspace="ws", lakehouse="lh")
+
+    def test_context_arguments_when_no_lakehouse_is_attached(self, tmp_path: Path) -> None:
+        ctx = Context(spark=self._spark({}), project=_project_dir(tmp_path))
+        ctx._seed_arguments = ("kw-ws", "kw-lh")  # as Context(workspace=, lakehouse=) sets
+        assert ctx._session_seed() == SessionSeed(workspace="kw-ws", lakehouse="kw-lh")

@@ -4,6 +4,8 @@ import logging
 
 from pyspark.sql import SparkSession
 
+from weevr.config.connection_registry import SessionSeed
+
 logger = logging.getLogger(__name__)
 
 
@@ -27,11 +29,38 @@ def build_fabric_context(spark: SparkSession) -> dict[str, str | None]:
     return ctx
 
 
+def build_session_seed(
+    spark: SparkSession, *, workspace: str | None = None, lakehouse: str | None = None
+) -> SessionSeed | None:
+    """The run's session values for the connection registry.
+
+    The attached lakehouse (``trident.workspace.id`` / ``trident.lakehouse.id``)
+    wins; without one, ``workspace`` and ``lakehouse`` (the ``Context``
+    arguments) seed the ``default`` connection when both are given.
+
+    Args:
+        spark: The active session.
+        workspace: The ``Context(workspace=...)`` argument.
+        lakehouse: The ``Context(lakehouse=...)`` argument.
+
+    Returns:
+        The seed, or ``None`` when neither the session nor the arguments give
+        both a workspace and a lakehouse.
+    """
+    session_workspace = _safe_get(spark, "trident.workspace.id")
+    session_lakehouse = _safe_get(spark, "trident.lakehouse.id")
+    if session_workspace is not None and session_lakehouse is not None:
+        return SessionSeed(workspace=session_workspace, lakehouse=session_lakehouse)
+    if workspace is not None and lakehouse is not None:
+        return SessionSeed(workspace=workspace, lakehouse=lakehouse)
+    return None
+
+
 def _safe_get(spark: SparkSession, key: str) -> str | None:
-    """Read a spark.conf property, returning None if not set."""
+    """Read a spark.conf property, returning None if not set or not a non-empty string."""
     try:
         value = spark.conf.get(key)
-        return value if value else None
+        return value if isinstance(value, str) and value else None
     except Exception:
         logger.debug("spark.conf key '%s' not available", key, exc_info=True)
         return None

@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.remote import RemoteSource
 from weevr.config.run_store import (
     RUN_STORE_TABLES,
@@ -24,7 +25,7 @@ from weevr.model.project import Project, RunStore
 PROJECT_ID = "8f9d2c4e-1b3a-4c5d-9e6f-7a8b9c0d1e2f"
 HOST = "onelake.dfs.fabric.microsoft.com"
 LAKE = f"abfss://ws@{HOST}/lake"
-CENTRAL = f"abfss://ops-ws@{HOST}/central"
+CENTRAL = f"abfss://ops-ws@{HOST}/central.Lakehouse"
 
 
 def _project(run_store: dict[str, Any] | None = None, name: str = "sales") -> Project:
@@ -180,7 +181,7 @@ def _tables(prefix: str) -> dict[str, str]:
         pytest.param(
             _local("/work/sales"),
             {"connection": "central_lake", "layout": "shared", "schema": "weevr_ops"},
-            {"connections": CONNECTIONS},
+            {"registry": ConnectionRegistry(CONNECTIONS)},
             CENTRAL,
             "weevr_ops",
             _tables(f"{CENTRAL}/Tables/weevr_ops/"),
@@ -190,7 +191,7 @@ def _tables(prefix: str) -> dict[str, str]:
         pytest.param(
             _remote(f"{LAKE}/Files/sales.weevr"),
             {"connection": "central_lake"},
-            {"connections": CONNECTIONS, "fet_item": True},
+            {"registry": ConnectionRegistry(CONNECTIONS), "fet_item": True},
             CENTRAL,
             "weevr_sales",
             _tables(f"{CENTRAL}/Tables/weevr_sales/"),
@@ -200,7 +201,7 @@ def _tables(prefix: str) -> dict[str, str]:
         pytest.param(
             None,
             {"connection": "central_lake"},
-            {"connections": CONNECTIONS},
+            {"registry": ConnectionRegistry(CONNECTIONS)},
             CENTRAL,
             "weevr_sales",
             _tables(f"{CENTRAL}/Tables/weevr_sales/"),
@@ -272,7 +273,7 @@ def test_default_lakehouse_has_catalog_identifiers(
         (
             _local("/lakehouse/default/Files/sales.weevr"),
             {"connection": "central_lake"},
-            {"connections": CONNECTIONS},
+            {"registry": ConnectionRegistry(CONNECTIONS)},
         ),
     ],
 )
@@ -337,7 +338,7 @@ def test_override_replaces_weevr_yaml_run_store() -> None:
         project,
         _remote(f"{LAKE}/Files/sales.weevr"),
         override=RunStore(connection="central_lake"),
-        connections=CONNECTIONS,
+        registry=ConnectionRegistry(CONNECTIONS),
     )
     assert store is not None
     assert store.base == CENTRAL
@@ -347,7 +348,10 @@ def test_override_replaces_weevr_yaml_run_store() -> None:
 
 def test_override_gives_in_memory_project_a_base() -> None:
     store = resolve_run_store(
-        _project(), None, override=RunStore(connection="central_lake"), connections=CONNECTIONS
+        _project(),
+        None,
+        override=RunStore(connection="central_lake"),
+        registry=ConnectionRegistry(CONNECTIONS),
     )
     assert store is not None
     assert store.base == CENTRAL
@@ -366,7 +370,7 @@ def test_unknown_connection_is_r201(connections: dict[str, OneLakeConnection] | 
         resolve_run_store(
             _project({"connection": "missing"}),
             _local("/work/sales"),
-            connections=connections,
+            registry=ConnectionRegistry(connections),
         )
     [diag] = exc_info.value.diagnostics
     assert diag.code == "R201"
@@ -380,7 +384,7 @@ def test_connection_default_schema_does_not_move_the_store() -> None:
         )
     }
     store = resolve_run_store(
-        _project({"connection": "central_lake"}), None, connections=connections
+        _project({"connection": "central_lake"}), None, registry=ConnectionRegistry(connections)
     )
     assert store is not None
     assert store.schema == "weevr_sales"

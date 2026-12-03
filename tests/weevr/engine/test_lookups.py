@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pyspark.sql import SparkSession
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.lookups import (
     LookupResult,
     UniqueKeyMemo,
@@ -589,11 +590,11 @@ class TestConnectionPassthrough:
         spark = MagicMock()
         lookups = {"ref": _make_lookup(materialize=True, strategy="cache")}
 
-        materialize_lookups(spark, lookups, connections=connections)
+        materialize_lookups(spark, lookups, registry=ConnectionRegistry(connections))
 
         mock_read.assert_called_once()
         _, kwargs = mock_read.call_args
-        assert kwargs.get("connections") is connections
+        assert kwargs["registry"].connections == connections
 
     @patch("weevr.engine.lookups.read_source")
     def test_resolve_thread_lookups_passes_connections(self, mock_read):
@@ -614,11 +615,13 @@ class TestConnectionPassthrough:
 
         weave_lookups = {"lazy": _make_lookup(materialize=False)}
 
-        resolve_thread_lookups({"src": source}, weave_lookups, {}, spark, connections=connections)
+        resolve_thread_lookups(
+            {"src": source}, weave_lookups, {}, spark, registry=ConnectionRegistry(connections)
+        )
 
         mock_read.assert_called_once()
         _, kwargs = mock_read.call_args
-        assert kwargs.get("connections") is connections
+        assert kwargs["registry"].connections == connections
 
     @patch("weevr.engine.lookups.read_source")
     def test_materialize_lookups_without_connections_defaults_to_none(self, mock_read):

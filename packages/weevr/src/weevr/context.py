@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
@@ -13,13 +14,15 @@ from typing import Any
 from pyspark.sql import SparkSession
 
 from weevr.config.collect import diagnostics_of
+from weevr.config.connection_bindings import with_seed
+from weevr.config.connection_references import session_dependent_diagnostics
+from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.document import ScopeRegistries, registry_as_dict
-from weevr.config.inheritance import merge_connections
 from weevr.config.loader import collect_resolved_config, load_resolved_config
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ParamManifest
-from weevr.config.onelake import resolve_connection_path
 from weevr.config.parser import TYPED_EXTENSIONS, declared_kind
+from weevr.config.paths import resolve_fuse_path
 from weevr.config.remote import RemoteSource
 from weevr.config.root import PROJECT_FILE, project_root_not_found, read_project
 from weevr.config.run_store import RunStoreLocation, resolve_run_store
@@ -32,7 +35,7 @@ from weevr.config.validation import (
     render_diagnostics,
 )
 from weevr.delta import probe_delta_table_exists
-from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.diagnostics.positions import json_pointer
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.executor import execute_thread, resolve_with_block
@@ -75,6 +78,10 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_LAKEHOUSE_FILES = "/lakehouse/default/Files/"
 """Where Tier 1 looks for a project named without a path."""
+
+# Location errors a source probe leaves to other checks: an undefined name and a
+# name/GUID mix are the load's (R201, R207); an unseeded default is reported as R205.
+_REPORTED_ELSEWHERE = frozenset({"R201", "R203", "R207"})
 
 
 class Context:
@@ -167,6 +174,9 @@ class Context:
         )
         self._run_store_override = run_store
         self._connections: dict[str, OneLakeConnection] | None = None
+        self._seed_arguments = (workspace, lakehouse)
+        self._seed: SessionSeed | None = None
+        self._seed_read = False
         configure_logging(self._log_level)
 
     def _resolve_project_path(
@@ -306,7 +316,7 @@ class Context:
             self._project,
             self._project_root,
             self._run_store_override,
-            connections=self._run_store_connections(),
+            registry=self._registry(self._run_store_connections()),
         )
 
     def _run_store_connections(self) -> dict[str, OneLakeConnection] | None:
@@ -588,14 +598,14 @@ class Context:
                     dict(project_column_sets),
                     self._params or {},
                     collector=thread_collector,
-                    connections=model.connections,
+                    registry=self._registry(model.connections),
                 )
             engine_result = execute_thread(
                 self._spark,
                 model,
                 collector=thread_collector,
                 resolved_params=self._params,
-                connections=model.connections,
+                registry=self._registry(model.connections),
                 scope=loaded.document.effective,
                 column_sets=resolved_column_sets,
             )
@@ -679,7 +689,7 @@ class Context:
                 column_set_defs=without_unused_project_column_sets(
                     scope.column_sets, document.project_scope, project_used
                 ),
-                connections=merge_connections(document.project_connections, model.connections),
+                registry=self._registry(document.effective.connections),
                 execution=standalone_execution,
                 weave_name=loaded.config_name,
                 effective_lookups=scope.lookups,
@@ -742,6 +752,7 @@ class Context:
             log_level=baseline_level,
             document=loaded.document,
             run_attributes=self._run_attributes(correlation_id),
+            registry=self._registry(loaded.document.effective.connections),
         )
         result = RunResult(
             status=engine_result.status,
@@ -882,10 +893,14 @@ class Context:
                     f"DAG validation failed for weave '{issue.weave_name}': {issue.message}"
                 )
 
+        diagnostics.extend(session_dependent_diagnostics(loaded.document, self._session_seed()))
+
         all_threads = self._collect_all_threads(loaded)
         source_errors = self._source_existence_diagnostics(all_threads)
         diagnostics.extend(source_errors)
-        validation_errors.extend(d.message for d in source_errors)
+        validation_errors.extend(
+            d.message for d in source_errors if d.severity is not Severity.INFO
+        )
 
         failed = any(d.is_error for d in diagnostics)
         return RunResult(
@@ -896,6 +911,9 @@ class Context:
             validation_errors=validation_errors if validation_errors else None,
             diagnostics=diagnostics,
             thread_models=_thread_models(loaded),
+            connection_bindings=with_seed(
+                loaded.document.connection_bindings, self._session_seed()
+            ),
         )
 
     def _source_existence_diagnostics(self, threads: dict[str, Thread]) -> list[Diagnostic]:
@@ -909,8 +927,10 @@ class Context:
         Returns:
             One diagnostic per problem source: ``S101`` for a location that
             does not exist, ``S102`` for one whose probe failed, and the
-            location error's own code (an undefined connection's ``R201``)
-            for a connection-form source whose location cannot be resolved. Each
+            location error's own code for a connection-form source whose
+            location cannot be resolved, except an undefined name (the load
+            reports ``R201``) and a value only the session supplies (validate
+            reports ``R205``). Each
             names the thread (``node``) and the source alias
             (``resolved_path``); the message gives the location.
         """
@@ -925,15 +945,18 @@ class Context:
                 if source.lookup is not None:
                     continue
                 try:
-                    location = self._source_location(source, thread.connections)
+                    location = self._source_location(source, self._thread_registry(thread))
                 except ConfigLocationError as exc:
                     cause = exc.diagnostics[0]
+                    if cause.code in _REPORTED_ELSEWHERE:
+                        continue
+                    pointer = json_pointer(("sources", source_name))
                     errors.append(
                         replace(
                             cause,
                             message=f"Source '{source_name}' in thread '{thread_name}': {exc}",
                             node=thread_name,
-                            resolved_path=json_pointer(("sources", source_name)),
+                            resolved_path=pointer,
                         )
                     )
                     continue
@@ -997,7 +1020,7 @@ class Context:
 
         for source in candidates:
             try:
-                location = self._source_location(source, thread.connections)
+                location = self._source_location(source, self._thread_registry(thread))
             except ValueError:
                 continue
             if location is None:
@@ -1016,14 +1039,34 @@ class Context:
                 return path, writers
         return None
 
-    @staticmethod
+    def _target_location(self, thread: Thread) -> str | None:
+        """A connection-form target's resolved location; ``None`` for other forms or on failure."""
+        if thread.target.connection is None:
+            return None
+        try:
+            return self._thread_registry(thread).location(
+                thread.target.connection, thread.target.schema_override, thread.target.table
+            )
+        except ConfigLocationError:
+            return None
+
+    def _registry(self, effective: Mapping[str, OneLakeConnection] | None) -> ConnectionRegistry:
+        """A connection registry over ``effective`` under this Context's session seed."""
+        return ConnectionRegistry(effective, self._session_seed())
+
+    def _thread_registry(self, thread: Thread) -> ConnectionRegistry:
+        """A thread's connection registry: its own connections under this Context's seed."""
+        return self._registry(thread.connections)
+
     def _source_location(
-        source: Source, connections: dict[str, OneLakeConnection] | None
+        self, source: Source, registry: ConnectionRegistry
     ) -> tuple[str, str] | None:
         """Return a source's ``(type, location)`` for an existence probe.
 
         Connection-form sources are Delta tables at their resolved abfss://
-        path; Delta sources use their alias, file sources their path.
+        path; Delta sources use their alias, file sources their path. A
+        ``/lakehouse/<mount>/...`` location resolves to the session's mounted
+        lakehouse, as the read itself does.
 
         Returns:
             ``None`` when the source declares no probeable location.
@@ -1032,14 +1075,14 @@ class Context:
             ConfigLocationError: If a connection-form source can't be resolved.
         """
         if source.connection:
-            path = resolve_connection_path(
-                source.connection, source.table, source.schema_override, connections
-            )
+            path = registry.location(source.connection, source.schema_override, source.table)
             return "delta", path
         if source.type is None:
             return None
         path = source.alias if source.type == "delta" else source.path
-        return (source.type, path) if path is not None else None
+        if path is None:
+            return None
+        return source.type, resolve_fuse_path(path, self._spark)
 
     def _source_location_exists(self, source_type: str, resolve_path: str) -> bool:
         """Job-free existence probe for a single source location.
@@ -1064,6 +1107,20 @@ class Context:
         location = jvm.org.apache.hadoop.fs.Path(resolve_path)
         fs = location.getFileSystem(jsc.hadoopConfiguration())
         return bool(fs.exists(location))
+
+    def _session_seed(self) -> SessionSeed | None:
+        """The session values the connection registry is seeded with, read once.
+
+        The attached lakehouse, else this Context's ``workspace`` and
+        ``lakehouse`` arguments (:func:`~weevr.config.fabric.build_session_seed`).
+        """
+        if not self._seed_read:
+            from weevr.config.fabric import build_session_seed
+
+            workspace, lakehouse = self._seed_arguments
+            self._seed = build_session_seed(self._spark, workspace=workspace, lakehouse=lakehouse)
+            self._seed_read = True
+        return self._seed
 
     @staticmethod
     def _collect_all_threads(loaded: LoadedConfig) -> dict[str, Thread]:
@@ -1094,6 +1151,7 @@ class Context:
         plans: list[Any] = []
         all_warnings: list[str] = []
 
+        bindings = with_seed(loaded.document.connection_bindings, self._session_seed())
         if loaded.config_type == "thread":
             return RunResult(
                 status="success",
@@ -1101,6 +1159,7 @@ class Context:
                 config_type="thread",
                 config_name=loaded.config_name,
                 execution_plan=None,
+                connection_bindings=bindings,
             )
 
         if loaded.config_type == "weave":
@@ -1156,6 +1215,7 @@ class Context:
             config_name=loaded.config_name,
             execution_plan=plans if plans else None,
             warnings=all_warnings,
+            connection_bindings=bindings,
         )
 
         # Thread models for explain() thread detail
@@ -1222,12 +1282,12 @@ class Context:
                     visible_lookups or {},
                     {},
                     self._spark,
-                    connections=thread.connections,
+                    registry=self._thread_registry(thread),
                 )
                 read_dfs = read_sources(
                     self._spark,
                     {k: v for k, v in thread.sources.items() if k not in lookup_dfs},
-                    connections=thread.connections,
+                    registry=self._thread_registry(thread),
                 )
                 frames = {**read_dfs, **lookup_dfs}
                 sources_map = {key: frames[key].limit(sample_rows) for key in thread.sources}
@@ -1261,7 +1321,12 @@ class Context:
                 if thread.keys is not None:
                     df = compute_keys(df, thread.keys)
 
-                df = apply_target_mapping(df, thread.target, self._spark)
+                df = apply_target_mapping(
+                    df,
+                    thread.target,
+                    self._spark,
+                    location=self._target_location(thread),
+                )
 
                 preview_data[thread_name] = df
 

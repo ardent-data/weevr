@@ -2,7 +2,11 @@
 
 from unittest.mock import MagicMock
 
+import pytest
+
+from weevr.config.onelake import is_guid, lakehouse_segment, onelake_root
 from weevr.config.paths import build_onelake_path, resolve_fuse_path
+from weevr.errors import ConfigLocationError
 from weevr.model.connection import OneLakeConnection
 
 
@@ -42,7 +46,7 @@ class TestBuildOneLakePath:
         conn = _make_connection(workspace="ws-guid", lakehouse="lh-guid")
         result = build_onelake_path(conn, schema=None, table="my_table")
         assert result == (
-            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid/Tables/my_table"
+            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid.Lakehouse/Tables/my_table"
         )
 
     def test_default_schema_from_connection(self):
@@ -50,7 +54,7 @@ class TestBuildOneLakePath:
         conn = _make_connection(workspace="ws-guid", lakehouse="lh-guid", default_schema="gold")
         result = build_onelake_path(conn, schema=None, table="my_table")
         assert result == (
-            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid/Tables/gold/my_table"
+            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid.Lakehouse/Tables/gold/my_table"
         )
 
     def test_source_schema_overrides_default_schema(self):
@@ -58,7 +62,7 @@ class TestBuildOneLakePath:
         conn = _make_connection(workspace="ws-guid", lakehouse="lh-guid", default_schema="gold")
         result = build_onelake_path(conn, schema="silver", table="my_table")
         assert result == (
-            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid/Tables/silver/my_table"
+            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid.Lakehouse/Tables/silver/my_table"
         )
 
     def test_no_default_schema_no_source_schema(self):
@@ -66,7 +70,7 @@ class TestBuildOneLakePath:
         conn = _make_connection(workspace="ws-guid", lakehouse="lh-guid", default_schema=None)
         result = build_onelake_path(conn, schema=None, table="my_table")
         assert result == (
-            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid/Tables/my_table"
+            "abfss://ws-guid@onelake.dfs.fabric.microsoft.com/lh-guid.Lakehouse/Tables/my_table"
         )
 
 
@@ -99,3 +103,51 @@ class TestResolveFusePath:
         path = "some/relative/path/Tables/foo"
         result = resolve_fuse_path(path, spark)
         assert result == path
+
+
+WS_GUID = "11111111-2222-3333-4444-555555555555"
+LH_GUID = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+HOST = "onelake.dfs.fabric.microsoft.com"
+
+
+class TestNameOrGuidNormalization:
+    """Connection values may be names or GUIDs; lakehouse names get the item suffix."""
+
+    @pytest.mark.parametrize(
+        ("workspace", "lakehouse", "expected_root"),
+        [
+            (WS_GUID, LH_GUID, f"abfss://{WS_GUID}@{HOST}/{LH_GUID}"),
+            ("Contoso-Dev", "SalesLake", f"abfss://Contoso-Dev@{HOST}/SalesLake.Lakehouse"),
+            (
+                "Contoso-Dev",
+                "SalesLake.Lakehouse",
+                f"abfss://Contoso-Dev@{HOST}/SalesLake.Lakehouse",
+            ),
+        ],
+    )
+    def test_matrix(self, workspace: str, lakehouse: str, expected_root: str) -> None:
+        conn = _make_connection(workspace=workspace, lakehouse=lakehouse)
+        assert build_onelake_path(conn, schema=None, table="t") == f"{expected_root}/Tables/t"
+        assert onelake_root(workspace, lakehouse) == expected_root
+
+    @pytest.mark.parametrize(
+        ("workspace", "lakehouse"),
+        [(WS_GUID, "SalesLake"), (WS_GUID, "SalesLake.Lakehouse"), ("Contoso-Dev", LH_GUID)],
+    )
+    def test_mixed_forms_are_r207(self, workspace: str, lakehouse: str) -> None:
+        with pytest.raises(ConfigLocationError) as exc_info:
+            onelake_root(workspace, lakehouse)
+        assert exc_info.value.diagnostics[0].code == "R207"
+
+    def test_guid_detection_is_case_insensitive(self) -> None:
+        assert is_guid(LH_GUID)
+        assert is_guid(LH_GUID.lower())
+
+    @pytest.mark.parametrize(
+        "value", ["lh-guid", "11111111-2222-3333-4444-55555555555", "{" + WS_GUID + "}", ""]
+    )
+    def test_non_guid_shapes(self, value: str) -> None:
+        assert not is_guid(value)
+
+    def test_suffix_match_ignores_case(self) -> None:
+        assert lakehouse_segment("SalesLake.lakehouse") == "SalesLake.lakehouse"

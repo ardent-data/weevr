@@ -1,0 +1,30 @@
+kind: thread
+config_version: "2.0"
+sources:
+  raw_orders:
+    connection: proj_lake
+    table: orders
+  weave_side:
+    connection: weave_lake
+    schema: x
+    table: y
+  by_alias:
+    type: delta
+    alias: ref.customers
+  by_path:
+    type: csv
+    path: data/regions.csv
+steps:
+  - filter:
+      expr: "id is not null"
+target:
+  connection: shared
+  table: orders_out
+exports:
+  - name: to_loom
+    type: delta
+    connection: loom_lake
+    table: orders_copy
+  - name: to_path
+    type: delta
+    path: Files/exports/orders

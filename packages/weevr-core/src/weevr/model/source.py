@@ -6,6 +6,7 @@ from pydantic import Field, field_validator, model_validator
 
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
+from weevr.model.connection import table_means_default_connection
 
 FILE_SOURCE_TYPES = frozenset({"csv", "json", "parquet"})
 """Source types read from files at ``path``."""
@@ -44,7 +45,8 @@ class Source(FrozenBase):
     - If ``connection`` is set: ``table`` must be set; ``alias`` must not be set;
       ``type`` must be None or ``"delta"``; ``connection`` sources resolve via the
       named connection rather than an inline alias.
-    - ``table`` without ``connection`` is rejected.
+    - ``table`` without ``connection`` names the ``default`` connection (the
+      session's attached lakehouse unless a tier declares ``default``).
     - ``connection`` and ``alias`` are mutually exclusive.
     - ``type``, when set, must be one of ``delta``, ``csv``, ``json``, ``parquet``,
       ``date_sequence``, or ``int_sequence``.
@@ -100,7 +102,10 @@ class Source(FrozenBase):
     )
     table: str | None = Field(
         default=None,
-        description="Table name within the connection's lakehouse.",
+        description=(
+            "Table name within the connection's lakehouse. Without 'connection', the "
+            "'default' connection's (the attached lakehouse unless declared)."
+        ),
     )
     start: str | int | None = Field(
         default=None,
@@ -130,6 +135,12 @@ class Source(FrozenBase):
     )
 
     model_config = {"frozen": True, "populate_by_name": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _table_means_default_connection(cls, data: Any) -> Any:
+        """``table:`` without ``connection:`` names the ``default`` connection."""
+        return table_means_default_connection(data)
 
     @field_validator("type")
     @classmethod

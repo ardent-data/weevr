@@ -61,7 +61,7 @@ subsequent steps (e.g. in join, union). The value is a `Source` object.
 | `dedup` | `DedupConfig` | no | `null` | Deduplication applied immediately after reading |
 | `connection` | `string` | conditional | `null` | Name of a connection declared in `connections:`. Requires `table`. Mutually exclusive with `alias`. Connection sources read Delta tables only: omit `type` or set it to `"delta"`. |
 | `schema` | `string` | no | `null` | Schema override within the connection's lakehouse. Overrides `connection.default_schema`. |
-| `table` | `string` | conditional | `null` | Table name within the connection's lakehouse. Required when `connection` is set. |
+| `table` | `string` | conditional | `null` | Table name within the connection's lakehouse. Required when `connection` is set; without `connection` (and without `alias` or `path`), a table in the [`default` connection](../../guides/connections.md#the-default-connection). |
 | `start` | `string` \| `int` | conditional | -- | Range start (inclusive). Required for generated types (`date_sequence`, `int_sequence`). |
 | `end` | `string` \| `int` | conditional | -- | Range end (inclusive). Required for generated types (`date_sequence`, `int_sequence`). |
 | `column` | `string` | conditional | -- | Output column name. Required for generated types (`date_sequence`, `int_sequence`). |
@@ -911,7 +911,7 @@ Defines where the thread writes its output.
 | `path` | `string` | cond. | `null` | Path of the Delta table to write. Used as given, never joined to the project root; see [How relative locations resolve](#how-relative-locations-resolve). |
 | `connection` | `string` | cond. | `null` | Name of a connection declared in `connections:`. Requires `table`. Mutually exclusive with `alias`. |
 | `schema` | `string` | no | `null` | Schema override within the connection's lakehouse. Overrides `connection.default_schema`. |
-| `table` | `string` | cond. | `null` | Table name within the connection's lakehouse. Required when `connection` is set. |
+| `table` | `string` | cond. | `null` | Table name within the connection's lakehouse. Required when `connection` is set; alone, a table in the [`default` connection](../../guides/connections.md#the-default-connection). |
 | `mapping_mode` | `string` | no | `"auto"` | Column mapping: `"auto"` or `"explicit"`. `"auto"` passes every column to a new table and keeps an existing table's columns; `schema_drift: adaptive` adds new ones. |
 | `columns` | `dict[string, ColumnMapping]` | no | `null` | Per-column mapping specifications |
 | `partition_by` | `list[string]` | no | `null` | Partition columns for the output table |
@@ -930,14 +930,15 @@ Defines where the thread writes its output.
 | `schema_drift` | `"lenient" \| "strict" \| "adaptive"` | no | `"lenient"` | Schema drift handling mode. `"lenient"` reports drift and writes as configured; `"strict"` applies the `on_drift` action to extra and missing columns; `"adaptive"` adds new columns to the Delta table and extends auto-generated warps. See [Schema Drift](../../guides/schema-drift.md). |
 | `on_drift` | `"error" \| "warn" \| "ignore"` | no | `"warn"` | Severity action for strict drift mode. `"error"` aborts the thread; `"warn"` drops extra columns and writes missing ones as null, with a warning; `"ignore"` does the same silently. |
 
-At least one of `alias`, `path`, or `connection` + `table` is required.
+At least one of `alias`, `path`, `connection` + `table`, or `table` alone is required.
 
-!!! warning "FUSE paths on targets"
-    A source `path` or `alias` that starts with `/lakehouse/` is rewritten to
-    its `abfss://` OneLake URI. Target and export paths are not rewritten in
-    v1, so the same `/lakehouse/...` path can point at different physical
-    locations as a source and as a target. Use an `alias`, a connection, or an
-    `abfss://` path for targets.
+!!! note "Mount paths (`/lakehouse/...`)"
+    A source, lookup, column set, target or export location that starts with
+    `/lakehouse/<mount>/` resolves to the session's mounted lakehouse as an
+    `abfss://` URI, so the same path means the same table for a reader and a
+    writer. A target or export given a mount path warns at load
+    ([`R206`](../diagnostics.md#r206)): weevr 1.x could not write such paths.
+    Prefer `table:` (the attached lakehouse) or `connection:` + `table:`.
 
 ### How relative locations resolve
 
@@ -948,12 +949,13 @@ of the project; tables live in the lakehouse.
 |-------|---------------------------------|
 | Source `path` (csv, json, parquet), on a thread source or a lookup's source at any level | The project root, the folder that holds the project's configs. In Fabric, a project under the default lakehouse resolves to a `Files/...` path in that lakehouse. |
 | YAML column set `path`, at any level | The project root, the same as a source `path`. |
-| Delta source `alias`, target `alias` or `path` | Spark's default filesystem, unchanged. In a Fabric notebook that is the attached default lakehouse, so `Tables/stg_customers` is that lakehouse's table. Run locally, it is the process's working directory. |
+| Delta source `alias`, target `alias` or `path` | Spark's default filesystem, unchanged (a `/lakehouse/<mount>/` path excepted, see above). In a Fabric notebook that is the attached default lakehouse, so `Tables/stg_customers` is that lakehouse's table. Run locally, it is the process's working directory. |
 
 A value with no `/` and no `://`, such as `staging.stg_customers`, is a table name
 that Spark resolves through the metastore. Absolute paths and URIs such as
-`abfss://...` are used as given, except that a source read from a
-`/lakehouse/default/...` path is translated to its `abfss://` form. To address a
+`abfss://...` are used as given, except that a `/lakehouse/<mount>/...` path, for
+a source, lookup, column set, target or export, resolves to the session's mounted
+lakehouse as an `abfss://` URI. To address a
 table in another lakehouse, use a [connection](../../guides/connections.md)
 instead of a path.
 
@@ -1581,9 +1583,10 @@ post_steps:
 ## connections
 
 Named OneLake connection declarations. Connections identify a Fabric workspace
-and lakehouse by GUID or variable reference. Sources, targets, and exports can
-then refer to a connection by name instead of embedding raw GUIDs or
-`abfss://` paths inline.
+and lakehouse by name or by GUID (both the same form, `R207` otherwise), as
+literals, `${param.*}` or `${fabric.*}` references. Sources, targets, exports,
+lookups and column sets can then refer to a connection by name instead of
+embedding GUIDs or `abfss://` paths inline.
 
 Connections cascade from project to loom to weave to thread. When the same name is defined
 at multiple levels, the most-specific level wins.
@@ -1591,8 +1594,8 @@ at multiple levels, the most-specific level wins.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `type` | `string` | yes | -- | Connection type. Currently only `"onelake"` is supported. |
-| `workspace` | `string` | yes | -- | OneLake workspace GUID, a `${param.*}` reference to a declared param, or `${fabric.workspace_id}`. |
-| `lakehouse` | `string` | yes | -- | OneLake lakehouse GUID, a `${param.*}` reference to a declared param, or `${fabric.lakehouse_id}`. |
+| `workspace` | `string` | yes | -- | Workspace name or GUID (the same form as `lakehouse`), a `${param.*}` reference to a declared param, or `${fabric.workspace_id}`. |
+| `lakehouse` | `string` | yes | -- | Lakehouse name or GUID (a name resolves to `<name>.Lakehouse`), a `${param.*}` reference to a declared param, or `${fabric.lakehouse_id}`. |
 | `default_schema` | `string` | no | `null` | Default schema for tables in this connection. Can be overridden per-source or per-target with `schema:`. |
 
 `${fabric.workspace_id}`, `${fabric.lakehouse_id}`, and

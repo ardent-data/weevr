@@ -240,7 +240,7 @@ templates, lookups, column sets, and `defaults:` cascade as written here.
 
 | Registry | Behavior | Lands in |
 |---|---|---|
-| `connections` | Merge by name: the nearest tier's definition wins | the thread's `connections` |
+| `connections` | Merge by name: the nearest tier's definition wins | `effective.connections` on each document node, and the thread's `connections` |
 | `audit_templates` | Merge by name: every tier's definitions are visible to every tier's references, the nearest definition of a name winning | consumed by the audit merge; not kept on the thread |
 | `lookups` | Merge by name, the project outermost: inner names shadow outer ones | `effective.lookups` on each document node |
 | `column_sets` | As `lookups` | `effective.column_sets` |

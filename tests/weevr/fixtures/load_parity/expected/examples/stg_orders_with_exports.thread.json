@@ -24,7 +24,7 @@
         "partition_by": [
           "order_year"
         ],
-        "path": "/lakehouse/archive/orders/${run.timestamp}/",
+        "path": "Files/archive/orders/${run.timestamp}/",
         "schema_override": null,
         "table": null,
         "type": "parquet"
@@ -42,7 +42,7 @@
           "header": "true"
         },
         "partition_by": null,
-        "path": "/lakehouse/exports/orders_latest/",
+        "path": "Files/exports/orders_latest/",
         "schema_override": null,
         "table": null,
         "type": "csv"

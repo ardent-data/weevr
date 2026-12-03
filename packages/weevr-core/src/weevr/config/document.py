@@ -16,9 +16,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from weevr.config.inheritance import cascade_registry
+from weevr.config.inheritance import cascade_registry, merge_connections
 from weevr.config.param_provenance import ParamProvenance, RegistryDeclaration
 from weevr.model import Loom, Thread, Weave
 from weevr.model.column_set import ColumnSet
@@ -28,6 +28,9 @@ from weevr.model.loom import WeaveEntry
 from weevr.model.project import Project
 from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, ThreadEntry
+
+if TYPE_CHECKING:
+    from weevr.config.connection_binding_types import ConnectionBinding
 
 ConfigKind = Literal["thread", "weave", "loom"]
 _KINDS: dict[str, ConfigKind] = {"thread": "thread", "weave": "weave", "loom": "loom"}
@@ -88,7 +91,7 @@ def _freeze(registry: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
 
 @dataclass(frozen=True)
 class ScopeRegistries:
-    """The named lookups, column sets and variables one scope has.
+    """The named lookups, column sets, variables and connections one scope has.
 
     Each is ``None`` when the scope has none. Read-only.
 
@@ -96,17 +99,21 @@ class ScopeRegistries:
         lookups: Lookups by name.
         column_sets: Column sets by name.
         variables: Variables by name.
+        connections: Connections by name, resolved; a scope's effective ones
+            are what its ``ConnectionRegistry`` holds.
     """
 
     lookups: Mapping[str, Lookup] | None = None
     column_sets: Mapping[str, ColumnSet] | None = None
     variables: Mapping[str, VariableSpec] | None = None
+    connections: Mapping[str, OneLakeConnection] | None = None
 
     def __post_init__(self) -> None:
         """Freeze the registries."""
         object.__setattr__(self, "lookups", _freeze(self.lookups))
         object.__setattr__(self, "column_sets", _freeze(self.column_sets))
         object.__setattr__(self, "variables", _freeze(self.variables))
+        object.__setattr__(self, "connections", _freeze(self.connections))
 
     @classmethod
     def declared_by(cls, model: Thread | Weave | Loom) -> ScopeRegistries:
@@ -115,6 +122,7 @@ class ScopeRegistries:
             lookups=model.lookups,
             column_sets=model.column_sets,
             variables=model.variables,
+            connections=model.connections,
         )
 
     def under(self, outer: ScopeRegistries, outer_level: str, level: str) -> ScopeRegistries:
@@ -127,6 +135,7 @@ class ScopeRegistries:
             variables=cascade_registry(
                 outer.variables, self.variables, "variable", outer_level, level
             ),
+            connections=merge_connections(outer.connections, self.connections),
         )
 
 
@@ -249,6 +258,10 @@ class ResolvedDocument:
             value source and winning declaration; per registry entry and
             ``defaults:`` key it sees, the declaring tier and file
             (:class:`Provenance`).
+        connection_bindings: Every connection the tree references: where it
+            is declared and how each field is bound (literal, param, Fabric
+            context, session). Read at load. Set on the loaded file's node
+            only; empty for a tree built from models.
     """
 
     model: Thread | Weave | Loom
@@ -263,6 +276,7 @@ class ResolvedDocument:
     project_scope: ScopeRegistries | None = None
     project_connections: Mapping[str, OneLakeConnection] | None = None
     provenance: Provenance = field(default_factory=Provenance)
+    connection_bindings: tuple[ConnectionBinding, ...] = ()
 
     def __post_init__(self) -> None:
         """Freeze ``children`` so the tree can't be changed through it."""
@@ -287,8 +301,10 @@ class ResolvedDocument:
         Returns:
             A copy of the tree with ``effective`` set on every node.
         """
-        if outer is None and self.project_scope is not None:
-            outer, outer_level = self.project_scope, "project"
+        if outer is None and (self.project_scope or self.project_connections):
+            project = self.project_scope or ScopeRegistries()
+            outer = replace(project, connections=self.project_connections)
+            outer_level = "project"
         declared = self.declared
         effective = declared if outer is None else declared.under(outer, outer_level, self.kind)
         children = {

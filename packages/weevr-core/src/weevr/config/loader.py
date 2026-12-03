@@ -18,7 +18,13 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 
 from weevr.config.attribution import attribute_errors
-from weevr.config.collect import collecting, diagnostics_of, errors_recorded
+from weevr.config.collect import collecting, diagnostics_of, errors_recorded, raise_or_record
+from weevr.config.connection_bindings import AuthoredIndex, connection_bindings
+from weevr.config.connection_references import (
+    fuse_write_diagnostics,
+    mixed_form_diagnostics,
+    undefined_connection_diagnostics,
+)
 from weevr.config.document import (
     ConfigKind,
     EntryMeta,
@@ -396,8 +402,46 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
     warnings.extend(lookup_warnings)
 
     document = _assemble_document(resolved, model, weaves, threads)
+    document = replace(
+        document, connection_bindings=connection_bindings(document, _authored_connections(resolved))
+    )
+    warnings.extend(
+        raise_or_record(
+            undefined_connection_diagnostics(document) + mixed_form_diagnostics(document),
+            file=str(resolved.location),
+        )
+    )
+    warnings.extend(fuse_write_diagnostics(document))
     check_incremental(resolved, document, warnings)
     return document, warnings
+
+
+def _authored_connections(resolved: ResolvedConfig) -> AuthoredIndex:
+    """Every scope's connection bodies as written, keyed like their declarations."""
+    index: dict[tuple[str | None, str], dict[str, Any]] = {}
+
+    def add(file: str, at: tuple[str | int, ...], data: dict[str, Any] | None) -> None:
+        connections = (data or {}).get("connections")
+        if isinstance(connections, dict):
+            for name, body in connections.items():
+                if isinstance(body, dict):
+                    index[(file, json_pointer((*at, "connections", name)))] = body
+
+    def walk(nodes: list[ResolvedChild], enclosing: str) -> None:
+        for node in nodes:
+            file = node.source_path or enclosing
+            add(file, node.at, node.authored)
+            walk(node.children, file)
+
+    if resolved.project is not None:
+        project_file = str(resolved.project_root.join(PROJECT_FILE))
+        for name, connection in (resolved.project.connections or {}).items():
+            key = (project_file, json_pointer(("connections", name)))
+            index[key] = connection.model_dump(exclude_unset=True)
+    top = str(resolved.location)
+    add(top, (), resolved.authored)
+    walk(resolved.children, top)
+    return index
 
 
 def check_incremental(
@@ -1132,15 +1176,10 @@ def resolve_source_paths(
         if location is not None:
             if location.kind == "in_memory":
                 raise _relative_data_path_in_memory(path)
-            joined = location.join(path)
-            resolved = str(joined)
-            # Fabric mount paths (/lakehouse/default/...) are valid for
-            # Python file I/O but not for Spark reads which bypass the
-            # FUSE mount. Strip the mount prefix so Spark gets a
-            # lakehouse-relative path (e.g. "Files/project.weevr/...").
-            if isinstance(location, LocalSource) and resolved.startswith("/lakehouse/default/"):
-                resolved = resolved[len("/lakehouse/default/") :]
-            source_cfg["path"] = resolved
+            # A path under the Fabric mount (/lakehouse/default/...) stays as
+            # is: the engine resolves mount paths when it reads, the same way
+            # for every source, lookup, column set, target and export.
+            source_cfg["path"] = str(location.join(path))
         else:
             assert legacy_str_root is not None
             source_cfg["path"] = f"{legacy_str_root.rstrip('/')}/{path}"

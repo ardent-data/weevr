@@ -328,10 +328,14 @@ class TestTargetConnectionFields:
         with pytest.raises(ValidationError, match="table"):
             Target(connection="my_lakehouse")
 
-    def test_table_without_connection_raises(self):
-        """table without connection raises ValidationError."""
+    def test_table_without_connection_means_default(self):
+        """table without connection names the default connection."""
+        assert Target(table="dim_customer").connection == "default"
+
+    def test_table_beside_a_path_raises(self):
+        """table next to a path still needs a connection."""
         with pytest.raises(ValidationError, match="connection"):
-            Target(table="dim_customer")
+            Target(path="Tables/x", table="dim_customer")
 
     def test_existing_alias_target_unchanged(self):
         """Existing alias-based targets still parse correctly."""

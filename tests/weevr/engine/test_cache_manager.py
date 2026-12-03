@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from pyspark.sql import SparkSession
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.planner import build_plan
 from weevr.engine.runner import execute_weave
@@ -90,9 +91,9 @@ class TestRegistryThroughWeave:
         reads: list[str] = []
         original = readers_mod.read_source
 
-        def _spy(spark_arg, alias_arg, source_arg, connections=None):  # type: ignore[no-untyped-def]
+        def _spy(spark_arg, alias_arg, source_arg, registry=None):  # type: ignore[no-untyped-def]
             reads.append(source_arg.alias or source_arg.path or "")
-            return original(spark_arg, alias_arg, source_arg, connections=connections)
+            return original(spark_arg, alias_arg, source_arg, registry=registry)
 
         monkeypatch.setattr(executor_mod, "read_source", _spy)
 
@@ -251,7 +252,7 @@ class TestConnectionFormRegistry:
             }
         )
         identity = resolve_target_identity(
-            spark, connection="lake", table="shared", connections=conns
+            spark, connection="lake", table="shared", registry=ConnectionRegistry(conns)
         )
         assert identity is not None
 
@@ -263,7 +264,9 @@ class TestConnectionFormRegistry:
         cache = CacheManager(["producer"], {"producer": ["c"]})
         cache.persist("producer", spark, path, identity=identity)
         try:
-            served = _read_source_via_registry(spark, "main", source, conns, cache)
+            served = _read_source_via_registry(
+                spark, "main", source, ConnectionRegistry(conns), cache
+            )
             # Served from the registry — and the source's dedup applied
             assert served.count() == 2
         finally:

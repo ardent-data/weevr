@@ -28,9 +28,9 @@ import logging
 
 from pyspark.sql import SparkSession
 
-from weevr.config.paths import resolve_connection_path, resolve_fuse_path
+from weevr.config.connection_registry import ConnectionRegistry
+from weevr.config.paths import resolve_fuse_path
 from weevr.delta import is_table_alias
-from weevr.model.connection import OneLakeConnection
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ def resolve_target_identity(
     connection: str | None = None,
     table: str | None = None,
     schema_override: str | None = None,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
 ) -> str | None:
     """Canonical identity for a target reference, or None when unresolvable.
 
@@ -74,7 +74,9 @@ def resolve_target_identity(
     """
     if connection:
         try:
-            location = resolve_connection_path(connection, table, schema_override, connections)
+            location = (registry or ConnectionRegistry()).location(
+                connection, schema_override, table
+            )
         except ValueError:
             return None
         return _normalize_path(location, spark)

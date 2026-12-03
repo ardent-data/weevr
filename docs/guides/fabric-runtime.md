@@ -195,6 +195,11 @@ connections:
     lakehouse: ${fabric.lakehouse_id}
 ```
 
+`table:` without `connection:` names a table in the attached lakehouse without
+any `${fabric.*}` reference; with no lakehouse attached, the `workspace` and
+`lakehouse` passed to `Context` take its place (see the
+[Connections guide](connections.md#the-default-connection)).
+
 These values come only from the session; runtime params never supply them.
 When the session lacks one, a reference without a `:-` fallback fails with
 `P110`. Loading a config outside Fabric with `load_config()` or

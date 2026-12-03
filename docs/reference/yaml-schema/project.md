@@ -20,7 +20,7 @@ file marks the project root and how the rest of the tree is organized.
 | `run_store` | `RunStore` | no | `null` | Where run outputs live. Omitted means the container's default. |
 | `params` | `dict[string, ParamSpec]` | no | `null` | Typed parameter declarations every loom, weave and thread sees. See [Params](../../guides/params.md). |
 | `strict_params` | `bool` | no | `null` | Enforce the params contract project-wide: every `${param.x}` reference declared (`P120`) and every runtime param declared or referenced (`P121`). A document's own `strict_params`, or the load's, overrides it. Unset is lenient. |
-| `connections` | `dict[string, Connection]` | no | `null` | Named connections every loom, weave and thread sees. |
+| `connections` | `dict[string, OneLakeConnection]` | no | `null` | Named connections every loom, weave and thread sees. A connection named `default` replaces the session's attached lakehouse. |
 | `audit_templates` | `dict[string, AuditTemplate]` | no | `null` | Named audit column templates every config sees. |
 | `defaults` | `dict[string, any]` | no | `null` | Defaults cascaded into every loom, weave and thread. |
 | `lookups` | `dict[string, Lookup]` | no | `null` | Named lookups every config sees. |

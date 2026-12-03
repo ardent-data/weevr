@@ -1,0 +1,19 @@
+kind: weave
+config_version: "2.0"
+connections:
+  weave_lake:
+    type: onelake
+    workspace: 99999999-9999-9999-9999-999999999999
+    lakehouse: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+    default_schema: w
+lookups:
+  weave_dim:
+    source:
+      connection: proj_lake
+      schema: s
+      table: t
+    key: [id]
+threads:
+  - ref: threads/orders.thread
+  - ref: threads/shadowing.thread
+    dependencies: [orders]

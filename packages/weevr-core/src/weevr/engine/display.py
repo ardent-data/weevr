@@ -2387,6 +2387,7 @@ def render_plan_html(
         f'<td style="{_S_TD}">{counts}</td></tr>'
     )
     parts.append("</table>")
+    parts.append(_render_connections_table(getattr(result, "connection_bindings", ())))
 
     # Resolved parameters
     telemetry = getattr(result, "telemetry", None)
@@ -2463,6 +2464,32 @@ def _status_badge(status: str) -> str:
 # ---------------------------------------------------------------------------
 # Shared HTML section renderers
 # ---------------------------------------------------------------------------
+
+
+def _render_connections_table(bindings: Any) -> str:
+    """HTML table of each connection's declaring tier and per-field binding."""
+    if not bindings:
+        return ""
+    rows = [
+        f'<h3 style="{_S_H3}">Connections</h3>',
+        f'<table style="{_S_TABLE}">',
+        f'<tr><th style="{_S_TH}">Connection</th><th style="{_S_TH}">Declared</th>'
+        f'<th style="{_S_TH}">Field</th><th style="{_S_TH}">Bound by</th>'
+        f'<th style="{_S_TH}">Value</th></tr>',
+    ]
+    for binding in bindings:
+        where = binding.tier if binding.file is None else f"{binding.tier} ({binding.file})"
+        for field, bound in binding.fields.items():
+            how = bound.kind + (f": {', '.join(bound.params)}" if bound.params else "")
+            value = bound.value if bound.value is not None else "(from the session)"
+            cells = (binding.name, where, field, how, value)
+            rows.append(
+                "<tr>"
+                + "".join(f'<td style="{_S_TD}">{html.escape(c)}</td>' for c in cells)
+                + "</tr>"
+            )
+    rows.append("</table>")
+    return "\n".join(rows)
 
 
 def _render_params_table(params: dict[str, Any] | None) -> str:

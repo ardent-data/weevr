@@ -164,8 +164,9 @@ Thread execution is orchestrated at two levels:
    materializes only thread-level declarations and merges the
    already-resolved parent mappings. Delta/YAML sources are read
    via `read_source()`; param sources resolve from runtime
-   parameters; connection-backed sets resolve through the merged
-   loom + weave connection dict. Results are captured in
+   parameters; connection-backed sets resolve through the scope's
+   `ConnectionRegistry` (its effective connections, read from the
+   resolved config tree, plus the session seed). Results are captured in
    `WeaveTelemetry.column_set_results`.
 5. **Thread execution** — Parallel groups are processed
    sequentially. At each group's top, thread conditions evaluate
@@ -415,6 +416,22 @@ The `CacheManager` uses reference counting to manage in-memory DataFrames:
 
 Cache failures are non-fatal — if persistence fails, execution continues
 without the cache optimization.
+
+## Connection resolution
+
+A `ConnectionRegistry` holds the connections one scope sees and resolves a
+name to a lakehouse. The load computes each loom's, weave's and thread's
+effective connections once (project, then loom, weave and thread, the nearest
+declaration winning) and checks every connection name against them. At run
+time `Context` reads the session's workspace and lakehouse once, and the
+engine passes each scope a registry over its effective connections with that
+seed: weave-level lookups and column sets, each thread's sources, target and
+exports, and hook steps all resolve through it. Nothing merges connections
+again at run time.
+
+Code that calls the engine directly passes `registry=ConnectionRegistry(...)`
+to `execute_loom`, `execute_weave`, `execute_thread`, `read_source` and
+`read_sources`.
 
 ## Module map
 

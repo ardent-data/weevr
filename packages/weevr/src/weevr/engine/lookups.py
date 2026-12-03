@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 
 from pyspark.sql import functions as F
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.planner import resolve_lookup_names
 from weevr.errors.exceptions import LookupResolutionError
 from weevr.model.base import FrozenBase
-from weevr.model.connection import OneLakeConnection
 from weevr.model.lookup import Lookup
 from weevr.model.source import Source
 from weevr.operations.pipeline._lookup_meta import LookupMeta
@@ -63,7 +63,7 @@ class LookupResult(FrozenBase):
 def _delta_source_size(
     spark: SparkSession,
     source: Source,
-    connections: dict[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry | None,
 ) -> int | None:
     """Best-effort Delta snapshot size for a lookup source, in bytes.
 
@@ -75,14 +75,11 @@ def _delta_source_size(
         from delta.tables import DeltaTable
 
         if source.connection:
-            if not connections or source.connection not in connections:
+            if registry is None or source.connection not in registry:
                 return None
-            from weevr.config.paths import build_onelake_path
-
-            conn = connections[source.connection]
             if source.table is None:
                 return None
-            location = build_onelake_path(conn, source.schema_override, source.table)
+            location = registry.location(source.connection, source.schema_override, source.table)
             table = DeltaTable.forPath(spark, location)
         elif source.type == "delta" and source.alias is not None:
             from weevr.config.paths import resolve_fuse_path
@@ -285,7 +282,7 @@ def materialize_lookups(
     lookups: dict[str, Lookup],
     collector: SpanCollector | None = None,
     parent_span_id: str | None = None,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
 ) -> tuple[dict[str, DataFrame], list[LookupResult]]:
     """Pre-read and cache/broadcast lookups marked for materialization.
 
@@ -297,7 +294,8 @@ def materialize_lookups(
         lookups: Weave-level lookup definitions keyed by name.
         collector: Optional span collector for telemetry.
         parent_span_id: Optional parent span ID for hierarchy.
-        connections: Named connection declarations forwarded to each source read.
+        registry: The scope's connection registry, for a source that names a
+            connection; ``None`` when the scope sees none.
 
     Returns:
         Tuple of (cached DataFrames mapping, list of LookupResult).
@@ -318,8 +316,8 @@ def materialize_lookups(
 
         start = time.monotonic()
         try:
-            df = read_source(spark, name, lookup.source, connections=connections)
-            source_size = _delta_source_size(spark, lookup.source, connections)
+            df = read_source(spark, name, lookup.source, registry=registry)
+            source_size = _delta_source_size(spark, lookup.source, registry)
 
             # Narrow first (filter → project), check LATER against the
             # cache: persist-before-check means the source is read exactly
@@ -424,7 +422,7 @@ def resolve_thread_lookups(
     weave_lookups: dict[str, Lookup],
     cached_dfs: dict[str, DataFrame],
     spark: SparkSession,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
     uk_memo: UniqueKeyMemo | None = None,
 ) -> dict[str, DataFrame]:
     """Resolve thread source lookup references to DataFrames.
@@ -438,7 +436,8 @@ def resolve_thread_lookups(
         weave_lookups: Weave-level lookup definitions.
         cached_dfs: Pre-materialized DataFrames from :func:`materialize_lookups`.
         spark: Active SparkSession for on-demand reads.
-        connections: Named connection declarations forwarded to on-demand reads.
+        registry: The scope's connection registry, for a source that names a
+            connection; ``None`` when the scope sees none.
         uk_memo: Per-weave validate-exactly-once memo for non-materialized
             ``unique_key`` lookups; when absent (direct callers) the check
             runs inline per call, as before.
@@ -461,7 +460,7 @@ def resolve_thread_lookups(
                 f"Thread source '{alias}' references undefined lookup '{lookup_name}'"
             )
         resolved[alias] = _lookup_frame(
-            lookup_name, weave_lookups[lookup_name], cached_dfs, spark, connections, uk_memo
+            lookup_name, weave_lookups[lookup_name], cached_dfs, spark, registry, uk_memo
         )
 
     return resolved
@@ -472,7 +471,7 @@ def resolve_named_lookups(
     lookups: dict[str, Lookup],
     cached_dfs: dict[str, DataFrame],
     spark: SparkSession,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
     uk_memo: UniqueKeyMemo | None = None,
 ) -> dict[str, DataFrame]:
     """Resolve lookups referenced by name (``resolve`` steps) to DataFrames.
@@ -485,14 +484,15 @@ def resolve_named_lookups(
         lookups: Lookup definitions visible to the thread, by name.
         cached_dfs: Pre-materialized DataFrames by lookup name.
         spark: Active SparkSession for on-demand reads.
-        connections: Named connection declarations forwarded to on-demand reads.
+        registry: The scope's connection registry, for a source that names a
+            connection; ``None`` when the scope sees none.
         uk_memo: Per-weave unique-key memo, as for :func:`resolve_thread_lookups`.
 
     Returns:
         Mapping of lookup name to resolved DataFrame.
     """
     return {
-        name: _lookup_frame(name, lookups[name], cached_dfs, spark, connections, uk_memo)
+        name: _lookup_frame(name, lookups[name], cached_dfs, spark, registry, uk_memo)
         for name in sorted(names)
         if name in lookups
     }
@@ -503,7 +503,7 @@ def resolve_lookup_frames(
     lookups: dict[str, Lookup],
     cached_dfs: dict[str, DataFrame],
     spark: SparkSession,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
     uk_memo: UniqueKeyMemo | None = None,
 ) -> tuple[dict[str, DataFrame], dict[str, DataFrame]]:
     """Resolve every lookup a thread uses, for lookup-bound sources and ``resolve`` steps.
@@ -513,7 +513,8 @@ def resolve_lookup_frames(
         lookups: Lookup definitions visible to the thread, by name.
         cached_dfs: Pre-materialized DataFrames by lookup name.
         spark: Active SparkSession for on-demand reads.
-        connections: Named connection declarations forwarded to on-demand reads.
+        registry: The scope's connection registry, for a source that names a
+            connection; ``None`` when the scope sees none.
         uk_memo: Per-weave unique-key memo, as for :func:`resolve_thread_lookups`.
 
     Returns:
@@ -530,7 +531,7 @@ def resolve_lookup_frames(
         lookups,
         cached_dfs,
         spark,
-        connections=connections,
+        registry=registry,
         uk_memo=uk_memo,
     )
     # Frames read by name are reused for bound sources (one read each)
@@ -539,7 +540,7 @@ def resolve_lookup_frames(
         lookups,
         {**cached_dfs, **by_name},
         spark,
-        connections=connections,
+        registry=registry,
         uk_memo=uk_memo,
     )
     return lookup_dfs, {**by_name, **lookup_dfs}
@@ -550,13 +551,13 @@ def _lookup_frame(
     lookup_def: Lookup,
     cached_dfs: dict[str, DataFrame],
     spark: SparkSession,
-    connections: dict[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry | None,
     uk_memo: UniqueKeyMemo | None,
 ) -> DataFrame:
     """The cached frame for a lookup, else an on-demand read through its narrow pipeline."""
     if lookup_name in cached_dfs:
         return cached_dfs[lookup_name]
-    df = read_source(spark, lookup_name, lookup_def.source, connections=connections)
+    df = read_source(spark, lookup_name, lookup_def.source, registry=registry)
     if uk_memo is not None:
         # Narrow without the inline check; the memo validates
         # exactly once per weave (first consumer wins, others —

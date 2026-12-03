@@ -87,6 +87,11 @@ def _config_warning(code: str, name: str, summary: str, **kwargs: Any) -> Regist
     return RegistryEntry(code, name, Category.CONFIG, Severity.WARNING, summary, **kwargs)
 
 
+def _config_info(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A config-category entry with info severity."""
+    return RegistryEntry(code, name, Category.CONFIG, Severity.INFO, summary, **kwargs)
+
+
 def _platform(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
     """A platform-category entry with error severity."""
     return RegistryEntry(code, name, Category.PLATFORM, Severity.ERROR, summary, **kwargs)
@@ -522,6 +527,35 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     # R2xx — connections
     _config(
         "R201", "undefined-connection", "A source or target names a connection no scope declares."
+    ),
+    _config_warning(
+        "R202",
+        "connection-outside-thread",
+        "A thread loaded on its own names a connection that neither it nor the project declares.",
+    ),
+    _config(
+        "R203",
+        "unseeded-default-connection",
+        "The default connection is used with no attached lakehouse, no Context workspace "
+        "and lakehouse, and no declaration named default.",
+    ),
+    _config_info(
+        "R205",
+        "session-seeded-connection",
+        "A reference uses the default connection, which validate can't check without an "
+        "attached lakehouse.",
+    ),
+    _config_warning(
+        "R206",
+        "fuse-path-write",
+        "A target or export path is a /lakehouse/ mount path; it writes to the session's "
+        "mounted lakehouse, which weevr 1.x could not do.",
+    ),
+    _config(
+        "R207",
+        "mixed-name-and-guid",
+        "A connection's workspace and lakehouse mix a name and a GUID; OneLake needs both as "
+        "names or both as GUIDs.",
     ),
     # D1xx — plan and dependencies
     _config(

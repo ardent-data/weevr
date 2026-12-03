@@ -7,13 +7,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
-from weevr.config.onelake import build_onelake_path, resolve_connection_path
+from weevr.config.onelake import build_onelake_path
 from weevr.model.connection import OneLakeConnection
 
 __all__ = [
     "OneLakeConnection",
     "build_onelake_path",
-    "resolve_connection_path",
     "resolve_fuse_path",
 ]
 

@@ -120,7 +120,7 @@ The project document, `weevr.yaml` (`kind: project`). See
 | `run_store` | `RunStore` | `None` | Run-store settings; omitted means the container default |
 | `params` | `dict[str, ParamSpec]` | `None` | Typed params every loom, weave and thread sees |
 | `strict_params` | `bool` | `None` | Enforce the params contract project-wide (`P120`, `P121`) |
-| `connections` | `dict[str, Connection]` | `None` | Named connections every config sees |
+| `connections` | `dict[str, OneLakeConnection]` | `None` | Named connections every config sees |
 | `audit_templates` | `dict[str, AuditTemplate]` | `None` | Named audit column templates every config sees |
 | `defaults` | `dict[str, any]` | `None` | Defaults cascaded into every loom, weave and thread |
 | `lookups` | `dict[str, Lookup]` | `None` | Named lookups every config sees |
@@ -191,7 +191,7 @@ same post-mapping, audit-injected DataFrame as the primary target.
 | `alias` | `str` | `None` | Metastore alias. Delta type only. |
 | `connection` | `str` | `None` | Name of a connection declared in `connections:`. Delta type only; requires `table`. |
 | `schema` | `str` | `None` | Schema override within the connection's lakehouse |
-| `table` | `str` | `None` | Table name within the connection's lakehouse; requires `connection` |
+| `table` | `str` | `None` | Table name within the connection's lakehouse; without `connection`, the `default` connection's |
 | `mode` | `str` | `"overwrite"` | Write mode (only `overwrite` in v1) |
 | `partition_by` | `list[str]` | `None` | Partition columns (independent of primary target) |
 | `on_failure` | `str` | `"warn"` | `abort` fails the thread; `warn` logs and continues |
@@ -256,7 +256,7 @@ set to `date_sequence` or `int_sequence`).
 | `dedup` | `DedupConfig` | `None` | Post-read deduplication |
 | `connection` | `str` | `None` | Named connection reference. Requires `table`. Delta only: omit `type` or set it to `delta`. |
 | `schema` | `str` | `None` | Schema override within the connection's lakehouse |
-| `table` | `str` | `None` | Table name (required when `connection` is set) |
+| `table` | `str` | `None` | Table name (required when `connection` is set); alone, a table in the `default` connection |
 | `start` | `str \| int` | `None` | Range start, inclusive (required for generated types) |
 | `end` | `str \| int` | `None` | Range end, inclusive (required for generated types) |
 | `column` | `str` | `None` | Output column name (required for generated types) |
@@ -281,7 +281,7 @@ Write destination with column mapping and partitioning.
 | `path` | `str` | `None` | File path for file-based targets |
 | `connection` | `str` | `None` | Named connection reference. Requires `table`. Mutually exclusive with `alias`. |
 | `schema` | `str` | `None` | Schema override within the connection's lakehouse |
-| `table` | `str` | `None` | Table name within the connection's lakehouse. Requires `connection`. |
+| `table` | `str` | `None` | Table name within the connection's lakehouse. Without `connection`, the `default` connection's. |
 | `mapping_mode` | `"auto" \| "explicit"` | `"auto"` | Column mapping strategy. `auto` passes every column to a new table and keeps an existing table's columns (`schema_drift: adaptive` adds new ones) |
 | `columns` | `dict[str, ColumnMapping]` | `None` | Per-column mapping |
 | `partition_by` | `list[str]` | `None` | Partition columns |
@@ -688,14 +688,16 @@ and cascaded through the standard merge rules.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | `Literal["onelake"]` | *required* | Connection type identifier. Only `onelake` is supported. |
-| `workspace` | `str` | *required* | OneLake workspace GUID or `${param.*}` variable reference |
-| `lakehouse` | `str` | *required* | OneLake lakehouse GUID or `${param.*}` variable reference |
+| `workspace` | `str` | *required* | Workspace name or GUID; the same form as `lakehouse` |
+| `lakehouse` | `str` | *required* | Lakehouse name or GUID; a name resolves to `<name>.Lakehouse` |
 | `default_schema` | `str` | `None` | Default schema applied to tables in this connection when none is set |
 
 `workspace` and `lakehouse` both accept `${param.*}` references to declared
 params, and the `${fabric.*}` runtime context (`${fabric.workspace_id}`,
 `${fabric.lakehouse_id}`) when running in Fabric, so one declaration can serve
-multiple environments.
+multiple environments. `default` is a reserved name: every run has a connection
+called `default` (the attached lakehouse) unless a tier declares one. See the
+[Connections guide](../guides/connections.md).
 
 ---
 
@@ -721,11 +723,11 @@ project, loom or weave). The two modes are mutually exclusive.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | `Literal["delta", "yaml"]` | *required* | Source type |
-| `alias` | `str` | `None` | Registered table alias. One of `alias` or `connection` is required when `type="delta"`. Mutually exclusive with `connection`. |
+| `alias` | `str` | `None` | Registered table alias. One of `alias`, `connection` or `table` alone is required when `type="delta"`. Mutually exclusive with `connection`. |
 | `path` | `str` | `None` | File path to the YAML mapping file. Required when `type="yaml"`. |
 | `connection` | `str` | `None` | Reference to a named connection defined at the project, loom, or weave level. Only valid for `type="delta"`. Mutually exclusive with `alias`. |
 | `schema` | `str` | `None` | Schema name within the connection's lakehouse. Only valid alongside `connection`. |
-| `table` | `str` | `None` | Table name within the connection's lakehouse. Required when `connection` is set. |
+| `table` | `str` | `None` | Table name within the connection's lakehouse. Required when `connection` is set; alone, the `default` connection's. |
 | `from_column` | `str` | `"source_name"` | Column containing raw names |
 | `to_column` | `str` | `"target_name"` | Column containing target names |
 | `filter` | `str` | `None` | SQL WHERE expression applied before collecting mappings |

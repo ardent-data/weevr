@@ -640,6 +640,39 @@ A thread reads another thread's target and would add the audit columns that targ
 
 A source or target names a connection no scope declares.
 
+### R202
+
+`connection-outside-thread` · warning · stable
+
+A thread loaded on its own names a connection that neither it nor the project declares.
+
+### R203
+
+`unseeded-default-connection` · error · stable
+
+The default connection is used with no attached lakehouse, no Context workspace and lakehouse, and
+no declaration named default.
+
+### R205
+
+`session-seeded-connection` · info · stable
+
+A reference uses the default connection, which validate can't check without an attached lakehouse.
+
+### R206
+
+`fuse-path-write` · warning · stable
+
+A target or export path is a /lakehouse/ mount path; it writes to the session's mounted lakehouse,
+which weevr 1.x could not do.
+
+### R207
+
+`mixed-name-and-guid` · error · stable
+
+A connection's workspace and lakehouse mix a name and a GUID; OneLake needs both as names or both as
+GUIDs.
+
 ## S1xx — Source and target existence
 
 ### S101

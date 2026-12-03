@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pyspark.sql import SparkSession
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.planner import build_plan
 from weevr.engine.result import ThreadResult, WeaveResult
@@ -1912,7 +1913,7 @@ class TestConnectionsCascade:
         execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
         call_kwargs = mock_exec.call_args.kwargs
-        forwarded = call_kwargs.get("connections")
+        forwarded = call_kwargs["registry"].connections
         assert forwarded is not None
         assert "ref" in forwarded
         assert isinstance(forwarded["ref"], OneLakeConnection)
@@ -1955,7 +1956,7 @@ class TestConnectionsCascade:
 
         execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
-        forwarded = mock_exec.call_args.kwargs.get("connections")
+        forwarded = mock_exec.call_args.kwargs["registry"].connections
         assert forwarded is not None
         assert {"ref", "bronze"} <= set(forwarded.keys())
         assert forwarded["ref"].lakehouse == "ref-lh"
@@ -1999,7 +2000,7 @@ class TestConnectionsCascade:
 
         execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
-        forwarded = mock_exec.call_args.kwargs.get("connections")
+        forwarded = mock_exec.call_args.kwargs["registry"].connections
         assert forwarded is not None
         assert forwarded["ref"].lakehouse == "weave-lh"
 
@@ -2023,7 +2024,7 @@ class TestConnectionsCascade:
 
         execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
-        assert mock_exec.call_args.kwargs.get("connections") is None
+        assert not mock_exec.call_args.kwargs["registry"].connections
 
 
 class TestExecuteWeaveConnectionsForwarding:
@@ -2061,12 +2062,12 @@ class TestExecuteWeaveConnectionsForwarding:
             plan,
             threads,
             column_set_defs=cs_defs,
-            connections=connections,
+            registry=ConnectionRegistry(connections),
         )
 
         mock_materialize.assert_called_once()
         call_kwargs = mock_materialize.call_args.kwargs
-        assert call_kwargs.get("connections") is connections
+        assert call_kwargs["registry"].connections == connections
 
 
 # ---------------------------------------------------------------------------
@@ -2554,13 +2555,12 @@ class TestConnectionPropagation:
             plan,
             threads,
             lookups=lookups,
-            connections={"gold": fake_conn},
+            registry=ConnectionRegistry({"gold": fake_conn}),
         )
 
         mock_mat.assert_called_once()
         call_kwargs = mock_mat.call_args[1]
-        assert "connections" in call_kwargs
-        assert call_kwargs["connections"]["gold"] is fake_conn
+        assert call_kwargs["registry"].resolve("gold") is fake_conn
 
     @patch("weevr.engine.runner.execute_thread")
     @patch("weevr.engine.runner.materialize_lookups")
@@ -2611,13 +2611,12 @@ class TestConnectionPropagation:
             plan,
             threads,
             lookups=lookups,
-            connections={"gold": fake_conn},
+            registry=ConnectionRegistry({"gold": fake_conn}),
         )
 
         for call in mock_mat.call_args_list:
             call_kwargs = call[1]
-            assert "connections" in call_kwargs
-            assert call_kwargs["connections"]["gold"] is fake_conn
+            assert call_kwargs["registry"].resolve("gold") is fake_conn
 
 
 @pytest.mark.spark
@@ -2674,3 +2673,48 @@ class TestCaptureSamplesWiring:
         )
         assert result_on.status == "success"
         assert len(attempts) >= 1
+
+
+class TestHookStepsReceiveTheScopeRegistry:
+    """Loom and weave hook steps get their scope's registry, seed included."""
+
+    @patch("weevr.engine.runner.run_hook_steps", return_value=[])
+    @patch("weevr.engine.runner.execute_weave")
+    def test_loom_hooks_and_weave_registry(self, mock_exec, mock_hooks):
+        from weevr.config.connection_registry import SessionSeed
+
+        mock_exec.return_value = WeaveResult(
+            status="success", weave_name="w1", thread_results=[], threads_skipped=[], duration_ms=0
+        )
+        lake = {"type": "onelake", "workspace": "ws-1", "lakehouse": "lh-1"}
+        log = [{"type": "log_message", "message": "hi"}]
+        loom = Loom.model_validate(
+            {
+                "config_version": "2.0",
+                "weaves": ["w1"],
+                "connections": {"lake": lake},
+                "pre_steps": log,
+                "post_steps": log,
+            }
+        )
+        weaves = {
+            "w1": Weave.model_validate({"config_version": "2.0", "name": "w1", "threads": ["t1"]})
+        }
+        seed = SessionSeed(workspace="ws", lakehouse="lh")
+        execute_loom(
+            _MOCK_SPARK,
+            loom,
+            weaves,
+            {"w1": {"t1": _make_thread("t1")}},
+            registry=ConnectionRegistry(seed=seed),
+        )
+
+        assert mock_hooks.call_count == 2
+        for call in mock_hooks.call_args_list:
+            hook_registry = call.kwargs["registry"]
+            assert hook_registry.resolve("lake").lakehouse == "lh-1"
+            assert hook_registry.seed == seed
+        weave_registry = mock_exec.call_args.kwargs["registry"]
+        assert weave_registry.seed == seed
+        assert "lake" in weave_registry
+        assert weave_registry.resolve(None).lakehouse == "lh"

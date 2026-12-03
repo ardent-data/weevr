@@ -1,11 +1,12 @@
 """Export domain model — secondary output destinations for thread data."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
+from weevr.model.connection import table_means_default_connection
 
 # Supported export formats — all Fabric-native Spark formats.
 ExportFormat = Literal["delta", "parquet", "csv", "json", "orc"]
@@ -28,7 +29,7 @@ class Export(FrozenBase):
         schema_override: Schema override within the connection's lakehouse.
             Aliased as ``schema`` in YAML configs.
         table: Table name within the connection's lakehouse. Required when
-            ``connection`` is set; invalid without it.
+            ``connection`` is set; without it, the ``default`` connection's.
         mode: Write mode. Only ``"overwrite"`` in v1.
         partition_by: Partition columns, independent of primary target.
         on_failure: Behavior on write error — ``"abort"`` fails the thread,
@@ -66,7 +67,10 @@ class Export(FrozenBase):
     )
     table: str | None = Field(
         default=None,
-        description="Table name within the connection's lakehouse.",
+        description=(
+            "Table name within the connection's lakehouse. Without 'connection', the "
+            "'default' connection's (the attached lakehouse unless declared)."
+        ),
     )
     mode: Literal["overwrite"] = Field(
         default="overwrite",
@@ -91,6 +95,12 @@ class Export(FrozenBase):
         description="Format-specific Spark DataFrameWriter options.",
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _table_means_default_connection(cls, data: Any) -> Any:
+        """``table:`` without ``connection:`` names the ``default`` connection."""
+        return table_means_default_connection(data)
+
     @model_validator(mode="after")
     def _validate_export(self) -> "Export":
         """Enforce cross-field constraints.
@@ -98,7 +108,7 @@ class Export(FrozenBase):
         - ``alias`` and ``connection`` require ``type == "delta"``.
         - ``connection`` and ``alias`` are mutually exclusive.
         - ``connection`` and ``path`` are mutually exclusive.
-        - ``connection`` requires ``table``; ``table`` requires ``connection``.
+        - ``connection`` requires ``table``; ``table`` alone means ``connection: default``.
         - When enabled, exactly one of ``path``, ``alias``, or
           ``connection`` + ``table`` must be set.
         - ``name`` must be a valid Python identifier.
