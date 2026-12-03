@@ -122,6 +122,9 @@ these spans:
   `level`), `warning`, and `error` (a failed hook step, with `message`)
 - **Lookup materialization and column set spans** -- `error`, with
   `message`, when the lookup or column set fails
+- **Action spans** (read, CTE, validation, write, export) -- `error`, with
+  `message`, when the action fails; an export that fails with
+  `on_failure: warn` gets a `warning` event instead
 
 Thread, weave, and loom spans carry no events. A thread's metrics (rows
 read and written, durations, validation results) are on its
@@ -162,12 +165,40 @@ legend: {
 }
 ```
 
-Step-level work (read, transform, validate, write, assert) is not
-modeled as child spans — that detail lives in the `ThreadNode`
-fields and its `steps` list.
-Hooks, lookups, column sets, and sub-pipeline CTEs do get their own
-spans, parented to the scope that ran them; each tree node keeps them
-in its `child_spans`.
+Under each thread span sit **action spans**: one for each place Spark
+runs work. Hooks, lookups and column sets get spans at the scope that ran
+them (loom, weave or thread); each tree node keeps its spans in its
+`child_spans`.
+
+| Span | Where | Attributes |
+|------|-------|------------|
+| `read:<alias>` | A source read, a secondary source, an on-demand lookup read, a CDC change window | `weevr.source.alias`, `weevr.source.type`, `weevr.load.mode` (`weevr.lookup.name` for a lookup-bound source) |
+| `lookup:materialize:<name>` | A materialized lookup is read and cached | `lookup.name`, `lookup.strategy`, `lookup.row_count`, ... |
+| `column_set:resolve:<name>` | A column set is resolved | `column_set.name`, `column_set.source_type`, ... |
+| `cte:<name>` | A `with:` sub-pipeline is counted | `from`, `step_count`, `row_count` |
+| `hook:<phase>:<type>[:<name>]` | A pre or post hook step | `hook.phase`, `hook.step_type`, `hook.step_index`, `hook.step_name` |
+| `validation` | Validation rules are evaluated and quarantine rows written | `weevr.validation.rule_count`, `weevr.rows.quarantined` |
+| `write` | The target write or merge (standard, dimension or CDC) | `weevr.write.mode`, `weevr.write.route`, `weevr.rows.written` |
+| `export:<name>` | An export is written | `weevr.export.name`, `weevr.export.type`, `weevr.export.status` |
+
+Attributes are names, enums and counts — never paths, expressions,
+parameter values or error text (a failure's text is the span's
+`status_message`). A failed action finishes its span as `ERROR`.
+
+Pipeline steps get no span. Spark evaluates them lazily, so a span
+around a step would time building the plan, not running it; their row
+counts live in the `ThreadNode`'s `steps` list. For the same reason a
+`read:` span covers what the read itself runs — resolving the table,
+its metadata and schema, and for a CDC window or an incremental read
+the window's caching and high-water mark — while the scan of the rows
+runs inside the action that consumes them, usually `write`.
+
+Spark jobs a thread starts carry the thread in their job description
+(`spark.job.description`, shown in the Spark UI): `weevr
+<loom>/<weave>/<thread>`, with an empty segment outside a loom or weave
+(`weevr //dim_customer` for a standalone thread). The description is
+set for the thread's Python thread only and restored when the thread
+finishes.
 
 The `parent_span_id` on each span links it to its parent, forming a
 navigable tree. The `trace_id` is shared across all spans in a single

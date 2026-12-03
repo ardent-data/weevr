@@ -38,7 +38,6 @@ from weevr.config.validation import (
 from weevr.delta import probe_delta_table_exists
 from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.diagnostics.positions import json_pointer
-from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.executor import execute_thread, resolve_with_block
 from weevr.engine.lookups import resolve_lookup_frames
 from weevr.engine.planner import (
@@ -614,18 +613,9 @@ class Context:
             thread_collector = SpanCollector(
                 generate_trace_id(), self._run_attributes(correlation_id)
             )
-            # Project column sets the thread renames with resolve here, where
-            # a weave would resolve them; the thread resolves only its own.
+            # Project column sets the thread renames resolve in the thread,
+            # under its span, where a weave would resolve them.
             project_column_sets = used_project_registries(loaded.document).column_sets
-            resolved_column_sets = None
-            if project_column_sets:
-                resolved_column_sets, _ = materialize_column_sets(
-                    self._spark,
-                    dict(project_column_sets),
-                    self._params or {},
-                    collector=thread_collector,
-                    registry=self._registry(model.connections),
-                )
             engine_result = execute_thread(
                 self._spark,
                 model,
@@ -633,7 +623,7 @@ class Context:
                 resolved_params=self._params,
                 registry=self._registry(model.connections),
                 scope=loaded.document.effective,
-                column_sets=resolved_column_sets,
+                unresolved_column_sets=project_column_sets,
                 step_rows=self._step_rows,
             )
             if engine_result.status not in ("success", "failure"):

@@ -67,6 +67,11 @@ immutable -> collect: stored in collector
    immutable `ExecutionSpan`. The builder cannot be used after this call.
 5. The finished span is added to the collector.
 
+Action spans use `action_span(collector, name, parent_span_id,
+attributes)`, a context manager that finishes the span `OK` when its
+body returns, or `ERROR` with the error as `status_message` (and an
+`error` event) when it raises.
+
 ### Collector isolation during parallel execution
 
 ```d2
@@ -137,8 +142,10 @@ to the result objects returned by `ctx.run()`:
 
 `root` is whichever node matches the config that ran; each node's
 `kind` tells them apart when the tree is read back from JSON. Every
-node also keeps `child_spans`: the hook, lookup, column-set and CTE
-spans recorded under it. `ThreadNode` carries the leaf detail: row
+node also keeps `child_spans`: the spans recorded under it — hooks,
+lookups and column sets at every scope, and on a thread the action spans
+(`read:`, `cte:`, `validation`, `write`, `export:`) listed in the
+[observability guide](observability.md#span-hierarchy). `ThreadNode` carries the leaf detail: row
 counts (read/written/quarantined), validation and assertion results,
 watermark state, and CDC operation counts. `to_spans()` flattens the
 tree into a list of `ExecutionSpan` objects suitable for export to

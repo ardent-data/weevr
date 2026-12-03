@@ -1,10 +1,45 @@
 [
   {
+    "attribute_keys": [
+      "weevr.load.mode",
+      "weevr.source.alias",
+      "weevr.source.type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "read:main",
+    "parent": "thread:t_thread",
+    "status": "OK"
+  },
+  {
     "attribute_keys": [],
     "events": [],
     "links": [],
     "name": "thread:t_thread",
     "parent": null,
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.quarantined",
+      "weevr.validation.rule_count"
+    ],
+    "events": [],
+    "links": [],
+    "name": "validation",
+    "parent": "thread:t_thread",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.written",
+      "weevr.write.mode",
+      "weevr.write.route"
+    ],
+    "events": [],
+    "links": [],
+    "name": "write",
+    "parent": "thread:t_thread",
     "status": "OK"
   }
 ]
