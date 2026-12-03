@@ -6,9 +6,10 @@ from thread sources, targets, exports, loom and weave lookups, a loom column set
 the run store. The golden maps each node to the physical location it resolves to:
 an ``abfss://`` path for a connection form, the alias or path as given otherwise.
 
-Each scope resolves with the connections it sees: a thread its own merged view, a
-loom or weave its own declarations over the enclosing tiers' and the project's, the
-run store the project's. These goldens are the "byte-identical" contract for the
+Each scope resolves with the connections it sees, read from the resolved tree: a
+thread its own merged view, a loom or weave its effective connections (its own
+declarations over the enclosing tiers' and the project's), the run store the
+project's. These goldens are the "byte-identical" contract for the
 connection registry: the walker may change how it resolves, the golden may not.
 
 Set ``WEEVR_UPDATE_GOLDENS=1`` to rewrite the golden after an intended change.
@@ -27,7 +28,6 @@ import pytest
 from weevr.config import load_resolved
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ResolvedDocument
-from weevr.config.inheritance import merge_connections
 from weevr.config.run_store import resolve_run_store
 from weevr.config.sources import LocalSource
 from weevr.engine.planner import build_producer_map
@@ -74,17 +74,19 @@ def _walk(document: ResolvedDocument) -> dict[str, str | None]:
     found: dict[str, str | None] = {}
     project = document.project_connections
     loom = document.model
-    loom_view = merge_connections(project, loom.connections)
+    loom_view = document.effective.connections
     _registry_locations(f"loom:{document.name}", loom, loom_view, found)
     for weave_name, weave_doc in document.children.items():
         weave = weave_doc.model
-        weave_view = merge_connections(project, loom.connections, weave.connections)
+        weave_view = weave_doc.effective.connections
         _registry_locations(f"weave:{weave_name}", weave, weave_view, found)
         for thread_name, thread_doc in weave_doc.children.items():
             assert isinstance(thread_doc.model, Thread)
             _thread_locations(f"thread:{thread_name}", thread_doc.model, found)
     assert document.project is not None
-    store = resolve_run_store(document.project, LocalSource(PROJECT), connections=project)
+    store = resolve_run_store(
+        document.project, LocalSource(PROJECT), registry=ConnectionRegistry(project)
+    )
     found["run_store/base"] = store.base if store is not None else None
     return found
 

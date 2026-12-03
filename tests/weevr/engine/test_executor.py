@@ -6,6 +6,7 @@ import pytest
 from pyspark.sql import SparkSession
 
 from spark_helpers import create_delta_table
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
 from weevr.errors.exceptions import (
@@ -900,7 +901,7 @@ class TestExecuteThreadConnections:
             return df_arg.count()
 
         with patch("weevr.engine.executor.write_target", side_effect=fake_write_target):
-            execute_thread(spark, thread, connections=connections)
+            execute_thread(spark, thread, registry=ConnectionRegistry(connections))
 
         assert len(captured_paths) == 1
         assert captured_paths[0] == expected_path
@@ -935,7 +936,7 @@ class TestExecuteThreadConnections:
             return df_arg.count()
 
         with patch("weevr.engine.executor.write_target", side_effect=fake_write_target):
-            execute_thread(spark, thread, connections=connections)
+            execute_thread(spark, thread, registry=ConnectionRegistry(connections))
 
         assert len(captured_paths) == 1
         assert captured_paths[0] == expected_path
@@ -958,7 +959,7 @@ class TestExecuteThreadConnections:
         thread = _make_thread("exp_conn_undef_thread", one_row_src, tgt, exports=exports)
 
         with pytest.raises(ExportError, match="nonexistent_conn"):
-            execute_thread(spark, thread, connections={})
+            execute_thread(spark, thread, registry=ConnectionRegistry({}))
 
     def test_export_connection_resolved_to_abfss_path(
         self, spark: SparkSession, tmp_delta_path, one_row_src
@@ -1006,7 +1007,7 @@ class TestExecuteThreadConnections:
             )
 
         with patch("weevr.engine.executor.write_export", side_effect=fake_write_export):
-            execute_thread(spark, thread, connections=connections)
+            execute_thread(spark, thread, registry=ConnectionRegistry(connections))
 
         assert len(captured_export_paths) == 1
         assert captured_export_paths[0] == expected_path

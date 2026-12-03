@@ -41,7 +41,6 @@ from weevr.errors.exceptions import (
     WarpEnforcementError,
 )
 from weevr.model.column_set import ColumnSet
-from weevr.model.connection import OneLakeConnection
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.lookup import Lookup
 from weevr.model.seed import SeedConfig
@@ -142,7 +141,7 @@ def execute_thread(
     weave_name: str = "",
     column_sets: dict[str, dict[str, str]] | None = None,
     column_set_defs: dict[str, ColumnSet] | None = None,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
     lookup_meta: dict[str, LookupMeta] | None = None,
     capture_samples: bool = False,
     cache_registry: CacheManager | None = None,
@@ -201,10 +200,10 @@ def execute_thread(
             resolved config tree (its own over its weave's and loom's). When
             omitted, they are computed from ``thread`` and the weave-level
             ``weave_lookups`` / ``column_set_defs`` by the same rule.
-        connections: Named connection declarations keyed by connection name.
-            When provided, source reads, lookup materialization, target path
-            resolution, and export writes use connection-based paths where
-            configured.
+        registry: The thread's connection registry: its effective connections
+            and the run's session seed. Sources, lookups, column sets, the
+            target, exports and hook steps resolve connections through it.
+            ``None`` uses the thread's own connections with no seed.
         lookup_meta: Materialization-time lookup facts inherited from the
             weave/loom scope; thread-level facts merge on top.
         capture_samples: Whether to capture 10-row output/quarantine
@@ -226,7 +225,7 @@ def execute_thread(
         DataValidationError: If a fatal-severity validation rule fails.
         ExportError: If an export with ``on_failure: abort`` fails.
     """
-    registry = ConnectionRegistry(connections)
+    registry = registry if registry is not None else ConnectionRegistry(thread.connections)
     # Generate per-execution run context (shared across audit columns and exports)
     run_timestamp = datetime.now(UTC).isoformat()
     run_id = str(uuid.uuid4())
@@ -281,6 +280,7 @@ def execute_thread(
                 "pre",
                 thread_variable_ctx,
                 params=resolved_params,
+                registry=registry,
             )
 
         # Baseline for row_count_delta post-steps, before the core pipeline runs.
@@ -453,6 +453,7 @@ def execute_thread(
                     thread_variable_ctx,
                     params=resolved_params,
                     row_counts=post_row_counts,
+                    registry=registry,
                 )
 
             # Step 18 — build result. Harvest step observations — fulfilled

@@ -10,6 +10,7 @@ with the bindings at the project's own scope, as a project connection does.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -149,7 +150,9 @@ class TestWithoutProjectRegistries:
         lake = {"type": "onelake", "workspace": "w", "lakehouse": "l"}
         write_project(tmp_path / "proj", connections={"lake": lake})
         with_project = load_at(_root(tmp_path / "proj", kind, **own)).document
-        assert _effective_by_node(with_project) == bare
+        # Only the project's connections join each node's effective registries.
+        assert [replace(e, connections=None) for e in _effective_by_node(with_project)] == bare
+        assert all(set(e.connections or {}) == {"lake"} for e in _effective_by_node(with_project))
 
 
 def _effective_by_node(document: ResolvedDocument) -> list[Any]:

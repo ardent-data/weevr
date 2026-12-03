@@ -23,7 +23,6 @@ from typing import Any
 
 from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.document import ResolvedDocument
-from weevr.config.inheritance import merge_connections
 from weevr.config.root import PROJECT_FILE
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.diagnostics.positions import json_pointer
@@ -149,7 +148,7 @@ def connection_references(document: ResolvedDocument) -> list[ConnectionReferenc
         weaves = [(document, model, ("project",))]
     else:
         loom_scope = (f"loom '{document.name}'", "project")
-        loom_view = merge_connections(project_view, model.connections)
+        loom_view = document.effective.connections
         found.extend(
             _registry_references(model, document.name, document.source_ref, loom_view, loom_scope)
         )
@@ -157,8 +156,7 @@ def connection_references(document: ResolvedDocument) -> list[ConnectionReferenc
 
     for weave_doc, weave, outer in weaves:
         scope = (f"weave '{weave_doc.name}'", *outer)
-        enclosing = [] if document.kind == "weave" else [document.model.connections]
-        view = merge_connections(project_view, *enclosing, weave.connections)
+        view = weave_doc.effective.connections
         found.extend(_registry_references(weave, weave_doc.name, weave_doc.source_ref, view, scope))
         for thread_doc in weave_doc.children.values():
             found.extend(_thread_references(thread_doc, scope, standalone=False))

@@ -12,7 +12,6 @@ from pyspark.sql import SparkSession
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ResolvedDocument, ScopeRegistries, registry_as_dict
-from weevr.config.inheritance import merge_connections
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.conditions import evaluate_condition
@@ -32,7 +31,6 @@ from weevr.engine.target_identity import resolve_target_identity
 from weevr.engine.variables import VariableContext
 from weevr.errors.exceptions import HookError
 from weevr.model.column_set import ColumnSet
-from weevr.model.connection import OneLakeConnection
 from weevr.model.execution import ExecutionConfig, LogLevel, resolve_effective_execution
 from weevr.model.hooks import HookStep
 from weevr.model.lookup import Lookup
@@ -87,6 +85,11 @@ def _skip_pending(thread_states: dict[str, _ThreadState]) -> None:
             thread_states[name] = "skipped"
 
 
+def _thread_registry(thread: Thread, weave: ConnectionRegistry | None) -> ConnectionRegistry:
+    """A thread's registry: its own effective connections under the weave's seed."""
+    return ConnectionRegistry(thread.connections, weave.seed if weave is not None else None)
+
+
 def execute_weave(
     spark: SparkSession,
     plan: ExecutionPlan,
@@ -104,7 +107,7 @@ def execute_weave(
     weave_name: str = "",
     column_set_defs: dict[str, ColumnSet] | None = None,
     pre_cached_lookups: dict[str, Any] | None = None,
-    connections: dict[str, OneLakeConnection] | None = None,
+    registry: ConnectionRegistry | None = None,
     execution: ExecutionConfig | None = None,
     pre_lookup_meta: dict[str, LookupMeta] | None = None,
     pre_resolved_column_sets: dict[str, dict[str, str]] | None = None,
@@ -155,9 +158,10 @@ def execute_weave(
             lookup dict so threads can reference them without re-materializing.
             The parent scope owns their lifecycle — weave cleanup never
             unpersists them.
-        connections: Merged project + loom + weave connections forwarded to
-            ``materialize_column_sets`` so connection-backed column sets can
-            resolve their lakehouse target.
+        registry: The weave's connection registry (its effective connections
+            and the run's session seed), for weave-level lookups, column sets
+            and hook steps. Each thread resolves with its own connections
+            under the same seed. ``None`` means no connections and no seed.
         execution: Effective execution settings for this weave (already
             merged by the caller — see ``resolve_effective_execution``).
             ``max_parallel_threads`` caps each group's pool; unset means
@@ -263,7 +267,7 @@ def execute_weave(
             subset,
             collector=collector,
             parent_span_id=weave_span_id,
-            registry=ConnectionRegistry(connections),
+            registry=registry,
         )
         cached_lookup_dfs.update(new_cached)
         all_lookup_results.extend(new_results)
@@ -280,6 +284,7 @@ def execute_weave(
                     params=params,
                     collector=collector,
                     parent_span_id=weave_span_id,
+                    registry=registry,
                 )
                 all_hook_results.extend(pre_results)
             except HookError:
@@ -301,7 +306,7 @@ def execute_weave(
                 lookups,
                 collector=collector,
                 parent_span_id=weave_span_id,
-                registry=ConnectionRegistry(connections),
+                registry=registry,
             )
             cached_lookup_dfs.update(new_cached)
 
@@ -326,7 +331,7 @@ def execute_weave(
                     params or {},
                     collector=collector,
                     parent_span_id=weave_span_id,
-                    registry=ConnectionRegistry(connections),
+                    registry=registry,
                 )
                 resolved_column_sets = {**(resolved_column_sets or {}), **weave_resolved}
                 all_column_set_results.extend(weave_cs_results)
@@ -489,7 +494,7 @@ def execute_weave(
                                 weave_name=weave_name,
                                 column_sets=resolved_column_sets,
                                 column_set_defs=column_set_defs,
-                                connections=threads[name].connections,
+                                registry=_thread_registry(threads[name], registry),
                                 scope=(thread_scopes or {}).get(name),
                             )
                         ] = name
@@ -515,7 +520,7 @@ def execute_weave(
                                 weave_name=weave_name,
                                 column_sets=resolved_column_sets,
                                 column_set_defs=column_set_defs,
-                                connections=threads[name].connections,
+                                registry=_thread_registry(threads[name], registry),
                                 scope=(thread_scopes or {}).get(name),
                             )
                         ] = name
@@ -545,7 +550,7 @@ def execute_weave(
                                 connection=tgt.connection,
                                 table=tgt.table,
                                 schema_override=tgt.schema_override,
-                                registry=ConnectionRegistry(threads[name].connections),
+                                registry=_thread_registry(threads[name], registry),
                             )
                             target_path = tgt.alias or tgt.path or identity
                             if target_path:
@@ -613,6 +618,7 @@ def execute_weave(
                 row_counts=post_row_counts,
                 collector=collector,
                 parent_span_id=weave_span_id,
+                registry=registry,
             )
             all_hook_results.extend(post_results)
 
@@ -743,6 +749,7 @@ def execute_loom(
     log_level: LogLevel | None = None,
     document: ResolvedDocument | None = None,
     run_attributes: Mapping[str, str | int | float | bool] | None = None,
+    registry: ConnectionRegistry | None = None,
 ) -> LoomResult:
     """Execute weaves sequentially in declared order.
 
@@ -767,6 +774,10 @@ def execute_loom(
             from ``loom``, ``weaves`` and ``threads`` when omitted.
         run_attributes: Attributes describing the whole run, set on the
             loom span (for example ``weevr.source_kind``).
+        registry: The loom's connection registry; only its session seed is
+            read: every scope's connections come from ``document`` (the loom's
+            effective ones for its lookups, column sets and hooks, each
+            weave's and thread's below). ``None`` runs without a seed.
 
     Returns:
         :class:`~weevr.engine.result.LoomResult` with aggregate status and
@@ -801,7 +812,9 @@ def execute_loom(
     # loom's own: read once at loom start, cleaned up at loom end. One no
     # thread uses is never read.
     project_used = used_project_registries(tree, threads)
-    project_connections = dict(tree.project_connections or {})
+    loom_registry = ConnectionRegistry(
+        tree.effective.connections, registry.seed if registry is not None else None
+    )
 
     # Loom-level resource lifecycle
     loom_variable_ctx = VariableContext(dict(loom.variables) if loom.variables else None)
@@ -819,6 +832,7 @@ def execute_loom(
                 params=params,
                 collector=collector,
                 parent_span_id=loom_span_id,
+                registry=loom_registry,
             )
 
         # Baseline for row_count_delta post-steps, before any weave runs.
@@ -827,8 +841,7 @@ def execute_loom(
         # Resolve loom-level column sets ONCE (shared across all weaves);
         # per-weave passes hand down the resolved mappings, excluding keys
         # a weave overrides so precedence still re-resolves those. The loom
-        # reads with its connections over the project's.
-        loom_connections = merge_connections(project_connections, loom.connections)
+        # reads with its effective connections (its own over the project's).
         loom_resolved_cs: dict[str, dict[str, str]] = {}
         loom_cs_results: list[ColumnSetResult] = []
         loom_column_sets = {**(project_used.column_sets or {}), **(loom.column_sets or {})}
@@ -839,7 +852,7 @@ def execute_loom(
                 params or {},
                 collector=collector,
                 parent_span_id=loom_span_id,
-                registry=ConnectionRegistry(loom_connections),
+                registry=loom_registry,
             )
 
         # Materialize loom-level lookups (shared across all weaves)
@@ -851,7 +864,7 @@ def execute_loom(
                 loom_lookups,
                 collector=collector,
                 parent_span_id=loom_span_id,
-                registry=ConnectionRegistry(loom_connections),
+                registry=loom_registry,
             )
 
         for weave_entry in loom.weaves:
@@ -920,12 +933,9 @@ def execute_loom(
                 weave_scope.column_sets, tree.project_scope, project_used
             )
 
-            # Project + loom + weave connections for weave-level lookup and
-            # column set materialization; thread-level connections are
-            # forwarded per-thread at the execute_thread call site.
-            merged_connections = merge_connections(
-                project_connections, loom.connections, weave.connections
-            )
+            # The weave's effective connections, from the tree, under the
+            # run's seed; each thread resolves with its own under the same seed.
+            weave_registry = ConnectionRegistry(weave_scope.connections, loom_registry.seed)
 
             merged_variables = registry_as_dict(weave_scope.variables)
 
@@ -971,7 +981,7 @@ def execute_loom(
                     pre_cached_lookups=loom_cached_lookup_dfs or None,
                     effective_lookups=weave_scope.lookups,
                     thread_scopes=thread_scopes,
-                    connections=merged_connections,
+                    registry=weave_registry,
                     execution=effective_execution,
                 )
             finally:
@@ -998,6 +1008,7 @@ def execute_loom(
                 row_counts=loom_post_row_counts,
                 collector=collector,
                 parent_span_id=loom_span_id,
+                registry=loom_registry,
             )
 
     except BaseException:

@@ -17,7 +17,6 @@ from weevr.config.connection_bindings import with_seed
 from weevr.config.connection_references import session_dependent_diagnostics
 from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.document import ScopeRegistries, registry_as_dict
-from weevr.config.inheritance import merge_connections
 from weevr.config.loader import collect_resolved_config, load_resolved_config
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ParamManifest
@@ -314,8 +313,7 @@ class Context:
             self._project,
             self._project_root,
             self._run_store_override,
-            connections=self._run_store_connections(),
-            seed=self._session_seed(),
+            registry=ConnectionRegistry(self._run_store_connections(), self._session_seed()),
         )
 
     def _run_store_connections(self) -> dict[str, OneLakeConnection] | None:
@@ -604,7 +602,7 @@ class Context:
                 model,
                 collector=thread_collector,
                 resolved_params=self._params,
-                connections=model.connections,
+                registry=ConnectionRegistry(model.connections, self._session_seed()),
                 scope=loaded.document.effective,
                 column_sets=resolved_column_sets,
             )
@@ -688,7 +686,7 @@ class Context:
                 column_set_defs=without_unused_project_column_sets(
                     scope.column_sets, document.project_scope, project_used
                 ),
-                connections=merge_connections(document.project_connections, model.connections),
+                registry=ConnectionRegistry(document.effective.connections, self._session_seed()),
                 execution=standalone_execution,
                 weave_name=loaded.config_name,
                 effective_lookups=scope.lookups,
@@ -751,6 +749,9 @@ class Context:
             log_level=baseline_level,
             document=loaded.document,
             run_attributes=self._run_attributes(correlation_id),
+            registry=ConnectionRegistry(
+                loaded.document.effective.connections, self._session_seed()
+            ),
         )
         result = RunResult(
             status=engine_result.status,
@@ -943,7 +944,7 @@ class Context:
                 if source.lookup is not None:
                     continue
                 try:
-                    location = self._source_location(source, thread.connections)
+                    location = self._source_location(source, self._thread_registry(thread))
                 except ConfigLocationError as exc:
                     cause = exc.diagnostics[0]
                     pointer = json_pointer(("sources", source_name))
@@ -1018,7 +1019,7 @@ class Context:
 
         for source in candidates:
             try:
-                location = self._source_location(source, thread.connections)
+                location = self._source_location(source, self._thread_registry(thread))
             except ValueError:
                 continue
             if location is None:
@@ -1037,10 +1038,12 @@ class Context:
                 return path, writers
         return None
 
+    def _thread_registry(self, thread: Thread) -> ConnectionRegistry:
+        """A thread's connection registry: its own connections under this Context's seed."""
+        return ConnectionRegistry(thread.connections, self._session_seed())
+
     @staticmethod
-    def _source_location(
-        source: Source, connections: dict[str, OneLakeConnection] | None
-    ) -> tuple[str, str] | None:
+    def _source_location(source: Source, registry: ConnectionRegistry) -> tuple[str, str] | None:
         """Return a source's ``(type, location)`` for an existence probe.
 
         Connection-form sources are Delta tables at their resolved abfss://
@@ -1053,9 +1056,7 @@ class Context:
             ConfigLocationError: If a connection-form source can't be resolved.
         """
         if source.connection:
-            path = ConnectionRegistry(connections).location(
-                source.connection, source.schema_override, source.table
-            )
+            path = registry.location(source.connection, source.schema_override, source.table)
             return "delta", path
         if source.type is None:
             return None
@@ -1260,12 +1261,12 @@ class Context:
                     visible_lookups or {},
                     {},
                     self._spark,
-                    registry=ConnectionRegistry(thread.connections, self._session_seed()),
+                    registry=self._thread_registry(thread),
                 )
                 read_dfs = read_sources(
                     self._spark,
                     {k: v for k, v in thread.sources.items() if k not in lookup_dfs},
-                    registry=ConnectionRegistry(thread.connections, self._session_seed()),
+                    registry=self._thread_registry(thread),
                 )
                 frames = {**read_dfs, **lookup_dfs}
                 sources_map = {key: frames[key].limit(sample_rows) for key in thread.sources}

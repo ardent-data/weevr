@@ -10,7 +10,6 @@ from weevr.config.connection_registry import ConnectionRegistry
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ConfigError, ConfigLocationError
 from weevr.model.base import FrozenBase
-from weevr.model.connection import OneLakeConnection
 from weevr.model.lookup import Lookup
 from weevr.model.pipeline import ResolveStep
 from weevr.model.thread import Thread
@@ -103,7 +102,7 @@ def _normalize_path(path: str) -> str:
 
 
 def _connection_location(
-    connections: Mapping[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry,
     name: str,
     schema: str | None,
     table: str | None,
@@ -119,7 +118,7 @@ def _connection_location(
             table, unfilled workspace).
     """
     try:
-        return ConnectionRegistry(connections).location(name, schema, table)
+        return registry.location(name, schema, table)
     except ConfigLocationError as exc:
         if exc.diagnostics[0].code != "R203" or table is None:
             raise
@@ -139,7 +138,7 @@ def _extract_target_path(thread: Thread) -> str | None:
     if raw is None and thread.target.connection:
         try:
             raw = _connection_location(
-                thread.connections,
+                ConnectionRegistry(thread.connections),
                 thread.target.connection,
                 thread.target.schema_override,
                 thread.target.table,
@@ -171,7 +170,7 @@ def _extract_source_paths(thread: Thread) -> set[str]:
                 paths.add(
                     _normalize_path(
                         _connection_location(
-                            thread.connections,
+                            ConnectionRegistry(thread.connections),
                             source.connection,
                             source.schema_override,
                             source.table,
