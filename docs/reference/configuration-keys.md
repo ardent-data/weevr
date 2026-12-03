@@ -688,7 +688,7 @@ and cascaded through the standard merge rules.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | `Literal["onelake"]` | *required* | Connection type identifier. Only `onelake` is supported. |
-| `workspace` | `str` | `None` | Workspace name or GUID; omitted, the session's workspace |
+| `workspace` | `str` | *required* | Workspace name or GUID; the same form as `lakehouse` |
 | `lakehouse` | `str` | *required* | Lakehouse name or GUID; a name resolves to `<name>.Lakehouse` |
 | `default_schema` | `str` | `None` | Default schema applied to tables in this connection when none is set |
 

@@ -1591,7 +1591,7 @@ at multiple levels, the most-specific level wins.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `type` | `string` | yes | -- | Connection type. Currently only `"onelake"` is supported. |
-| `workspace` | `string` | no | session workspace | Workspace name or GUID, a `${param.*}` reference to a declared param, or `${fabric.workspace_id}`. Omitted, the workspace the run's session is in. |
+| `workspace` | `string` | yes | -- | Workspace name or GUID (the same form as `lakehouse`), a `${param.*}` reference to a declared param, or `${fabric.workspace_id}`. |
 | `lakehouse` | `string` | yes | -- | Lakehouse name or GUID (a name resolves to `<name>.Lakehouse`), a `${param.*}` reference to a declared param, or `${fabric.lakehouse_id}`. |
 | `default_schema` | `string` | no | `null` | Default schema for tables in this connection. Can be overridden per-source or per-target with `schema:`. |
 

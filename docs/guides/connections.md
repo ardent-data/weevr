@@ -37,7 +37,7 @@ connections:
 | Field | Required | Description |
 |-------|----------|-------------|
 | `type` | Yes | Connection type. Only `onelake` is supported. |
-| `workspace` | No | Workspace name or GUID. Omitted, it is the workspace the run's session is in. |
+| `workspace` | Yes | Workspace name or GUID. |
 | `lakehouse` | Yes | Lakehouse name or GUID. |
 | `default_schema` | No | Default schema for tables in this connection. |
 
@@ -52,6 +52,9 @@ Once declared, a connection is referenced from a source or target using
 `workspace` and `lakehouse` take either a name or a GUID, from a literal or
 through a param:
 
+- Give both as names or both as GUIDs. OneLake rejects a path that pairs a
+  workspace GUID with a lakehouse name, or the other way round; weevr reports
+  that at load (`R207`).
 - A value shaped like a GUID (`8-4-4-4-12` hex digits) is used as is.
 - A lakehouse given by name resolves to its OneLake item, `<name>.Lakehouse`;
   weevr adds the suffix unless the name already ends with it.
@@ -67,26 +70,12 @@ connections:
 
 OneLake looks names up when the path is used; weevr calls no Fabric API to
 resolve them. A rename breaks a name reference, so where a reference must
-survive renames, pass the GUID through a param. Names with unusual characters
+survive renames, pass the GUIDs through params. Names with unusual characters
 are yours to test.
 
-## Omitting the workspace
-
-A connection without `workspace:` means the workspace the run's session is
-in. It suits a lakehouse that has the same name in every stage's workspace:
-
-```yaml
-connections:
-  sales:
-    type: onelake
-    lakehouse: SalesLake    # SalesLake in whatever workspace runs this
-```
-
-Many layouts keep notebooks and data in separate workspaces, so the
-session's workspace is not the data's. Then set `workspace:` (usually
-through a param) rather than omitting it. Outside a Fabric session, a
-connection without `workspace:` fails when it is used (`R204`); `validate`
-reports it as `R205` instead of failing.
+Notebooks and data often live in different workspaces, so a connection states
+its workspace. `${fabric.workspace_id}` with `${fabric.lakehouse_id}` (both
+GUIDs) names the session's own workspace and lakehouse.
 
 ## The `default` connection
 
@@ -123,7 +112,8 @@ arguments nor a declaration, using it fails with `R203`.
 itself, so a `default` you declare doesn't move them. A `/lakehouse/...` mount
 path always means the session's mounted lakehouse; a `default` you declare
 doesn't move it either. Targets and exports given a mount path warn at load
-(`R206`), because weevr 1.x wrote them somewhere else.
+(`R206`): weevr 1.x could not write them (OneLake rejected the path), so a config
+may carry one that never ran.
 
 ## Project connections and the environment seam
 
@@ -288,9 +278,9 @@ and without a Spark session:
 | `R201` | A source, target, export, lookup or column set names a connection its scope doesn't declare. |
 | `R202` | A thread loaded on its own names a connection that only a weave or loom could declare (warning). |
 | `R203` | `default` is used with no attached lakehouse, `Context` arguments or declaration. |
-| `R204` | A connection omits `workspace` and the run has no session workspace. |
-| `R205` | `validate` can't check a reference whose value the session supplies (info). |
+| `R205` | `validate` can't check a `default` reference without an attached lakehouse (info). |
 | `R206` | A target or export path is a `/lakehouse/` mount path (warning). |
+| `R207` | A connection's workspace and lakehouse mix a name and a GUID. |
 
 `validate` and `plan` results list each connection the config uses: the tier
 and file that declare it, and for each field whether its value is a literal,

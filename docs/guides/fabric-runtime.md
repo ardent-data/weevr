@@ -195,9 +195,8 @@ connections:
     lakehouse: ${fabric.lakehouse_id}
 ```
 
-A connection that omits `workspace:` uses the session's workspace without a
-`${fabric.*}` reference, and `table:` without `connection:` names a table in the
-attached lakehouse (see the
+`table:` without `connection:` names a table in the attached lakehouse without
+any `${fabric.*}` reference (see the
 [Connections guide](connections.md#the-default-connection)).
 
 These values come only from the session; runtime params never supply them.
