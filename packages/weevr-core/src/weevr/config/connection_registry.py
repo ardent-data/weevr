@@ -76,6 +76,17 @@ class ConnectionRegistry:
         object.__setattr__(self, "connections", _frozen(connections))
         object.__setattr__(self, "seed", seed)
 
+    def scoped(self, effective: Mapping[str, OneLakeConnection] | None) -> ConnectionRegistry:
+        """A registry over another scope's connections, keeping this one's seed.
+
+        Args:
+            effective: The other scope's effective connections.
+
+        Returns:
+            The registry for that scope.
+        """
+        return ConnectionRegistry(effective, self.seed)
+
     @property
     def names(self) -> frozenset[str]:
         """The connection names this registry resolves, the seeded ``default`` included."""

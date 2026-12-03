@@ -149,7 +149,7 @@ def _read_raw(
             )
         except ValueError as exc:
             raise ExecutionError(
-                f"Source references undefined connection '{source.connection}'",
+                f"Source connection '{source.connection}': {exc}",
                 source_name=source.connection,
             ) from exc
         return _read_delta(spark, path, pinned=pinned)

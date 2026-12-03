@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
@@ -76,10 +77,11 @@ from weevr.telemetry.logging import configure_logging
 logger = logging.getLogger(__name__)
 
 _DEFAULT_LAKEHOUSE_FILES = "/lakehouse/default/Files/"
+"""Where Tier 1 looks for a project named without a path."""
+
 # Location errors a source probe leaves to other checks: an undefined name and a
 # name/GUID mix are the load's (R201, R207); an unseeded default is reported as R205.
 _REPORTED_ELSEWHERE = frozenset({"R201", "R203", "R207"})
-"""Where Tier 1 looks for a project named without a path."""
 
 
 class Context:
@@ -314,7 +316,7 @@ class Context:
             self._project,
             self._project_root,
             self._run_store_override,
-            registry=ConnectionRegistry(self._run_store_connections(), self._session_seed()),
+            registry=self._registry(self._run_store_connections()),
         )
 
     def _run_store_connections(self) -> dict[str, OneLakeConnection] | None:
@@ -596,14 +598,14 @@ class Context:
                     dict(project_column_sets),
                     self._params or {},
                     collector=thread_collector,
-                    registry=ConnectionRegistry(model.connections, self._session_seed()),
+                    registry=self._registry(model.connections),
                 )
             engine_result = execute_thread(
                 self._spark,
                 model,
                 collector=thread_collector,
                 resolved_params=self._params,
-                registry=ConnectionRegistry(model.connections, self._session_seed()),
+                registry=self._registry(model.connections),
                 scope=loaded.document.effective,
                 column_sets=resolved_column_sets,
             )
@@ -687,7 +689,7 @@ class Context:
                 column_set_defs=without_unused_project_column_sets(
                     scope.column_sets, document.project_scope, project_used
                 ),
-                registry=ConnectionRegistry(document.effective.connections, self._session_seed()),
+                registry=self._registry(document.effective.connections),
                 execution=standalone_execution,
                 weave_name=loaded.config_name,
                 effective_lookups=scope.lookups,
@@ -750,9 +752,7 @@ class Context:
             log_level=baseline_level,
             document=loaded.document,
             run_attributes=self._run_attributes(correlation_id),
-            registry=ConnectionRegistry(
-                loaded.document.effective.connections, self._session_seed()
-            ),
+            registry=self._registry(loaded.document.effective.connections),
         )
         result = RunResult(
             status=engine_result.status,
@@ -948,9 +948,9 @@ class Context:
                     location = self._source_location(source, self._thread_registry(thread))
                 except ConfigLocationError as exc:
                     cause = exc.diagnostics[0]
-                    pointer = json_pointer(("sources", source_name))
                     if cause.code in _REPORTED_ELSEWHERE:
                         continue
+                    pointer = json_pointer(("sources", source_name))
                     errors.append(
                         replace(
                             cause,
@@ -1039,9 +1039,24 @@ class Context:
                 return path, writers
         return None
 
+    def _target_location(self, thread: Thread) -> str | None:
+        """A connection-form target's resolved location; ``None`` for other forms or on failure."""
+        if thread.target.connection is None:
+            return None
+        try:
+            return self._thread_registry(thread).location(
+                thread.target.connection, thread.target.schema_override, thread.target.table
+            )
+        except ConfigLocationError:
+            return None
+
+    def _registry(self, effective: Mapping[str, OneLakeConnection] | None) -> ConnectionRegistry:
+        """A connection registry over ``effective`` under this Context's session seed."""
+        return ConnectionRegistry(effective, self._session_seed())
+
     def _thread_registry(self, thread: Thread) -> ConnectionRegistry:
         """A thread's connection registry: its own connections under this Context's seed."""
-        return ConnectionRegistry(thread.connections, self._session_seed())
+        return self._registry(thread.connections)
 
     def _source_location(
         self, source: Source, registry: ConnectionRegistry
@@ -1306,7 +1321,12 @@ class Context:
                 if thread.keys is not None:
                     df = compute_keys(df, thread.keys)
 
-                df = apply_target_mapping(df, thread.target, self._spark)
+                df = apply_target_mapping(
+                    df,
+                    thread.target,
+                    self._spark,
+                    location=self._target_location(thread),
+                )
 
                 preview_data[thread_name] = df
 

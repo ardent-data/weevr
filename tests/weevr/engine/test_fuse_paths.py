@@ -102,3 +102,31 @@ class TestMountPathWarning:
         assert not with_code(
             load_at(write_document(tmp_path / "t.thread", body)).diagnostics, "R206"
         )
+
+
+class TestSourceErrorsKeepTheirCause:
+    def test_unseeded_default_source_names_the_fixes(self) -> None:
+        from weevr.errors import ExecutionError
+        from weevr.model.source import Source
+        from weevr.operations.readers import read_source
+
+        source = Source.model_validate({"table": "orders"})
+        with pytest.raises(ExecutionError) as exc_info:
+            read_source(_spark(session=False), "s", source, registry=ConnectionRegistry())
+        message = str(exc_info.value)
+        assert "R203" in message
+        assert "attach a lakehouse" in message
+
+
+class TestMappingNarrowsAtTheResolvedLocation:
+    def test_auto_mapping_uses_the_given_location(self) -> None:
+        from weevr.model.target import Target
+        from weevr.operations.writers import apply_target_mapping
+
+        target = Target.model_validate({"connection": "lake", "table": "out"})
+        df = MagicMock()
+        df.columns = ["a", "b"]
+        with patch("weevr.operations.writers.existing_target_columns", return_value=["a"]) as probe:
+            apply_target_mapping(df, target, _spark(), location=MOUNTED)
+        assert probe.call_args.args[1] == MOUNTED
+        df.select.assert_called_once_with(["a"])

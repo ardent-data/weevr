@@ -139,3 +139,12 @@ class TestDefaultConnection:
         with pytest.raises(ConfigLocationError) as exc_info:
             registry.resolve("x")
         assert exc_info.value.diagnostics[0].expected == ("default", "lake")
+
+
+class TestScoped:
+    def test_keeps_the_seed_and_swaps_the_connections(self) -> None:
+        seed = SessionSeed(workspace=WS, lakehouse=LH)
+        loom = ConnectionRegistry({"a": _lake()}, seed=seed)
+        thread = loom.scoped({"b": _lake()})
+        assert thread.seed == seed
+        assert thread.names == frozenset({"b", "default"})

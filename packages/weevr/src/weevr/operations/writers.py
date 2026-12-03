@@ -39,6 +39,7 @@ def apply_target_mapping(
     spark: SparkSession,
     handle: TargetHandle | None = None,
     narrow: bool = True,
+    location: str | None = None,
 ) -> DataFrame:
     """Apply target column mapping to shape the DataFrame for writing.
 
@@ -60,6 +61,8 @@ def apply_target_mapping(
         narrow: When False, auto mode skips narrowing to the existing table's
             columns, so a caller can inspect the extra columns first and
             narrow later with :func:`narrow_to_target`.
+        location: The target's resolved location (an ``abfss://`` path for a
+            connection-form target); when absent, its alias or path.
 
     Returns:
         DataFrame shaped for writing to the target.
@@ -85,7 +88,10 @@ def apply_target_mapping(
 
     # Narrow column set according to mapping mode.
     if target.mapping_mode == "auto":
-        location = target.alias or (resolve_fuse_path(target.path, spark) if target.path else None)
+        if location is None:
+            location = target.alias or (
+                resolve_fuse_path(target.path, spark) if target.path else None
+            )
         existing_cols = existing_target_columns(spark, location, handle) if narrow else None
         if existing_cols is not None:
             keep = [c for c in existing_cols if c in result.columns and c not in cols_to_drop]

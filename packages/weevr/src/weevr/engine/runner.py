@@ -85,11 +85,6 @@ def _skip_pending(thread_states: dict[str, _ThreadState]) -> None:
             thread_states[name] = "skipped"
 
 
-def _thread_registry(thread: Thread, weave: ConnectionRegistry | None) -> ConnectionRegistry:
-    """A thread's registry: its own effective connections under the weave's seed."""
-    return ConnectionRegistry(thread.connections, weave.seed if weave is not None else None)
-
-
 def execute_weave(
     spark: SparkSession,
     plan: ExecutionPlan,
@@ -494,7 +489,9 @@ def execute_weave(
                                 weave_name=weave_name,
                                 column_sets=resolved_column_sets,
                                 column_set_defs=column_set_defs,
-                                registry=_thread_registry(threads[name], registry),
+                                registry=(registry or ConnectionRegistry()).scoped(
+                                    threads[name].connections
+                                ),
                                 scope=(thread_scopes or {}).get(name),
                             )
                         ] = name
@@ -520,7 +517,9 @@ def execute_weave(
                                 weave_name=weave_name,
                                 column_sets=resolved_column_sets,
                                 column_set_defs=column_set_defs,
-                                registry=_thread_registry(threads[name], registry),
+                                registry=(registry or ConnectionRegistry()).scoped(
+                                    threads[name].connections
+                                ),
                                 scope=(thread_scopes or {}).get(name),
                             )
                         ] = name
@@ -550,7 +549,9 @@ def execute_weave(
                                 connection=tgt.connection,
                                 table=tgt.table,
                                 schema_override=tgt.schema_override,
-                                registry=_thread_registry(threads[name], registry),
+                                registry=(registry or ConnectionRegistry()).scoped(
+                                    threads[name].connections
+                                ),
                             )
                             target_path = tgt.alias or tgt.path or identity
                             if target_path:
@@ -935,7 +936,7 @@ def execute_loom(
 
             # The weave's effective connections, from the tree, under the
             # run's seed; each thread resolves with its own under the same seed.
-            weave_registry = ConnectionRegistry(weave_scope.connections, loom_registry.seed)
+            weave_registry = loom_registry.scoped(weave_scope.connections)
 
             merged_variables = registry_as_dict(weave_scope.variables)
 
