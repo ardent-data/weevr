@@ -16,9 +16,8 @@ from weevr.engine.cache_manager import CacheManager
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.conditions import evaluate_condition
 from weevr.engine.executor import execute_thread
-from weevr.engine.hooks import HookResult, run_hook_steps, snapshot_row_counts
+from weevr.engine.hooks import run_hook_steps, snapshot_row_counts
 from weevr.engine.lookups import (
-    LookupResult,
     UniqueKeyMemo,
     build_lookup_meta,
     cleanup_lookups,
@@ -41,6 +40,7 @@ from weevr.model.weave import ConditionSpec, Weave
 from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.telemetry.collector import SpanCollector
 from weevr.telemetry.logging import configure_logging
+from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import (
     ColumnSetResult,
     LoomTelemetry,

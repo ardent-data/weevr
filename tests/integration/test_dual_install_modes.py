@@ -57,6 +57,7 @@ SHARED_IMPORTS = [
     "from weevr.engine.display import DAGDiagram, FlowDiagram",
     "from weevr.engine.result import LoomResult, ThreadResult, WeaveResult",
     "from weevr.telemetry.results import ThreadTelemetry",
+    "from weevr.telemetry.payloads import GateResult, HookResult, LookupResult",
     "from weevr.reserved_words import resolve_effective_words",
 ]
 

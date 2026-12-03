@@ -3,6 +3,7 @@
 from typing import Any, Literal
 
 from weevr.model.base import FrozenBase
+from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.span import ExecutionSpan
 
 # Reuse the severity literal from model/validation.py to avoid circular imports.
@@ -167,8 +168,8 @@ class WeaveTelemetry(FrozenBase):
 
     span: ExecutionSpan
     thread_telemetry: dict[str, ThreadTelemetry] = {}
-    hook_results: list[Any] = []  # list[engine.hooks.HookResult] at runtime
-    lookup_results: list[Any] = []  # list[engine.lookups.LookupResult] at runtime
+    hook_results: list[HookResult] = []
+    lookup_results: list[LookupResult] = []
     column_set_results: list[ColumnSetResult] = []
     variables: dict[str, Any] = {}
     resolved_params: dict[str, Any] | None = None

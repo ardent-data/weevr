@@ -171,6 +171,7 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 | `telemetry/collector.py` | weevr | `SpanBuilder` (mutable), `SpanCollector` (accumulator) |
 | `telemetry/trace.py` | weevr-core | Legacy tree wrappers — not constructed by the engine; use the telemetry tree |
 | `telemetry/logging.py` | weevr | `StructuredJsonFormatter`, `configure_logging`, and the `LogLevel` → Python level mapping (`LogLevel` itself is defined in `weevr.model.execution` and re-exported from `weevr.telemetry`) |
+| `telemetry/payloads.py` | weevr-core | `HookResult`, `HookStatus`, `LookupResult`, `GateResult` |
 | `telemetry/results.py` | weevr-core | `ThreadTelemetry`, `WeaveTelemetry`, `LoomTelemetry`, `ValidationResult`, `AssertionResult`, `ExportResult`, `ColumnSetResult` |
 | `telemetry/events.py` | weevr-core | `LogEvent` model, `create_log_event` factory |
 

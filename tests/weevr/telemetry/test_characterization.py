@@ -79,9 +79,9 @@ _MODELS: list[tuple[str, str]] = [
     ("AssertionResult", "weevr.telemetry.results"),
     ("ExportResult", "weevr.telemetry.results"),
     ("ColumnSetResult", "weevr.telemetry.results"),
-    ("HookResult", "weevr.engine.hooks"),
-    ("LookupResult", "weevr.engine.lookups"),
-    ("GateResult", "weevr.operations.gates"),
+    ("HookResult", "weevr.telemetry.payloads"),
+    ("LookupResult", "weevr.telemetry.payloads"),
+    ("GateResult", "weevr.telemetry.payloads"),
 ]
 
 

@@ -392,3 +392,10 @@ def test_in_memory_errors_name_part_paths(blocker) -> None:
         assert diag.code == "C005"
         assert diag.file == "memory:/threads/lock_thread.thread"
         assert "memory:/threads/lock_thread.thread" in str(exc_info.value)
+
+
+def test_telemetry_payloads_without_engine_wheel() -> None:
+    """Hook, lookup and gate results import in a core-only install."""
+    with _block_engine_wheel():
+        payloads = importlib.import_module("weevr.telemetry.payloads")
+        assert {"HookResult", "LookupResult", "GateResult", "HookStatus"} <= set(dir(payloads))

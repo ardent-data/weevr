@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from weevr.engine.hooks import (
-    HookResult,
     _resolve_params,
     _resolve_text,
     run_hook_steps,
@@ -16,6 +15,7 @@ from weevr.errors.exceptions import HookError
 from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
 from weevr.model.variable import VariableSpec
 from weevr.telemetry.collector import SpanCollector
+from weevr.telemetry.payloads import HookResult
 from weevr.telemetry.span import generate_trace_id
 
 
@@ -33,7 +33,7 @@ class TestHookResult:
 
     def test_with_gate_result(self):
         """HookResult can carry a gate result."""
-        from weevr.operations.gates import GateResult
+        from weevr.telemetry.payloads import GateResult
 
         gate = GateResult(check="row_count", passed=True, measured_value=100)
         r = HookResult(step_type="quality_gate", gate_result=gate)

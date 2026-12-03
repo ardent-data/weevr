@@ -8,7 +8,6 @@ from pyspark.sql import SparkSession
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.lookups import (
-    LookupResult,
     UniqueKeyMemo,
     _apply_narrow_pipeline,
     _check_unique_key,
@@ -22,6 +21,7 @@ from weevr.model.connection import OneLakeConnection
 from weevr.model.lookup import Lookup
 from weevr.model.source import Source
 from weevr.telemetry.collector import SpanCollector
+from weevr.telemetry.payloads import LookupResult
 from weevr.telemetry.span import generate_trace_id
 
 

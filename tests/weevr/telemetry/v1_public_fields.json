@@ -52,7 +52,7 @@
       "passed",
       "threshold"
     ],
-    "module": "weevr.operations.gates"
+    "module": "weevr.telemetry.payloads"
   },
   "HookResult": {
     "fields": [
@@ -64,7 +64,7 @@
       "step_name",
       "step_type"
     ],
-    "module": "weevr.engine.hooks"
+    "module": "weevr.telemetry.payloads"
   },
   "LogEvent": {
     "fields": [
@@ -95,7 +95,7 @@
       "unique_key_passed",
       "value_columns"
     ],
-    "module": "weevr.engine.lookups"
+    "module": "weevr.telemetry.payloads"
   },
   "LoomTelemetry": {
     "fields": [

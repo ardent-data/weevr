@@ -221,7 +221,7 @@ class TestWeaveTelemetry:
 
     def test_with_hook_results(self) -> None:
         """WeaveTelemetry accepts hook results."""
-        from weevr.engine.hooks import HookResult
+        from weevr.telemetry.payloads import HookResult
 
         hr = HookResult(step_type="quality_gate", phase="pre", status="passed")
         wt = WeaveTelemetry(span=_make_span("weave:test"), hook_results=[hr])
@@ -230,7 +230,7 @@ class TestWeaveTelemetry:
 
     def test_with_lookup_results(self) -> None:
         """WeaveTelemetry accepts lookup results."""
-        from weevr.engine.lookups import LookupResult
+        from weevr.telemetry.payloads import LookupResult
 
         lr = LookupResult(name="ref", materialized=True, strategy="cache", row_count=100)
         wt = WeaveTelemetry(span=_make_span("weave:test"), lookup_results=[lr])
