@@ -65,6 +65,30 @@
     "status": "OK"
   },
   {
+    "attribute_keys": [
+      "weevr.load.mode",
+      "weevr.source.alias",
+      "weevr.source.type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "read:main",
+    "parent": "thread:w_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.load.mode",
+      "weevr.source.alias",
+      "weevr.source.type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "read:main",
+    "parent": "thread:w_b",
+    "status": "OK"
+  },
+  {
     "attribute_keys": [],
     "events": [],
     "links": [],
@@ -91,12 +115,47 @@
   },
   {
     "attribute_keys": [
+      "weevr.rows.quarantined",
+      "weevr.validation.rule_count"
+    ],
+    "events": [],
+    "links": [],
+    "name": "validation",
+    "parent": "thread:w_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
       "execution.group_thread_counts"
     ],
     "events": [],
     "links": [],
     "name": "weave:w_weave",
     "parent": null,
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.written",
+      "weevr.write.mode",
+      "weevr.write.route"
+    ],
+    "events": [],
+    "links": [],
+    "name": "write",
+    "parent": "thread:w_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.written",
+      "weevr.write.mode",
+      "weevr.write.route"
+    ],
+    "events": [],
+    "links": [],
+    "name": "write",
+    "parent": "thread:w_b",
     "status": "OK"
   }
 ]

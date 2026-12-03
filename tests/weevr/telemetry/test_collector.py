@@ -176,3 +176,48 @@ class TestDescendants:
     def test_unknown_span_has_no_descendants(self) -> None:
         collector, _ = self._tree()
         assert collector.descendants("f" * 16) == []
+
+
+class TestActionSpan:
+    def test_records_an_ok_child_span_with_attributes(self) -> None:
+        from weevr.telemetry.collector import action_span
+
+        collector = SpanCollector(generate_trace_id())
+        parent = collector.start_span("thread:t")
+        with action_span(collector, "write", parent.span_id, {"weevr.write.mode": "append"}) as s:
+            assert s is not None
+            s.set_attribute("weevr.rows.written", 3)
+        [span] = collector.get_spans()
+        assert span.name == "write"
+        assert span.parent_span_id == parent.span_id
+        assert span.status == SpanStatus.OK
+        assert span.status_message is None
+        assert span.attributes == {"weevr.write.mode": "append", "weevr.rows.written": 3}
+
+    def test_failure_finishes_error_with_message_and_reraises(self) -> None:
+        from weevr.telemetry.collector import action_span
+
+        collector = SpanCollector(generate_trace_id())
+        with (
+            pytest.raises(ValueError, match="bad input"),
+            action_span(collector, "cte:x", "b" * 16),
+        ):
+            raise ValueError("bad input")
+        [span] = collector.get_spans()
+        assert span.status == SpanStatus.ERROR
+        assert span.status_message == "bad input"
+        assert [e.name for e in span.events] == ["error"]
+
+    def test_message_falls_back_to_the_error_type(self) -> None:
+        from weevr.telemetry.collector import action_span
+
+        collector = SpanCollector(generate_trace_id())
+        with pytest.raises(KeyError), action_span(collector, "read:x", "b" * 16):
+            raise KeyError
+        assert collector.get_spans()[0].status_message == "KeyError"
+
+    def test_no_collector_yields_none_and_records_nothing(self) -> None:
+        from weevr.telemetry.collector import action_span
+
+        with action_span(None, "write", None) as s:
+            assert s is None

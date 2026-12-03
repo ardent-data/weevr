@@ -1,6 +1,7 @@
 """Span collector — mutable accumulator for execution spans."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from weevr.telemetry.span import (
@@ -201,3 +202,47 @@ class SpanCollector:
                 found.add(child.span_id)
                 pending.append(child.span_id)
         return [s for s in self._spans if s.span_id in found]
+
+
+@contextmanager
+def action_span(
+    collector: SpanCollector | None,
+    name: str,
+    parent_span_id: str | None,
+    attributes: Mapping[str, str | int | float | bool] | None = None,
+) -> Iterator[SpanBuilder | None]:
+    """Record the body as a child span of *parent_span_id*, finished on exit.
+
+    Used around the places Spark executes work (a source read, a write, an
+    export). The span finishes OK when the body returns. When it raises, the
+    span finishes ERROR with the error as ``status_message`` and an ``error``
+    event, and the exception propagates. Attributes are tier 1 only — names,
+    enums and counts, never paths, expressions or error text.
+
+    Only ``Exception`` is caught: an interrupt (``KeyboardInterrupt``,
+    ``SystemExit``) leaves the span unfinished, as the thread span does.
+
+    Args:
+        collector: The collector the span goes to; ``None`` records nothing.
+        name: Span name, for example ``"read:orders"``.
+        parent_span_id: The span the action runs under.
+        attributes: Attributes known before the action runs.
+
+    Yields:
+        The span's builder, to add attributes known only after the action;
+        ``None`` without a collector.
+    """
+    if collector is None:
+        yield None
+        return
+    builder = collector.start_span(name, parent_span_id=parent_span_id)
+    for key, value in (attributes or {}).items():
+        builder.set_attribute(key, value)
+    try:
+        yield builder
+    except Exception as exc:
+        message = str(exc) or type(exc).__name__
+        builder.add_event("error", {"message": message})
+        collector.add_span(builder.finish(SpanStatus.ERROR, message))
+        raise
+    collector.add_span(builder.finish())

@@ -134,7 +134,6 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(executor, "materialize_lookups", spy_lookups("thread"))
     monkeypatch.setattr(runner, "materialize_column_sets", spy_column_sets("runner"))
     monkeypatch.setattr(executor, "materialize_column_sets", spy_column_sets("thread"))
-    monkeypatch.setattr(context, "materialize_column_sets", spy_column_sets("context"))
     monkeypatch.setattr(runner, "cleanup_lookups", spy_cleanup)
     return {"lookups": lookups, "column_sets": column_sets, "cleaned": cleaned}
 
@@ -314,7 +313,8 @@ class TestStandaloneThread:
         assert _labels(spark, tables / "out_t1") == ["project"]
         assert spark.read.format("delta").load(str(tables / "out_t2")).columns == ["b"]
         assert ("thread", "unused") not in spies["lookups"]
-        assert spies["column_sets"] == Counter({("context", "cs"): 1})
+        # The project set resolves once, in the thread (under its span).
+        assert spies["column_sets"] == Counter({("thread", "cs"): 1})
 
 
 def test_validate_mode_accepts_project_names(spark: SparkSession, project: dict[str, Any]) -> None:
