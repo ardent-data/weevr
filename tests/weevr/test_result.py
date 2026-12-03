@@ -235,6 +235,18 @@ class TestRunResult:
             "Thread 't': rule 'r' not applied",
         ]
 
+    def test_run_level_diagnostics_is_the_run_level_tuple(self) -> None:
+        run_level = diagnostic("E116", "Orphan warp check skipped")
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.EXECUTE,
+            config_type="weave",
+            config_name="w",
+            diagnostics=[diagnostic("P121", "unused")],
+            run_diagnostics=[run_level],
+        )
+        assert result.run_level_diagnostics == (run_level,)
+
     def test_warnings_view_reads_thread_nodes_of_a_traceless_run(self) -> None:
         from weevr.telemetry.tree import ThreadNode
 

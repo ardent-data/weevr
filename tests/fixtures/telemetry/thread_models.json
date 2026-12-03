@@ -1,0 +1,79 @@
+{
+  "l_a": {
+    "name": "l_a",
+    "config_version": "2.0",
+    "sources": {
+      "main": {
+        "type": "delta",
+        "alias": "/tmp/pytest-of-vscode/pytest-2510/characterization0/l_src_a"
+      }
+    },
+    "with": {
+      "none": {
+        "from": "main",
+        "steps": [
+          {
+            "filter": {
+              "expr": "id < 0"
+            }
+          }
+        ]
+      }
+    },
+    "steps": [
+      {
+        "union": {
+          "sources": [
+            "none"
+          ]
+        }
+      }
+    ],
+    "target": {
+      "path": "/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_a"
+    },
+    "validations": [
+      {
+        "rule": "v > 0",
+        "severity": "error",
+        "name": "pos"
+      }
+    ],
+    "assertions": [
+      {
+        "type": "row_count",
+        "min": 1
+      }
+    ]
+  },
+  "l_b": {
+    "name": "l_b",
+    "config_version": "2.0",
+    "sources": {
+      "main": {
+        "type": "delta",
+        "alias": "/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_a"
+      },
+      "lk": {
+        "lookup": "labels"
+      }
+    },
+    "steps": [
+      {
+        "join": {
+          "source": "lk",
+          "type": "left",
+          "on": [
+            {
+              "left": "id",
+              "right": "id"
+            }
+          ]
+        }
+      }
+    ],
+    "target": {
+      "path": "/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_b"
+    }
+  }
+}

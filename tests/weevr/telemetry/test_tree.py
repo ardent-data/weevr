@@ -400,43 +400,56 @@ def test_stored_run_fixture_is_a_real_loom_run() -> None:
 
 
 # Runs with the engine wheel's src root removed from sys.path, so only weevr-core
-# is importable. Prints the rendered HTML, a separator and the text summary.
+# is importable. Rebuilds the result from the tree alone (plus the config-derived
+# thread models) and prints the rendered HTML, a separator and the text summary.
 _CORE_ONLY_RENDER = """
 import json, sys
 engine_src = sys.argv[1]
 sys.path[:] = [p for p in sys.path if p.rstrip("/") != engine_src.rstrip("/")]
 from pathlib import Path
 from weevr.telemetry.tree import RunTelemetry
-from weevr.diagnostics import Diagnostic
-from weevr.engine.result import LoomResult
+from weevr.engine.result import LoomResult, ThreadResult, WeaveResult
 from weevr.model.thread import Thread
 from weevr.result import ExecutionMode, RunResult
 from weevr.engine.display import render_result_html
 
 fixtures = Path(sys.argv[2])
 run = RunTelemetry.model_validate_json((fixtures / "telemetry.json").read_text())
-facade = json.loads((fixtures / "run_facade.json").read_text())
+models = json.loads((fixtures / "thread_models.json").read_text())
 root = run.root
-detail = LoomResult.model_validate(facade["detail"])
-weaves = []
-for wr in detail.weave_results:
-    wnode = root.weaves.get(wr.weave_name)
-    threads = [
-        tr.model_copy(update={"telemetry": wnode.threads.get(tr.thread_name) if wnode else None})
-        for tr in wr.thread_results
-    ]
-    weaves.append(wr.model_copy(update={"telemetry": wnode, "thread_results": threads}))
-detail = detail.model_copy(update={"telemetry": root, "weave_results": weaves})
+
+def ms(node):
+    return int(node.duration_ms or 0)
+
+def thread_result(name, node):
+    return ThreadResult(
+        status=node.status, thread_name=name, rows_written=node.rows_written,
+        write_mode=node.write_mode or "", target_path=node.target_path or "",
+        telemetry=node, error=node.error, output_schema=node.output_schema,
+    )
+
+weaves = [
+    WeaveResult(
+        status=wnode.status, weave_name=wname, duration_ms=ms(wnode), telemetry=wnode,
+        thread_results=[thread_result(n, t) for n, t in wnode.threads.items()],
+        threads_skipped=wnode.threads_skipped,
+    )
+    for wname, wnode in root.weaves.items()
+]
+loom_name = root.span.name.split(":", 1)[1]
+detail = LoomResult(
+    status=root.status, loom_name=loom_name, weave_results=weaves, duration_ms=ms(root),
+    telemetry=root,
+)
 result = RunResult(
-    status=facade["status"],
-    mode=ExecutionMode(facade["mode"]),
-    config_type=facade["config_type"],
-    config_name=facade["config_name"],
-    duration_ms=facade["duration_ms"],
+    status=root.status,
+    mode=ExecutionMode.EXECUTE,
+    config_type=root.kind,
+    config_name=loom_name,
+    duration_ms=ms(root),
     detail=detail,
     telemetry=run,
-    diagnostics=[Diagnostic.from_dict(d) for d in facade["diagnostics"]],
-    thread_models={n: Thread.model_validate(t) for n, t in facade["thread_models"].items()},
+    thread_models={n: Thread.model_validate(t) for n, t in models.items()},
 )
 html = render_result_html(result)
 summary = str(result.summary())

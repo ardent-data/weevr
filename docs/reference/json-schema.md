@@ -23,6 +23,13 @@ always reflect the accepted configuration surface.
 [warp]: https://github.com/ardent-data/weevr/blob/main/docs/schema/warp.json
 [project]: https://github.com/ardent-data/weevr/blob/main/docs/schema/project.json
 
+Run outputs have schemas too, under `output/`:
+[`run-summary.json`][run-summary] for the run summary and
+[`telemetry.json`][telemetry] for the full run telemetry.
+
+[run-summary]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/run-summary.json
+[telemetry]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/telemetry.json
+
 ## Usage with LLMs
 
 Paste the contents of `weevr.json` into your LLM context to

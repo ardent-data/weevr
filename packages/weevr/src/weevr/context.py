@@ -18,7 +18,7 @@ from weevr.config.collect import diagnostics_of
 from weevr.config.connection_bindings import with_seed
 from weevr.config.connection_references import session_dependent_diagnostics
 from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
-from weevr.config.document import ScopeRegistries, registry_as_dict
+from weevr.config.document import ResolvedDocument, ScopeRegistries, registry_as_dict
 from weevr.config.loader import collect_resolved_config, load_resolved_config
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ParamManifest
@@ -76,7 +76,9 @@ from weevr.result import (
     with_derived_load_warnings,
 )
 from weevr.telemetry.logging import configure_logging
+from weevr.telemetry.provenance import with_provenance
 from weevr.telemetry.span import InstrumentationScope
+from weevr.telemetry.summary import RunSummary
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
 
 logger = logging.getLogger(__name__)
@@ -498,10 +500,11 @@ class Context:
                     run_diagnostics=failure_diagnostics(exc),
                 ),
                 correlation_id,
+                loaded,
             )
 
         result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
-        return self._with_project(result, correlation_id)
+        return self._with_project(result, correlation_id, loaded)
 
     def _orphan_warps(self, orphan_warps: bool | None) -> tuple[list[Diagnostic], list[Diagnostic]]:
         """The validate run's unused-warp check.
@@ -550,7 +553,9 @@ class Context:
         Run-level diagnostics go on the tree's root; a traceless weave or
         loom run has no tree, so they go on the result.
         """
-        telemetry = self._run_telemetry(engine_result.telemetry, correlation_id, run_diagnostics)
+        telemetry = self._run_telemetry(
+            engine_result.telemetry, correlation_id, run_diagnostics, loaded.document
+        )
         return RunResult(
             status=engine_result.status,  # type: ignore[arg-type]
             mode=ExecutionMode.EXECUTE,
@@ -567,13 +572,19 @@ class Context:
         root: LoomNode | WeaveNode | ThreadNode | None,
         correlation_id: str | None,
         diagnostics: list[Diagnostic],
+        document: ResolvedDocument,
     ) -> RunTelemetry | None:
         """Wrap the outermost telemetry node of an execute run as its ``RunTelemetry``.
+
+        The load's provenance is recorded on the tree here: the root's param
+        provenance and every node's registry tiers
+        (:func:`weevr.telemetry.provenance.with_provenance`).
 
         Args:
             root: The outermost node, or ``None`` when the run recorded none.
             correlation_id: The id the caller passed to ``Context.run``.
             diagnostics: Run-level diagnostics, held on the tree's root.
+            document: The resolved document of the config that ran.
 
         Returns:
             The run's telemetry, or ``None`` for a run that recorded none
@@ -583,7 +594,7 @@ class Context:
             return None
         return RunTelemetry(
             trace_id=root.span.trace_id,
-            root=root,
+            root=with_provenance(root, document),
             source_kind=self._project_root.kind,
             correlation_id=correlation_id,
             scope=InstrumentationScope(name="weevr", version=_engine_version()),
@@ -601,13 +612,42 @@ class Context:
             attributes["weevr.correlation_id"] = correlation_id
         return attributes
 
-    def _with_project(self, result: RunResult, correlation_id: str | None = None) -> RunResult:
-        """Record the project root and identity the run used on its result."""
+    def _with_project(
+        self,
+        result: RunResult,
+        correlation_id: str | None = None,
+        loaded: LoadedConfig | None = None,
+    ) -> RunResult:
+        """Record the project root and identity the run used on its result.
+
+        An execute run also gets its :attr:`RunResult.run_summary`, derived
+        from its tree, or from the result alone when it recorded none.
+        """
         result.project = self._project
         result.project_root = str(self._project_root)
         result.source_kind = self._project_root.kind
         result.correlation_id = correlation_id
+        if result.mode is ExecutionMode.EXECUTE and loaded is not None:
+            result.run_summary = self._run_summary(result, loaded)
         return result
+
+    def _run_summary(self, result: RunResult, loaded: LoadedConfig) -> RunSummary:
+        """The summary of an execute run's result."""
+        project = result.project
+        return RunSummary.from_telemetry(
+            result.telemetry,
+            config_name=result.config_name,
+            config_kind=loaded.config_type,  # type: ignore[arg-type]
+            status=result.status,
+            project_id=str(project.id) if project is not None else None,
+            project_name=project.name if project is not None else None,
+            config_version=loaded.model.config_version,
+            engine_version=_engine_version(),
+            source_kind=result.source_kind,
+            correlation_id=result.correlation_id,
+            duration_ms=result.duration_ms,
+            diagnostics=result.run_level_diagnostics,
+        )
 
     def _check_standalone_column_sets(self, loaded: LoadedConfig, path: str | Path) -> None:
         """Fail a thread run on its own whose rename steps name sets it can't see.
@@ -675,7 +715,10 @@ class Context:
                 )
             except (ExecutionError, DataValidationError) as exc:
                 # The failed thread is the tree: its node holds the error.
-                node = failed_thread_node(thread_collector, None, failure_diagnostics(exc))
+                error = f"{type(exc).__name__}: {exc}"
+                node = failed_thread_node(
+                    thread_collector, None, failure_diagnostics(exc), error=error
+                )
                 if node is None:
                     raise
                 engine_result = ThreadResult(
@@ -685,7 +728,7 @@ class Context:
                     write_mode="",
                     target_path="",
                     telemetry=node,
-                    error=f"{type(exc).__name__}: {exc}",
+                    error=error,
                 )
             if engine_result.status not in ("success", "failure"):
                 raise ExecutionError(

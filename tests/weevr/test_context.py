@@ -344,7 +344,11 @@ class TestRunErrorHandling:
             patch.object(ctx, "_load") as mock_load,
             patch.object(ctx, "_run_execute", side_effect=ExecutionError("Spark write failed")),
         ):
-            mock_load.return_value = MagicMock(config_type="thread", config_name="dim_test")
+            mock_load.return_value = MagicMock(
+                config_type="thread",
+                config_name="dim_test",
+                model=MagicMock(config_version="2.0"),
+            )
             result = ctx.run(str(tmp_path / "threads" / "dim_test.yaml"))
 
         assert isinstance(result, RunResult)
@@ -358,6 +362,9 @@ class TestRunErrorHandling:
         assert [d.code for d in result.diagnostics] == ["E103"]
         assert result.diagnostics[0].expected == ("ExecutionError",)
         assert result.telemetry is None
+        assert result.run_summary is not None
+        assert result.run_summary.status == "failure"
+        assert [d.code for d in result.run_summary.diagnostics] == ["E103"]
 
     @pytest.mark.parametrize("mode", ["execute", "plan", "preview"])
     def test_coded_failure_keeps_its_codes(self, tmp_path: Path, mode: str) -> None:
@@ -375,7 +382,10 @@ class TestRunErrorHandling:
             patch.object(ctx, runner[mode], side_effect=coded),
         ):
             mock_load.return_value = MagicMock(
-                config_type="thread", config_name="t", diagnostics=[load_warning]
+                config_type="thread",
+                config_name="t",
+                diagnostics=[load_warning],
+                model=MagicMock(config_version="2.0"),
             )
             result = ctx.run("threads/t.thread", mode=mode)
 
@@ -3708,6 +3718,88 @@ class TestCorrelationIdOnSpans:
             assert "weevr.correlation_id" not in attributes
         else:
             assert attributes["weevr.correlation_id"] == correlation_id
+
+
+class TestRunSummaryOutsideExecute:
+    """Only execute runs get a run summary; a failure before the tree still gets one."""
+
+    def test_none_in_plan_mode(self, tmp_path: Path) -> None:
+        ctx = Context(
+            spark=MagicMock(spec=SparkSession), project=str(_stub_execution_project(tmp_path))
+        )
+        assert ctx.run("stub.weave", mode="plan").run_summary is None
+
+    def test_failure_before_the_tree(self, tmp_path: Path) -> None:
+        ctx = Context(
+            spark=MagicMock(spec=SparkSession), project=str(_stub_execution_project(tmp_path))
+        )
+        with patch.object(ctx, "_run_execute", side_effect=ExecutionError("abort")):
+            result = ctx.run("stub.weave", correlation_id="job-9")
+        summary = result.run_summary
+        assert summary is not None
+        assert summary.status == "failure"
+        assert summary.run_id is None
+        assert (summary.config_kind, summary.config_name) == ("weave", "stub")
+        assert summary.correlation_id == "job-9"
+        assert summary.project_id == TEST_PROJECT_ID
+        assert summary.config_version == "2.0"
+        assert summary.error is not None and summary.error.code == "E103"
+        assert summary.diagnostic_counts.error == 1
+
+
+@pytest.mark.spark
+class TestRunSummaryAndProvenance:
+    """An execute run's tree carries load provenance; its summary is derived from it."""
+
+    def test_thread_run(self, spark: SparkSession, tmp_path: Path, id_val_src: str) -> None:
+        from documents import lake_connection
+
+        project = write_project(
+            tmp_path / "test.weevr", connections={"lake": lake_connection("ws")}
+        )
+        path = _create_thread_yaml(project, "t_sum", id_val_src, str(tmp_path / "tgt_sum"))
+        path.write_text(
+            path.read_text() + "params:\n  env: {name: env, type: string, default: dev}\n"
+        )
+        result = Context(spark=spark, project=project).run(
+            "threads/t_sum.thread", correlation_id="job-1"
+        )
+        assert result.status == "success"
+        assert result.telemetry is not None
+        root = result.telemetry.root
+        assert isinstance(root, ThreadNode)
+        assert root.status == "success"
+        assert root.param_provenance is not None
+        assert root.param_provenance["env"].source == "default"
+        assert root.span.attributes["weevr.registry.connections.lake.tier"] == "project"
+
+        summary = result.run_summary
+        assert summary is not None
+        assert summary.run_id == result.telemetry.trace_id
+        assert summary.status == "success"
+        assert summary.project_id == TEST_PROJECT_ID
+        assert summary.config_version == "2.0"
+        assert summary.engine_version == result.telemetry.scope.version  # type: ignore[union-attr]
+        [thread] = summary.threads
+        assert thread.target == root.target_path
+        assert thread.write_mode == "overwrite"
+        assert thread.mode_reason == "full"
+        assert summary.totals.rows_written == 1
+
+    def test_failed_thread_run(self, spark: SparkSession, tmp_path: Path) -> None:
+        project = _project_dir(tmp_path)
+        _create_thread_yaml(project, "t_bad", str(tmp_path / "missing_src"), str(tmp_path / "t"))
+        result = Context(spark=spark, project=project).run("threads/t_bad.thread")
+        assert result.status == "failure"
+        summary = result.run_summary
+        assert summary is not None
+        assert summary.status == "failure"
+        assert summary.error is not None
+        assert summary.error.path == "t_bad"
+        assert summary.error.code is not None
+        [thread] = summary.threads
+        assert thread.status == "failure"
+        assert thread.error is not None
 
 
 class TestSessionSeed:

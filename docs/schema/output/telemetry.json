@@ -1,0 +1,1700 @@
+{
+  "$defs": {
+    "AssertionResult": {
+      "description": "Outcome of a single post-execution assertion.\n\nAttributes:\n    assertion_type: Type of assertion (row_count, column_not_null, unique, expression).\n    severity: Configured severity level.\n    status: Passed, failed (evaluated and did not hold), or errored\n        (could not be evaluated).\n    details: Human-readable outcome description.\n    columns: Columns involved, if applicable.",
+      "properties": {
+        "assertion_type": {
+          "title": "Assertion Type",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warn",
+            "error",
+            "fatal"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/AssertionStatus"
+        },
+        "details": {
+          "title": "Details",
+          "type": "string"
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Columns"
+        }
+      },
+      "required": [
+        "assertion_type",
+        "severity",
+        "status",
+        "details"
+      ],
+      "title": "AssertionResult",
+      "type": "object"
+    },
+    "AssertionStatus": {
+      "description": "Outcome of a single post-execution assertion.\n\n``errored`` means the assertion could not be evaluated (the target could\nnot be read, or evaluating it raised); it is distinct from ``failed``,\nwhere the assertion was evaluated and did not hold.",
+      "enum": [
+        "passed",
+        "failed",
+        "errored"
+      ],
+      "title": "AssertionStatus",
+      "type": "string"
+    },
+    "ColumnSetResult": {
+      "description": "Result of a single column set resolution.\n\nAttributes:\n    name: Column set name.\n    source_type: Resolution source \u2014 ``\"delta\"``, ``\"yaml\"``, or ``\"param\"``.\n    mappings_loaded: Number of from\u2192to entries resolved from the source.\n    skipped: True when on_failure=skip and the source was empty or unreadable.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source_type": {
+          "title": "Source Type",
+          "type": "string"
+        },
+        "mappings_loaded": {
+          "default": 0,
+          "title": "Mappings Loaded",
+          "type": "integer"
+        },
+        "skipped": {
+          "default": false,
+          "title": "Skipped",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "source_type"
+      ],
+      "title": "ColumnSetResult",
+      "type": "object"
+    },
+    "ExecutionSpan": {
+      "description": "OTel-compatible execution span for telemetry.\n\nRepresents a unit of work (thread, weave, or loom execution) with timing,\nstatus, and key-value metric attributes. Field naming follows OTel Span\nsemantic conventions for future export compatibility.\n\nAttributes:\n    trace_id: 32-character hex string identifying the execution trace.\n    span_id: 16-character hex string identifying this span.\n    parent_span_id: span_id of the parent span, or None for root spans.\n    name: Human-readable span name (e.g., \"thread:customer_dim\").\n    status: Outcome status of this span.\n    start_time: UTC timestamp when the span started.\n    end_time: UTC timestamp when the span ended, or None if still open.\n    attributes: Key-value metric attributes (row counts, durations, etc.).\n    events: Timestamped events that occurred within this span.\n    kind: OTel span kind; always ``INTERNAL`` for weevr spans.\n    status_message: Description of the failure when ``status`` is ERROR\n        (the error message); ``None`` otherwise.\n    trace_flags: The OTel TraceFlags byte; 1 means sampled.\n    trace_state: The W3C ``tracestate`` string; reserved, ``None``.\n    links: Links to other spans \u2014 a thread span links to the threads it\n        depends on and to the lookups it read.\n    dropped_attributes_count: Attributes dropped by caps; reserved, 0.\n    dropped_events_count: Events dropped by caps; reserved, 0.\n    dropped_links_count: Links dropped by caps; reserved, 0.\n    duration_ms: Milliseconds from ``start_time`` to ``end_time``, or None\n        while the span is open. Computed; serialized with the span and\n        ignored when a span is read back.",
+      "properties": {
+        "trace_id": {
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "span_id": {
+          "title": "Span Id",
+          "type": "string"
+        },
+        "parent_span_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Span Id"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SpanStatus",
+          "default": "UNSET"
+        },
+        "start_time": {
+          "format": "date-time",
+          "title": "Start Time",
+          "type": "string"
+        },
+        "end_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Time"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Attributes",
+          "type": "object"
+        },
+        "events": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SpanEvent"
+          },
+          "title": "Events",
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/SpanKind",
+          "default": "INTERNAL"
+        },
+        "status_message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status Message"
+        },
+        "trace_flags": {
+          "default": 1,
+          "title": "Trace Flags",
+          "type": "integer"
+        },
+        "trace_state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Trace State"
+        },
+        "links": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SpanLink"
+          },
+          "title": "Links",
+          "type": "array"
+        },
+        "dropped_attributes_count": {
+          "default": 0,
+          "title": "Dropped Attributes Count",
+          "type": "integer"
+        },
+        "dropped_events_count": {
+          "default": 0,
+          "title": "Dropped Events Count",
+          "type": "integer"
+        },
+        "dropped_links_count": {
+          "default": 0,
+          "title": "Dropped Links Count",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Milliseconds from ``start_time`` to ``end_time``; None while the span is open.",
+          "readOnly": true,
+          "title": "Duration Ms"
+        }
+      },
+      "required": [
+        "trace_id",
+        "span_id",
+        "name",
+        "duration_ms"
+      ],
+      "title": "ExecutionSpan",
+      "type": "object"
+    },
+    "ExportResult": {
+      "description": "Result of a single export write.\n\nAttributes:\n    name: Export name from the configuration.\n    type: Format type (delta, parquet, csv, json, orc).\n    target: Resolved path or alias that was written to.\n    rows_written: Number of rows written to the export target.\n    duration_ms: Wall-clock write time in milliseconds.\n    status: Outcome \u2014 success, warned (error + on_failure=warn),\n        or aborted (error + on_failure=abort).\n    error: Error message if the write failed.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "rows_written": {
+          "title": "Rows Written",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "number"
+        },
+        "status": {
+          "enum": [
+            "success",
+            "warned",
+            "aborted"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "target",
+        "rows_written",
+        "duration_ms",
+        "status"
+      ],
+      "title": "ExportResult",
+      "type": "object"
+    },
+    "GateResult": {
+      "description": "Result of a quality gate check.\n\nAttributes:\n    check: Gate check type name.\n    passed: Whether the check passed.\n    measured_value: Measured value for diagnostics (e.g. actual age, count).\n    threshold: Threshold that was checked against.\n    message: Human-readable result message.",
+      "properties": {
+        "check": {
+          "title": "Check",
+          "type": "string"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "measured_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measured Value"
+        },
+        "threshold": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Threshold"
+        },
+        "message": {
+          "default": "",
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "check",
+        "passed"
+      ],
+      "title": "GateResult",
+      "type": "object"
+    },
+    "HookResult": {
+      "description": "Result of a single hook step execution.\n\nAttributes:\n    step_type: Hook step type (quality_gate, sql_statement, log_message).\n    step_name: Optional human-readable name for the step.\n    phase: Execution phase (pre or post).\n    status: Outcome status.\n    duration_ms: Execution time in milliseconds.\n    gate_result: Quality gate result, if applicable.\n    error: Error message, if the step failed.",
+      "properties": {
+        "step_type": {
+          "title": "Step Type",
+          "type": "string"
+        },
+        "step_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step Name"
+        },
+        "phase": {
+          "default": "",
+          "title": "Phase",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/HookStatus",
+          "default": "passed"
+        },
+        "duration_ms": {
+          "default": 0.0,
+          "title": "Duration Ms",
+          "type": "number"
+        },
+        "gate_result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GateResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        }
+      },
+      "required": [
+        "step_type"
+      ],
+      "title": "HookResult",
+      "type": "object"
+    },
+    "HookStatus": {
+      "description": "Outcome of a single hook step.",
+      "enum": [
+        "passed",
+        "warned",
+        "aborted",
+        "error"
+      ],
+      "title": "HookStatus",
+      "type": "string"
+    },
+    "InstrumentationScope": {
+      "description": "The instrumentation that produced the telemetry (OTel InstrumentationScope).\n\nAttributes:\n    name: Scope name; ``weevr`` for the engine.\n    version: Engine version, or ``None`` when unknown.\n    attributes: Scope attributes; reserved, empty for now.\n    dropped_attributes_count: Attributes dropped; reserved, always 0.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Attributes",
+          "type": "object"
+        },
+        "dropped_attributes_count": {
+          "default": 0,
+          "title": "Dropped Attributes Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "InstrumentationScope",
+      "type": "object"
+    },
+    "LookupResult": {
+      "description": "Result of a single lookup materialization.\n\nAttributes:\n    name: Lookup name.\n    materialized: Whether the lookup was pre-materialized.\n    strategy: Materialization strategy used (broadcast or cache).\n    row_count: Number of rows in the materialized DataFrame.\n    duration_ms: Materialization time in milliseconds.\n    key_columns: Key columns declared on the lookup, if any.\n    value_columns: Value columns declared on the lookup, if any.\n    filter_applied: Whether a filter expression was applied.\n    unique_key_checked: Whether a unique-key check was performed.\n    unique_key_passed: Result of the unique-key check, if performed.\n    source_size_bytes: Delta snapshot size of the source table, when\n        resolvable \u2014 evidence for the broadcast hint policy.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "materialized": {
+          "default": false,
+          "title": "Materialized",
+          "type": "boolean"
+        },
+        "strategy": {
+          "default": "cache",
+          "title": "Strategy",
+          "type": "string"
+        },
+        "row_count": {
+          "default": 0,
+          "title": "Row Count",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "default": 0.0,
+          "title": "Duration Ms",
+          "type": "number"
+        },
+        "key_columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Columns"
+        },
+        "value_columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value Columns"
+        },
+        "filter_applied": {
+          "default": false,
+          "title": "Filter Applied",
+          "type": "boolean"
+        },
+        "unique_key_checked": {
+          "default": false,
+          "title": "Unique Key Checked",
+          "type": "boolean"
+        },
+        "unique_key_passed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unique Key Passed"
+        },
+        "source_size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Size Bytes"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "LookupResult",
+      "type": "object"
+    },
+    "LoomNode": {
+      "description": "Telemetry of one loom execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"loom\"``.\n    weaves: Per-weave nodes keyed by weave name.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (loom-level runs).\n    param_provenance: By param name, where the run root's value came\n        from; see :attr:`ThreadNode.param_provenance`.\n    status: Outcome of the loom: ``\"success\"``, ``\"failure\"`` or\n        ``\"partial\"``; ``None`` for a node built outside the engine.\n    weaves_skipped: Names of the weaves their condition skipped, in\n        loom order. They have no node.\n    skip_reasons: By weave name, the condition expression that skipped\n        the weave.",
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/ExecutionSpan"
+        },
+        "child_spans": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExecutionSpan"
+          },
+          "title": "Child Spans",
+          "type": "array"
+        },
+        "diagnostics": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NodeDiagnostic"
+          },
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "kind": {
+          "const": "loom",
+          "default": "loom",
+          "title": "Kind",
+          "type": "string"
+        },
+        "weaves": {
+          "additionalProperties": {
+            "$ref": "#/$defs/WeaveNode"
+          },
+          "default": {},
+          "title": "Weaves",
+          "type": "object"
+        },
+        "resolved_params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved Params"
+        },
+        "param_provenance": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamOrigin"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Param Provenance"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "success",
+                "failure",
+                "partial"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "weaves_skipped": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Weaves Skipped",
+          "type": "array"
+        },
+        "skip_reasons": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "title": "Skip Reasons",
+          "type": "object"
+        }
+      },
+      "required": [
+        "span"
+      ],
+      "title": "LoomNode",
+      "type": "object"
+    },
+    "NodeDiagnostic": {
+      "type": "object"
+    },
+    "ParamOrigin": {
+      "description": "Where the run root's value for one param came from. Holds no value.\n\nRead from the load's param provenance\n(:class:`weevr.config.param_provenance.ParamProvenance`): names, tiers\nand locations only.\n\nAttributes:\n    source: Where the value came from: ``runtime``, ``pin``,\n        ``inherited``, ``default`` or ``fallback``.\n    tier: The kind of config whose declaration won (``project``,\n        ``loom``, ``weave`` or ``thread``); ``None`` when no config\n        declares the name or the tier is unknown.\n    file: The declaring file; ``None`` when undeclared or unknown.\n    pointer: The JSON pointer of the declaration in ``file``; ``None``\n        when undeclared.\n    pin_entry: The entry that pinned the value, when it traces to a\n        pin; else ``None``.\n    pin_file: The file holding that entry; ``None`` without a pin or\n        when unknown.\n    pin_pointer: The JSON pointer of the pin in ``pin_file``; ``None``\n        without a pin.",
+      "properties": {
+        "source": {
+          "enum": [
+            "pin",
+            "runtime",
+            "inherited",
+            "default",
+            "fallback"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "project",
+                "loom",
+                "weave",
+                "thread"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tier"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
+        },
+        "pointer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pointer"
+        },
+        "pin_entry": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pin Entry"
+        },
+        "pin_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pin File"
+        },
+        "pin_pointer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pin Pointer"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "ParamOrigin",
+      "type": "object"
+    },
+    "Resource": {
+      "description": "The entity that produced the telemetry (OTel Resource).\n\nReserved: weevr does not populate ``attributes`` yet.\n\nAttributes:\n    attributes: Resource attributes.\n    dropped_attributes_count: Attributes dropped; reserved, always 0.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Attributes",
+          "type": "object"
+        },
+        "dropped_attributes_count": {
+          "default": 0,
+          "title": "Dropped Attributes Count",
+          "type": "integer"
+        }
+      },
+      "title": "Resource",
+      "type": "object"
+    },
+    "SpanEvent": {
+      "description": "A timestamped event within a span.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Attributes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "timestamp"
+      ],
+      "title": "SpanEvent",
+      "type": "object"
+    },
+    "SpanKind": {
+      "description": "The OTel span kind. Every weevr span is ``INTERNAL``; the rest are reserved.",
+      "enum": [
+        "INTERNAL",
+        "SERVER",
+        "CLIENT",
+        "PRODUCER",
+        "CONSUMER"
+      ],
+      "title": "SpanKind",
+      "type": "string"
+    },
+    "SpanLink": {
+      "description": "A causal link from a span to another span, in the same trace or not.\n\nAttributes:\n    trace_id: 32-character hex trace id of the linked span.\n    span_id: 16-character hex span id of the linked span.\n    attributes: What the link means. weevr sets ``weevr.link.kind`` to\n        ``upstream`` (a thread this one depends on) or ``lookup`` (the\n        materialization of a lookup this thread read).\n    dropped_attributes_count: Attributes dropped at the link; reserved,\n        always 0 until attribute caps apply.",
+      "properties": {
+        "trace_id": {
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "span_id": {
+          "title": "Span Id",
+          "type": "string"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Attributes",
+          "type": "object"
+        },
+        "dropped_attributes_count": {
+          "default": 0,
+          "title": "Dropped Attributes Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "trace_id",
+        "span_id"
+      ],
+      "title": "SpanLink",
+      "type": "object"
+    },
+    "SpanStatus": {
+      "description": "Status of an execution span, aligned with OTel conventions.",
+      "enum": [
+        "UNSET",
+        "OK",
+        "ERROR"
+      ],
+      "title": "SpanStatus",
+      "type": "string"
+    },
+    "StepRecord": {
+      "description": "One pipeline step of a thread: what was planned and what flowed through it.\n\nSteps are lazy, so a step has no span and no timing. Its row counts are\ncollected only when per-step counting is on (an engine switch for now,\ndriven by the telemetry settings later); they then come from Spark\nobserved metrics fulfilled by the thread's write, at no extra Spark job.\n\n``index``, ``type``, ``label``, ``scope``, ``rows_in`` and ``rows_out``\nare the stable core. ``extras`` is experimental: its keys and value\nshapes may change in a minor release.\n\nAttributes:\n    index: Zero-based position of the step in its pipeline, the same base\n        as ``Diagnostic.step_index``.\n    type: Step type key as written in config (``filter``, ``case_when``).\n    label: Short human label read from the settings (a resolve's name,\n        a derive's columns, a filter's expression), capped at 80\n        characters.\n    scope: The pipeline the step belongs to: ``\"main\"`` for the thread's\n        ``steps``, the CTE name for a ``with:`` sub-pipeline.\n    settings: The step's resolved settings as JSON-safe values\n        (``model_dump(mode=\"json\", by_alias=True, exclude_none=True)`` of\n        its params). Config-derived and unbounded: never a span\n        attribute.\n    rows_in: Rows that entered the step; ``None`` when per-step counting\n        is off or the count could not be read.\n    rows_out: Rows that left the step; ``None`` when per-step counting\n        is off or the count could not be read.\n    extras: Step-specific statistics (resolve match counts, map unmapped\n        counts), keyed by the stat's name. Experimental.",
+      "properties": {
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "scope": {
+          "default": "main",
+          "title": "Scope",
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Settings",
+          "type": "object"
+        },
+        "rows_in": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rows In"
+        },
+        "rows_out": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rows Out"
+        },
+        "extras": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "default": {},
+          "title": "Extras",
+          "type": "object"
+        }
+      },
+      "required": [
+        "index",
+        "type",
+        "label"
+      ],
+      "title": "StepRecord",
+      "type": "object"
+    },
+    "ThreadNode": {
+      "description": "Telemetry of one thread execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"thread\"``.\n    validation_results: Results of pre-write validation rules.\n    assertion_results: Results of post-write assertions.\n    rows_read: Total rows read from sources.\n    rows_written: Rows written to the target, or ``None`` when a\n        successful write's count could not be attributed (unknown).\n    rows_quarantined: Source rows sent to quarantine: rows that failed at\n        least one error-severity rule, each counted once. The quarantine\n        table holds one row per failed rule, so it can hold more.\n    rows_after_transforms: Row count after transforms, before validation.\n    load_mode: Load mode used (full, incremental_watermark, etc.).\n    watermark_column: Watermark column name, if applicable.\n    watermark_previous_value: Prior HWM value before this run.\n    watermark_new_value: New HWM value captured during this run.\n    watermark_persisted: Whether watermark state was successfully persisted.\n    watermark_first_run: Whether this was the first run (no prior state).\n    cdc_inserts: Target rows the CDC merge inserted.\n    cdc_updates: Target rows the CDC merge updated.\n    cdc_deletes: Target rows the CDC merge deleted or soft-deleted.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (thread-level runs).\n    param_provenance: By param name, where the run root's value came\n        from (names and locations, never values). Set on the outermost\n        node of a run started through ``Context.run``; ``None``\n        otherwise.\n    audit_columns_applied: Names of audit columns injected into the output\n        DataFrame for this thread.\n    export_results: Per-export write results, one per export configured\n        on the thread.\n    warp_name: The warp enforced on the target, if any.\n    warp_source: ``\"explicit\"`` when the target names its warp,\n        ``\"auto\"`` when one was discovered; ``None`` without a warp.\n    warp_enforcement: Warp enforcement mode applied.\n    drift_detected: Whether schema drift was detected against the target.\n    drift_columns: Columns present in the output but not the target.\n    drift_missing_columns: Columns present in the target but not the output.\n    drift_mode: Configured schema drift handling mode.\n    drift_action_taken: What the engine did about the drift.\n    steps: The thread's pipeline steps in plan order \u2014 ``with:`` CTE\n        steps first, then the main pipeline; row counts only when\n        per-step counting is on.\n    status: Outcome of the thread: ``\"success\"`` or ``\"failure\"``\n        (a skipped thread has no node; its weave lists it in\n        ``threads_skipped``). ``None`` for a node built outside the\n        engine.\n    error: The error text of a failed thread (the coded error is in\n        ``diagnostics``); ``None`` otherwise.\n    write_mode: The write mode used (``overwrite``, ``append``,\n        ``merge``); ``None`` when the thread did not write.\n    target_path: Physical path of the table written; ``None`` when the\n        thread did not write.\n    output_schema: Column names and Spark type strings of the output,\n        captured before the write; ``None`` when not captured.\n\nA thread's connections and the other registry entries it sees carry\ntheir declaring tier as ``weevr.registry.<block>.<name>.tier``\nattributes on its span (``weevr.registry.connections.<name>.tier`` for\na connection), set when the run's tree is assembled by ``Context.run``.",
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/ExecutionSpan"
+        },
+        "child_spans": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExecutionSpan"
+          },
+          "title": "Child Spans",
+          "type": "array"
+        },
+        "diagnostics": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NodeDiagnostic"
+          },
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "kind": {
+          "const": "thread",
+          "default": "thread",
+          "title": "Kind",
+          "type": "string"
+        },
+        "validation_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ValidationResult"
+          },
+          "title": "Validation Results",
+          "type": "array"
+        },
+        "assertion_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AssertionResult"
+          },
+          "title": "Assertion Results",
+          "type": "array"
+        },
+        "rows_read": {
+          "default": 0,
+          "title": "Rows Read",
+          "type": "integer"
+        },
+        "rows_written": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 0,
+          "title": "Rows Written"
+        },
+        "rows_quarantined": {
+          "default": 0,
+          "title": "Rows Quarantined",
+          "type": "integer"
+        },
+        "rows_after_transforms": {
+          "default": 0,
+          "title": "Rows After Transforms",
+          "type": "integer"
+        },
+        "load_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Load Mode"
+        },
+        "watermark_column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Watermark Column"
+        },
+        "watermark_previous_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Watermark Previous Value"
+        },
+        "watermark_new_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Watermark New Value"
+        },
+        "watermark_persisted": {
+          "default": false,
+          "title": "Watermark Persisted",
+          "type": "boolean"
+        },
+        "watermark_first_run": {
+          "default": false,
+          "title": "Watermark First Run",
+          "type": "boolean"
+        },
+        "cdc_inserts": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cdc Inserts"
+        },
+        "cdc_updates": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cdc Updates"
+        },
+        "cdc_deletes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cdc Deletes"
+        },
+        "resolved_params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved Params"
+        },
+        "param_provenance": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamOrigin"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Param Provenance"
+        },
+        "audit_columns_applied": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Audit Columns Applied",
+          "type": "array"
+        },
+        "export_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExportResult"
+          },
+          "title": "Export Results",
+          "type": "array"
+        },
+        "warp_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warp Name"
+        },
+        "warp_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warp Source"
+        },
+        "warp_enforcement": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warp Enforcement"
+        },
+        "drift_detected": {
+          "default": false,
+          "title": "Drift Detected",
+          "type": "boolean"
+        },
+        "drift_columns": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Drift Columns",
+          "type": "array"
+        },
+        "drift_missing_columns": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Drift Missing Columns",
+          "type": "array"
+        },
+        "drift_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Drift Mode"
+        },
+        "drift_action_taken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Drift Action Taken"
+        },
+        "steps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/StepRecord"
+          },
+          "title": "Steps",
+          "type": "array"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "success",
+                "failure"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "write_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Mode"
+        },
+        "target_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Path"
+        },
+        "output_schema": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Schema"
+        }
+      },
+      "required": [
+        "span"
+      ],
+      "title": "ThreadNode",
+      "type": "object"
+    },
+    "ValidationResult": {
+      "description": "Outcome of a single validation rule evaluation.\n\nAttributes:\n    rule_name: Name of the validation rule.\n    expression: The Spark SQL expression that was evaluated.\n    severity: Severity level of the rule.\n    rows_passed: Number of rows that passed the rule.\n    rows_failed: Number of rows that failed the rule.\n    applied: False if the rule expression itself errored during evaluation.",
+      "properties": {
+        "rule_name": {
+          "title": "Rule Name",
+          "type": "string"
+        },
+        "expression": {
+          "title": "Expression",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warn",
+            "error",
+            "fatal"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "rows_passed": {
+          "title": "Rows Passed",
+          "type": "integer"
+        },
+        "rows_failed": {
+          "title": "Rows Failed",
+          "type": "integer"
+        },
+        "applied": {
+          "default": true,
+          "title": "Applied",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rule_name",
+        "expression",
+        "severity",
+        "rows_passed",
+        "rows_failed"
+      ],
+      "title": "ValidationResult",
+      "type": "object"
+    },
+    "WeaveNode": {
+      "description": "Telemetry of one weave execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"weave\"``.\n    threads: Per-thread nodes keyed by thread name.\n    hook_results: Results from pre/post hook step execution.\n    lookup_results: Results from lookup materialization.\n    column_set_results: Results from column set resolution.\n    variables: Final variable values at end of weave execution.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (weave-level runs).\n    param_provenance: By param name, where the run root's value came\n        from; see :attr:`ThreadNode.param_provenance`.\n    status: Outcome of the weave: ``\"success\"``, ``\"failure\"`` or\n        ``\"partial\"`` (a weave skipped by its condition has no node; its\n        loom lists it in ``weaves_skipped``). ``None`` for a node built\n        outside the engine.\n    threads_skipped: Names of the threads that did not run \u2014 skipped by\n        their condition or after an upstream failure \u2014 in skip order.\n        They have no node.\n    skip_reasons: By thread name, the condition expression that skipped\n        the thread; threads skipped after a failure are not listed.",
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/ExecutionSpan"
+        },
+        "child_spans": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExecutionSpan"
+          },
+          "title": "Child Spans",
+          "type": "array"
+        },
+        "diagnostics": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NodeDiagnostic"
+          },
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "kind": {
+          "const": "weave",
+          "default": "weave",
+          "title": "Kind",
+          "type": "string"
+        },
+        "threads": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ThreadNode"
+          },
+          "default": {},
+          "title": "Threads",
+          "type": "object"
+        },
+        "hook_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HookResult"
+          },
+          "title": "Hook Results",
+          "type": "array"
+        },
+        "lookup_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/LookupResult"
+          },
+          "title": "Lookup Results",
+          "type": "array"
+        },
+        "column_set_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ColumnSetResult"
+          },
+          "title": "Column Set Results",
+          "type": "array"
+        },
+        "variables": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Variables",
+          "type": "object"
+        },
+        "resolved_params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved Params"
+        },
+        "param_provenance": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamOrigin"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Param Provenance"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "success",
+                "failure",
+                "partial"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "threads_skipped": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Threads Skipped",
+          "type": "array"
+        },
+        "skip_reasons": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "title": "Skip Reasons",
+          "type": "object"
+        }
+      },
+      "required": [
+        "span"
+      ],
+      "title": "WeaveNode",
+      "type": "object"
+    }
+  },
+  "description": "The telemetry of one execute run.\n\nAttributes:\n    trace_id: 32-character hex id of the run's trace; every span in the\n        tree belongs to it.\n    root: The node of the config that ran \u2014 a loom, weave or thread.\n    source_kind: The kind of source the project was loaded from\n        (``\"local\"``, ``\"remote\"`` or ``\"in_memory\"``); ``None`` when\n        not recorded.\n    correlation_id: The id the caller passed to ``Context.run`` to join\n        this run to the one that started it; ``None`` when none was given.\n    resource: The OTel Resource of the run. Reserved: no attributes are\n        populated yet.\n    scope: The OTel InstrumentationScope \u2014 ``weevr`` and the engine\n        version; ``None`` when the run was not built by the engine.\n    diagnostics: Run-level diagnostics that belong to no single node,\n        such as a thread filter that matched nothing in one of a loom's\n        weaves (E115).",
+  "properties": {
+    "trace_id": {
+      "title": "Trace Id",
+      "type": "string"
+    },
+    "root": {
+      "discriminator": {
+        "mapping": {
+          "loom": "#/$defs/LoomNode",
+          "thread": "#/$defs/ThreadNode",
+          "weave": "#/$defs/WeaveNode"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LoomNode"
+        },
+        {
+          "$ref": "#/$defs/WeaveNode"
+        },
+        {
+          "$ref": "#/$defs/ThreadNode"
+        }
+      ],
+      "title": "Root"
+    },
+    "source_kind": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Kind"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correlation Id"
+    },
+    "resource": {
+      "$ref": "#/$defs/Resource",
+      "default": {
+        "attributes": {},
+        "dropped_attributes_count": 0
+      }
+    },
+    "scope": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InstrumentationScope"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "diagnostics": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/NodeDiagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    }
+  },
+  "required": [
+    "trace_id",
+    "root"
+  ],
+  "title": "RunTelemetry",
+  "type": "object"
+}

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from weevr.model.project import Project
     from weevr.model.thread import Thread
     from weevr.model.weave import Weave
+    from weevr.telemetry.summary import RunSummary
     from weevr.telemetry.tree import RunTelemetry, StepRecord
 
 
@@ -125,6 +126,12 @@ class RunResult:
         connection_bindings: Every connection the run's config references:
             where it is declared and how each field gets its value (validate
             and plan modes; empty otherwise).
+        run_summary: The compact, versioned summary of an execute run,
+            derived from its telemetry tree: identity, status, per-weave and
+            per-thread rollups, totals and every diagnostic with its node
+            path. Set for every execute run started through ``Context.run``,
+            including one that failed before its tree existed; ``None`` in
+            the other modes. Not :meth:`summary`, which returns text.
     """
 
     __slots__ = (
@@ -148,6 +155,7 @@ class RunResult:
         "source_kind",
         "correlation_id",
         "connection_bindings",
+        "run_summary",
     )
 
     def __init__(
@@ -204,6 +212,7 @@ class RunResult:
         self.source_kind = source_kind
         self.correlation_id = correlation_id
         self.connection_bindings: tuple[ConnectionBinding, ...] = tuple(connection_bindings)
+        self.run_summary: RunSummary | None = None
 
     @property
     def validation_errors(self) -> list[str] | None:
@@ -213,6 +222,16 @@ class RunResult:
         """
         _warn_deprecated_result("validation_errors", "diagnostics")
         return self._validation_errors
+
+    @property
+    def run_level_diagnostics(self) -> tuple[Diagnostic, ...]:
+        """The run-level diagnostics that belong to no tree node. Read-only.
+
+        A thread filter that matched nothing (``E115``), a preview skip or
+        failure, or the error of a run that ended before its tree existed.
+        Empty when the run's tree holds them (on its root).
+        """
+        return self._run_diagnostics
 
     @property
     def diagnostics(self) -> list[Diagnostic]:

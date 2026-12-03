@@ -621,6 +621,9 @@ def execute_thread(
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
                 drift_mode=drift_report.drift_mode if drift_report else None,
                 drift_action_taken=drift_report.action_taken if drift_report else None,
+                write_mode=write_mode,
+                target_path=target_path,
+                output_schema=written.output_schema,
             )
 
             return ThreadResult(
@@ -2402,8 +2405,11 @@ def _build_telemetry(
     drift_action_taken: str | None = None,
     steps: list[StepRecord] | None = None,
     diagnostics: list[Diagnostic] | None = None,
+    write_mode: str | None = None,
+    target_path: str | None = None,
+    output_schema: list[tuple[str, str]] | None = None,
 ) -> ThreadNode:
-    """Build the thread's telemetry node and finalize the span if a builder is active.
+    """Build the node of a thread that succeeded and finalize the span if a builder is active.
 
     The node's child spans are the collector's spans recorded under the
     thread span (CTE spans, for example).
@@ -2455,6 +2461,10 @@ def _build_telemetry(
         drift_action_taken=drift_action_taken,
         steps=steps or [],
         diagnostics=diagnostics or [],
+        status="success",
+        write_mode=write_mode,
+        target_path=target_path,
+        output_schema=output_schema,
     )
 
 
