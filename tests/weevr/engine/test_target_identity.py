@@ -3,6 +3,7 @@
 import pytest
 from pyspark.sql import SparkSession
 
+from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.target_identity import resolve_target_identity
 from weevr.model.connection import OneLakeConnection
 
@@ -42,7 +43,7 @@ class TestIdentityEquality:
             connection="main_lake",
             table="dim_customer",
             schema_override=None,
-            connections={"main_lake": conn},
+            registry=ConnectionRegistry({"main_lake": conn}),
         )
         assert ident is not None
         assert ident.startswith("abfss://")

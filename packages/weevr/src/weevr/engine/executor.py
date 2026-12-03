@@ -32,6 +32,7 @@ from weevr.engine.result import ThreadResult
 from weevr.engine.target_identity import resolve_target_identity
 from weevr.engine.variables import VariableContext
 from weevr.errors.exceptions import (
+    ConfigLocationError,
     DataValidationError,
     ExecutionError,
     ExportError,
@@ -225,6 +226,7 @@ def execute_thread(
         DataValidationError: If a fatal-severity validation rule fails.
         ExportError: If an export with ``on_failure: abort`` fails.
     """
+    registry = ConnectionRegistry(connections)
     # Generate per-execution run context (shared across audit columns and exports)
     run_timestamp = datetime.now(UTC).isoformat()
     run_id = str(uuid.uuid4())
@@ -268,7 +270,7 @@ def execute_thread(
             column_set_defs=column_set_defs,
             lookup_meta=lookup_meta,
             resolved_params=resolved_params,
-            connections=connections,
+            registry=registry,
         )
 
         # Run thread-level pre_steps
@@ -287,7 +289,7 @@ def execute_thread(
         # --- Core execution pipeline ---
         try:
             # Resolve target path early (needed for watermark store resolution)
-            target_path = _resolve_target_path(thread, connections)
+            target_path = _resolve_target_path(thread, registry)
 
             # One existence/identity resolution per thread. Refreshed after
             # every engine-internal commit (warp pre-init, seeds) so
@@ -310,7 +312,7 @@ def execute_thread(
                 cached_lookups=resources.cached_lookups,
                 weave_lookups=resources.weave_lookups,
                 lookup_meta=resources.lookup_meta,
-                connections=connections,
+                registry=registry,
                 cache_registry=cache_registry,
                 uk_memo=uk_memo,
             )
@@ -440,7 +442,7 @@ def execute_thread(
                     if audit_ctx is not None
                     else _build_audit_context(thread, weave_name, loom_name, run_timestamp, run_id)
                 )
-                export_results = _write_exports(spark, thread, written, export_ctx, connections)
+                export_results = _write_exports(spark, thread, written, export_ctx, registry)
 
             # Run thread-level post_steps (after core execution, before result)
             if thread.post_steps:
@@ -618,7 +620,7 @@ def _prepare_thread_resources(
     column_set_defs: dict[str, ColumnSet] | None,
     lookup_meta: dict[str, LookupMeta] | None,
     resolved_params: dict[str, Any] | None,
-    connections: dict[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry,
 ) -> _ThreadResources:
     """Materialize the thread's own lookups and column sets over the weave's.
 
@@ -642,7 +644,7 @@ def _prepare_thread_resources(
     # Materialize thread-level lookups and merge with weave-level
     if thread.lookups:
         thread_cached_lookups, thread_lookup_results = materialize_lookups(
-            spark, thread.lookups, registry=ConnectionRegistry(connections)
+            spark, thread.lookups, registry=registry
         )
         cleanup.thread_lookups = thread_cached_lookups
         all_cached: dict[str, Any] = {}
@@ -668,14 +670,14 @@ def _prepare_thread_resources(
             spark,
             dict(thread.column_sets),
             resolved_params or {},
-            registry=ConnectionRegistry(connections),
+            registry=registry,
         )
         resources.column_sets = {**(column_sets or {}), **thread_resolved_cs}
 
     return resources
 
 
-def _resolve_target_path(thread: Thread, connections: dict[str, OneLakeConnection] | None) -> str:
+def _resolve_target_path(thread: Thread, registry: ConnectionRegistry) -> str:
     """Resolve the Target's write location from alias, path, or connection.
 
     Raises:
@@ -685,7 +687,7 @@ def _resolve_target_path(thread: Thread, connections: dict[str, OneLakeConnectio
     if target_path is None and thread.target.connection:
         conn_name = thread.target.connection
         try:
-            target_path = ConnectionRegistry(connections).location(
+            target_path = registry.location(
                 conn_name, thread.target.schema_override, thread.target.table
             )
         except ValueError as exc:
@@ -787,7 +789,7 @@ def _read_sources(
     cached_lookups: dict[str, Any] | None,
     weave_lookups: dict[str, Lookup] | None,
     lookup_meta: dict[str, LookupMeta] | None,
-    connections: dict[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry,
     cache_registry: CacheManager | None,
     uk_memo: UniqueKeyMemo | None,
 ) -> _SourceRead:
@@ -809,7 +811,7 @@ def _read_sources(
             weave_lookups or {},
             cached_lookups or {},
             spark,
-            registry=ConnectionRegistry(connections),
+            registry=registry,
             uk_memo=uk_memo,
         )
         resolve_meta = _meta_for_resolve(thread, lookup_meta)
@@ -824,18 +826,18 @@ def _read_sources(
             thread.sources[primary_alias],
             thread.load,
             prior_state,
-            registry=ConnectionRegistry(connections),
+            registry=registry,
         )
         sources_map = _with_secondary_sources(
-            spark, thread, primary_alias, primary_df, lookup_dfs, connections, cache_registry
+            spark, thread, primary_alias, primary_df, lookup_dfs, registry, cache_registry
         )
     elif load_mode == "cdc" and thread.load is not None and thread.load.cdc is not None:
         primary_alias = next(iter(thread.sources))
         primary_df, new_hwm = _read_cdc_window(
-            spark, thread, thread.load, thread.load.cdc, prior_state, cleanup, connections
+            spark, thread, thread.load, thread.load.cdc, prior_state, cleanup, registry
         )
         sources_map = _with_secondary_sources(
-            spark, thread, primary_alias, primary_df, lookup_dfs, connections, cache_registry
+            spark, thread, primary_alias, primary_df, lookup_dfs, registry, cache_registry
         )
     else:
         # Full mode or incremental_parameter — read non-lookup
@@ -843,9 +845,7 @@ def _read_sources(
         # source's identity matches a same-run producer
         normal_sources = {k: v for k, v in thread.sources.items() if k not in lookup_dfs}
         sources_map = {
-            alias_name: _read_source_via_registry(
-                spark, alias_name, src, connections, cache_registry
-            )
+            alias_name: _read_source_via_registry(spark, alias_name, src, registry, cache_registry)
             for alias_name, src in normal_sources.items()
         }
         sources_map.update(lookup_dfs)
@@ -864,7 +864,7 @@ def _with_secondary_sources(
     primary_alias: str,
     primary_df: Any,
     lookup_dfs: dict[str, Any],
-    connections: dict[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry,
     cache_registry: CacheManager | None,
 ) -> dict[str, Any]:
     """Build the sources map around an already-read primary Source.
@@ -877,7 +877,7 @@ def _with_secondary_sources(
     for alias, source in thread.sources.items():
         if alias != primary_alias and alias not in lookup_dfs:
             sources_map[alias] = _read_source_via_registry(
-                spark, alias, source, connections, cache_registry
+                spark, alias, source, registry, cache_registry
             )
     sources_map.update(lookup_dfs)
     return sources_map
@@ -890,7 +890,7 @@ def _read_cdc_window(
     cdc: CdcConfig,
     prior_state: WatermarkState | None,
     cleanup: _ThreadCleanup,
-    connections: dict[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry,
 ) -> tuple[Any, str | None]:
     """Read and persist the primary Source's CDC change window.
 
@@ -928,7 +928,7 @@ def _read_cdc_window(
         last_version,
         load_config=load,
         prior_state=prior_state,
-        registry=ConnectionRegistry(connections),
+        registry=registry,
         compute_hwm=False,
     )
     # Persist the change window: the version capture, the
@@ -1438,35 +1438,28 @@ def _write_exports(
     thread: Thread,
     written: _WriteOutcome,
     audit_ctx: AuditContext,
-    connections: dict[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry,
 ) -> list[ExportResult]:
     """Write the thread's exports from the write-ready frame.
 
     Raises:
-        ExportError: If an export names an undefined connection, lacks a
-            table for its connection, or aborts on failure.
+        ExportError: If an export's connection can't be resolved (its cause
+            carries the code: ``R201``, ``R203``, ``R204``, ``C403``) or an
+            export aborts on failure.
     """
     export_results: list[ExportResult] = []
     for export in resolve_exports(thread.exports or [], audit_ctx):
         exp = export
         if export.connection:
-            conn_name = export.connection
-            if not connections or conn_name not in connections:
+            try:
+                path = registry.location(export.connection, export.schema_override, export.table)
+            except ConfigLocationError as exc:
                 raise ExportError(
-                    f"Export '{export.name}' references undefined connection '{conn_name}'",
+                    f"Export '{export.name}': {exc}",
                     thread_name=thread.name,
                     export_name=export.name,
                     export_type=export.type,
-                )
-            if export.table is None:
-                raise ExportError(
-                    f"Export '{export.name}' connection requires 'table'",
-                    thread_name=thread.name,
-                    export_name=export.name,
-                )
-            path = ConnectionRegistry(connections).location(
-                conn_name, export.schema_override, export.table
-            )
+                ) from exc
             exp = export.model_copy(update={"path": path})
         result = write_export(spark, written.df, exp, row_count=written.rows_written)
         export_results.append(result)
@@ -1974,7 +1967,7 @@ def _read_source_via_registry(
     spark: SparkSession,
     alias_name: str,
     source: Any,
-    connections: dict[str, OneLakeConnection] | None,
+    registry: ConnectionRegistry,
     cache_registry: CacheManager | None,
 ) -> Any:
     """Serve a source from the weave cache registry, or read it directly.
@@ -1997,13 +1990,13 @@ def _read_source_via_registry(
             connection=source.connection,
             table=source.table,
             schema_override=source.schema_override,
-            connections=connections,
+            registry=registry,
         )
         hit = cache_registry.get(identity)
         if hit is not None:
             logger.debug("Source '%s' served from cache registry", alias_name)
             return apply_source_dedup(hit, source)
-    return read_source(spark, alias_name, source, registry=ConnectionRegistry(connections))
+    return read_source(spark, alias_name, source, registry=registry)
 
 
 def _build_telemetry(

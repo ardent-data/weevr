@@ -545,7 +545,7 @@ def execute_weave(
                                 connection=tgt.connection,
                                 table=tgt.table,
                                 schema_override=tgt.schema_override,
-                                connections=threads[name].connections,
+                                registry=ConnectionRegistry(threads[name].connections),
                             )
                             target_path = tgt.alias or tgt.path or identity
                             if target_path:
