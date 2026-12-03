@@ -432,7 +432,11 @@ def execute_weave(
                     thread_states[name] == "pending"
                     and name in conditions
                     and not evaluate_condition(
-                        conditions[name], spark=spark, params=params, memo=condition_memo
+                        conditions[name],
+                        spark=spark,
+                        params=params,
+                        memo=condition_memo,
+                        diagnostics=weave_diagnostics,
                     )
                 ):
                     thread_states[name] = "skipped"
@@ -1041,8 +1045,10 @@ def execute_loom(
             # Evaluate weave-level condition. Deliberately memo-less:
             # each weave's condition runs once, with weave executions in
             # between, so any carried cache would be stale by construction.
+            # Probe failures (E110) land on the loom node: the weave's own
+            # node does not exist until the weave runs.
             if weave_entry.condition is not None and not evaluate_condition(
-                weave_entry.condition, spark=spark, params=params
+                weave_entry.condition, spark=spark, params=params, diagnostics=loom_diagnostics
             ):
                 logger.debug(
                     "Loom '%s' — weave '%s' skipped (condition: '%s')",

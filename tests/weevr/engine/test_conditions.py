@@ -276,3 +276,86 @@ class TestBuiltinMemo:
         assert evaluate_condition(cond, spark=spark) is True
         assert evaluate_condition(cond, spark=spark) is True
         assert calls["n"] == 2
+
+
+class TestProbeFailure:
+    """A builtin that cannot read its table records E110 and keeps its masked value."""
+
+    @staticmethod
+    def _unreadable(monkeypatch):
+        reads: list[str] = []
+
+        class _Frame:
+            def limit(self, _n):
+                return self
+
+            def count(self):
+                raise RuntimeError("unreadable")
+
+        def read(_spark, path):
+            reads.append(path)
+            return _Frame()
+
+        monkeypatch.setattr(conditions, "delta_table_exists", lambda spark, path: True)
+        monkeypatch.setattr(conditions, "read_delta", read)
+        monkeypatch.setitem(conditions._BUILTIN_FUNCS, "table_empty", conditions._table_empty)
+        monkeypatch.setitem(conditions._BUILTIN_FUNCS, "row_count", conditions._row_count)
+        return reads
+
+    def test_masked_values_kept_and_e110_recorded(self, monkeypatch):
+        """table_empty is True, row_count is 0, each with an E110."""
+        self._unreadable(monkeypatch)
+        found: list = []
+        spark = object()
+        assert (
+            evaluate_condition(
+                ConditionSpec(when="table_empty('t')"),
+                spark=spark,  # type: ignore[arg-type]
+                diagnostics=found,
+            )
+            is True
+        )
+        assert (
+            evaluate_condition(
+                ConditionSpec(when="row_count('t') == 0"),
+                spark=spark,  # type: ignore[arg-type]
+                diagnostics=found,
+            )
+            is True
+        )
+        assert [d.code for d in found] == ["E110", "E110"]
+        assert found[0].expected == ("RuntimeError",)
+
+    def test_failed_probe_is_not_memoized(self, monkeypatch):
+        """A second condition in the group re-probes and records its own E110."""
+        reads = self._unreadable(monkeypatch)
+        memo: dict = {}
+        found: list = []
+        for _ in range(2):
+            evaluate_condition(
+                ConditionSpec(when="table_empty('t')"),
+                spark=object(),  # type: ignore[arg-type]
+                memo=memo,
+                diagnostics=found,
+            )
+        assert reads == ["t", "t"]
+        assert memo == {}
+        assert [d.code for d in found] == ["E110", "E110"]
+
+    def test_successful_probe_still_memoized(self, monkeypatch):
+        """A good result is computed once and reused."""
+        seen: list[str] = []
+        monkeypatch.setitem(
+            conditions._BUILTIN_FUNCS, "row_count", lambda spark, arg: seen.append(arg) or 3
+        )
+        memo: dict = {}
+        found: list = []
+        for _ in range(2):
+            evaluate_condition(
+                ConditionSpec(when="row_count('t') > 1"),
+                spark=object(),  # type: ignore[arg-type]
+                memo=memo,
+                diagnostics=found,
+            )
+        assert seen == ["t"]
+        assert found == []
