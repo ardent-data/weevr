@@ -2544,8 +2544,10 @@ class TestThreadPhaseContract:
             ),
         )
 
-        with pytest.raises(ExecutionError, match="failed unexpectedly") as exc_info:
+        with pytest.raises(ExecutionError) as exc_info:
             execute_thread(spark, thread)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E103"]
+        assert exc_info.value.diagnostics[0].expected == ("RuntimeError",)
         assert exc_info.value.thread_name == "cdc_fail_thread"
         assert str(exc_info.value.cause) == "merge exploded"  # failed at the merge
         assert len(unpersist_spy) >= 1  # the persisted change window was released

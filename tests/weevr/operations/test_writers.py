@@ -1126,10 +1126,11 @@ class TestWriteTargetMergeBatchKeys:
         path = tmp_delta_path("dup_mk_new")
         create_delta_table(spark, path, [{"id": 1, "v": "a"}])
         batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")
-        with pytest.raises(ExecutionError, match="duplicate match keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             write_target(
                 spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["id"]), path
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
         assert self._rows(spark, path) == [(1, "a")]
 
     def test_duplicate_match_key_on_existing_key_fails_before_delta(
@@ -1138,10 +1139,11 @@ class TestWriteTargetMergeBatchKeys:
         path = tmp_delta_path("dup_mk_existing")
         create_delta_table(spark, path, [{"id": 1, "v": "a"}])
         batch = spark.createDataFrame([(1, "x"), (1, "y")], "id long, v string")
-        with pytest.raises(ExecutionError, match="duplicate match keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             write_target(
                 spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["id"]), path
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
         assert self._rows(spark, path) == [(1, "a")]
 
     def test_duplicate_match_key_on_first_write_creates_nothing(
@@ -1151,10 +1153,11 @@ class TestWriteTargetMergeBatchKeys:
 
         path = tmp_delta_path("dup_mk_first")
         batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")
-        with pytest.raises(ExecutionError, match="duplicate match keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             write_target(
                 spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["id"]), path
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
         assert not DeltaTable.isDeltaTable(spark, path)
 
     def test_duplicate_match_key_fails_when_inserts_are_ignored(
@@ -1164,8 +1167,9 @@ class TestWriteTargetMergeBatchKeys:
         create_delta_table(spark, path, [{"id": 1, "v": "a"}])
         batch = spark.createDataFrame([(5, "x"), (5, "y")], "id long, v string")
         config = WriteConfig(mode="merge", match_keys=["id"], on_no_match_target="ignore")
-        with pytest.raises(ExecutionError, match="duplicate match keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             write_target(spark, batch, Target(path=path), config, path)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
 
     def test_null_match_key_rows_still_insert(self, spark: SparkSession, tmp_delta_path) -> None:
         """Documented: a null match key never matches, so each such row is inserted."""

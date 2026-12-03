@@ -229,6 +229,8 @@ class ExecutionError(WeevError):
         step_index: int | None = None,
         step_type: str | None = None,
         source_name: str | None = None,
+        *,
+        diagnostics: Iterable[Diagnostic] | None = None,
     ) -> None:
         """Initialize ExecutionError.
 
@@ -239,8 +241,9 @@ class ExecutionError(WeevError):
             step_index: Zero-based index of the pipeline step that failed.
             step_type: Step type key (e.g. "filter", "join") that failed.
             source_name: Source alias that caused the error.
+            diagnostics: The coded problems behind this error.
         """
-        super().__init__(message, cause)
+        super().__init__(message, cause, diagnostics=diagnostics)
         self.thread_name = thread_name
         self.step_index = step_index
         self.step_type = step_type

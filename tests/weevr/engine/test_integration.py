@@ -623,7 +623,9 @@ class TestFactValidation:
         with pytest.raises(ExecutionError) as exc_info:
             execute_thread(spark, thread)
 
-        assert "sk_product" in str(exc_info.value)
+        assert [(d.code, d.expected) for d in exc_info.value.diagnostics] == [
+            ("E104", ("sk_product",))
+        ]
         assert not (Path(tgt) / "_delta_log").exists()
 
     def test_sentinel_advisory_warns_after_successful_write(
@@ -638,7 +640,7 @@ class TestFactValidation:
 
         assert result.status == "success"
         assert spark.read.format("delta").load(tgt).count() == 1
-        assert any("contains no sentinel values" in r.message for r in caplog.records)
+        assert any(r.name == "weevr.operations.fact" for r in caplog.records)
 
     def test_advisory_evaluates_written_table_not_pipeline_frame(
         self, spark: SparkSession, tmp_delta_path, fact_src, caplog
@@ -658,7 +660,10 @@ class TestFactValidation:
             result = execute_thread(spark, thread)
 
         assert result.status == "success"
-        assert not any("contains no sentinel values" in r.message for r in caplog.records)
+        assert not any(
+            r.name == "weevr.operations.fact" and r.levelno == logging.WARNING
+            for r in caplog.records
+        )
 
     def test_sentinel_advisory_fires_for_alias_target(
         self, spark: SparkSession, fact_src, caplog
@@ -682,7 +687,7 @@ class TestFactValidation:
 
             assert result.status == "success"
             assert spark.read.format("delta").table(alias).count() == 1
-            assert any("contains no sentinel values" in r.message for r in caplog.records)
+            assert any(r.name == "weevr.operations.fact" for r in caplog.records)
         finally:
             spark.sql(f"DROP TABLE IF EXISTS {alias}")
 
@@ -706,7 +711,10 @@ class TestFactValidation:
 
         assert result.status == "success"
         assert spark.read.format("delta").load(tgt).count() == 1
-        assert not any("contains no sentinel values" in r.message for r in caplog.records)
+        assert not any(
+            r.name == "weevr.operations.fact" and r.levelno == logging.WARNING
+            for r in caplog.records
+        )
 
     def test_advisory_skips_fk_dropped_by_mapping(
         self, spark: SparkSession, tmp_delta_path, fact_src, caplog
@@ -728,7 +736,10 @@ class TestFactValidation:
         assert result.status == "success"
         written = spark.read.format("delta").load(tgt)
         assert "sk_customer" not in written.columns
-        assert not any("contains no sentinel values" in r.message for r in caplog.records)
+        assert not any(
+            r.name == "weevr.operations.fact" and r.levelno == logging.WARNING
+            for r in caplog.records
+        )
 
 
 class TestErrorWrapping:

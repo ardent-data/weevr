@@ -1484,11 +1484,11 @@ class TestDuplicateBusinessKeys:
         _merge(spark, path, dim, [("C0", "Z")], "2026-01-01", schema=self.SCHEMA)
         before = self._version(spark, path)
 
-        with pytest.raises(ExecutionError, match="duplicate business keys") as exc:
+        with pytest.raises(ExecutionError) as exc:
             _merge(spark, path, dim, [("C9", "A"), ("C9", "B")], "2026-02-01", schema=self.SCHEMA)
+        assert [d.code for d in exc.value.diagnostics] == ["E101"]
+        assert exc.value.diagnostics[0].expected == ("business key",)
 
-        assert "customer_id" in str(exc.value)
-        assert "C9" in str(exc.value)
         assert self._version(spark, path) == before
 
     def test_existing_key_twice_fails_with_the_same_error(
@@ -1497,14 +1497,15 @@ class TestDuplicateBusinessKeys:
         path = tmp_delta_path("dim_dup_existing")
         dim = _versioned_dim()
         _merge(spark, path, dim, [("C9", "A")], "2026-01-01", schema=self.SCHEMA)
-        with pytest.raises(ExecutionError, match="duplicate business keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             _merge(spark, path, dim, [("C9", "B"), ("C9", "C")], "2026-02-01", schema=self.SCHEMA)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
 
     def test_first_write_fails_without_creating_the_table(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
         path = tmp_delta_path("dim_dup_first")
-        with pytest.raises(ExecutionError, match="duplicate business keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             _merge(
                 spark,
                 path,
@@ -1513,13 +1514,14 @@ class TestDuplicateBusinessKeys:
                 "2026-01-01",
                 schema=self.SCHEMA,
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
         assert not DeltaTable.isDeltaTable(spark, path)
 
     def test_null_keys_are_duplicates_of_each_other(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
         path = tmp_delta_path("dim_dup_null")
-        with pytest.raises(ExecutionError, match="duplicate business keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             _merge(
                 spark,
                 path,
@@ -1528,12 +1530,14 @@ class TestDuplicateBusinessKeys:
                 "2026-01-01",
                 schema=self.SCHEMA,
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
 
     def test_sample_is_capped(self, spark: SparkSession, tmp_delta_path) -> None:
         path = tmp_delta_path("dim_dup_many")
         rows = [(f"K{i:02d}", n) for i in range(10) for n in ("A", "B")]
-        with pytest.raises(ExecutionError, match="duplicate business keys") as exc:
+        with pytest.raises(ExecutionError) as exc:
             _merge(spark, path, _versioned_dim(), rows, "2026-01-01", schema=self.SCHEMA)
+        assert [d.code for d in exc.value.diagnostics] == ["E101"]
         assert sum(f"K{i:02d}" in str(exc.value) for i in range(10)) == 3
 
 

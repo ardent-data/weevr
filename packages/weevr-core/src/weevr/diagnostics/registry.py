@@ -102,6 +102,16 @@ def _platform_warning(code: str, name: str, summary: str, **kwargs: Any) -> Regi
     return RegistryEntry(code, name, Category.PLATFORM, Severity.WARNING, summary, **kwargs)
 
 
+def _data(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A data-category entry with error severity."""
+    return RegistryEntry(code, name, Category.DATA, Severity.ERROR, summary, **kwargs)
+
+
+def _data_warning(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A data-category entry with warning severity."""
+    return RegistryEntry(code, name, Category.DATA, Severity.WARNING, summary, **kwargs)
+
+
 _ENTRIES: tuple[RegistryEntry, ...] = (
     # C0xx — reading and parsing a config file
     _config("C001", "config-file-not-found", "The config file does not exist."),
@@ -593,10 +603,43 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A source's existence could not be checked, because probing its location failed.",
     ),
     # E1xx — execution
+    _platform(
+        "E101",
+        "duplicate-batch-keys",
+        "A merge batch has duplicate business keys or match keys.",
+    ),
+    _platform("E102", "null-batch-keys", "A CDC window has rows with null match keys."),
+    _platform(
+        "E103",
+        "execution-failed",
+        "An uncoded exception failed a thread; the exception class is in `expected`.",
+    ),
+    _platform(
+        "E104", "fact-fk-column-missing", "A fact foreign-key column is absent from the output."
+    ),
+    # E110 and E111 are raised by the condition-probe and assertion error paths.
+    _platform_warning(
+        "E110", "condition-probe-failed", "A condition builtin could not read its table."
+    ),
+    _platform_warning("E111", "assertion-errored", "An assertion could not be evaluated."),
     _platform_warning(
         "E112", "capture-failed", "A sample, row count or step-stats capture failed."
     ),
     _platform_warning("E113", "observation-harvest-timeout", "An observation read timed out."),
+    _platform_warning(
+        "E114", "fact-sentinel-missing", "A fact foreign-key column holds no sentinel values."
+    ),
+    # Q2xx — validation rules
+    _data(
+        "Q201",
+        "validation-rule-unevaluable",
+        "An error or fatal validation rule cannot be evaluated by Spark.",
+    ),
+    _data_warning(
+        "Q202",
+        "validation-rule-unapplied",
+        "A warn or info validation rule cannot be evaluated by Spark, so it was not applied.",
+    ),
 )
 
 RETIRED_CODES: frozenset[str] = frozenset()

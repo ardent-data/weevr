@@ -9,6 +9,7 @@ from functools import reduce
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
+from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import DataValidationError
 from weevr.model.validation import ValidationRule
 from weevr.telemetry.results import ValidationResult
@@ -29,6 +30,7 @@ class ValidationOutcome:
         warnings: One message per warn- or info-severity rule that Spark
             could not evaluate, naming the rule and the reason. The rule was
             not applied.
+        diagnostics: One ``Q202`` diagnostic per rule in ``warnings``.
         rows_quarantined: Source rows that failed at least one error-severity
             rule. A row failing several rules counts once, while
             ``quarantine_df`` holds one row per failed rule. 0 when results
@@ -41,6 +43,7 @@ class ValidationOutcome:
         "validation_results",
         "has_fatal",
         "warnings",
+        "diagnostics",
         "rows_quarantined",
     )
 
@@ -52,6 +55,7 @@ class ValidationOutcome:
         has_fatal: bool,
         warnings: list[str] | None = None,
         rows_quarantined: int = 0,
+        diagnostics: list[Diagnostic] | None = None,
     ) -> None:
         """Initialize with clean/quarantine splits and validation results."""
         self.clean_df = clean_df
@@ -60,6 +64,7 @@ class ValidationOutcome:
         self.has_fatal = has_fatal
         self.warnings = warnings if warnings is not None else []
         self.rows_quarantined = rows_quarantined
+        self.diagnostics = diagnostics if diagnostics is not None else []
 
 
 def validate_dataframe(
@@ -116,6 +121,7 @@ def validate_dataframe(
     # growing plan.
     tag_exprs: dict[str, Column] = {}
     warnings: list[str] = []
+    unapplied_diagnostics: list[Diagnostic] = []
     for i, rule in enumerate(rules):
         col_name = f"__vr_{i}"
         try:
@@ -125,9 +131,12 @@ def validate_dataframe(
         except Exception as exc:
             reason = _first_line(exc)
             if rule.severity in ("error", "fatal"):
+                text = (
+                    f"Validation rule '{rule.name}' ({rule.severity}) cannot be evaluated: {reason}"
+                )
                 raise DataValidationError(
-                    f"Validation rule '{rule.name}' ({rule.severity}) cannot be evaluated: "
-                    f"{reason}",
+                    text,
+                    diagnostics=[diagnostic("Q201", text, expected=[rule.name])],
                 ) from exc
             message = (
                 f"Validation rule '{rule.name}' ({rule.severity}) cannot be evaluated "
@@ -135,6 +144,7 @@ def validate_dataframe(
             )
             logger.warning(message)
             warnings.append(message)
+            unapplied_diagnostics.append(diagnostic("Q202", message, expected=[rule.name]))
             unapplied.append((i, rule))
             continue
         tag_exprs[col_name] = expr
@@ -167,6 +177,7 @@ def validate_dataframe(
                 validation_results=validation_results,
                 has_fatal=True,
                 warnings=warnings,
+                diagnostics=unapplied_diagnostics,
                 rows_quarantined=rows_quarantined,
             )
 
@@ -179,6 +190,7 @@ def validate_dataframe(
             validation_results=validation_results,
             has_fatal=False,
             warnings=warnings,
+            diagnostics=unapplied_diagnostics,
             rows_quarantined=rows_quarantined,
         )
 
@@ -209,6 +221,7 @@ def validate_dataframe(
         validation_results=validation_results,
         has_fatal=False,
         warnings=warnings,
+        diagnostics=unapplied_diagnostics,
         rows_quarantined=rows_quarantined,
     )
 
