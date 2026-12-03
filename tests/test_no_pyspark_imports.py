@@ -399,3 +399,10 @@ def test_telemetry_payloads_without_engine_wheel() -> None:
     with _block_engine_wheel():
         payloads = importlib.import_module("weevr.telemetry.payloads")
         assert {"HookResult", "LookupResult", "GateResult", "HookStatus"} <= set(dir(payloads))
+
+
+def test_telemetry_tree_without_engine_wheel() -> None:
+    """The run telemetry tree imports in a core-only install."""
+    with _block_engine_wheel():
+        tree = importlib.import_module("weevr.telemetry.tree")
+        assert {"RunTelemetry", "LoomNode", "WeaveNode", "ThreadNode"} <= set(dir(tree))

@@ -730,7 +730,7 @@ class TestTraceGating:
         assert result.status == "success"
         assert result.telemetry is not None
         assert result.weave_results[0].telemetry is None
-        assert "w1" not in result.telemetry.weave_telemetry
+        assert "w1" not in result.telemetry.weaves
 
     @patch("weevr.engine.runner.execute_thread")
     def test_loom_trace_false_still_runs_hooks(self, mock_exec):
@@ -810,6 +810,35 @@ class TestWeaveTelemetry:
         assert result.status == "success"
         assert result.telemetry is None
 
+    @patch("weevr.engine.runner.execute_thread")
+    def test_weave_node_carries_hook_spans_not_thread_spans(self, mock_exec):
+        """Spans under the weave span outside its threads become the node's child spans."""
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("tel_weave", threads, _entries("A"))
+        weave = Weave.model_validate(
+            {
+                "config_version": "2.0",
+                "name": "tel_weave",
+                "threads": ["A"],
+                "pre_steps": [{"type": "log_message", "message": "starting"}],
+            }
+        )
+
+        collector = SpanCollector(generate_trace_id())
+        result = execute_weave(
+            _MOCK_SPARK, plan, threads, collector=collector, pre_steps=weave.pre_steps
+        )
+
+        assert result.telemetry is not None
+        assert [s.name for s in result.telemetry.child_spans] == ["hook:pre:log_message"]
+        assert all(
+            s.parent_span_id == result.telemetry.span.span_id for s in result.telemetry.child_spans
+        )
+
 
 class TestLoomTelemetry:
     @patch("weevr.engine.runner.execute_thread")
@@ -829,8 +858,8 @@ class TestLoomTelemetry:
         assert result.telemetry.span.name == "loom:l"
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_loom_telemetry_contains_weave_telemetry(self, mock_exec):
-        """LoomTelemetry aggregates weave-level telemetry."""
+    def test_loom_node_contains_weave_nodes(self, mock_exec):
+        """The loom node holds a node per weave."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
 
         loom = Loom.model_validate({"name": "l", "config_version": "2.0", "weaves": ["w1", "w2"]})
@@ -845,8 +874,8 @@ class TestLoomTelemetry:
         result = execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
         assert result.telemetry is not None
-        assert "w1" in result.telemetry.weave_telemetry
-        assert "w2" in result.telemetry.weave_telemetry
+        assert "w1" in result.telemetry.weaves
+        assert "w2" in result.telemetry.weaves
 
 
 # ---------------------------------------------------------------------------

@@ -1565,8 +1565,8 @@ def render_timeline_svg(
 
     Args:
         weave_result: A WeaveResult with thread_results and telemetry.
-        hook_results: Hook execution results (from WeaveTelemetry).
-        lookup_results: Lookup materialization results (from WeaveTelemetry).
+        hook_results: Hook execution results (from the WeaveNode).
+        lookup_results: Lookup materialization results (from the WeaveNode).
         dark: Force dark (``True``) or light (``False``) palette. ``None``
             uses ``prefers-color-scheme`` media query (default).
 
@@ -1735,7 +1735,7 @@ def render_timeline_svg(
 
 def render_waterfall_svg(
     thread_result: Any,
-    thread_telemetry: Any | None,
+    thread_node: Any | None,
     mode: str = "execute",
     *,
     dark: bool | None = None,
@@ -1751,7 +1751,7 @@ def render_waterfall_svg(
 
     Args:
         thread_result: A ThreadResult (used for rows_written).
-        thread_telemetry: ThreadTelemetry with row counts and export_results.
+        thread_node: ThreadNode with row counts and export_results.
         mode: ``"execute"`` or ``"preview"``.
         dark: Force dark (``True``) or light (``False``) palette. ``None``
             uses ``prefers-color-scheme`` media query (default).
@@ -1770,11 +1770,11 @@ def render_waterfall_svg(
     rows_quarantined = 0
     rows_written = getattr(thread_result, "rows_written", 0)
     export_results: list[Any] = []
-    if thread_telemetry:
-        rows_read = getattr(thread_telemetry, "rows_read", 0)
-        rows_after = getattr(thread_telemetry, "rows_after_transforms", 0)
-        rows_quarantined = getattr(thread_telemetry, "rows_quarantined", 0)
-        export_results = getattr(thread_telemetry, "export_results", [])
+    if thread_node:
+        rows_read = getattr(thread_node, "rows_read", 0)
+        rows_after = getattr(thread_node, "rows_after_transforms", 0)
+        rows_quarantined = getattr(thread_node, "rows_quarantined", 0)
+        export_results = getattr(thread_node, "export_results", [])
 
     # Sankey layout constants
     col_w = 110  # width of each stage column
@@ -2390,7 +2390,7 @@ def render_plan_html(
     parts.append(_render_connections_table(getattr(result, "connection_bindings", ())))
 
     # Resolved parameters
-    telemetry = getattr(result, "telemetry", None)
+    telemetry = _root_telemetry(result)
     if telemetry:
         parts.append(_render_params_table(getattr(telemetry, "resolved_params", None)))
 
@@ -3045,6 +3045,15 @@ def _render_execute_thread_detail(
     return "\n".join(parts)
 
 
+def _root_telemetry(result: Any) -> Any:
+    """Return the root node of a result's telemetry tree, or None without telemetry.
+
+    ``RunResult.telemetry`` is a ``RunTelemetry``; the renderers read the node
+    of the config that ran (its ``root``).
+    """
+    return getattr(getattr(result, "telemetry", None), "root", None)
+
+
 def _render_execute_html(result: Any) -> str:
     """Render a styled HTML report for execute mode results."""
     parts: list[str] = [f'<div style="{_S_CONTAINER}">']
@@ -3056,7 +3065,7 @@ def _render_execute_html(result: Any) -> str:
     duration_ms = getattr(result, "duration_ms", 0) or 0
     warnings: list[str] = getattr(result, "warnings", []) or []
     detail = getattr(result, "detail", None)
-    telemetry = getattr(result, "telemetry", None)
+    telemetry = _root_telemetry(result)
     resolved = getattr(result, "thread_models", None) or {}
 
     parts.append(f'<h3 style="{_S_H3}">Execution Summary</h3>')
@@ -3118,7 +3127,7 @@ def _render_execute_html(result: Any) -> str:
         # Render timeline for each weave in the loom
         weave_results = getattr(detail, "weave_results", []) or []
         loom_telem = telemetry
-        weave_telem_map = getattr(loom_telem, "weave_telemetry", {}) or {}
+        weave_telem_map = getattr(loom_telem, "weaves", {}) or {}
         for wr in weave_results:
             wname = getattr(wr, "weave_name", "")
             wt = weave_telem_map.get(wname)
@@ -3180,7 +3189,7 @@ def _render_execute_html(result: Any) -> str:
         # Two-level collapse for loom: weave → thread
         weave_results = getattr(detail, "weave_results", []) or []
         loom_telem = telemetry
-        weave_telem_map = getattr(loom_telem, "weave_telemetry", {}) or {}
+        weave_telem_map = getattr(loom_telem, "weaves", {}) or {}
         for wr in weave_results:
             wname = getattr(wr, "weave_name", "")
             wr_status = str(getattr(wr, "status", ""))
@@ -3199,7 +3208,7 @@ def _render_execute_html(result: Any) -> str:
                 parts.append(_render_hook_results_table(getattr(wt, "hook_results", None)))
                 parts.append(_render_lookup_results_table(getattr(wt, "lookup_results", None)))
             # Per-thread details within weave
-            wt_thread_telem = getattr(wt, "thread_telemetry", {}) or {} if wt else {}
+            wt_thread_telem = getattr(wt, "threads", {}) or {} if wt else {}
             for wtr in getattr(wr, "thread_results", []):
                 tname = getattr(wtr, "thread_name", "")
                 t_telem = wt_thread_telem.get(tname) or getattr(wtr, "telemetry", None)
@@ -3241,7 +3250,7 @@ def _render_validate_html(result: Any) -> str:
     diagnostics = getattr(result, "diagnostics", None) or []
     validation_errors = [str(d) for d in diagnostics if d.is_error]
     warnings: list[str] = getattr(result, "warnings", []) or []
-    telemetry = getattr(result, "telemetry", None)
+    telemetry = _root_telemetry(result)
     resolved = getattr(result, "thread_models", None) or {}
 
     parts.append(f'<h3 style="{_S_H3}">Validation Summary</h3>')
@@ -3354,7 +3363,7 @@ def _render_preview_html(result: Any) -> str:
     # weevr.result lazily imports this module, so any import edge back
     # would be cyclic).
     preview_meta: dict[str, dict[str, Any]] = getattr(result, "preview_metadata", None) or {}
-    telemetry = getattr(result, "telemetry", None)
+    telemetry = _root_telemetry(result)
     resolved = getattr(result, "thread_models", None) or {}
     warnings: list[str] = getattr(result, "warnings", []) or []
 

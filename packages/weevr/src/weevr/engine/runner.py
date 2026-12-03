@@ -41,13 +41,9 @@ from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.telemetry.collector import SpanCollector
 from weevr.telemetry.logging import configure_logging
 from weevr.telemetry.payloads import HookResult, LookupResult
-from weevr.telemetry.results import (
-    ColumnSetResult,
-    LoomTelemetry,
-    ThreadTelemetry,
-    WeaveTelemetry,
-)
+from weevr.telemetry.results import ColumnSetResult
 from weevr.telemetry.span import SpanStatus, generate_trace_id
+from weevr.telemetry.tree import LoomNode, ThreadNode, WeaveNode
 
 logger = logging.getLogger(__name__)
 
@@ -665,7 +661,7 @@ def execute_weave(
     duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
 
     # Build weave telemetry from thread results
-    weave_telemetry = _build_weave_telemetry(
+    weave_node = _build_weave_telemetry(
         span_name,
         thread_results,
         collector,
@@ -689,7 +685,7 @@ def execute_weave(
         thread_results=thread_results,
         threads_skipped=threads_skipped,
         duration_ms=duration_ms,
-        telemetry=weave_telemetry,
+        telemetry=weave_node,
     )
 
 
@@ -702,8 +698,12 @@ def _build_weave_telemetry(
     column_set_results: list[ColumnSetResult] | None = None,
     variables: dict[str, Any] | None = None,
     resolved_params: dict[str, Any] | None = None,
-) -> WeaveTelemetry | None:
-    """Build WeaveTelemetry from thread results."""
+) -> WeaveNode | None:
+    """Build the weave's telemetry node from its thread results.
+
+    The node's child spans are the collector's spans recorded under the
+    weave span outside its threads (hook, lookup and column-set spans).
+    """
     if collector is None:
         return None
 
@@ -725,14 +725,17 @@ def _build_weave_telemetry(
             status=SpanStatus.OK,
         )
 
-    thread_telemetry: dict[str, ThreadTelemetry] = {}
+    threads: dict[str, ThreadNode] = {}
     for tr in thread_results:
         if tr.telemetry is not None:
-            thread_telemetry[tr.thread_name] = tr.telemetry
+            threads[tr.thread_name] = tr.telemetry
 
-    return WeaveTelemetry(
+    return WeaveNode(
         span=weave_span,
-        thread_telemetry=thread_telemetry,
+        child_spans=collector.descendants(
+            weave_span.span_id, exclude={t.span.span_id for t in threads.values()}
+        ),
+        threads=threads,
         hook_results=hook_results or [],
         lookup_results=lookup_results or [],
         column_set_results=column_set_results or [],
@@ -1068,8 +1071,12 @@ def _build_loom_telemetry(
     weave_results: list[WeaveResult],
     collector: SpanCollector,
     resolved_params: dict[str, Any] | None = None,
-) -> LoomTelemetry:
-    """Build LoomTelemetry from weave results."""
+) -> LoomNode:
+    """Build the loom's telemetry node from its weave results.
+
+    The node's child spans are the collector's spans recorded under the
+    loom span outside its weaves (loom hook, lookup and column-set spans).
+    """
     from weevr.telemetry.span import ExecutionSpan, generate_span_id
 
     # Find the loom span from the collector
@@ -1088,13 +1095,16 @@ def _build_loom_telemetry(
             status=SpanStatus.OK,
         )
 
-    weave_telemetry: dict[str, WeaveTelemetry] = {}
+    weaves: dict[str, WeaveNode] = {}
     for wr in weave_results:
         if wr.telemetry is not None:
-            weave_telemetry[wr.weave_name] = wr.telemetry
+            weaves[wr.weave_name] = wr.telemetry
 
-    return LoomTelemetry(
+    return LoomNode(
         span=loom_span,
-        weave_telemetry=weave_telemetry,
+        child_spans=collector.descendants(
+            loom_span.span_id, exclude={w.span.span_id for w in weaves.values()}
+        ),
+        weaves=weaves,
         resolved_params=resolved_params,
     )

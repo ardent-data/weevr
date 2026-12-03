@@ -181,13 +181,14 @@ result = ctx.run("staging/stg_customers.thread")
 print(result.status)  # "success", "failure", or "partial"
 
 # Access per-rule results through telemetry (thread-level runs).
-# For weave/loom runs, drill into nested telemetry:
-# result.telemetry.weave_telemetry["name"].thread_telemetry["name"]
+# For weave/loom runs, drill into the nested nodes:
+# result.telemetry.root.weaves["name"].threads["name"]
 if result.telemetry:
-    for vr in result.telemetry.validation_results:
+    thread = result.telemetry.root
+    for vr in thread.validation_results:
         print(f"{vr.rule_name}: {vr.rows_passed} passed, {vr.rows_failed} failed")
 
-    for ar in result.telemetry.assertion_results:
+    for ar in thread.assertion_results:
         print(f"{ar.assertion_type}: {'PASS' if ar.passed else 'FAIL'} - {ar.details}")
 ```
 

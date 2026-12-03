@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from weevr.model.base import FrozenBase
-from weevr.telemetry.results import LoomTelemetry, ThreadTelemetry, WeaveTelemetry
+from weevr.telemetry.tree import LoomNode, ThreadNode, WeaveNode
 
 
 class ThreadResult(FrozenBase):
@@ -20,7 +20,8 @@ class ThreadResult(FrozenBase):
             the engine's own commit (unknown, never a false 0).
         write_mode: The write mode used (``"overwrite"``, ``"append"``, or ``"merge"``).
         target_path: Physical path of the Delta table that was written.
-        telemetry: Thread-level telemetry with validation/assertion results and row counts.
+        telemetry: The thread's telemetry node: span, validation/assertion results
+            and row counts.
         skip_reason: The condition expression that caused the thread to be skipped.
         error: Error message when the thread failed, ``None`` on success or skip.
         output_schema: Column names and Spark data types captured from the output
@@ -42,7 +43,7 @@ class ThreadResult(FrozenBase):
     rows_written: int | None
     write_mode: str
     target_path: str
-    telemetry: ThreadTelemetry | None = None
+    telemetry: ThreadNode | None = None
     skip_reason: str | None = None
     error: str | None = None
     output_schema: list[tuple[str, str]] | None = None
@@ -66,7 +67,7 @@ class WeaveResult(FrozenBase):
         thread_results: Results for each thread that was executed (not skipped).
         threads_skipped: Names of threads that were skipped due to upstream failure.
         duration_ms: Wall-clock duration of the weave execution in milliseconds.
-        telemetry: Weave-level telemetry aggregated from thread telemetry.
+        telemetry: The weave's telemetry node, with its thread nodes.
         skip_reason: The condition expression that caused the weave to be skipped.
     """
 
@@ -75,7 +76,7 @@ class WeaveResult(FrozenBase):
     thread_results: list[ThreadResult]
     threads_skipped: list[str]
     duration_ms: int
-    telemetry: WeaveTelemetry | None = None
+    telemetry: WeaveNode | None = None
     skip_reason: str | None = None
 
 
@@ -89,11 +90,11 @@ class LoomResult(FrozenBase):
         loom_name: Name of the loom that was executed.
         weave_results: Results for each weave that was executed.
         duration_ms: Wall-clock duration of the loom execution in milliseconds.
-        telemetry: Loom-level telemetry aggregated from weave telemetry.
+        telemetry: The loom's telemetry node, with its weave nodes.
     """
 
     status: Literal["success", "failure", "partial"]
     loom_name: str
     weave_results: list[WeaveResult]
     duration_ms: int
-    telemetry: LoomTelemetry | None = None
+    telemetry: LoomNode | None = None

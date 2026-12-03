@@ -1,6 +1,6 @@
 """Span collector — mutable accumulator for execution spans."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 
 from weevr.telemetry.span import (
@@ -150,3 +150,34 @@ class SpanCollector:
     def get_spans(self) -> list[ExecutionSpan]:
         """Return all collected spans."""
         return list(self._spans)
+
+    def descendants(
+        self, span_id: str, exclude: Collection[str] = frozenset()
+    ) -> list[ExecutionSpan]:
+        """Return the spans recorded under *span_id*, in collection order.
+
+        Walks parent links transitively. A span whose id is in *exclude* is
+        left out together with everything under it — used to leave another
+        tree node's span (a weave's threads) to that node.
+
+        Args:
+            span_id: The span whose descendants to return.
+            exclude: Span ids to leave out, subtree included.
+
+        Returns:
+            Every collected span with *span_id* as an ancestor, except the
+            excluded subtrees.
+        """
+        by_parent: dict[str, list[ExecutionSpan]] = {}
+        for span in self._spans:
+            if span.parent_span_id is not None:
+                by_parent.setdefault(span.parent_span_id, []).append(span)
+        found: set[str] = set()
+        pending = [span_id]
+        while pending:
+            for child in by_parent.get(pending.pop(), []):
+                if child.span_id in exclude or child.span_id in found:
+                    continue
+                found.add(child.span_id)
+                pending.append(child.span_id)
+        return [s for s in self._spans if s.span_id in found]

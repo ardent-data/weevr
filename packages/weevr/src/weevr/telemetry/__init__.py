@@ -2,7 +2,7 @@
 
 
 # Federated namespace: weevr.telemetry splits across two wheels —
-# contract types (results, span, trace, events) live in weevr-core
+# contract types (results, span, tree, events) live in weevr-core
 # while runtime helpers (collector, logging) and this package's
 # __init__.py stay engine-side. The eager imports below pull in
 # weevr-core's contributions, so __path__ must include the core's
@@ -62,10 +62,7 @@ from weevr.telemetry.payloads import (  # noqa: E402
 from weevr.telemetry.results import (  # noqa: E402
     AssertionResult,
     ExportResult,
-    LoomTelemetry,
-    ThreadTelemetry,
     ValidationResult,
-    WeaveTelemetry,
 )
 from weevr.telemetry.span import (  # noqa: E402
     ExecutionSpan,
@@ -74,7 +71,13 @@ from weevr.telemetry.span import (  # noqa: E402
     generate_span_id,
     generate_trace_id,
 )
-from weevr.telemetry.trace import LoomTrace, ThreadTrace, WeaveTrace  # noqa: E402
+from weevr.telemetry.tree import (  # noqa: E402
+    LoomNode,
+    RunTelemetry,
+    TelemetryNode,
+    ThreadNode,
+    WeaveNode,
+)
 
 __all__ = [
     # Span model
@@ -101,11 +104,10 @@ __all__ = [
     "ValidationResult",
     "AssertionResult",
     "ExportResult",
-    "ThreadTelemetry",
-    "WeaveTelemetry",
-    "LoomTelemetry",
-    # Trace
-    "ThreadTrace",
-    "WeaveTrace",
-    "LoomTrace",
+    # Telemetry tree
+    "RunTelemetry",
+    "TelemetryNode",
+    "LoomNode",
+    "WeaveNode",
+    "ThreadNode",
 ]

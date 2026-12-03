@@ -3384,7 +3384,10 @@ class TestContextExecuteFromSource:
         assert result.status == "success", result.summary()
         assert result.source_kind == "in_memory"
         assert result.telemetry is not None
-        assert result.telemetry.span.attributes["weevr.source_kind"] == "in_memory"
+        assert result.telemetry.source_kind == "in_memory"
+        assert result.telemetry.trace_id == result.telemetry.root.span.trace_id
+        assert result.telemetry.root.kind == ref.split("/")[0][:-1]
+        assert result.telemetry.root.span.attributes["weevr.source_kind"] == "in_memory"
 
     def test_validate_from_memory(self, spark: SparkSession, tmp_path: Path, id_val_src: str):
         source = self._source(tmp_path, id_val_src, str(tmp_path / "tgt_mem_v"))
@@ -3515,7 +3518,8 @@ class TestCorrelationIdOnSpans:
         assert result.status == "success"
         assert result.correlation_id == correlation_id
         assert result.telemetry is not None
-        attributes = result.telemetry.span.attributes
+        assert result.telemetry.correlation_id == correlation_id
+        attributes = result.telemetry.root.span.attributes
         if correlation_id is None:
             assert "weevr.correlation_id" not in attributes
         else:

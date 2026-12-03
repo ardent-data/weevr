@@ -167,7 +167,7 @@ Thread execution is orchestrated at two levels:
    parameters; connection-backed sets resolve through the scope's
    `ConnectionRegistry` (its effective connections, read from the
    resolved config tree, plus the session seed). Results are captured in
-   `WeaveTelemetry.column_set_results`.
+   `WeaveNode.column_set_results`.
 5. **Thread execution** — Parallel groups are processed
    sequentially. At each group's top, thread conditions evaluate
    (fresh per group, memoized within it); threads whose condition

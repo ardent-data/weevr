@@ -85,8 +85,9 @@ from weevr.operations.writers import (
 )
 from weevr.state import WatermarkState, WatermarkStore, resolve_store
 from weevr.telemetry.collector import SpanBuilder, SpanCollector
-from weevr.telemetry.results import ExportResult, ThreadTelemetry
+from weevr.telemetry.results import ExportResult
 from weevr.telemetry.span import ExecutionSpan, SpanStatus, generate_span_id, generate_trace_id
+from weevr.telemetry.tree import ThreadNode
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +188,7 @@ def execute_thread(
         weave_lookups: The enclosing weave's effective lookup definitions.
             Used only when ``scope`` is not given.
         resolved_params: Runtime parameter values for telemetry capture.
-            Stored on ThreadTelemetry for thread-level runs.
+            Stored on the ThreadNode for thread-level runs.
         loom_name: Loom name for audit column context variables.
         weave_name: Weave name for audit column context variables.
             Derived from the prefix of ``thread.qualified_key`` when not
@@ -2037,11 +2038,17 @@ def _build_telemetry(
     drift_mode: str | None = None,
     drift_action_taken: str | None = None,
     step_stats: dict[str, dict[str, Any]] | None = None,
-) -> ThreadTelemetry:
-    """Build ThreadTelemetry and finalize the span if a builder is active."""
+) -> ThreadNode:
+    """Build the thread's telemetry node and finalize the span if a builder is active.
+
+    The node's child spans are the collector's spans recorded under the
+    thread span (CTE spans, for example).
+    """
+    child_spans: list[ExecutionSpan] = []
     if span_builder is not None:
         span = span_builder.finish(status=status)
         if collector is not None:
+            child_spans = collector.descendants(span.span_id)
             collector.add_span(span)
     else:
         span = ExecutionSpan(
@@ -2053,8 +2060,9 @@ def _build_telemetry(
             end_time=datetime.now(UTC),
         )
 
-    return ThreadTelemetry(
+    return ThreadNode(
         span=span,
+        child_spans=child_spans,
         validation_results=validation_results,
         assertion_results=assertion_results,
         rows_read=rows_read,

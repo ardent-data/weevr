@@ -134,3 +134,36 @@ class TestSpanCollector:
 
         spans = collector.get_spans()
         assert spans[1].parent_span_id == spans[0].span_id
+
+
+class TestDescendants:
+    def _tree(self) -> tuple[SpanCollector, dict[str, str]]:
+        collector = SpanCollector(generate_trace_id())
+        ids: dict[str, str] = {}
+
+        def add(name: str, parent: str | None) -> None:
+            builder = collector.start_span(name, ids.get(parent) if parent else None)
+            ids[name] = builder.span_id
+            collector.add_span(builder.finish())
+
+        add("weave", None)
+        add("hook", "weave")
+        add("thread", "weave")
+        add("cte", "thread")
+        add("other_root", None)
+        add("nested", "hook")
+        return collector, ids
+
+    def test_returns_transitive_children_in_collection_order(self) -> None:
+        collector, ids = self._tree()
+        names = [s.name for s in collector.descendants(ids["weave"])]
+        assert names == ["hook", "thread", "cte", "nested"]
+
+    def test_excluded_subtrees_are_left_out(self) -> None:
+        collector, ids = self._tree()
+        names = [s.name for s in collector.descendants(ids["weave"], exclude={ids["thread"]})]
+        assert names == ["hook", "nested"]
+
+    def test_unknown_span_has_no_descendants(self) -> None:
+        collector, _ = self._tree()
+        assert collector.descendants("f" * 16) == []

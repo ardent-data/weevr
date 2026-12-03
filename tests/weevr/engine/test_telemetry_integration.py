@@ -117,8 +117,8 @@ class TestWeaveExecutionIntegration:
         assert result.telemetry.span.name == "weave:val_weave"
 
         # Thread telemetry should be in weave telemetry
-        assert "val_thread" in result.telemetry.thread_telemetry
-        t_tel = result.telemetry.thread_telemetry["val_thread"]
+        assert "val_thread" in result.telemetry.threads
+        t_tel = result.telemetry.threads["val_thread"]
         assert t_tel.rows_read == 2
         assert t_tel.rows_written == 1  # 1 clean row
         assert t_tel.rows_quarantined == 1
@@ -162,7 +162,7 @@ class TestWeaveExecutionIntegration:
         result = execute_weave(spark, plan, threads, collector=collector)
 
         assert result.telemetry is not None
-        t_tel = result.telemetry.thread_telemetry["recon_thread"]
+        t_tel = result.telemetry.threads["recon_thread"]
         assert t_tel.rows_read == 4
         assert t_tel.rows_written == 2
         assert t_tel.rows_quarantined == 2
@@ -193,13 +193,13 @@ class TestLoomExecutionIntegration:
         assert result.telemetry.span.name == "loom:test_loom"
 
         # Weave telemetry nested
-        assert "w1" in result.telemetry.weave_telemetry
-        w_tel = result.telemetry.weave_telemetry["w1"]
+        assert "w1" in result.telemetry.weaves
+        w_tel = result.telemetry.weaves["w1"]
         assert w_tel.span.name == "weave:w1"
 
         # Thread telemetry nested inside weave
-        assert "loom_thread" in w_tel.thread_telemetry
-        t_tel = w_tel.thread_telemetry["loom_thread"]
+        assert "loom_thread" in w_tel.threads
+        t_tel = w_tel.threads["loom_thread"]
         assert t_tel.rows_read == 3
         assert t_tel.rows_written == 3
 
@@ -236,7 +236,7 @@ class TestLoomExecutionIntegration:
         assert result.telemetry is not None
 
         # Navigate telemetry hierarchy
-        t_tel = result.telemetry.weave_telemetry["scoring"].thread_telemetry["scored_thread"]
+        t_tel = result.telemetry.weaves["scoring"].threads["scored_thread"]
         assert t_tel.rows_read == 3
         assert t_tel.rows_written == 2
         assert t_tel.rows_quarantined == 1
