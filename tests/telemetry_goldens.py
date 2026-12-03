@@ -22,7 +22,7 @@ NODE_SPAN_PREFIXES = ("loom:", "weave:", "thread:")
 
 
 def span_structure(spans: list[Any]) -> list[dict[str, Any]]:
-    """Reduce spans to name, parent name, status, attribute keys and events, sorted."""
+    """Reduce spans to name, parent name, status, attribute keys, links and events, sorted."""
     by_id = {s.span_id: s.name for s in spans}
     rows = [
         {
@@ -30,6 +30,16 @@ def span_structure(spans: list[Any]) -> list[dict[str, Any]]:
             "parent": by_id.get(s.parent_span_id) if s.parent_span_id else None,
             "status": str(s.status),
             "attribute_keys": sorted(s.attributes),
+            "links": sorted(
+                [
+                    {
+                        "target": by_id.get(link.span_id, "?"),
+                        "kind": link.attributes.get("weevr.link.kind"),
+                    }
+                    for link in s.links
+                ],
+                key=lambda link: (link["target"], str(link["kind"])),
+            ),
             "events": sorted(
                 [{"name": e.name, "attribute_keys": sorted(e.attributes)} for e in s.events],
                 key=lambda e: e["name"],

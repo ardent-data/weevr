@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -86,7 +87,13 @@ from weevr.operations.writers import (
 from weevr.state import WatermarkState, WatermarkStore, resolve_store
 from weevr.telemetry.collector import SpanBuilder, SpanCollector
 from weevr.telemetry.results import ExportResult
-from weevr.telemetry.span import ExecutionSpan, SpanStatus, generate_span_id, generate_trace_id
+from weevr.telemetry.span import (
+    ExecutionSpan,
+    SpanLink,
+    SpanStatus,
+    generate_span_id,
+    generate_trace_id,
+)
 from weevr.telemetry.tree import ThreadNode
 
 logger = logging.getLogger(__name__)
@@ -149,6 +156,7 @@ def execute_thread(
     cache_registry: CacheManager | None = None,
     uk_memo: UniqueKeyMemo | None = None,
     scope: ScopeRegistries | None = None,
+    links: Sequence[SpanLink] | None = None,
 ) -> ThreadResult:
     """Execute a single thread from sources through transforms to a Delta target.
 
@@ -217,6 +225,9 @@ def execute_thread(
             A miss falls back to a direct read.
         uk_memo: Per-weave validate-exactly-once memo for non-materialized
             ``unique_key`` lookups.
+        links: Links the thread span carries to the spans it depends on or
+            read — upstream threads and lookup materializations. Ignored
+            without a collector.
 
     Returns:
         :class:`ThreadResult` with status, row count, write mode, target path,
@@ -240,6 +251,8 @@ def execute_thread(
         span_builder = collector.start_span(f"thread:{span_label}", parent_span_id=parent_span_id)
         if thread.template_ref:
             span_builder.set_attribute("thread.template_ref", thread.template_ref)
+        for link in links or ():
+            span_builder.add_link(link.span_id, dict(link.attributes))
 
     load_mode = thread.load.mode if thread.load else "full"
 
@@ -510,18 +523,18 @@ def execute_thread(
                 warnings=thread_warnings or None,
             )
 
-        except DataValidationError:
-            _finish_error_span(span_builder, collector)
+        except DataValidationError as exc:
+            _finish_error_span(span_builder, collector, str(exc))
             raise
 
         except (WarpEnforcementError, SchemaDriftError) as exc:
-            _finish_error_span(span_builder, collector)
+            _finish_error_span(span_builder, collector, str(exc))
             if exc.thread_name is None:
                 exc.thread_name = thread.name
             raise
 
         except ExecutionError as exc:
-            _finish_error_span(span_builder, collector)
+            _finish_error_span(span_builder, collector, str(exc))
             if exc.thread_name is None:
                 raise ExecutionError(
                     exc.message,
@@ -533,7 +546,7 @@ def execute_thread(
                 ) from exc
             raise
         except Exception as exc:
-            _finish_error_span(span_builder, collector)
+            _finish_error_span(span_builder, collector, f"{type(exc).__name__}: {exc}")
             raise ExecutionError(
                 f"Thread '{thread.name}' failed unexpectedly",
                 cause=exc,
@@ -1522,10 +1535,14 @@ def _drift_report_dict(drift_report: DriftReport | None) -> dict[str, Any] | Non
     }
 
 
-def _finish_error_span(span_builder: SpanBuilder | None, collector: SpanCollector | None) -> None:
-    """Close the thread span as ERROR and record it with the collector."""
+def _finish_error_span(
+    span_builder: SpanBuilder | None,
+    collector: SpanCollector | None,
+    message: str | None = None,
+) -> None:
+    """Close the thread span as ERROR with *message* and record it with the collector."""
     if span_builder is not None:
-        span = span_builder.finish(status=SpanStatus.ERROR)
+        span = span_builder.finish(status=SpanStatus.ERROR, status_message=message)
         if collector is not None:
             collector.add_span(span)
 

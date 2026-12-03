@@ -304,3 +304,136 @@ class TestFatalValidationIntegration:
         err_spans = [s for s in spans if s.name == "thread:err_thread"]
         assert len(err_spans) == 1
         assert err_spans[0].status == SpanStatus.ERROR
+
+
+class TestSpanLinksIntegration:
+    """The weave DAG shows up as span links."""
+
+    def test_dependent_thread_links_upstream_and_lookup(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src_a = tmp_delta_path("lnk_src_a")
+        tgt_a = tmp_delta_path("lnk_tgt_a")
+        tgt_b = tmp_delta_path("lnk_tgt_b")
+        lk = tmp_delta_path("lnk_lk")
+        create_delta_table(spark, src_a, [{"id": 1}, {"id": 2}])
+        create_delta_table(spark, lk, [{"id": 1, "label": "x"}])
+        thread_a = _make_thread("la", src_a, tgt_a)
+        thread_b = Thread.model_validate(
+            {
+                "name": "lb",
+                "config_version": "2.0",
+                "sources": {
+                    "main": {"type": "delta", "alias": tgt_a},
+                    "lk": {"lookup": "labels"},
+                },
+                "steps": [
+                    {"join": {"source": "lk", "on": [{"left": "id", "right": "id"}]}},
+                ],
+                "target": {"path": tgt_b},
+            }
+        )
+        weave = Weave.model_validate(
+            {
+                "config_version": "2.0",
+                "name": "lw",
+                "threads": ["la", "lb"],
+                "lookups": {
+                    "labels": {"source": {"type": "delta", "alias": lk}, "materialize": True}
+                },
+            }
+        )
+        threads = {"la": thread_a, "lb": thread_b}
+        plan = build_plan("lw", threads, list(weave.threads), lookups=dict(weave.lookups or {}))
+        collector = SpanCollector(generate_trace_id())
+        result = execute_weave(spark, plan, threads, collector=collector, lookups=weave.lookups)
+        assert result.status == "success"
+
+        spans = {s.name: s for s in collector.get_spans()}
+        assert spans["thread:la"].links == []
+        links = {link.attributes["weevr.link.kind"]: link for link in spans["thread:lb"].links}
+        assert links["upstream"].span_id == spans["thread:la"].span_id
+        assert links["lookup"].span_id == spans["lookup:materialize:labels"].span_id
+        assert links["upstream"].trace_id == collector.trace_id
+
+    def test_failed_thread_span_has_status_message(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        tgt = tmp_delta_path("lnk_fail_tgt")
+        collector = SpanCollector(generate_trace_id())
+        thread = _make_thread("failing", "/nonexistent/path/src", tgt)
+        with pytest.raises(Exception):  # noqa: B017
+            execute_thread(spark, thread, collector=collector)
+        span = next(s for s in collector.get_spans() if s.name == "thread:failing")
+        assert span.status == SpanStatus.ERROR
+        assert span.status_message
+
+    def test_loom_lookup_link_ignores_sibling_weave_lookup(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        """A weave-scoped lookup of an earlier weave is not the target of a later weave."""
+        lk1 = tmp_delta_path("lnk2_lk1")
+        lk_loom = tmp_delta_path("lnk2_lk_loom")
+        create_delta_table(spark, lk1, [{"id": 1, "label": "w1"}])
+        create_delta_table(spark, lk_loom, [{"id": 1, "label": "loom"}])
+        src1 = tmp_delta_path("lnk2_src1")
+        src2 = tmp_delta_path("lnk2_src2")
+        create_delta_table(spark, src1, [{"id": 1}])
+        create_delta_table(spark, src2, [{"id": 1}])
+
+        def reader(name: str, src: str, tgt: str) -> Thread:
+            return Thread.model_validate(
+                {
+                    "name": name,
+                    "config_version": "2.0",
+                    "sources": {
+                        "main": {"type": "delta", "alias": src},
+                        "lk": {"lookup": "labels"},
+                    },
+                    "steps": [{"join": {"source": "lk", "on": [{"left": "id", "right": "id"}]}}],
+                    "target": {"path": tgt},
+                }
+            )
+
+        threads = {
+            "r1": reader("r1", src1, tmp_delta_path("lnk2_tgt1")),
+            "r2": reader("r2", src2, tmp_delta_path("lnk2_tgt2")),
+        }
+        loom = Loom.model_validate(
+            {
+                "config_version": "2.0",
+                "name": "lloom",
+                "weaves": ["w1", "w2"],
+                "lookups": {
+                    "labels": {"source": {"type": "delta", "alias": lk_loom}, "materialize": True}
+                },
+            }
+        )
+        w1 = Weave.model_validate(
+            {
+                "config_version": "2.0",
+                "name": "w1",
+                "threads": ["r1"],
+                "lookups": {
+                    "labels": {"source": {"type": "delta", "alias": lk1}, "materialize": True}
+                },
+            }
+        )
+        w2 = Weave.model_validate({"config_version": "2.0", "name": "w2", "threads": ["r2"]})
+        result = execute_loom(
+            spark,
+            loom,
+            {"w1": w1, "w2": w2},
+            {"w1": {"r1": threads["r1"]}, "w2": {"r2": threads["r2"]}},
+        )
+        assert result.status == "success"
+        assert result.telemetry is not None
+        spans = result.telemetry.to_spans()
+        loom_span = next(s for s in spans if s.name.startswith("loom:"))
+        mats = [s for s in spans if s.name == "lookup:materialize:labels"]
+        loom_mat = next(s for s in mats if s.parent_span_id == loom_span.span_id)
+        w1_mat = next(s for s in mats if s.parent_span_id != loom_span.span_id)
+        r1 = next(s for s in spans if s.name == "thread:r1")
+        r2 = next(s for s in spans if s.name == "thread:r2")
+        assert [link.span_id for link in r1.links] == [w1_mat.span_id]
+        assert [link.span_id for link in r2.links] == [loom_mat.span_id]

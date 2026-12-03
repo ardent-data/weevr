@@ -339,7 +339,8 @@ def run_hook_steps(
             else:
                 span_status = SpanStatus.ERROR
                 span.add_event("error", {"message": error_msg or ""})
-            collector.add_span(span.finish(span_status))  # type: ignore[union-attr]
+            message = (error_msg or "") if span_status == SpanStatus.ERROR else None
+            collector.add_span(span.finish(span_status, message))  # type: ignore[union-attr]
 
         result = HookResult(
             step_type=step_type,

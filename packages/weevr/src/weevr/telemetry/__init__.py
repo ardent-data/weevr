@@ -66,7 +66,11 @@ from weevr.telemetry.results import (  # noqa: E402
 )
 from weevr.telemetry.span import (  # noqa: E402
     ExecutionSpan,
+    InstrumentationScope,
+    Resource,
     SpanEvent,
+    SpanKind,
+    SpanLink,
     SpanStatus,
     generate_span_id,
     generate_trace_id,
@@ -83,6 +87,10 @@ __all__ = [
     # Span model
     "ExecutionSpan",
     "SpanEvent",
+    "SpanKind",
+    "SpanLink",
+    "Resource",
+    "InstrumentationScope",
     "SpanStatus",
     "generate_trace_id",
     "generate_span_id",

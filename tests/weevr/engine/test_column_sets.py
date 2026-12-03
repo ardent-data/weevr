@@ -1038,3 +1038,23 @@ class TestYamlColumnSetFile:
 
         assert result.status == "success"
         assert spark.read.format("delta").load(tgt).columns == ["customer_id"]
+
+
+class TestFailedColumnSetSpan:
+    @patch("weevr.engine.column_sets.read_source")
+    def test_error_span_has_status_message(self, mock_read):
+        mock_read.side_effect = RuntimeError("table not found")
+        collector = SpanCollector(generate_trace_id())
+
+        with pytest.raises(ExecutionError):
+            materialize_column_sets(
+                MagicMock(),
+                {"my_cs": _make_column_set(on_failure="abort")},
+                {},
+                collector=collector,
+                parent_span_id="p1",
+            )
+
+        (span,) = collector.get_spans()
+        assert span.status == "ERROR"
+        assert span.status_message
