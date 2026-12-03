@@ -934,6 +934,33 @@ class TestFailedThreadNode:
 
 
 class TestLoomTelemetry:
+    @patch("weevr.engine.runner.execute_weave")
+    def test_weave_condition_probe_failure_lands_on_the_loom_node(self, mock_weave, monkeypatch):
+        """A weave condition's E110 is on the loom node; the masked value decides the weave."""
+        _unreadable_table(monkeypatch)
+        mock_weave.return_value = WeaveResult(
+            status="success",
+            weave_name="w1",
+            thread_results=[],
+            threads_skipped=[],
+            duration_ms=1,
+        )
+        loom = Loom.model_validate(
+            {
+                "name": "l",
+                "config_version": "2.0",
+                "weaves": [{"name": "w1", "condition": {"when": "table_empty('t')"}}],
+            }
+        )
+        weaves = {
+            "w1": Weave.model_validate({"config_version": "2.0", "name": "w1", "threads": ["t1"]})
+        }
+        result = execute_loom(_MOCK_SPARK, loom, weaves, {"w1": {"t1": _make_thread("t1")}})
+
+        mock_weave.assert_called_once()
+        assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.diagnostics] == ["E110"]
+
     @patch("weevr.engine.runner.execute_thread")
     def test_loom_telemetry_always_populated(self, mock_exec):
         """LoomResult always has telemetry (collector created internally)."""
@@ -1021,8 +1048,85 @@ class TestCacheManager:
 # ---------------------------------------------------------------------------
 
 
+def _unreadable_table(monkeypatch):
+    """Make every condition builtin find a table it cannot read; returns the read log."""
+    from weevr.engine import conditions as cond_mod
+
+    reads: list[str] = []
+
+    class _Frame:
+        def limit(self, _n):
+            return self
+
+        def count(self):
+            raise RuntimeError("unreadable")
+
+    def read(_spark, path):
+        reads.append(path)
+        return _Frame()
+
+    monkeypatch.setattr(cond_mod, "delta_table_exists", lambda spark, path: True)
+    monkeypatch.setattr(cond_mod, "read_delta", read)
+    return reads
+
+
 class TestConditionalThreadExecution:
     """Test that threads with conditions are evaluated and skipped correctly."""
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_real_probe_failure_evaluates_masked_and_lands_on_weave_node(
+        self, mock_exec, monkeypatch
+    ):
+        """An unreadable table masks to True/0 and the weave node holds the E110."""
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        _unreadable_table(monkeypatch)
+        mock_exec.side_effect = lambda spark, thread, **kw: _make_result(thread.name)
+        threads = {"A": _make_thread("A"), "B": _make_thread("B")}
+        plan = build_plan("test_weave", threads, [ThreadEntry(name="A"), ThreadEntry(name="B")])
+        result = execute_weave(
+            _MOCK_SPARK,
+            plan,
+            threads,
+            thread_conditions={
+                "A": ConditionSpec(when="table_empty('t')"),
+                "B": ConditionSpec(when="row_count('t') > 0"),
+            },
+            collector=SpanCollector(generate_trace_id()),
+        )
+        assert "B" in result.threads_skipped
+        assert "A" not in result.threads_skipped
+        assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.diagnostics] == ["E110", "E110"]
+
+    @patch("weevr.engine.runner.execute_thread")
+    @patch("weevr.engine.runner.evaluate_condition")
+    def test_probe_failure_lands_on_the_weave_node(self, mock_eval, mock_exec):
+        """E110s the condition evaluation records appear on the weave's node."""
+        from weevr.diagnostics import diagnostic
+
+        def evaluate(_condition, **kwargs):
+            kwargs["diagnostics"].append(diagnostic("E110", "probe failed"))
+            return True
+
+        mock_eval.side_effect = evaluate
+        mock_exec.return_value = _make_result("A")
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("test_weave", threads, [ThreadEntry(name="A")])
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        collector = SpanCollector(generate_trace_id())
+        result = execute_weave(
+            _MOCK_SPARK,
+            plan,
+            threads,
+            thread_conditions={"A": ConditionSpec(when="table_empty('t')")},
+            collector=collector,
+        )
+        assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.diagnostics] == ["E110"]
 
     @patch("weevr.engine.runner.execute_thread")
     def test_condition_true_executes(self, mock_exec):

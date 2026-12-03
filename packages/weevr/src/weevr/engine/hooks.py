@@ -293,6 +293,7 @@ def run_hook_steps(
         start = time.monotonic()
         gate_result: GateResult | None = None
         error_msg: str | None = None
+        failure: Exception | None = None
         status = HookStatus.PASSED
 
         try:
@@ -322,11 +323,12 @@ def run_hook_steps(
             raise
         except Exception as exc:
             error_msg = str(exc)
+            failure = exc
             if on_failure == "abort":
                 status = HookStatus.ABORTED
             else:
                 status = HookStatus.WARNED
-                logger.warning("Hook step %s failed (warn): %s", span_label, exc)
+                logger.warning("Hook step %s failed (warn): %s", span_label, exc, exc_info=exc)
 
         elapsed_ms = (time.monotonic() - start) * 1000
 
@@ -359,6 +361,7 @@ def run_hook_steps(
                 hook_name=step_name,
                 hook_type=step_type,
                 phase=phase,
-            )
+                cause=failure,
+            ) from failure
 
     return results
