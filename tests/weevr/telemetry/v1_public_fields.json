@@ -1,0 +1,205 @@
+{
+  "AssertionResult": {
+    "fields": [
+      "assertion_type",
+      "columns",
+      "details",
+      "passed",
+      "severity"
+    ],
+    "module": "weevr.telemetry.results"
+  },
+  "ColumnSetResult": {
+    "fields": [
+      "mappings_loaded",
+      "name",
+      "skipped",
+      "source_type"
+    ],
+    "module": "weevr.telemetry.results"
+  },
+  "ExecutionSpan": {
+    "fields": [
+      "attributes",
+      "end_time",
+      "events",
+      "name",
+      "parent_span_id",
+      "span_id",
+      "start_time",
+      "status",
+      "trace_id"
+    ],
+    "module": "weevr.telemetry.span"
+  },
+  "ExportResult": {
+    "fields": [
+      "duration_ms",
+      "error",
+      "name",
+      "rows_written",
+      "status",
+      "target",
+      "type"
+    ],
+    "module": "weevr.telemetry.results"
+  },
+  "GateResult": {
+    "fields": [
+      "check",
+      "measured_value",
+      "message",
+      "passed",
+      "threshold"
+    ],
+    "module": "weevr.operations.gates"
+  },
+  "HookResult": {
+    "fields": [
+      "duration_ms",
+      "error",
+      "gate_result",
+      "phase",
+      "status",
+      "step_name",
+      "step_type"
+    ],
+    "module": "weevr.engine.hooks"
+  },
+  "LogEvent": {
+    "fields": [
+      "attributes",
+      "component",
+      "level",
+      "loom_name",
+      "message",
+      "span_id",
+      "thread_name",
+      "timestamp",
+      "trace_id",
+      "weave_name"
+    ],
+    "module": "weevr.telemetry.events"
+  },
+  "LookupResult": {
+    "fields": [
+      "duration_ms",
+      "filter_applied",
+      "key_columns",
+      "materialized",
+      "name",
+      "row_count",
+      "source_size_bytes",
+      "strategy",
+      "unique_key_checked",
+      "unique_key_passed",
+      "value_columns"
+    ],
+    "module": "weevr.engine.lookups"
+  },
+  "LoomTelemetry": {
+    "fields": [
+      "resolved_params",
+      "span",
+      "weave_telemetry"
+    ],
+    "module": "weevr.telemetry.results"
+  },
+  "LoomTrace": {
+    "fields": [
+      "span",
+      "weaves"
+    ],
+    "module": "weevr.telemetry.trace"
+  },
+  "RunResult": {
+    "fields": [
+      "warnings"
+    ],
+    "module": "weevr.result"
+  },
+  "SpanEvent": {
+    "fields": [
+      "attributes",
+      "name",
+      "timestamp"
+    ],
+    "module": "weevr.telemetry.span"
+  },
+  "ThreadResult": {
+    "fields": [
+      "warnings"
+    ],
+    "module": "weevr.engine.result"
+  },
+  "ThreadTelemetry": {
+    "fields": [
+      "assertion_results",
+      "audit_columns_applied",
+      "cdc_deletes",
+      "cdc_inserts",
+      "cdc_updates",
+      "drift_action_taken",
+      "drift_columns",
+      "drift_detected",
+      "drift_missing_columns",
+      "drift_mode",
+      "export_results",
+      "load_mode",
+      "resolved_params",
+      "rows_after_transforms",
+      "rows_quarantined",
+      "rows_read",
+      "rows_written",
+      "span",
+      "step_stats",
+      "validation_results",
+      "warp_enforcement",
+      "warp_name",
+      "warp_source",
+      "watermark_column",
+      "watermark_first_run",
+      "watermark_new_value",
+      "watermark_persisted",
+      "watermark_previous_value"
+    ],
+    "module": "weevr.telemetry.results"
+  },
+  "ThreadTrace": {
+    "fields": [
+      "span",
+      "telemetry"
+    ],
+    "module": "weevr.telemetry.trace"
+  },
+  "ValidationResult": {
+    "fields": [
+      "applied",
+      "expression",
+      "rows_failed",
+      "rows_passed",
+      "rule_name",
+      "severity"
+    ],
+    "module": "weevr.telemetry.results"
+  },
+  "WeaveTelemetry": {
+    "fields": [
+      "column_set_results",
+      "hook_results",
+      "lookup_results",
+      "resolved_params",
+      "span",
+      "thread_telemetry",
+      "variables"
+    ],
+    "module": "weevr.telemetry.results"
+  },
+  "WeaveTrace": {
+    "fields": [
+      "span",
+      "threads"
+    ],
+    "module": "weevr.telemetry.trace"
+  }
+}

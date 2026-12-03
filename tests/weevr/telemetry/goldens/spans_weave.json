@@ -1,0 +1,25 @@
+[
+  {
+    "attribute_keys": [],
+    "events": [],
+    "name": "thread:w_a",
+    "parent": "weave:w_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [],
+    "events": [],
+    "name": "thread:w_b",
+    "parent": "weave:w_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "execution.group_thread_counts"
+    ],
+    "events": [],
+    "name": "weave:w_weave",
+    "parent": null,
+    "status": "OK"
+  }
+]

@@ -1,0 +1,7 @@
+Status: success
+Scope:  loom:l_loom
+Rows:   4 written
+Time:   <DUR>
+
+Weaves:
+  l_weave  success  2 threads  <DUR>
