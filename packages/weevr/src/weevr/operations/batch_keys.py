@@ -8,6 +8,7 @@ from functools import reduce
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
+from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 
 _SAMPLE_SIZE = 3
@@ -54,9 +55,13 @@ def require_unique_keys(
     if not duplicated:
         return
     sample = ", ".join(str(tuple(row[c] for c in keys)) for row in duplicated)
-    raise ExecutionError(
+    message = (
         f"batch has duplicate {label}s on ({', '.join(keys)}), e.g. {sample}; each {label} "
         f"must appear once per batch, so de-duplicate the batch on it before the write"
+    )
+    raise ExecutionError(
+        message,
+        diagnostics=[diagnostic("E101", message, expected=[label])],
     )
 
 
@@ -79,7 +84,11 @@ def require_non_null_keys(df: DataFrame, keys: list[str], label: str) -> None:
     if not missing:
         return
     rows = "row" if missing == 1 else "rows"
-    raise ExecutionError(
+    message = (
         f"batch has {missing} {rows} with a null {label} on ({', '.join(keys)}); a row with a "
         f"null {label} never matches a target row, so fill or filter it before the write"
+    )
+    raise ExecutionError(
+        message,
+        diagnostics=[diagnostic("E102", message, expected=[label])],
     )

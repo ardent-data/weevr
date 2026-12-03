@@ -20,7 +20,7 @@ from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ScopeRegistries
 from weevr.config.paths import resolve_fuse_path
 from weevr.delta import read_delta
-from weevr.diagnostics import Diagnostic
+from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.hooks import run_hook_steps, snapshot_row_counts
@@ -636,14 +636,21 @@ def execute_thread(
                     step_index=exc.step_index,
                     step_type=exc.step_type,
                     source_name=exc.source_name,
+                    diagnostics=exc.diagnostics,
                 ) from exc
             raise
         except Exception as exc:
             _finish_error_span(span_builder, collector, f"{type(exc).__name__}: {exc}")
+            message = f"Thread '{thread.name}' failed unexpectedly"
+            # The diagnostic stands alone: it names the underlying reason, not just the failure.
+            reason = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
             raise ExecutionError(
-                f"Thread '{thread.name}' failed unexpectedly",
+                message,
                 cause=exc,
                 thread_name=thread.name,
+                diagnostics=[
+                    diagnostic("E103", f"{message}: {reason}", expected=[type(exc).__name__])
+                ],
             ) from exc
 
     finally:
@@ -1377,7 +1384,7 @@ def _validate_and_key(
     if thread.target.fact is not None:
         fact_diags = validate_fact_schema(df, thread.target.fact)
         if fact_diags:
-            raise ExecutionError(fact_diags[0])
+            raise ExecutionError(fact_diags[0].message, diagnostics=fact_diags)
 
     return _Shaped(
         df=df,
@@ -2385,8 +2392,10 @@ def _reject_invalid_incremental(thread: Thread) -> None:
     Raises:
         ExecutionError: Naming the thread and every failed rule.
     """
-    from weevr.config.validation import incremental_diagnostics, split_diagnostics
+    from weevr.config.validation import incremental_thread_diagnostics, partition_diagnostics
 
-    errors, _ = split_diagnostics(incremental_diagnostics(thread))
+    errors, _ = partition_diagnostics(incremental_thread_diagnostics(thread))
     if errors:
-        raise ExecutionError("; ".join(errors), thread_name=thread.name)
+        raise ExecutionError(
+            "; ".join(d.message for d in errors), thread_name=thread.name, diagnostics=errors
+        )

@@ -40,8 +40,9 @@ class TestStandardMergeThread:
             "overwrite"
         ).save(src)
 
-        with pytest.raises(ExecutionError, match="duplicate match keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             execute_thread(spark, _thread(src, tgt))
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
         assert _rows(spark, tgt) == [(1, "a")]
 
 
@@ -69,5 +70,6 @@ class TestCdcThread:
                 "watermark_store": {"type": "metadata_table", "table_path": store},
             },
         )
-        with pytest.raises(ExecutionError, match="null match key"):
+        with pytest.raises(ExecutionError) as exc_info:
             execute_thread(spark, thread)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]

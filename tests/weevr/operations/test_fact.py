@@ -29,7 +29,7 @@ class TestValidateFactTarget:
         df = spark.createDataFrame([(1, 2, 100)], schema)
         fact_config = FactConfig(foreign_keys=["dim_date_id", "dim_product_id"])
         diagnostics = validate_fact_target(df, fact_config)
-        errors = [d for d in diagnostics if d.startswith("ERROR:")]
+        errors = [d for d in diagnostics if d.code == "E104"]
         assert errors == []
 
     def test_single_fk_column_missing(self, spark: SparkSession):
@@ -43,9 +43,9 @@ class TestValidateFactTarget:
         df = spark.createDataFrame([(1, 100)], schema)
         fact_config = FactConfig(foreign_keys=["dim_date_id", "dim_product_id"])
         diagnostics = validate_fact_target(df, fact_config)
-        errors = [d for d in diagnostics if d.startswith("ERROR:")]
+        errors = [d for d in diagnostics if d.code == "E104"]
         assert len(errors) == 1
-        assert errors[0] == "ERROR: FK column 'dim_product_id' not found in output DataFrame"
+        assert errors[0].expected == ("dim_product_id",)
 
     def test_multiple_fk_columns_one_missing(self, spark: SparkSession):
         """Multiple FK columns with one missing returns one ERROR."""
@@ -59,9 +59,9 @@ class TestValidateFactTarget:
         df = spark.createDataFrame([(1, 2, 100)], schema)
         fact_config = FactConfig(foreign_keys=["dim_date_id", "dim_product_id", "dim_store_id"])
         diagnostics = validate_fact_target(df, fact_config)
-        errors = [d for d in diagnostics if d.startswith("ERROR:")]
+        errors = [d for d in diagnostics if d.code == "E104"]
         assert len(errors) == 1
-        assert errors[0] == "ERROR: FK column 'dim_store_id' not found in output DataFrame"
+        assert errors[0].expected == ("dim_store_id",)
 
     def test_multiple_fk_columns_all_missing(self, spark: SparkSession):
         """Multiple missing FK columns returns multiple ERRORs."""
@@ -69,11 +69,11 @@ class TestValidateFactTarget:
         df = spark.createDataFrame([(100,)], schema)
         fact_config = FactConfig(foreign_keys=["dim_date_id", "dim_product_id", "dim_store_id"])
         diagnostics = validate_fact_target(df, fact_config)
-        errors = [d for d in diagnostics if d.startswith("ERROR:")]
+        errors = [d for d in diagnostics if d.code == "E104"]
         assert len(errors) == 3
-        assert "ERROR: FK column 'dim_date_id' not found in output DataFrame" in errors
-        assert "ERROR: FK column 'dim_product_id' not found in output DataFrame" in errors
-        assert "ERROR: FK column 'dim_store_id' not found in output DataFrame" in errors
+        assert ("dim_date_id",) in [e.expected for e in errors]
+        assert ("dim_product_id",) in [e.expected for e in errors]
+        assert ("dim_store_id",) in [e.expected for e in errors]
 
     def test_empty_dataframe_columns(self, spark: SparkSession):
         """Empty DataFrame with FK columns returns ERRORs for all missing."""
@@ -81,10 +81,10 @@ class TestValidateFactTarget:
         df = spark.createDataFrame([], schema)
         fact_config = FactConfig(foreign_keys=["dim_date_id", "dim_product_id"])
         diagnostics = validate_fact_target(df, fact_config)
-        errors = [d for d in diagnostics if d.startswith("ERROR:")]
+        errors = [d for d in diagnostics if d.code == "E104"]
         assert len(errors) == 2
-        assert "ERROR: FK column 'dim_date_id' not found in output DataFrame" in errors
-        assert "ERROR: FK column 'dim_product_id' not found in output DataFrame" in errors
+        assert ("dim_date_id",) in [e.expected for e in errors]
+        assert ("dim_product_id",) in [e.expected for e in errors]
 
     def test_fk_column_no_sentinel_values_warns(self, spark: SparkSession):
         """FK column with no sentinel values produces WARN diagnostic."""
@@ -98,10 +98,9 @@ class TestValidateFactTarget:
         df = spark.createDataFrame([(1, 100), (2, 200)], schema)
         fact_config = FactConfig(foreign_keys=["sk_customer"])
         diagnostics = validate_fact_target(df, fact_config)
-        warns = [d for d in diagnostics if d.startswith("WARN:")]
+        warns = [d for d in diagnostics if d.code == "E114"]
         assert len(warns) == 1
-        assert "sk_customer" in warns[0]
-        assert "sentinel" in warns[0]
+        assert warns[0].expected == ("sk_customer",)
 
     def test_fk_column_with_sentinel_no_warn(self, spark: SparkSession):
         """FK column containing sentinel values produces no WARN."""
@@ -115,7 +114,7 @@ class TestValidateFactTarget:
         df = spark.createDataFrame([(-1, 0), (1, 100)], schema)
         fact_config = FactConfig(foreign_keys=["sk_customer"])
         diagnostics = validate_fact_target(df, fact_config)
-        warns = [d for d in diagnostics if d.startswith("WARN:")]
+        warns = [d for d in diagnostics if d.code == "E114"]
         assert len(warns) == 0
 
 
@@ -128,7 +127,7 @@ class TestValidateFactSchema:
         df = spark.createDataFrame([(1,)], schema)
         fact_config = FactConfig(foreign_keys=["dim_date_id", "dim_product_id"])
         diagnostics = validate_fact_schema(df, fact_config)
-        assert diagnostics == ["ERROR: FK column 'dim_product_id' not found in output DataFrame"]
+        assert [(d.code, d.expected) for d in diagnostics] == [("E104", ("dim_product_id",))]
         assert spark_action_counter["total"] == 0
 
 
@@ -149,8 +148,8 @@ class TestCheckFactSentinels:
         df = spark.createDataFrame([(-1, 1, 1), (2, 2, 2)], schema)
         fact_config = FactConfig(foreign_keys=["sk_customer", "sk_product", "sk_date"])
         diagnostics = check_fact_sentinels(df, fact_config)
-        warned_cols = {d.split("'")[1] for d in diagnostics}
-        assert warned_cols == {"sk_product", "sk_date"}
+        assert {d.code for d in diagnostics} == {"E114"}
+        assert {d.expected for d in diagnostics} == {("sk_product",), ("sk_date",)}
         assert spark_action_counter["total"] == 1
 
     def test_exact_beyond_1000_distinct_values(self, spark: SparkSession):
@@ -172,8 +171,7 @@ class TestCheckFactSentinels:
         df = spark.createDataFrame([(None,), (None,)], schema)
         fact_config = FactConfig(foreign_keys=["sk_customer"])
         diagnostics = check_fact_sentinels(df, fact_config)
-        assert len(diagnostics) == 1
-        assert "sk_customer" in diagnostics[0]
+        assert [(d.code, d.expected) for d in diagnostics] == [("E114", ("sk_customer",))]
 
     def test_empty_dataframe_warns(self, spark: SparkSession):
         """An empty DataFrame with present FK columns WARNs."""
@@ -197,7 +195,8 @@ class TestCheckFactSentinels:
         fact_config = FactConfig(foreign_keys=["sk_customer", "sk_customer"])
         diagnostics = check_fact_sentinels(df, fact_config)
         assert len(diagnostics) == 2
-        assert all("sk_customer" in d for d in diagnostics)
+        assert [d.code for d in diagnostics] == ["E114", "E114"]
+        assert all(d.expected == ("sk_customer",) for d in diagnostics)
         assert spark_action_counter["total"] == 1
 
     def test_aggregation_failure_swallowed_as_advisory(self, spark: SparkSession, monkeypatch):
