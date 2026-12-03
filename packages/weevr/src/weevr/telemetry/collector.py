@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from weevr.telemetry.span import (
     ExecutionSpan,
     SpanEvent,
+    SpanLink,
     SpanStatus,
     generate_span_id,
 )
@@ -28,6 +29,7 @@ class SpanBuilder:
         self._start_time = datetime.now(UTC)
         self._attributes: dict[str, str | int | float | bool] = {}
         self._events: list[SpanEvent] = []
+        self._links: list[SpanLink] = []
         self._finished = False
 
     @property
@@ -56,11 +58,27 @@ class SpanBuilder:
             )
         )
 
-    def finish(self, status: SpanStatus = SpanStatus.OK) -> ExecutionSpan:
+    def add_link(
+        self, span_id: str, attributes: dict[str, str | int | float | bool] | None = None
+    ) -> None:
+        """Link this span to another span of the same trace.
+
+        Args:
+            span_id: The span id of the linked span.
+            attributes: What the link means (for example ``weevr.link.kind``).
+        """
+        self._links.append(
+            SpanLink(trace_id=self._trace_id, span_id=span_id, attributes=attributes or {})
+        )
+
+    def finish(
+        self, status: SpanStatus = SpanStatus.OK, status_message: str | None = None
+    ) -> ExecutionSpan:
         """Finalize the span and return an immutable ExecutionSpan.
 
         Args:
             status: Final status of the span.
+            status_message: Description of the failure for an ERROR status.
 
         Returns:
             Immutable ExecutionSpan with all accumulated attributes and events.
@@ -81,6 +99,8 @@ class SpanBuilder:
             end_time=datetime.now(UTC),
             attributes=self._attributes,
             events=self._events,
+            links=self._links,
+            status_message=status_message,
         )
 
 

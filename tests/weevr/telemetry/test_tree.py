@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from telemetry_goldens import GOLDENS, STORED_RUN, normalize, span_structure
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import AssertionResult, ExportResult, ValidationResult
-from weevr.telemetry.span import ExecutionSpan, SpanStatus
+from weevr.telemetry.span import ExecutionSpan, InstrumentationScope, Resource, SpanStatus
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -216,6 +216,25 @@ class TestRunTelemetry:
     def test_to_spans_delegates_to_root(self) -> None:
         run = RunTelemetry(trace_id="a" * 32, root=_loom_tree())
         assert run.to_spans() == run.root.to_spans()
+
+    def test_resource_and_scope_round_trip(self) -> None:
+        run = RunTelemetry(
+            trace_id="a" * 32,
+            root=_thread("c", "t1"),
+            resource=Resource(attributes={"service.name": "weevr"}),
+            scope=InstrumentationScope(name="weevr", version="9.9.9"),
+        )
+        restored = RunTelemetry.model_validate_json(run.model_dump_json())
+        assert restored == run
+        assert restored.scope is not None
+        assert restored.scope.version == "9.9.9"
+
+    def test_resource_and_scope_default_reserved(self) -> None:
+        data = json.loads(
+            RunTelemetry(trace_id="a" * 32, root=_thread("c", "t1")).model_dump_json()
+        )
+        assert data["resource"] == {"attributes": {}, "dropped_attributes_count": 0}
+        assert data["scope"] is None
 
     def test_optional_identity_defaults(self) -> None:
         run = RunTelemetry(trace_id="a" * 32, root=_thread("c", "t1"))

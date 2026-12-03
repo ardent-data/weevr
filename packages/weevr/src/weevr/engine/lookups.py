@@ -359,7 +359,7 @@ def materialize_lookups(
         except Exception as exc:
             if span:
                 span.add_event("error", {"message": str(exc)})
-                collector.add_span(span.finish(SpanStatus.ERROR))  # type: ignore[union-attr]
+                collector.add_span(span.finish(SpanStatus.ERROR, str(exc)))  # type: ignore[union-attr]
             if isinstance(exc, LookupResolutionError):
                 raise
             raise LookupResolutionError(

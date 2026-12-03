@@ -22,7 +22,7 @@ from weevr.telemetry.results import (
     ExportResult,
     ValidationResult,
 )
-from weevr.telemetry.span import ExecutionSpan
+from weevr.telemetry.span import ExecutionSpan, InstrumentationScope, Resource
 
 
 class _Node(FrozenBase):
@@ -194,12 +194,18 @@ class RunTelemetry(FrozenBase):
             not recorded.
         correlation_id: The id the caller passed to ``Context.run`` to join
             this run to the one that started it; ``None`` when none was given.
+        resource: The OTel Resource of the run. Reserved: no attributes are
+            populated yet.
+        scope: The OTel InstrumentationScope — ``weevr`` and the engine
+            version; ``None`` when the run was not built by the engine.
     """
 
     trace_id: str
     root: TelemetryNode
     source_kind: str | None = None
     correlation_id: str | None = None
+    resource: Resource = Resource()
+    scope: InstrumentationScope | None = None
 
     def to_spans(self) -> list[ExecutionSpan]:
         """Flatten the whole tree into spans in tree order (see :meth:`_Node.to_spans`)."""

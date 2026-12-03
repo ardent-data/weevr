@@ -17,6 +17,15 @@ class TestSpanBuilder:
         assert span.end_time is not None
         assert span.parent_span_id is None
 
+    def test_links_and_status_message(self) -> None:
+        builder = SpanCollector("a" * 32).start_span("x")
+        builder.add_link("b" * 16, {"weevr.link.kind": "upstream"})
+        span = builder.finish(SpanStatus.ERROR, status_message="boom")
+        assert span.status_message == "boom"
+        assert span.links[0].span_id == "b" * 16
+        assert span.links[0].trace_id == "a" * 32
+        assert span.links[0].attributes == {"weevr.link.kind": "upstream"}
+
     def test_set_attribute(self) -> None:
         builder = SpanBuilder(trace_id="a" * 32, span_id="b" * 16, name="test", parent_span_id=None)
         builder.set_attribute("rows_read", 100)

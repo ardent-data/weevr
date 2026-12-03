@@ -2,6 +2,7 @@
   {
     "attribute_keys": [],
     "events": [],
+    "links": [],
     "name": "loom:l_loom",
     "parent": null,
     "status": "OK"
@@ -9,6 +10,7 @@
   {
     "attribute_keys": [],
     "events": [],
+    "links": [],
     "name": "thread:l_a",
     "parent": "weave:l_weave",
     "status": "OK"
@@ -16,6 +18,16 @@
   {
     "attribute_keys": [],
     "events": [],
+    "links": [
+      {
+        "kind": "lookup",
+        "target": "?"
+      },
+      {
+        "kind": "upstream",
+        "target": "thread:l_a"
+      }
+    ],
     "name": "thread:l_b",
     "parent": "weave:l_weave",
     "status": "OK"
@@ -25,6 +37,7 @@
       "execution.group_thread_counts"
     ],
     "events": [],
+    "links": [],
     "name": "weave:l_weave",
     "parent": "loom:l_loom",
     "status": "OK"

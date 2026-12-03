@@ -8,7 +8,11 @@ from pydantic import ValidationError
 
 from weevr.telemetry.span import (
     ExecutionSpan,
+    InstrumentationScope,
+    Resource,
     SpanEvent,
+    SpanKind,
+    SpanLink,
     SpanStatus,
     generate_span_id,
     generate_trace_id,
@@ -169,3 +173,58 @@ class TestIdGeneration:
     def test_span_id_uniqueness(self) -> None:
         ids = {generate_span_id() for _ in range(100)}
         assert len(ids) == 100
+
+
+class TestSpanKind:
+    def test_members_mirror_otel(self) -> None:
+        assert [k.value for k in SpanKind] == [
+            "INTERNAL",
+            "SERVER",
+            "CLIENT",
+            "PRODUCER",
+            "CONSUMER",
+        ]
+
+    def test_closed(self) -> None:
+        with pytest.raises(ValidationError):
+            ExecutionSpan(trace_id="a" * 32, span_id="b" * 16, name="x", kind="BOGUS")  # type: ignore[arg-type]
+
+
+class TestOtelFields:
+    def test_defaults(self) -> None:
+        span = ExecutionSpan(trace_id="a" * 32, span_id="b" * 16, name="x")
+        assert span.kind == SpanKind.INTERNAL
+        assert span.status_message is None
+        assert span.trace_flags == 1
+        assert span.trace_state is None
+        assert span.links == []
+        assert span.dropped_attributes_count == 0
+        assert span.dropped_events_count == 0
+        assert span.dropped_links_count == 0
+
+    def test_round_trip_with_links(self) -> None:
+        span = ExecutionSpan(
+            trace_id="a" * 32,
+            span_id="b" * 16,
+            name="x",
+            status=SpanStatus.ERROR,
+            status_message="boom",
+            links=[
+                SpanLink(
+                    trace_id="a" * 32,
+                    span_id="c" * 16,
+                    attributes={"weevr.link.kind": "upstream"},
+                )
+            ],
+        )
+        restored = ExecutionSpan.model_validate_json(span.model_dump_json())
+        assert restored == span
+        assert restored.links[0].attributes == {"weevr.link.kind": "upstream"}
+        assert restored.links[0].dropped_attributes_count == 0
+
+    def test_resource_and_scope_defaults(self) -> None:
+        assert Resource().attributes == {}
+        assert Resource().dropped_attributes_count == 0
+        scope = InstrumentationScope(name="weevr", version="1.0")
+        assert scope.attributes == {}
+        assert scope.dropped_attributes_count == 0

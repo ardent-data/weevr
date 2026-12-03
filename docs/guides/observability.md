@@ -99,6 +99,15 @@ Each span is an `ExecutionSpan` with the following fields:
 | `end_time`       | UTC timestamp when the span ended |
 | `attributes`     | Key-value attributes (for example a lookup's row count) |
 | `events`         | Timestamped events within the span |
+| `kind`           | OTel span kind; always `INTERNAL` |
+| `status_message` | The error message when `status` is `ERROR` |
+| `trace_flags`    | OTel trace flags byte; `1` (sampled) |
+| `links`          | Links to other spans. A thread span links to the threads it depends on (`weevr.link.kind` = `upstream`) and to the lookups it read (`lookup`) |
+
+`trace_state` and the `dropped_*_count` fields exist as in OTel but are
+reserved: weevr does not populate them yet. `RunTelemetry` likewise carries
+a `resource` (reserved, empty) and a `scope` naming `weevr` and the engine
+version.
 
 Trace IDs and span IDs follow OTel conventions (hex-encoded random bytes),
 making them compatible with tracing backends that accept OTel data.

@@ -2,6 +2,7 @@
   {
     "attribute_keys": [],
     "events": [],
+    "links": [],
     "name": "thread:t_thread",
     "parent": null,
     "status": "OK"

@@ -6,6 +6,7 @@
       "step_count"
     ],
     "events": [],
+    "links": [],
     "name": "cte:none",
     "parent": "thread:w_a",
     "status": "OK"
@@ -24,6 +25,7 @@
         "name": "warning"
       }
     ],
+    "links": [],
     "name": "hook:post:quality_gate",
     "parent": "weave:w_weave",
     "status": "OK"
@@ -43,6 +45,7 @@
         "name": "log"
       }
     ],
+    "links": [],
     "name": "hook:pre:log_message",
     "parent": "weave:w_weave",
     "status": "OK"
@@ -56,6 +59,7 @@
       "lookup.unique_key_checked"
     ],
     "events": [],
+    "links": [],
     "name": "lookup:materialize:labels",
     "parent": "weave:w_weave",
     "status": "OK"
@@ -63,6 +67,7 @@
   {
     "attribute_keys": [],
     "events": [],
+    "links": [],
     "name": "thread:w_a",
     "parent": "weave:w_weave",
     "status": "OK"
@@ -70,6 +75,16 @@
   {
     "attribute_keys": [],
     "events": [],
+    "links": [
+      {
+        "kind": "lookup",
+        "target": "lookup:materialize:labels"
+      },
+      {
+        "kind": "upstream",
+        "target": "thread:w_a"
+      }
+    ],
     "name": "thread:w_b",
     "parent": "weave:w_weave",
     "status": "OK"
@@ -79,6 +94,7 @@
       "execution.group_thread_counts"
     ],
     "events": [],
+    "links": [],
     "name": "weave:w_weave",
     "parent": null,
     "status": "OK"

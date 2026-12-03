@@ -286,6 +286,24 @@ class TestMaterializeLookups:
         assert attrs["lookup.unique_key_checked"] is True
 
 
+class TestFailedLookupSpan:
+    """A failed materialization span carries the error message."""
+
+    @patch("weevr.engine.lookups.read_source")
+    def test_error_span_has_status_message(self, mock_read):
+        mock_read.side_effect = RuntimeError("table gone")
+        collector = SpanCollector(generate_trace_id())
+
+        with pytest.raises(LookupResolutionError):
+            materialize_lookups(
+                MagicMock(), {"ref": _make_lookup()}, collector=collector, parent_span_id="p1"
+            )
+
+        (span,) = collector.get_spans()
+        assert span.status == "ERROR"
+        assert span.status_message == "table gone"
+
+
 class TestValidateColumns:
     """Test _validate_columns helper."""
 

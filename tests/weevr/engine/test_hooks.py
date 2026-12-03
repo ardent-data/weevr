@@ -437,6 +437,7 @@ class TestRunHookStepsTelemetry:
         spans = collector.get_spans()
         assert len(spans) == 1
         assert spans[0].status == "ERROR"
+        assert spans[0].status_message
 
 
 class TestRunHookStepsGateDispatch:

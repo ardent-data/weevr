@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import logging
 import os
 import time
@@ -73,6 +74,7 @@ from weevr.result import (
     with_derived_load_warnings,
 )
 from weevr.telemetry.logging import configure_logging
+from weevr.telemetry.span import InstrumentationScope
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
 
 logger = logging.getLogger(__name__)
@@ -536,6 +538,7 @@ class Context:
             root=root,
             source_kind=self._project_root.kind,
             correlation_id=correlation_id,
+            scope=InstrumentationScope(name="weevr", version=_engine_version()),
         )
 
     def _run_attributes(
@@ -1494,6 +1497,14 @@ class Context:
         loaded = LoadedConfig.from_document(document, warnings)
         self._remember_connections(loaded)
         return loaded, errors
+
+
+def _engine_version() -> str | None:
+    """The installed engine version, or ``None`` when the distribution is not installed."""
+    try:
+        return importlib.metadata.version("weevr")
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def _display_kind(location: ConfigSource) -> str:
