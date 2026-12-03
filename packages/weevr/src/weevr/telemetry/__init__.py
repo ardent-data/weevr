@@ -62,6 +62,7 @@ from weevr.telemetry.payloads import (  # noqa: E402
 from weevr.telemetry.results import (  # noqa: E402
     AssertionResult,
     AssertionStatus,
+    ColumnSetResult,
     ExportResult,
     ValidationResult,
 )
@@ -76,10 +77,21 @@ from weevr.telemetry.span import (  # noqa: E402
     generate_span_id,
     generate_trace_id,
 )
-from weevr.telemetry.summary import RunSummary  # noqa: E402
+from weevr.telemetry.summary import (  # noqa: E402
+    DiagnosticCounts,
+    ModeReason,
+    RunSummary,
+    RunTotals,
+    SummaryDiagnostic,
+    SummaryError,
+    ThreadRollup,
+    WeaveRollup,
+)
 from weevr.telemetry.tree import (  # noqa: E402
     LoomNode,
+    ParamOrigin,
     RunTelemetry,
+    StepRecord,
     TelemetryNode,
     ThreadNode,
     WeaveNode,
@@ -114,6 +126,7 @@ __all__ = [
     "ValidationResult",
     "AssertionResult",
     "AssertionStatus",
+    "ColumnSetResult",
     "ExportResult",
     # Telemetry tree
     "RunTelemetry",
@@ -121,6 +134,15 @@ __all__ = [
     "LoomNode",
     "WeaveNode",
     "ThreadNode",
+    "StepRecord",
+    "ParamOrigin",
     # Run summary
     "RunSummary",
+    "ThreadRollup",
+    "WeaveRollup",
+    "RunTotals",
+    "SummaryError",
+    "SummaryDiagnostic",
+    "DiagnosticCounts",
+    "ModeReason",
 ]

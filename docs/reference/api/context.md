@@ -44,14 +44,16 @@ folder must hold a `weevr.yaml`; if it doesn't, the load fails with `C209`,
 listing each location probed.
 
 `RunResult.source_kind` records where the project came from (`local`,
-`remote`, or `in_memory`), and every run's telemetry carries it as the
-`weevr.source_kind` attribute.
+`remote`, or `in_memory`). Every run's telemetry carries it as
+`RunTelemetry.source_kind` and as the `weevr.source_kind` span attribute, and
+the run summary records it as `RunSummary.source_kind`.
 
 ### Correlation ids
 
 `ctx.run(..., correlation_id="...")` joins a weevr run to whatever started it,
 such as a notebook job, a pipeline run, or an Airflow task. The id is returned
-as `RunResult.correlation_id`, added to the run's telemetry as the
+as `RunResult.correlation_id`, recorded as `RunTelemetry.correlation_id` and
+`RunSummary.correlation_id`, added to the run's spans as the
 `weevr.correlation_id` attribute, and printed on the command line's status
 line. It must be a string.
 

@@ -31,6 +31,15 @@ home. Removed classes have no alias at their old import path.
 - `HookResult`, `LookupResult` and `GateResult` live in
   `weevr.telemetry.payloads`, with no alias at their old paths.
 
+- `ExecutionSpan` also gains `kind`, `status_message`, `trace_flags`,
+  `trace_state`, `links` and the `dropped_*_count` fields, as in OTel.
+  `RunTelemetry` carries a `resource` and a `scope`.
+- Nodes gain outcome fields (`status`, and on a thread `error`,
+  `write_mode`, `target_path` and `output_schema`) and `diagnostics`,
+  the coded errors and warnings raised while the node ran.
+- `RunResult.run_summary` is a new, versioned `RunSummary`, with a
+  published JSON Schema (see [JSON Schema](json-schema.md)).
+
 In the tables below, a v2 home of the form `X.field` means the field
 keeps its name and meaning on `X`.
 
@@ -180,20 +189,21 @@ a date, for example).
 
 ## Log events and warnings
 
-These rows describe where each field lands in the 2.0 release. The log
-channel and typed diagnostics arrive in the same release as the tree.
+Typed diagnostics arrive with the tree. The log record is not part of
+this change: `LogEvent` keeps its fields for now, and a later 2.0
+prerelease reworks it.
 
 | v1 class | v1 field | v2 home |
 |---|---|---|
-| `LogEvent` | `attributes` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `component` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `level` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `loom_name` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `message` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `span_id` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `thread_name` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `timestamp` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `trace_id` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
-| `LogEvent` | `weave_name` | Removed: `LogEvent` is replaced by `TelemetryRecord`, the one record shape shared by log lines and telemetry |
+| `LogEvent` | `attributes` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `component` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `level` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `loom_name` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `message` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `span_id` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `thread_name` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `timestamp` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `trace_id` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `LogEvent` | `weave_name` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
 | `ThreadResult` | `warnings` | Removed: `ThreadResult.telemetry.diagnostics` (the thread node) holds each warning as a coded diagnostic (`Q202` rule not applied, `E119` rows written unknown, `E113` observation read timed out); a failed thread's node holds the error that failed it |
 | `RunResult` | `warnings` | Kept as a read-only view, computed on each access (appending to the returned list has no effect): the messages of the run's warning-severity diagnostics (run-level ones, the tree's root, then each node). The constructor no longer takes `warnings=`; run-level diagnostics go to its new `run_diagnostics=` argument. Run-level warnings are coded (`E115` no threads matched, `E116` orphan-warp check skipped, `E117` preview skipped a thread). Errors leave the list: they are in `RunResult.diagnostics`, now also a computed view that can't be assigned (the load's diagnostics, the run-level ones, then every error in the tree, each listed once), including a failure that ends the run and a failed preview thread (`E118`) |

@@ -1,8 +1,8 @@
 # Observability
 
 weevr provides structured telemetry at every level of execution. This guide
-covers logging, execution spans, trace hierarchies, and how to route
-telemetry data to external systems.
+covers logging, execution spans, the telemetry tree, coded diagnostics, the
+run summary, and how to route telemetry data to external systems.
 
 ## Structured JSON logging
 
@@ -96,7 +96,8 @@ Each span is an `ExecutionSpan` with the following fields:
 | `name`           | Human-readable label (e.g., `"thread:stg_customers"`) |
 | `status`         | `OK`, `ERROR`, or `UNSET` |
 | `start_time`     | UTC timestamp when the span started |
-| `end_time`       | UTC timestamp when the span ended |
+| `end_time`       | UTC timestamp when the span ended; `None` while the span is open |
+| `duration_ms`    | Milliseconds from `start_time` to `end_time`; `None` while the span is open. Computed, and included in the span's JSON |
 | `attributes`     | Key-value attributes (for example a lookup's row count) |
 | `events`         | Timestamped events within the span |
 | `kind`           | OTel span kind; always `INTERNAL` |
@@ -237,10 +238,16 @@ that ran:
 - `ThreadNode` -- Leaf carrying the thread's span plus its full
   metrics (row counts, validation results, watermark state)
 
+Every node also has `child_spans` (the hook, lookup, column set and
+action spans recorded under it), `diagnostics` (the coded problems
+raised while it ran; see [Diagnostics](#diagnostics)), and an outcome
+`status`.
+
 A thread run roots at a `ThreadNode` and a weave run at a `WeaveNode`;
 each node's `kind` (`"loom"`, `"weave"` or `"thread"`) says which.
 Every node carries its own `ExecutionSpan` and `duration_ms`. Walking
 the tree gives hierarchical access; `to_spans()` yields a flat list
+in tree order (each node's span, its `child_spans`, then its children),
 suitable for export to any OTel-compatible backend:
 
 ```python
@@ -378,8 +385,19 @@ every v1 field to its new home.
   counts are sample-scoped (they reflect the sampled rows, not the
   full source) and present only when sample capture succeeded; a
   failed capture is reported as `E112` in `RunResult.diagnostics`.
+- **status**, **error** -- The thread's outcome (`success` or
+  `failure`) and, for a failed thread, the error text; the coded
+  error is in `diagnostics`
+- **write_mode**, **target_path** -- The write mode and the physical
+  path of the table written; `None` when the thread did not write
+- **output_schema** -- Column names and Spark type strings of the
+  output, captured before the write
+- **diagnostics** -- Coded errors and warnings raised on this thread
+  (see [Diagnostics](#diagnostics))
 - **resolved_params** -- Runtime parameter values that drove this
   execution (populated on the outermost node)
+- **param_provenance** -- By parameter name, where the run root's
+  value came from (tier, declaring file, pin); never the values
 - **warp_name**, **warp_source**, **warp_enforcement** -- Which warp
   applied (description), how it was resolved (`explicit`/`auto`),
   and the enforcement mode in force
@@ -438,6 +456,15 @@ split is not yet exposed on `ThreadNode`.
   mappings_loaded, skipped)
 - **variables** -- Final variable values
 - **resolved_params** -- Runtime parameter values
+- **status** -- `success`, `failure` or `partial`
+- **threads_skipped**, **skip_reasons** -- Threads that did not run
+  (skipped by a condition, or after an upstream failure) and, for a
+  condition skip, the expression. A skipped thread has no node
+
+`LoomNode` carries the same outcome fields for weaves: `status`,
+`weaves_skipped` and `skip_reasons`. Both node types hold their own
+`diagnostics`, and `RunTelemetry.diagnostics` holds run-level ones that
+belong to no node.
 
 ### Accessing telemetry
 
@@ -460,6 +487,83 @@ for weave_name, weave in loom.weaves.items():
 its count could not be attributed (unknown). Sinks and dashboards that
 aggregate counts should sum the known values and treat `None` as a
 data-quality signal, not as zero.
+
+## Diagnostics
+
+Every error and warning a run raises carries a stable code, the same
+scheme config problems use (see [Diagnostic Codes](../reference/diagnostics.md)).
+Match on the code, not the message. A diagnostic lives on the node where
+it happened: a failed thread's error (`E103`) is on its `ThreadNode`, a
+timed-out observation read (`E113`) on the thread that ran it, a
+thread filter that matched nothing in a weave (`E115`) on the run.
+
+`RunResult` gives three read-only views over them, each computed on
+access:
+
+| Attribute | Contents |
+|-----------|----------|
+| `diagnostics` | The load's diagnostics, the run-level ones, then every error in the tree, each listed once |
+| `warnings` | The messages of the warning-severity run-time diagnostics (run-level, then the tree's). Errors are never listed |
+| `run_level_diagnostics` | The diagnostics that belong to no tree node |
+
+For the code of a warning, read the node:
+
+```python
+result = ctx.run("nightly.loom")
+
+for diagnostic in result.diagnostics:
+    print(diagnostic.code, diagnostic.node, diagnostic.message)
+
+# Every diagnostic in the tree, warnings included
+for diagnostic in result.telemetry.all_diagnostics():
+    print(diagnostic.code, diagnostic.severity, diagnostic.message)
+```
+
+`ThreadResult.warnings` no longer exists; read
+`ThreadResult.telemetry.diagnostics` instead.
+
+## Run summary
+
+`RunResult.run_summary` is a compact, versioned `RunSummary` derived
+from the telemetry tree, meant for dashboards, alerts and anything that
+should not walk the whole tree. It is set for every execute run started
+through `Context.run`, including a run that failed before its tree
+existed, and is `None` in the other modes. (`RunResult.summary()` is a
+different thing: it returns text for reading.)
+
+A summary holds:
+
+- **Identity** -- `run_id` (the trace id), `correlation_id`,
+  `project_id`, `project_name`, `config_name`, `config_kind`,
+  `source_kind`, `engine_version`, `config_version`
+- **Outcome and timing** -- `status` (`success`, `failure` or
+  `partial`), `started_at`, `ended_at`, `duration_ms`, and `error`,
+  the first error raised and the node that raised it
+- **Per-weave and per-thread entries** -- `weaves` and `threads` lists in run order. Each entry
+  has its slash-separated node `path`, status, duration, and for a
+  thread its row counts, load and write mode, target, and the number
+  of failed validations and failed or errored assertions
+- **Totals** -- `totals` sums the threads, with
+  `rows_written_unknown` counting threads whose write count could not
+  be attributed (kept apart so they never read as zero)
+- **Diagnostics** -- every diagnostic of the run with its node path,
+  plus `diagnostic_counts` by severity
+
+```python
+summary = result.run_summary
+print(summary.status, summary.totals.rows_written)
+
+for thread in summary.threads:
+    if thread.status == "failure":
+        print(thread.path, thread.error.code, thread.error.message)
+```
+
+`sink_errors` and `artifacts` are reserved: always `0` and empty until
+later 2.0 prereleases add telemetry sinks and run artifacts.
+
+The summary carries `version: "1"`. Its JSON Schema is published as
+[`run-summary.json`](../reference/json-schema.md), and the full tree has one
+too. Serialize it with `summary.model_dump_json()`.
 
 ## Commit lineage stamps
 
@@ -573,12 +677,16 @@ When a thread fails, use this progression:
 2. **Set `log_level="verbose"`** -- Rerun with verbose logging to see
    step-by-step execution detail.
 3. **Read the thread's error** -- Each failed thread's `ThreadResult` in
-   `result.detail` carries the failure message in `error`. A failed
-   thread has no `ThreadNode` entry, so look for it in the results,
-   not in `threads`.
+   `result.detail` carries the failure message in `error`, and its
+   node in `result.telemetry` holds the coded error in `diagnostics`.
+   `result.run_summary.error` names the first error of the run and the
+   node that raised it. A skipped thread has no node; look for it in
+   the weave's `threads_skipped`.
 4. **Check validation results** -- If rows were quarantined, review the
    `validation_results` on the thread's telemetry to see which rules
-   failed and how many rows were affected.
+   failed and how many rows were affected. In a notebook, the result
+   display and `result.summary()` also list each thread's pipeline
+   steps, with row counts in and out when per-step counting is on.
 5. **Use preview mode** -- Run with `mode="preview"` to execute transforms
    against sampled data without writing, isolating whether the issue is
    in the transform logic or the write step.
