@@ -14,6 +14,7 @@ import pytest
 from pyspark.sql import SparkSession
 
 from documents import TEST_PROJECT_ID, project_yaml, write_document, write_project
+from weevr.config.connection_registry import SessionSeed
 from weevr.context import Context
 from weevr.delta import resolve_delta_table
 from weevr.diagnostics import Diagnostic, Severity
@@ -1596,6 +1597,23 @@ class TestContextRunStore:
             _ = ctx.run_store
         [diag] = exc_info.value.diagnostics
         assert diag.code == "R201"
+
+    def test_omitted_workspace_uses_the_session_workspace(self, tmp_path: Path) -> None:
+        project = self._project(tmp_path, {"connection": "central"})
+        write_document(
+            project / "stub.loom",
+            'config_version: "2.0"\nweaves:\n  - ref: stub.weave\n'
+            "connections:\n  central:\n    type: onelake\n    lakehouse: central-lh\n",
+        )
+        spark = MagicMock(spec=SparkSession)
+        conf = {"trident.workspace.id": "session-ws"}
+        spark.conf.get.side_effect = lambda key, default=None: conf.get(key, default)
+        ctx = Context(spark=spark, project=str(project))
+        ctx.load("stub.loom")
+        assert ctx.run_store is not None
+        assert ctx.run_store.base == (
+            "abfss://session-ws@onelake.dfs.fabric.microsoft.com/central-lh.Lakehouse"
+        )
 
     def test_connection_resolves_through_the_loaded_config(self, tmp_path: Path) -> None:
         project = self._project(tmp_path, {"connection": "central"})
@@ -3514,3 +3532,29 @@ class TestCorrelationIdOnSpans:
             assert "weevr.correlation_id" not in attributes
         else:
             assert attributes["weevr.correlation_id"] == correlation_id
+
+
+class TestSessionSeed:
+    """The connection registry's session seed is read once per Context."""
+
+    def _spark(self, conf: dict[str, str]) -> MagicMock:
+        spark = MagicMock(spec=SparkSession)
+        spark.conf.get.side_effect = lambda key, default=None: conf.get(key, default)
+        return spark
+
+    def test_read_once(self, tmp_path: Path) -> None:
+        ctx = Context(spark=self._spark({}), project=_project_dir(tmp_path))
+        with patch("weevr.config.fabric.build_session_seed", return_value=None) as build:
+            ctx._session_seed()
+            ctx._session_seed()
+        build.assert_called_once()
+
+    def test_attached_lakehouse(self, tmp_path: Path) -> None:
+        conf = {"trident.workspace.id": "ws", "trident.lakehouse.id": "lh"}
+        ctx = Context(spark=self._spark(conf), project=_project_dir(tmp_path))
+        assert ctx._session_seed() == SessionSeed(workspace="ws", lakehouse="lh")
+
+    def test_context_arguments_when_no_lakehouse_is_attached(self, tmp_path: Path) -> None:
+        ctx = Context(spark=self._spark({}), project=_project_dir(tmp_path))
+        ctx._seed_arguments = ("kw-ws", "kw-lh")  # as Context(workspace=, lakehouse=) sets
+        assert ctx._session_seed() == SessionSeed(workspace="kw-ws", lakehouse="kw-lh")

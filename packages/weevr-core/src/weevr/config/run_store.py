@@ -57,7 +57,7 @@ from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
-from weevr.config.connection_registry import ConnectionRegistry
+from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.sources import ConfigSource, LocalSource, UriSource
 from weevr.model.connection import OneLakeConnection
 from weevr.model.project import Project, RunStore
@@ -130,6 +130,7 @@ def resolve_run_store(
     override: RunStore | None = None,
     *,
     connections: Mapping[str, OneLakeConnection] | None = None,
+    seed: SessionSeed | None = None,
     fet_item: bool = False,
     schema_enabled: bool = True,
 ) -> RunStoreLocation | None:
@@ -142,6 +143,8 @@ def resolve_run_store(
             whole (the ``Context(run_store=…)`` argument).
         connections: The connection registry ``run_store.connection`` is
             looked up in.
+        seed: The run's session values, for a connection that omits
+            ``workspace`` or a ``run_store.connection: default``.
         fet_item: The root's OneLake item is a Fabric item holding the
             project, not a lakehouse: per-project tables and run files sit
             directly under its ``Tables/`` and ``Files/``. Ignored when a
@@ -155,11 +158,12 @@ def resolve_run_store(
 
     Raises:
         ConfigLocationError: ``run_store.connection`` names no connection in
-            ``connections`` (``R201``).
+            ``connections`` (``R201``), or one that needs a session value
+            ``seed`` lacks (``R203``, ``R204``).
     """
     settings = override if override is not None else project.run_store or RunStore()
     if settings.connection is not None:
-        base = _connection_base(settings.connection, connections)
+        base = ConnectionRegistry(connections, seed).root(settings.connection)
         fet_item = False
     else:
         base = _container_base(root)
@@ -207,11 +211,6 @@ def _table(
         path=f"{base}/Tables/{relative}",
         identifier=identifier if catalog else None,
     )
-
-
-def _connection_base(name: str, connections: Mapping[str, OneLakeConnection] | None) -> str:
-    """The lakehouse folder of the connection ``name``, or ``R201`` when undeclared."""
-    return ConnectionRegistry(connections).root(name)
 
 
 def _container_base(root: ConfigSource | None) -> str | None:

@@ -2,7 +2,8 @@
 
 from unittest.mock import MagicMock
 
-from weevr.config.fabric import build_fabric_context
+from weevr.config.connection_registry import SessionSeed
+from weevr.config.fabric import build_fabric_context, build_session_seed
 
 
 class TestBuildFabricContext:
@@ -65,3 +66,36 @@ class TestBuildFabricContext:
             "fabric.lakehouse_id": None,
             "fabric.workspace_name": None,
         }
+
+
+def _spark(**conf: str) -> MagicMock:
+    keys = {"workspace": "trident.workspace.id", "lakehouse": "trident.lakehouse.id"}
+    data = {keys[k]: v for k, v in conf.items()}
+    spark = MagicMock()
+    spark.conf.get.side_effect = lambda key, default=None: data.get(key, default)
+    return spark
+
+
+class TestBuildSessionSeed:
+    """The registry's session seed: the attached lakehouse, else the Context arguments."""
+
+    def test_attached_lakehouse(self):
+        seed = build_session_seed(_spark(workspace="ws", lakehouse="lh"))
+        assert seed == SessionSeed(workspace="ws", lakehouse="lh")
+
+    def test_attached_lakehouse_beats_context_arguments(self):
+        seed = build_session_seed(
+            _spark(workspace="ws", lakehouse="lh"), workspace="kw-ws", lakehouse="kw-lh"
+        )
+        assert seed == SessionSeed(workspace="ws", lakehouse="lh")
+
+    def test_context_arguments_without_an_attached_lakehouse(self):
+        seed = build_session_seed(_spark(), workspace="kw-ws", lakehouse="kw-lh")
+        assert seed == SessionSeed(workspace="kw-ws", lakehouse="kw-lh")
+
+    def test_session_workspace_without_a_lakehouse(self):
+        # A notebook with no attached lakehouse still has a workspace.
+        assert build_session_seed(_spark(workspace="ws")) == SessionSeed(workspace="ws")
+
+    def test_nothing(self):
+        assert build_session_seed(_spark()) is None

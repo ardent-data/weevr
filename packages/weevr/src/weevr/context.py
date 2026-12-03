@@ -172,6 +172,9 @@ class Context:
         )
         self._run_store_override = run_store
         self._connections: dict[str, OneLakeConnection] | None = None
+        self._seed_arguments = (workspace, lakehouse)
+        self._seed: SessionSeed | None = None
+        self._seed_read = False
         configure_logging(self._log_level)
 
     def _resolve_project_path(
@@ -312,6 +315,7 @@ class Context:
             self._project_root,
             self._run_store_override,
             connections=self._run_store_connections(),
+            seed=self._session_seed(),
         )
 
     def _run_store_connections(self) -> dict[str, OneLakeConnection] | None:
@@ -1083,8 +1087,18 @@ class Context:
         return bool(fs.exists(location))
 
     def _session_seed(self) -> SessionSeed | None:
-        """The run's session values for connection resolution; none read yet."""
-        return None
+        """The session values the connection registry is seeded with, read once.
+
+        The attached lakehouse, else this Context's ``workspace`` and
+        ``lakehouse`` arguments (:func:`~weevr.config.fabric.build_session_seed`).
+        """
+        if not self._seed_read:
+            from weevr.config.fabric import build_session_seed
+
+            workspace, lakehouse = self._seed_arguments
+            self._seed = build_session_seed(self._spark, workspace=workspace, lakehouse=lakehouse)
+            self._seed_read = True
+        return self._seed
 
     @staticmethod
     def _collect_all_threads(loaded: LoadedConfig) -> dict[str, Thread]:
