@@ -1,0 +1,93 @@
+[
+  {
+    "attribute_keys": [
+      "from",
+      "row_count",
+      "step_count"
+    ],
+    "events": [],
+    "name": "cte:none",
+    "parent": "thread:l_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "hook.phase",
+      "hook.step_index",
+      "hook.step_type"
+    ],
+    "events": [
+      {
+        "attribute_keys": [
+          "message"
+        ],
+        "name": "warning"
+      }
+    ],
+    "name": "hook:post:quality_gate",
+    "parent": "weave:l_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "hook.phase",
+      "hook.step_index",
+      "hook.step_type"
+    ],
+    "events": [
+      {
+        "attribute_keys": [
+          "level",
+          "message"
+        ],
+        "name": "log"
+      }
+    ],
+    "name": "hook:pre:log_message",
+    "parent": "weave:l_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "lookup.filter_applied",
+      "lookup.name",
+      "lookup.row_count",
+      "lookup.strategy",
+      "lookup.unique_key_checked"
+    ],
+    "events": [],
+    "name": "lookup:materialize:labels",
+    "parent": "weave:l_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [],
+    "events": [],
+    "name": "loom:l_loom",
+    "parent": null,
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [],
+    "events": [],
+    "name": "thread:l_a",
+    "parent": "weave:l_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [],
+    "events": [],
+    "name": "thread:l_b",
+    "parent": "weave:l_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "execution.group_thread_counts"
+    ],
+    "events": [],
+    "name": "weave:l_weave",
+    "parent": "loom:l_loom",
+    "status": "OK"
+  }
+]

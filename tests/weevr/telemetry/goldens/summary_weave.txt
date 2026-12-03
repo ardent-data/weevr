@@ -1,0 +1,4 @@
+Status: success
+Scope:  weave:w_weave
+Rows:   4 written
+Time:   <DUR>
