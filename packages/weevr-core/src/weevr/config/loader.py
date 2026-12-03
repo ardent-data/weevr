@@ -20,7 +20,10 @@ from pydantic import TypeAdapter, ValidationError
 from weevr.config.attribution import attribute_errors
 from weevr.config.collect import collecting, diagnostics_of, errors_recorded, raise_or_record
 from weevr.config.connection_bindings import AuthoredIndex, connection_bindings
-from weevr.config.connection_references import undefined_connection_diagnostics
+from weevr.config.connection_references import (
+    fuse_write_diagnostics,
+    undefined_connection_diagnostics,
+)
 from weevr.config.document import (
     ConfigKind,
     EntryMeta,
@@ -404,6 +407,7 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
     warnings.extend(
         raise_or_record(undefined_connection_diagnostics(document), file=str(resolved.location))
     )
+    warnings.extend(fuse_write_diagnostics(document))
     check_incremental(resolved, document, warnings)
     return document, warnings
 
@@ -1168,15 +1172,10 @@ def resolve_source_paths(
         if location is not None:
             if location.kind == "in_memory":
                 raise _relative_data_path_in_memory(path)
-            joined = location.join(path)
-            resolved = str(joined)
-            # Fabric mount paths (/lakehouse/default/...) are valid for
-            # Python file I/O but not for Spark reads which bypass the
-            # FUSE mount. Strip the mount prefix so Spark gets a
-            # lakehouse-relative path (e.g. "Files/project.weevr/...").
-            if isinstance(location, LocalSource) and resolved.startswith("/lakehouse/default/"):
-                resolved = resolved[len("/lakehouse/default/") :]
-            source_cfg["path"] = resolved
+            # A path under the Fabric mount (/lakehouse/default/...) stays as
+            # is: the engine resolves mount paths when it reads, the same way
+            # for every source, lookup, column set, target and export.
+            source_cfg["path"] = str(location.join(path))
         else:
             assert legacy_str_root is not None
             source_cfg["path"] = f"{legacy_str_root.rstrip('/')}/{path}"

@@ -665,6 +665,13 @@ A connection omits workspace and the run has no session workspace to use.
 
 A reference resolves through a value the session supplies, so validate can't check it without one.
 
+### R206
+
+`fuse-path-write` · warning · stable
+
+A target or export path is a /lakehouse/ mount path; it writes to the session's mounted lakehouse,
+where weevr 1.x did not.
+
 ## S1xx — Source and target existence
 
 ### S101

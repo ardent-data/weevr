@@ -10,7 +10,7 @@
         "partition_by": [
           "order_year"
         ],
-        "path": "/lakehouse/archive/orders/${run.timestamp}/",
+        "path": "Files/archive/orders/${run.timestamp}/",
         "type": "parquet"
       },
       {
@@ -20,7 +20,7 @@
           "delimiter": "|",
           "header": "true"
         },
-        "path": "/lakehouse/exports/orders_latest/",
+        "path": "Files/exports/orders_latest/",
         "type": "csv"
       }
     ],

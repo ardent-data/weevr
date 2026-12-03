@@ -1002,6 +1002,16 @@
       "docs_anchor": "r205"
     },
     {
+      "code": "R206",
+      "name": "fuse-path-write",
+      "category": "config",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A target or export path is a /lakehouse/ mount path; it writes to the session's mounted lakehouse, where weevr 1.x did not.",
+      "docs_anchor": "r206"
+    },
+    {
       "code": "S101",
       "name": "source-not-found",
       "category": "platform",

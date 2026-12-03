@@ -13,6 +13,7 @@ enclosing tiers' and the project's.
 :func:`undefined_connection_diagnostics` is the load-time check (``R201``,
 ``R202``) and :func:`session_dependent_diagnostics` the validate-time one
 (``R205``) for references whose value only the session supplies.
+:func:`fuse_write_diagnostics` warns (``R206``) about mount-path writes.
 """
 
 from __future__ import annotations
@@ -240,4 +241,58 @@ def session_dependent_diagnostics(
                     resolved_path=ref.pointer,
                 )
             )
+    return found
+
+
+_MOUNT = "/lakehouse/"
+
+
+def fuse_write_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
+    """``R206`` (warning) per target or export ``path`` in ``/lakehouse/<mount>/...`` form.
+
+    Such a path writes to the session's mounted lakehouse, at the OneLake
+    location the same path reads from. weevr 1.x wrote it elsewhere, so the
+    warning names where it now lands; ``connection:`` + ``table:`` (or
+    ``table:`` alone for the attached lakehouse) says the same without a
+    mount path.
+
+    Args:
+        document: The loaded config tree.
+
+    Returns:
+        One ``R206`` per such path, in tree order.
+    """
+    found: list[Diagnostic] = []
+    for node in _thread_nodes(document):
+        thread = node.model
+        assert isinstance(thread, Thread)
+        paths = [(("target", "path"), thread.target.path)]
+        paths += [(("exports", i, "path"), e.path) for i, e in enumerate(thread.exports or [])]
+        for pointer, path in paths:
+            if path is None or not path.startswith(_MOUNT):
+                continue
+            rest = path[len(_MOUNT) :].split("/", 1)
+            suffix = rest[1] if len(rest) > 1 else ""
+            found.append(
+                diagnostic(
+                    "R206",
+                    f"'{json_pointer(pointer)}' is the mount path '{path}': it writes to the "
+                    f"session's mounted lakehouse at "
+                    f"abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/{suffix} "
+                    "(weevr 1.x wrote it elsewhere); prefer connection: + table:",
+                    node=node.name,
+                    file=node.source_ref or None,
+                    resolved_path=json_pointer(pointer),
+                )
+            )
+    return found
+
+
+def _thread_nodes(document: ResolvedDocument) -> list[ResolvedDocument]:
+    """The tree's thread nodes, in tree order."""
+    if document.kind == "thread":
+        return [document]
+    found: list[ResolvedDocument] = []
+    for child in document.children.values():
+        found.extend(_thread_nodes(child))
     return found

@@ -17,6 +17,7 @@ from pyspark.sql import functions as F
 from weevr.config.audit_templates import AuditContext
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ScopeRegistries
+from weevr.config.paths import resolve_fuse_path
 from weevr.delta import read_delta
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.column_sets import materialize_column_sets
@@ -289,7 +290,7 @@ def execute_thread(
         # --- Core execution pipeline ---
         try:
             # Resolve target path early (needed for watermark store resolution)
-            target_path = _resolve_target_path(thread, registry)
+            target_path = _resolve_target_path(thread, registry, spark)
 
             # One existence/identity resolution per thread. Refreshed after
             # every engine-internal commit (warp pre-init, seeds) so
@@ -678,13 +679,18 @@ def _prepare_thread_resources(
     return resources
 
 
-def _resolve_target_path(thread: Thread, registry: ConnectionRegistry) -> str:
+def _resolve_target_path(thread: Thread, registry: ConnectionRegistry, spark: SparkSession) -> str:
     """Resolve the Target's write location from alias, path, or connection.
+
+    A ``/lakehouse/<mount>/...`` path resolves to the session's mounted
+    lakehouse, as it does for a source (:func:`resolve_fuse_path`).
 
     Raises:
         ExecutionError: If connection resolution fails or no location is set.
     """
-    target_path = thread.target.alias or thread.target.path
+    target_path = thread.target.alias or (
+        resolve_fuse_path(thread.target.path, spark) if thread.target.path else None
+    )
     if target_path is None and thread.target.connection:
         conn_name = thread.target.connection
         try:
@@ -1462,6 +1468,8 @@ def _write_exports(
                     export_type=export.type,
                 ) from exc
             exp = export.model_copy(update={"path": path})
+        elif export.path:
+            exp = export.model_copy(update={"path": resolve_fuse_path(export.path, spark)})
         result = write_export(spark, written.df, exp, row_count=written.rows_written)
         export_results.append(result)
         if result.status == "aborted":

@@ -21,6 +21,7 @@ from weevr.config.loader import collect_resolved_config, load_resolved_config
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ParamManifest
 from weevr.config.parser import TYPED_EXTENSIONS, declared_kind
+from weevr.config.paths import resolve_fuse_path
 from weevr.config.remote import RemoteSource
 from weevr.config.root import PROJECT_FILE, project_root_not_found, read_project
 from weevr.config.run_store import RunStoreLocation, resolve_run_store
@@ -1042,12 +1043,15 @@ class Context:
         """A thread's connection registry: its own connections under this Context's seed."""
         return ConnectionRegistry(thread.connections, self._session_seed())
 
-    @staticmethod
-    def _source_location(source: Source, registry: ConnectionRegistry) -> tuple[str, str] | None:
+    def _source_location(
+        self, source: Source, registry: ConnectionRegistry
+    ) -> tuple[str, str] | None:
         """Return a source's ``(type, location)`` for an existence probe.
 
         Connection-form sources are Delta tables at their resolved abfss://
-        path; Delta sources use their alias, file sources their path.
+        path; Delta sources use their alias, file sources their path. A
+        ``/lakehouse/<mount>/...`` location resolves to the session's mounted
+        lakehouse, as the read itself does.
 
         Returns:
             ``None`` when the source declares no probeable location.
@@ -1061,7 +1065,9 @@ class Context:
         if source.type is None:
             return None
         path = source.alias if source.type == "delta" else source.path
-        return (source.type, path) if path is not None else None
+        if path is None:
+            return None
+        return source.type, resolve_fuse_path(path, self._spark)
 
     def _source_location_exists(self, source_type: str, resolve_path: str) -> bool:
         """Job-free existence probe for a single source location.

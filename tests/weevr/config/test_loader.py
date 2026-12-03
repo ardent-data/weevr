@@ -57,13 +57,14 @@ class TestResolveSourcePaths:
         resolve_source_paths(thread_dict, Path("/project.weevr"))
         assert thread_dict == {"name": "test"}
 
-    def test_fabric_mount_prefix_stripped(self) -> None:
+    def test_fabric_mount_path_kept_for_the_engine(self) -> None:
+        # The engine resolves mount paths when it reads; the load doesn't strip them.
         root = Path("/lakehouse/default/Files/fabcon.weevr")
         thread_dict: dict = {
             "sources": {"customers": {"type": "csv", "path": "data/customers.csv"}}
         }
         resolve_source_paths(thread_dict, root)
-        expected = "Files/fabcon.weevr/data/customers.csv"
+        expected = "/lakehouse/default/Files/fabcon.weevr/data/customers.csv"
         assert thread_dict["sources"]["customers"]["path"] == expected
 
     def test_abfs_root_trailing_slash_normalized(self) -> None:
@@ -95,12 +96,12 @@ class TestResolveLookupSourcePaths:
         assert config["sources"]["orders"]["path"] == str(tmp_path / "data/orders.csv")
         assert config["lookups"]["regions"]["source"]["path"] == str(tmp_path / "ref/regions.csv")
 
-    def test_fabric_mount_prefix_stripped(self) -> None:
+    def test_fabric_mount_path_kept_for_the_engine(self) -> None:
         config: dict = {
             "lookups": {"regions": {"source": {"type": "csv", "path": "ref/regions.csv"}}}
         }
         resolve_source_paths(config, Path("/lakehouse/default/Files/fabcon.weevr"))
-        expected = "Files/fabcon.weevr/ref/regions.csv"
+        expected = "/lakehouse/default/Files/fabcon.weevr/ref/regions.csv"
         assert config["lookups"]["regions"]["source"]["path"] == expected
 
     @pytest.mark.parametrize(
