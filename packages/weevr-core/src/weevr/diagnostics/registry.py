@@ -539,22 +539,23 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "The default connection is used with no attached lakehouse, no Context workspace "
         "and lakehouse, and no declaration named default.",
     ),
-    _config(
-        "R204",
-        "unseeded-session-workspace",
-        "A connection omits workspace and the run has no session workspace to use.",
-    ),
     _config_info(
         "R205",
         "session-seeded-connection",
-        "A reference resolves through a value the session supplies, so validate can't "
-        "check it without one.",
+        "A reference uses the default connection, which validate can't check without an "
+        "attached lakehouse.",
     ),
     _config_warning(
         "R206",
         "fuse-path-write",
         "A target or export path is a /lakehouse/ mount path; it writes to the session's "
-        "mounted lakehouse, where weevr 1.x did not.",
+        "mounted lakehouse, which weevr 1.x could not do.",
+    ),
+    _config(
+        "R207",
+        "mixed-name-and-guid",
+        "A connection's workspace and lakehouse mix a name and a GUID; OneLake needs both as "
+        "names or both as GUIDs.",
     ),
     # D1xx — plan and dependencies
     _config(

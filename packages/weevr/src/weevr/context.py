@@ -76,9 +76,9 @@ from weevr.telemetry.logging import configure_logging
 logger = logging.getLogger(__name__)
 
 _DEFAULT_LAKEHOUSE_FILES = "/lakehouse/default/Files/"
-# Location errors a source probe leaves to other checks: an undefined name is
-# the load's (R201); a value only the session supplies is reported as R205.
-_REPORTED_ELSEWHERE = frozenset({"R201", "R203", "R204"})
+# Location errors a source probe leaves to other checks: an undefined name and a
+# name/GUID mix are the load's (R201, R207); an unseeded default is reported as R205.
+_REPORTED_ELSEWHERE = frozenset({"R201", "R203", "R207"})
 """Where Tier 1 looks for a project named without a path."""
 
 

@@ -1451,7 +1451,7 @@ def _write_exports(
 
     Raises:
         ExportError: If an export's connection can't be resolved (its cause
-            carries the code: ``R201``, ``R203``, ``R204``, ``C403``) or an
+            carries the code: ``R201``, ``R203``, ``R207``, ``C403``) or an
             export aborts on failure.
     """
     export_results: list[ExportResult] = []

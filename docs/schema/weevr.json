@@ -2468,17 +2468,9 @@
             "type": "string"
           },
           "workspace": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Workspace name or GUID. Omitted means the workspace the run's session is in. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
-            "title": "Workspace"
+            "description": "Workspace name or GUID: a name when lakehouse is a name, a GUID when it is a GUID. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
+            "title": "Workspace",
+            "type": "string"
           },
           "lakehouse": {
             "description": "Lakehouse name or GUID; a name resolves to its '<name>.Lakehouse' item. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
@@ -2501,6 +2493,7 @@
         },
         "required": [
           "type",
+          "workspace",
           "lakehouse"
         ],
         "title": "OneLakeConnection",
@@ -5667,17 +5660,9 @@
             "type": "string"
           },
           "workspace": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Workspace name or GUID. Omitted means the workspace the run's session is in. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
-            "title": "Workspace"
+            "description": "Workspace name or GUID: a name when lakehouse is a name, a GUID when it is a GUID. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
+            "title": "Workspace",
+            "type": "string"
           },
           "lakehouse": {
             "description": "Lakehouse name or GUID; a name resolves to its '<name>.Lakehouse' item. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
@@ -5700,6 +5685,7 @@
         },
         "required": [
           "type",
+          "workspace",
           "lakehouse"
         ],
         "title": "OneLakeConnection",
@@ -7224,17 +7210,9 @@
             "type": "string"
           },
           "workspace": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Workspace name or GUID. Omitted means the workspace the run's session is in. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
-            "title": "Workspace"
+            "description": "Workspace name or GUID: a name when lakehouse is a name, a GUID when it is a GUID. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
+            "title": "Workspace",
+            "type": "string"
           },
           "lakehouse": {
             "description": "Lakehouse name or GUID; a name resolves to its '<name>.Lakehouse' item. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
@@ -7257,6 +7235,7 @@
         },
         "required": [
           "type",
+          "workspace",
           "lakehouse"
         ],
         "title": "OneLakeConnection",
@@ -8698,17 +8677,9 @@
             "type": "string"
           },
           "workspace": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Workspace name or GUID. Omitted means the workspace the run's session is in. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
-            "title": "Workspace"
+            "description": "Workspace name or GUID: a name when lakehouse is a name, a GUID when it is a GUID. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
+            "title": "Workspace",
+            "type": "string"
           },
           "lakehouse": {
             "description": "Lakehouse name or GUID; a name resolves to its '<name>.Lakehouse' item. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}.",
@@ -8731,6 +8702,7 @@
         },
         "required": [
           "type",
+          "workspace",
           "lakehouse"
         ],
         "title": "OneLakeConnection",

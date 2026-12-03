@@ -22,6 +22,7 @@ from weevr.config.collect import collecting, diagnostics_of, errors_recorded, ra
 from weevr.config.connection_bindings import AuthoredIndex, connection_bindings
 from weevr.config.connection_references import (
     fuse_write_diagnostics,
+    mixed_form_diagnostics,
     undefined_connection_diagnostics,
 )
 from weevr.config.document import (
@@ -405,7 +406,10 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
         document, connection_bindings=connection_bindings(document, _authored_connections(resolved))
     )
     warnings.extend(
-        raise_or_record(undefined_connection_diagnostics(document), file=str(resolved.location))
+        raise_or_record(
+            undefined_connection_diagnostics(document) + mixed_form_diagnostics(document),
+            file=str(resolved.location),
+        )
     )
     warnings.extend(fuse_write_diagnostics(document))
     check_incremental(resolved, document, warnings)

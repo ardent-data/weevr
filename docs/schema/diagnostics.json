@@ -982,23 +982,13 @@
       "docs_anchor": "r203"
     },
     {
-      "code": "R204",
-      "name": "unseeded-session-workspace",
-      "category": "config",
-      "severity": "error",
-      "stability": "stable",
-      "removed_in": null,
-      "summary": "A connection omits workspace and the run has no session workspace to use.",
-      "docs_anchor": "r204"
-    },
-    {
       "code": "R205",
       "name": "session-seeded-connection",
       "category": "config",
       "severity": "info",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A reference resolves through a value the session supplies, so validate can't check it without one.",
+      "summary": "A reference uses the default connection, which validate can't check without an attached lakehouse.",
       "docs_anchor": "r205"
     },
     {
@@ -1008,8 +998,18 @@
       "severity": "warning",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A target or export path is a /lakehouse/ mount path; it writes to the session's mounted lakehouse, where weevr 1.x did not.",
+      "summary": "A target or export path is a /lakehouse/ mount path; it writes to the session's mounted lakehouse, which weevr 1.x could not do.",
       "docs_anchor": "r206"
+    },
+    {
+      "code": "R207",
+      "name": "mixed-name-and-guid",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A connection's workspace and lakehouse mix a name and a GUID; OneLake needs both as names or both as GUIDs.",
+      "docs_anchor": "r207"
     },
     {
       "code": "S101",

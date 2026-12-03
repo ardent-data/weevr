@@ -51,11 +51,10 @@ class OneLakeConnection(FrozenBase):
     type: Literal["onelake"] = Field(
         description="Connection type identifier.",
     )
-    workspace: str | None = Field(
-        default=None,
+    workspace: str = Field(
         description=(
-            "Workspace name or GUID. Omitted means the workspace the run's session is in. "
-            "Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}."
+            "Workspace name or GUID: a name when lakehouse is a name, a GUID when it is a "
+            "GUID. Accepts ${param.x}, ${fabric.*} and ${param.x:-fallback}."
         ),
     )
     lakehouse: str = Field(

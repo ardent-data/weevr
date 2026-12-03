@@ -36,9 +36,7 @@ def build_session_seed(
 
     The attached lakehouse (``trident.workspace.id`` / ``trident.lakehouse.id``)
     wins; without one, ``workspace`` and ``lakehouse`` (the ``Context``
-    arguments) seed the ``default`` connection when both are given. A session
-    workspace with no lakehouse still fills connections that omit
-    ``workspace``.
+    arguments) seed the ``default`` connection when both are given.
 
     Args:
         spark: The active session.
@@ -46,17 +44,15 @@ def build_session_seed(
         lakehouse: The ``Context(lakehouse=...)`` argument.
 
     Returns:
-        The seed, or ``None`` when neither the session nor the arguments
-        supply anything.
+        The seed, or ``None`` when neither the session nor the arguments give
+        both a workspace and a lakehouse.
     """
     session_workspace = _safe_get(spark, "trident.workspace.id")
     session_lakehouse = _safe_get(spark, "trident.lakehouse.id")
-    if session_lakehouse is not None:
+    if session_workspace is not None and session_lakehouse is not None:
         return SessionSeed(workspace=session_workspace, lakehouse=session_lakehouse)
     if workspace is not None and lakehouse is not None:
         return SessionSeed(workspace=workspace, lakehouse=lakehouse)
-    if session_workspace is not None:
-        return SessionSeed(workspace=session_workspace)
     return None
 
 

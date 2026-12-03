@@ -323,8 +323,8 @@
   },
   "warnings": [
     "WARN: loom 'sales_lakehouse' declares defaults.execution (log_level) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave.",
-    "WARN: '/target/path' is the mount path '/lakehouse/default/curated/dim_customer': it writes to the session's mounted lakehouse at abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/curated/dim_customer (weevr 1.x wrote it elsewhere); prefer connection: + table:",
-    "WARN: '/target/path' is the mount path '/lakehouse/default/curated/fact_orders': it writes to the session's mounted lakehouse at abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/curated/fact_orders (weevr 1.x wrote it elsewhere); prefer connection: + table:"
+    "WARN: '/target/path' is the mount path '/lakehouse/default/curated/dim_customer': it writes to the session's mounted lakehouse at abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/curated/dim_customer, which weevr 1.x could not write; prefer table: or connection: + table:",
+    "WARN: '/target/path' is the mount path '/lakehouse/default/curated/fact_orders': it writes to the session's mounted lakehouse at abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/curated/fact_orders, which weevr 1.x could not write; prefer table: or connection: + table:"
   ],
   "weaves": {
     "dimensions": {

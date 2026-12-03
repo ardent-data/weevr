@@ -144,22 +144,45 @@ class TestDefaultAndStandalone:
         assert not with_code(load_at(path).diagnostics, "R202")
 
 
+class TestMixedForms:
+    @pytest.mark.parametrize(
+        ("workspace", "lakehouse"),
+        [
+            ("11111111-1111-1111-1111-111111111111", "SalesLake"),
+            ("Sales-Prod", "22222222-2222-2222-2222-222222222222"),
+        ],
+    )
+    def test_r207_at_load(self, tmp_path: Path, workspace: str, lakehouse: str) -> None:
+        connections = {"lake": {"type": "onelake", "workspace": workspace, "lakehouse": lakehouse}}
+        thread = _thread(sources={"s": {"connection": "lake", "table": "t"}})
+        error = load_failure(_weave(tmp_path, thread, connections=connections))
+        (mixed,) = with_code(error.diagnostics, "R207")
+        assert mixed.resolved_path == "/sources/s/connection"
+
+    def test_a_mixed_connection_nobody_uses_is_not_reported(self, tmp_path: Path) -> None:
+        connections = {
+            "lake": {
+                "type": "onelake",
+                "workspace": "Sales-Prod",
+                "lakehouse": "11111111-1111-1111-1111-111111111111",
+            }
+        }
+        load_at(_weave(tmp_path, _thread(), connections=connections))
+
+
 class TestSessionDependent:
     def _document(self, tmp_path: Path) -> Any:
-        connections = {"named": {"type": "onelake", "lakehouse": "SalesLake"}}
+        connections = {"named": lake_connection("ws")}
         thread = _thread(
             sources={"a": {"table": "t"}, "b": {"connection": "named", "table": "t"}},
         )
         return load_at(_weave(tmp_path, thread, connections=connections)).document
 
-    def test_without_a_session_each_reference_is_r205(self, tmp_path: Path) -> None:
+    def test_without_a_session_each_default_reference_is_r205(self, tmp_path: Path) -> None:
         found = session_dependent_diagnostics(self._document(tmp_path), None)
-        assert [d.code for d in found] == ["R205", "R205"]
-        assert {d.resolved_path for d in found} == {
-            "/sources/a/connection",
-            "/sources/b/connection",
-        }
-        assert all(d.severity is Severity.INFO for d in found)
+        assert [d.code for d in found] == ["R205"]
+        assert found[0].resolved_path == "/sources/a/connection"
+        assert found[0].severity is Severity.INFO
 
     def test_with_a_session_nothing_to_report(self, tmp_path: Path) -> None:
         seed = SessionSeed(workspace="ws", lakehouse="lh")

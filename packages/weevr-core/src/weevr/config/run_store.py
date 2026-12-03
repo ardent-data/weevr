@@ -156,7 +156,7 @@ def resolve_run_store(
     Raises:
         ConfigLocationError: ``run_store.connection`` names no connection in
             ``registry`` (``R201``), or one that needs a session value the
-            registry's seed lacks (``R203``, ``R204``).
+            registry's seed lacks (``R203``), or one that mixes names and GUIDs (``R207``).
     """
     settings = override if override is not None else project.run_store or RunStore()
     if settings.connection is not None:

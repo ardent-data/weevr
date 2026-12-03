@@ -29,6 +29,7 @@ def _load(tmp_path: Path, **runtime: Any) -> tuple[ConnectionBinding, ...]:
         "connections": {
             "wl": {
                 "type": "onelake",
+                "workspace": "Sales-Prod",
                 "lakehouse": "${param.lh:-Fallback}",
                 "default_schema": "${fabric.workspace_id}",
             }
@@ -82,7 +83,7 @@ class TestBindingKinds:
         wl = found["wl"].fields
         assert (wl["lakehouse"].kind, wl["lakehouse"].value) == ("param", "Fallback")
         assert (wl["default_schema"].kind, wl["default_schema"].value) == ("fabric", "WSID")
-        assert (wl["workspace"].kind, wl["workspace"].value) == ("session", None)
+        assert (wl["workspace"].kind, wl["workspace"].value) == ("literal", "Sales-Prod")
         assert "default_schema" not in found["lake"].fields
 
     def test_seeded_default_is_all_session(self, tmp_path: Path) -> None:
@@ -95,7 +96,6 @@ class TestBindingKinds:
     def test_with_seed_shows_session_values(self, tmp_path: Path) -> None:
         seeded = _by_name(with_seed(_load(tmp_path), SessionSeed("ws-id", "lh-id")))
         assert seeded["default"].fields["lakehouse"].value == "lh-id"
-        assert seeded["wl"].fields["workspace"].value == "ws-id"
         assert seeded["lake"].fields["workspace"].value == "dflt"
 
 

@@ -93,9 +93,8 @@ class TestBuildSessionSeed:
         seed = build_session_seed(_spark(), workspace="kw-ws", lakehouse="kw-lh")
         assert seed == SessionSeed(workspace="kw-ws", lakehouse="kw-lh")
 
-    def test_session_workspace_without_a_lakehouse(self):
-        # A notebook with no attached lakehouse still has a workspace.
-        assert build_session_seed(_spark(workspace="ws")) == SessionSeed(workspace="ws")
+    def test_session_workspace_without_a_lakehouse_is_no_seed(self):
+        assert build_session_seed(_spark(workspace="ws")) is None
 
     def test_nothing(self):
         assert build_session_seed(_spark()) is None

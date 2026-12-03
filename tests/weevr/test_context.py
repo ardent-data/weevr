@@ -969,6 +969,9 @@ target:
 # ---------------------------------------------------------------------------
 
 
+LH_GUID = "22222222-2222-2222-2222-222222222222"
+
+
 def _messages(diagnostics: list[Diagnostic]) -> list[str]:
     """The messages of the given diagnostics."""
     return [d.message for d in diagnostics]
@@ -1598,23 +1601,6 @@ class TestContextRunStore:
         [diag] = exc_info.value.diagnostics
         assert diag.code == "R201"
 
-    def test_omitted_workspace_uses_the_session_workspace(self, tmp_path: Path) -> None:
-        project = self._project(tmp_path, {"connection": "central"})
-        write_document(
-            project / "stub.loom",
-            'config_version: "2.0"\nweaves:\n  - ref: stub.weave\n'
-            "connections:\n  central:\n    type: onelake\n    lakehouse: central-lh\n",
-        )
-        spark = MagicMock(spec=SparkSession)
-        conf = {"trident.workspace.id": "session-ws"}
-        spark.conf.get.side_effect = lambda key, default=None: conf.get(key, default)
-        ctx = Context(spark=spark, project=str(project))
-        ctx.load("stub.loom")
-        assert ctx.run_store is not None
-        assert ctx.run_store.base == (
-            "abfss://session-ws@onelake.dfs.fabric.microsoft.com/central-lh.Lakehouse"
-        )
-
     def test_connection_resolves_through_the_loaded_config(self, tmp_path: Path) -> None:
         project = self._project(tmp_path, {"connection": "central"})
         write_document(
@@ -2187,13 +2173,15 @@ class TestValidateModeSourceProbes:
         "body",
         [
             {
-                "connections": {"lake": {"type": "onelake", "lakehouse": "SalesLake"}},
+                "connections": {
+                    "lake": {"type": "onelake", "workspace": "Sales-Prod", "lakehouse": LH_GUID}
+                },
                 "sources": {"main": {"connection": "lake", "table": "orders"}},
             },
             {"sources": {"main": {"table": "orders"}}},
             {"sources": {"main": {"connection": "nope", "table": "orders"}}},
         ],
-        ids=["omitted-workspace", "unseeded-default", "undefined"],
+        ids=["mixed-forms", "unseeded-default", "undefined"],
     )
     def test_location_errors_reported_elsewhere_are_not_probed(
         self, tmp_path: Path, body: dict

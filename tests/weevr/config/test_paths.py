@@ -6,6 +6,7 @@ import pytest
 
 from weevr.config.onelake import is_guid, lakehouse_segment, onelake_root
 from weevr.config.paths import build_onelake_path, resolve_fuse_path
+from weevr.errors import ConfigLocationError
 from weevr.model.connection import OneLakeConnection
 
 
@@ -116,9 +117,6 @@ class TestNameOrGuidNormalization:
         ("workspace", "lakehouse", "expected_root"),
         [
             (WS_GUID, LH_GUID, f"abfss://{WS_GUID}@{HOST}/{LH_GUID}"),
-            (WS_GUID, "SalesLake", f"abfss://{WS_GUID}@{HOST}/SalesLake.Lakehouse"),
-            (WS_GUID, "SalesLake.Lakehouse", f"abfss://{WS_GUID}@{HOST}/SalesLake.Lakehouse"),
-            ("Contoso-Dev", LH_GUID, f"abfss://Contoso-Dev@{HOST}/{LH_GUID}"),
             ("Contoso-Dev", "SalesLake", f"abfss://Contoso-Dev@{HOST}/SalesLake.Lakehouse"),
             (
                 "Contoso-Dev",
@@ -131,6 +129,15 @@ class TestNameOrGuidNormalization:
         conn = _make_connection(workspace=workspace, lakehouse=lakehouse)
         assert build_onelake_path(conn, schema=None, table="t") == f"{expected_root}/Tables/t"
         assert onelake_root(workspace, lakehouse) == expected_root
+
+    @pytest.mark.parametrize(
+        ("workspace", "lakehouse"),
+        [(WS_GUID, "SalesLake"), (WS_GUID, "SalesLake.Lakehouse"), ("Contoso-Dev", LH_GUID)],
+    )
+    def test_mixed_forms_are_r207(self, workspace: str, lakehouse: str) -> None:
+        with pytest.raises(ConfigLocationError) as exc_info:
+            onelake_root(workspace, lakehouse)
+        assert exc_info.value.diagnostics[0].code == "R207"
 
     def test_guid_detection_is_case_insensitive(self) -> None:
         assert is_guid(LH_GUID)

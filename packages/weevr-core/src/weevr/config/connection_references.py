@@ -12,7 +12,8 @@ enclosing tiers' and the project's.
 :func:`connection_references` lists them, Spark-free, from the resolved tree.
 :func:`undefined_connection_diagnostics` is the load-time check (``R201``,
 ``R202``) and :func:`session_dependent_diagnostics` the validate-time one
-(``R205``) for references whose value only the session supplies.
+(``R205``) for ``default`` references a run without an attached lakehouse can't
+check. :func:`mixed_form_diagnostics` rejects name/GUID mixes (``R207``).
 :func:`fuse_write_diagnostics` warns (``R206``) about mount-path writes.
 """
 
@@ -24,6 +25,7 @@ from typing import Any
 
 from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.document import ResolvedDocument
+from weevr.config.onelake import check_same_form
 from weevr.config.root import PROJECT_FILE
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.diagnostics.positions import json_pointer
@@ -207,13 +209,49 @@ def undefined_connection_diagnostics(document: ResolvedDocument) -> list[Diagnos
     ]
 
 
+def mixed_form_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
+    """``R207`` (error) per connection a reference uses whose values mix names and GUIDs.
+
+    OneLake rejects such a path, so the load does instead, once per
+    declaration, naming the first reference that uses it.
+
+    Args:
+        document: The loaded config tree.
+
+    Returns:
+        One ``R207`` per such connection.
+    """
+    found: list[Diagnostic] = []
+    seen: set[tuple[str, str, str]] = set()
+    for ref in connection_references(document):
+        connection = ref.view.get(ref.name)
+        if connection is None:
+            continue
+        key = (ref.name, connection.workspace, connection.lakehouse)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            check_same_form(connection.workspace, connection.lakehouse)
+        except ConfigLocationError as exc:
+            found.append(
+                diagnostic(
+                    "R207",
+                    f"connection '{ref.name}' (used at '{ref.pointer}'): {exc}",
+                    node=ref.node,
+                    file=ref.file or None,
+                    resolved_path=ref.pointer,
+                )
+            )
+    return found
+
+
 def session_dependent_diagnostics(
     document: ResolvedDocument, seed: SessionSeed | None
 ) -> list[Diagnostic]:
-    """``R205`` (info) per reference that needs a session value this run lacks.
+    """``R205`` (info) per reference to a ``default`` this run can't seed.
 
-    A reference to ``default`` with no declaration and no session lakehouse,
-    or to a connection that omits ``workspace`` with no session workspace,
+    A reference to ``default`` with no declaration and no attached lakehouse
     can't be checked, only reported. Undeclared names are the load's
     (:func:`undefined_connection_diagnostics`).
 
@@ -229,13 +267,13 @@ def session_dependent_diagnostics(
         try:
             ConnectionRegistry(ref.view, seed).resolve(ref.name)
         except ConfigLocationError as exc:
-            if exc.diagnostics[0].code not in ("R203", "R204"):
+            if exc.diagnostics[0].code != "R203":
                 continue
             found.append(
                 diagnostic(
                     "R205",
-                    f"'{ref.pointer}' uses connection '{ref.name}', which needs a value the "
-                    f"session supplies and this run doesn't have: {exc}",
+                    f"'{ref.pointer}' uses connection '{ref.name}', which this run can't "
+                    f"seed: {exc}",
                     node=ref.node,
                     file=ref.file or None,
                     resolved_path=ref.pointer,
@@ -251,10 +289,10 @@ def fuse_write_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
     """``R206`` (warning) per target or export ``path`` in ``/lakehouse/<mount>/...`` form.
 
     Such a path writes to the session's mounted lakehouse, at the OneLake
-    location the same path reads from. weevr 1.x wrote it elsewhere, so the
-    warning names where it now lands; ``connection:`` + ``table:`` (or
-    ``table:`` alone for the attached lakehouse) says the same without a
-    mount path.
+    location the same path reads from. weevr 1.x failed to write it (OneLake
+    rejected the path), so a config may carry one that never ran; the warning
+    names where it now lands. ``table:`` alone (the attached lakehouse) or
+    ``connection:`` + ``table:`` says the same without a mount path.
 
     Args:
         document: The loaded config tree.
@@ -278,8 +316,8 @@ def fuse_write_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
                     "R206",
                     f"'{json_pointer(pointer)}' is the mount path '{path}': it writes to the "
                     f"session's mounted lakehouse at "
-                    f"abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/{suffix} "
-                    "(weevr 1.x wrote it elsewhere); prefer connection: + table:",
+                    f"abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/{suffix}, "
+                    "which weevr 1.x could not write; prefer table: or connection: + table:",
                     node=node.name,
                     file=node.source_ref or None,
                     resolved_path=json_pointer(pointer),

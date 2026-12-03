@@ -653,24 +653,25 @@ A thread loaded on its own names a connection that neither it nor the project de
 The default connection is used with no attached lakehouse, no Context workspace and lakehouse, and
 no declaration named default.
 
-### R204
-
-`unseeded-session-workspace` · error · stable
-
-A connection omits workspace and the run has no session workspace to use.
-
 ### R205
 
 `session-seeded-connection` · info · stable
 
-A reference resolves through a value the session supplies, so validate can't check it without one.
+A reference uses the default connection, which validate can't check without an attached lakehouse.
 
 ### R206
 
 `fuse-path-write` · warning · stable
 
 A target or export path is a /lakehouse/ mount path; it writes to the session's mounted lakehouse,
-where weevr 1.x did not.
+which weevr 1.x could not do.
+
+### R207
+
+`mixed-name-and-guid` · error · stable
+
+A connection's workspace and lakehouse mix a name and a GUID; OneLake needs both as names or both as
+GUIDs.
 
 ## S1xx — Source and target existence
 

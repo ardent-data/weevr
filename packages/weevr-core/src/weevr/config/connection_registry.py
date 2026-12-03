@@ -1,10 +1,14 @@
 """The connection registry: where a connection name resolves to a lakehouse.
 
 A :class:`ConnectionRegistry` holds the connections one scope sees (its own
-declarations merged over every enclosing tier's, by the load-time cascade) and
-answers two questions: which connection a name means, and which ``abfss://``
-location a ``connection`` + ``table`` pair names. It is the only place an
-undefined name raises at execution, so every caller reports it the same way.
+declarations merged over every enclosing tier's, by the load-time cascade)
+and the run's :class:`SessionSeed`, and answers two questions: which
+connection a name means, and which ``abfss://`` location a ``connection`` +
+``table`` pair names. It is the only place an undefined name raises at
+execution, so every caller reports it the same way.
+
+Every registry also holds ``default``: the session's attached lakehouse,
+unless a tier declares a connection of that name.
 
 Spark-free; values are normalized to paths by string logic only
 (:mod:`weevr.config.onelake`).
@@ -30,18 +34,18 @@ def _frozen(
 
 @dataclass(frozen=True)
 class SessionSeed:
-    """What the run's session contributes: the workspace and lakehouse it runs in.
+    """The lakehouse the run's session is attached to: the ``default`` connection.
 
     Read once per run by the engine (the attached lakehouse, else the
-    ``Context`` arguments); either value may be absent, as in a local session.
+    ``Context`` arguments).
 
     Attributes:
         workspace: The session's workspace name or GUID.
         lakehouse: The session's attached lakehouse name or GUID.
     """
 
-    workspace: str | None = None
-    lakehouse: str | None = None
+    workspace: str
+    lakehouse: str
 
 
 @dataclass(frozen=True, init=False)
@@ -50,7 +54,7 @@ class ConnectionRegistry:
 
     Attributes:
         connections: The scope's effective connections by name, read-only.
-        seed: The run's session values; ``None`` when the run has none.
+        seed: The run's attached lakehouse; ``None`` when the run has none.
     """
 
     connections: Mapping[str, OneLakeConnection] = field(default_factory=lambda: _frozen(None))
@@ -66,8 +70,8 @@ class ConnectionRegistry:
         Args:
             connections: The scope's effective connections by name; ``None``
                 for a scope that sees none.
-            seed: The run's session values, which fill a connection's omitted
-                ``workspace``.
+            seed: The run's attached lakehouse, which ``default`` means unless
+                ``connections`` declares that name.
         """
         object.__setattr__(self, "connections", _frozen(connections))
         object.__setattr__(self, "seed", seed)
@@ -75,20 +79,12 @@ class ConnectionRegistry:
     @property
     def names(self) -> frozenset[str]:
         """The connection names this registry resolves, the seeded ``default`` included."""
-        seeded = {DEFAULT_CONNECTION} if self._seeded_default() is not None else set()
+        seeded = {DEFAULT_CONNECTION} if self.seed is not None else set()
         return frozenset(self.connections) | seeded
 
     def __contains__(self, name: object) -> bool:
         """Whether ``name`` resolves in this registry."""
         return name in self.names
-
-    def _seeded_default(self) -> OneLakeConnection | None:
-        """The ``default`` entry the session supplies, or ``None`` without a lakehouse."""
-        if self.seed is None or self.seed.lakehouse is None:
-            return None
-        return OneLakeConnection(
-            type="onelake", workspace=self.seed.workspace, lakehouse=self.seed.lakehouse
-        )
 
     def resolve(self, name: str | None) -> OneLakeConnection:
         """The connection ``name`` means in this scope.
@@ -100,21 +96,17 @@ class ConnectionRegistry:
             name: A connection name; ``None`` means ``default``.
 
         Returns:
-            The connection, its ``workspace`` filled from the session when
-            the declaration omits it.
+            The connection.
 
         Raises:
             ConfigLocationError: ``name`` is not declared in this scope
-                (``R201``; the known names are its ``expected``), it is
-                ``default`` with no declaration and no session lakehouse
-                (``R203``), or it omits ``workspace`` and the run has no session
-                workspace (``R204``).
+                (``R201``; the known names are its ``expected``), or it is
+                ``default`` with no declaration and no seed (``R203``).
         """
         name = DEFAULT_CONNECTION if name is None else name
         connection = self.connections.get(name)
         if connection is None and name == DEFAULT_CONNECTION:
-            connection = self._seeded_default()
-            if connection is None:
+            if self.seed is None:
                 raise ConfigLocationError.from_diagnostic(
                     diagnostic(
                         "R203",
@@ -123,6 +115,9 @@ class ConnectionRegistry:
                         "a connection named 'default'",
                     )
                 )
+            connection = OneLakeConnection(
+                type="onelake", workspace=self.seed.workspace, lakehouse=self.seed.lakehouse
+            )
         if connection is None:
             raise ConfigLocationError.from_diagnostic(
                 diagnostic(
@@ -131,9 +126,7 @@ class ConnectionRegistry:
                     expected=sorted(self.names),
                 )
             )
-        if connection.workspace is not None:
-            return connection
-        return connection.model_copy(update={"workspace": self._workspace(name, connection)})
+        return connection
 
     def root(self, name: str | None) -> str:
         """The ``abfss://`` URI of connection ``name``'s lakehouse item.
@@ -145,27 +138,11 @@ class ConnectionRegistry:
             ``abfss://<workspace>@<host>/<lakehouse>``, values normalized.
 
         Raises:
-            ConfigLocationError: As :meth:`resolve` (``R201``, ``R204``).
+            ConfigLocationError: As :meth:`resolve` (``R201``, ``R203``), or
+                the workspace and lakehouse mix a name and a GUID (``R207``).
         """
         connection = self.resolve(name)
-        return onelake_root(
-            self._workspace(name or DEFAULT_CONNECTION, connection), connection.lakehouse
-        )
-
-    def _workspace(self, name: str, connection: OneLakeConnection) -> str:
-        """The connection's workspace, or the session's when it omits one (``R204`` if none)."""
-        if connection.workspace is not None:
-            return connection.workspace
-        workspace = self.seed.workspace if self.seed is not None else None
-        if workspace is None:
-            raise ConfigLocationError.from_diagnostic(
-                diagnostic(
-                    "R204",
-                    f"connection '{name}' omits 'workspace' and the session has no "
-                    "workspace to use; set 'workspace:' or run in a Fabric session",
-                )
-            )
-        return workspace
+        return onelake_root(connection.workspace, connection.lakehouse)
 
     def location(self, name: str | None, schema: str | None, table: str | None) -> str:
         """The ``abfss://`` location of ``table`` in connection ``name``.
@@ -181,10 +158,10 @@ class ConnectionRegistry:
 
         Raises:
             ConfigLocationError: ``name`` is undeclared (``R201``), an unseeded
-                ``default`` (``R203``), its workspace can't be filled (``R204``),
-                or ``table`` is absent
-                (``C403``). It is a ``ValueError``; callers add their
-                own context (thread, source alias).
+                ``default`` (``R203``), its workspace and lakehouse mix a name
+                and a GUID (``R207``), or ``table`` is absent (``C403``). It is a
+                ``ValueError``; callers add their own context (thread, source
+                alias).
         """
         connection = self.resolve(name)
         if table is None:

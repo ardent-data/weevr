@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from weevr.diagnostics import diagnostic
+from weevr.errors.exceptions import ConfigLocationError
 from weevr.model.connection import OneLakeConnection
 
 _ONELAKE_HOST = "onelake.dfs.fabric.microsoft.com"
@@ -49,6 +51,30 @@ def lakehouse_segment(lakehouse: str) -> str:
     return f"{lakehouse}{_LAKEHOUSE_SUFFIX}"
 
 
+def check_same_form(workspace: str, lakehouse: str) -> None:
+    """Fail unless ``workspace`` and ``lakehouse`` are both names or both GUIDs.
+
+    OneLake rejects a path that pairs a workspace GUID with a lakehouse name,
+    or a workspace name with a lakehouse GUID.
+
+    Args:
+        workspace: Workspace name or GUID.
+        lakehouse: Lakehouse name or GUID.
+
+    Raises:
+        ConfigLocationError: The two mix a name and a GUID (``R207``).
+    """
+    if is_guid(workspace) != is_guid(lakehouse):
+        kinds = ("GUID", "name") if is_guid(workspace) else ("name", "GUID")
+        raise ConfigLocationError.from_diagnostic(
+            diagnostic(
+                "R207",
+                f"workspace '{workspace}' is a {kinds[0]} but lakehouse '{lakehouse}' is a "
+                f"{kinds[1]}; OneLake needs both as names or both as GUIDs",
+            )
+        )
+
+
 def onelake_root(workspace: str, lakehouse: str) -> str:
     """The ``abfss://`` URI of a lakehouse item, from names or GUIDs.
 
@@ -63,7 +89,11 @@ def onelake_root(workspace: str, lakehouse: str) -> str:
 
     Returns:
         ``abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>``.
+
+    Raises:
+        ConfigLocationError: The two mix a name and a GUID (``R207``).
     """
+    check_same_form(workspace, lakehouse)
     return f"abfss://{workspace}@{_ONELAKE_HOST}/{lakehouse_segment(lakehouse)}"
 
 
@@ -85,14 +115,9 @@ def build_onelake_path(
         A fully-qualified ``abfss://`` URI for the given table.
 
     Raises:
-        ValueError: The connection has no workspace (an unresolved connection
-            that omits it).
+        ConfigLocationError: The workspace and lakehouse mix a name and a GUID
+            (``R207``).
     """
-    if connection.workspace is None:
-        raise ValueError(
-            "connection has no workspace; resolve it through ConnectionRegistry, "
-            "which fills it from the session"
-        )
     effective_schema = schema or connection.default_schema
     base = f"{onelake_root(connection.workspace, connection.lakehouse)}/Tables"
     if effective_schema:

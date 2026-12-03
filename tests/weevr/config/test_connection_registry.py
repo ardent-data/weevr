@@ -77,33 +77,27 @@ class TestImmutability:
             registry.connections = {}  # type: ignore[misc]
 
 
-class TestSessionWorkspace:
-    """A connection may omit ``workspace``; it then means the session's workspace."""
+class TestNameAndGuidForms:
+    """Workspace and lakehouse must both be names or both be GUIDs."""
 
-    def _no_ws(self) -> OneLakeConnection:
-        return OneLakeConnection.model_validate({"type": "onelake", "lakehouse": "SalesLake"})
+    def test_workspace_is_required(self) -> None:
+        with pytest.raises(ValueError):
+            OneLakeConnection.model_validate({"type": "onelake", "lakehouse": "SalesLake"})
 
-    def test_workspace_is_optional(self) -> None:
-        assert self._no_ws().workspace is None
+    @pytest.mark.parametrize(("workspace", "lakehouse"), [(WS, "SalesLake"), ("Sales-Prod", LH)])
+    def test_mixed_forms_are_r207(self, workspace: str, lakehouse: str) -> None:
+        conn = OneLakeConnection(type="onelake", workspace=workspace, lakehouse=lakehouse)
+        registry = ConnectionRegistry({"lake": conn})
+        for call in (lambda: registry.location("lake", None, "t"), lambda: registry.root("lake")):
+            with pytest.raises(ConfigLocationError) as exc_info:
+                call()
+            assert exc_info.value.diagnostics[0].code == "R207"
 
-    def test_seed_fills_an_omitted_workspace(self) -> None:
-        registry = ConnectionRegistry({"lake": self._no_ws()}, seed=SessionSeed(workspace=WS))
-        assert registry.resolve("lake").workspace == WS
-        assert registry.location("lake", None, "t") == (
-            f"abfss://{WS}@{HOST}/SalesLake.Lakehouse/Tables/t"
+    def test_names_pair_with_names(self) -> None:
+        conn = OneLakeConnection(type="onelake", workspace="Sales-Prod", lakehouse="SalesLake")
+        assert ConnectionRegistry({"lake": conn}).location("lake", None, "t") == (
+            f"abfss://Sales-Prod@{HOST}/SalesLake.Lakehouse/Tables/t"
         )
-
-    def test_a_declared_workspace_beats_the_seed(self) -> None:
-        other = "33333333-3333-3333-3333-333333333333"
-        registry = ConnectionRegistry({"lake": _lake()}, seed=SessionSeed(workspace=other))
-        assert registry.resolve("lake").workspace == WS
-
-    @pytest.mark.parametrize("seed", [None, SessionSeed(), SessionSeed(lakehouse=LH)])
-    def test_no_session_workspace_is_r204(self, seed: SessionSeed | None) -> None:
-        registry = ConnectionRegistry({"lake": self._no_ws()}, seed=seed)
-        with pytest.raises(ConfigLocationError) as exc_info:
-            registry.location("lake", None, "t")
-        assert exc_info.value.diagnostics[0].code == "R204"
 
     def test_registry_keeps_its_seed(self) -> None:
         seed = SessionSeed(workspace=WS, lakehouse=LH)
@@ -125,28 +119,20 @@ class TestDefaultConnection:
         assert registry.location(None, "s", "t") == f"abfss://{WS}@{HOST}/{LH}/Tables/s/t"
 
     def test_a_declaration_shadows_the_seed(self) -> None:
-        other = "33333333-3333-3333-3333-333333333333"
-        declared = OneLakeConnection(type="onelake", workspace=other, lakehouse="Mine")
+        declared = OneLakeConnection(type="onelake", workspace="Other-WS", lakehouse="Mine")
         registry = ConnectionRegistry(
             {"default": declared}, seed=SessionSeed(workspace=WS, lakehouse=LH)
         )
         assert registry.location("default", None, "t") == (
-            f"abfss://{other}@{HOST}/Mine.Lakehouse/Tables/t"
+            f"abfss://Other-WS@{HOST}/Mine.Lakehouse/Tables/t"
         )
 
-    @pytest.mark.parametrize("seed", [None, SessionSeed(), SessionSeed(workspace=WS)])
-    def test_unseeded_is_r203(self, seed: SessionSeed | None) -> None:
-        registry = ConnectionRegistry({"lake": _lake()}, seed=seed)
+    def test_unseeded_is_r203(self) -> None:
+        registry = ConnectionRegistry({"lake": _lake()})
         assert "default" not in registry
         with pytest.raises(ConfigLocationError) as exc_info:
             registry.resolve("default")
         assert exc_info.value.diagnostics[0].code == "R203"
-
-    def test_seeded_lakehouse_without_workspace_is_r204(self) -> None:
-        registry = ConnectionRegistry(seed=SessionSeed(lakehouse=LH))
-        with pytest.raises(ConfigLocationError) as exc_info:
-            registry.location("default", None, "t")
-        assert exc_info.value.diagnostics[0].code == "R204"
 
     def test_unknown_name_lists_the_seeded_default(self) -> None:
         registry = ConnectionRegistry({"lake": _lake()}, seed=SessionSeed(WS, LH))

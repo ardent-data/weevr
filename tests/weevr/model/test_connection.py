@@ -31,10 +31,10 @@ class TestOneLakeConnection:
         )
         assert c.default_schema == "silver"
 
-    def test_workspace_is_optional(self):
-        """An omitted workspace means the session's (filled by the registry)."""
-        conn = OneLakeConnection(type="onelake", lakehouse="lh-guid-5678")
-        assert conn.workspace is None
+    def test_missing_workspace_raises(self):
+        """Missing workspace field raises ValidationError."""
+        with pytest.raises(ValidationError):
+            OneLakeConnection(type="onelake", lakehouse="lh-guid-5678")  # type: ignore[call-arg]
 
     def test_missing_lakehouse_raises(self):
         """Missing lakehouse field raises ValidationError."""
