@@ -1978,11 +1978,40 @@ class TestExecutionScopeWarnings:
         assert any("execution block" in w and "log_level" in w for w in warnings)
 
 
+def _sample_without_pandas(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let preview's sampling action run where pandas is not installed.
+
+    ``toPandas`` is replaced by a ``collect`` behind a ``to_dict("records")``
+    stand-in: still a real Spark action over the observed plan, so the
+    observations it fulfils are the ones the preview harvests.
+    """
+    from spark_helpers import dataframe_class
+
+    class _Frame:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def to_dict(self, orient: str) -> list[dict[str, Any]]:
+            return self._rows
+
+    def _collect(self):  # type: ignore[no-untyped-def]
+        return _Frame([row.asDict() for row in self.collect()])
+
+    monkeypatch.setattr(dataframe_class(), "toPandas", _collect)
+
+
 @pytest.mark.spark
 class TestPreviewStepStats:
     """Preview harvests sample-scoped step statistics into metadata."""
 
-    def test_preview_map_stats_sample_scoped(self, spark: SparkSession, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("step_rows", [False, True])
+    def test_preview_map_stats_sample_scoped(
+        self,
+        spark: SparkSession,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        step_rows: bool,
+    ) -> None:
         # Uses a validate-mode map step: preview does not materialize
         # lookups (pre-existing limitation), so resolve steps cannot run
         # there — map stats exercise the same harvest path.
@@ -2015,17 +2044,27 @@ write:
   mode: overwrite
 """,
         )
-        pytest.importorskip("pandas")  # the sampling action needs pandas
+        _sample_without_pandas(monkeypatch)
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        ctx._step_rows = step_rows
         result = ctx.run(yaml_path, mode="preview", sample_rows=10)
 
         assert result.status == "success", result.warnings
         meta = result.preview_metadata or {}
-        stats = meta.get("pstats", {}).get("step_stats", {})
-        assert "main.map.code" in stats
+        steps = meta.get("pstats", {}).get("steps", [])
+        assert [(step.index, step.type) for step in steps] == [(0, "map")]
+        stats = steps[0].extras
+        assert "code" in stats
         # Sample-scoped: the count reflects the 10-row sample, not the
         # 40-row source (which holds 20 unmapped rows)
-        assert 0 < stats["main.map.code"]["unmapped_count"] <= 10
+        assert 0 < stats["code"]["unmapped_count"] <= 10
+        if step_rows:
+            # Sample-scoped too: at most the 10 sampled rows
+            assert steps[0].rows_in is not None and 0 < steps[0].rows_in <= 10
+            assert steps[0].rows_out == steps[0].rows_in
+        else:
+            # Per-step counting is opt-in
+            assert (steps[0].rows_in, steps[0].rows_out) == (None, None)
 
     def test_preview_without_stat_steps_has_no_key(
         self, spark: SparkSession, tmp_path: Path, one_row_src: str
@@ -2038,7 +2077,7 @@ write:
 
         assert result.status == "success"
         meta = result.preview_metadata or {}
-        assert "step_stats" not in meta.get("pnostats", {})
+        assert "steps" not in meta.get("pnostats", {})
 
     def test_preview_harvest_degrades_when_sampling_fails(
         self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2087,8 +2126,36 @@ write:
         assert result.status == "success", result.warnings
         meta = (result.preview_metadata or {}).get("pdeg", {})
         assert "samples" not in meta
-        assert "step_stats" not in meta
+        assert "steps" not in meta
         assert result.preview_data is not None and "pdeg" in result.preview_data
+
+    def test_preview_harvest_failure_records_e112(
+        self,
+        spark: SparkSession,
+        tmp_path: Path,
+        one_row_src: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # A failed step-stats harvest is a coded warning carrying the
+        # exception class, never a bare log line; the thread still previews.
+        from weevr.operations.pipeline import ObservationRegistry
+
+        def _boom(self, reader=None):  # type: ignore[no-untyped-def]
+            raise RuntimeError("harvest unavailable")
+
+        monkeypatch.setattr(ObservationRegistry, "harvest_steps", _boom)
+        _sample_without_pandas(monkeypatch)
+        tgt = str(tmp_path / "tgt_pe112")
+        yaml_path = _create_thread_yaml(tmp_path, "pe112", one_row_src, tgt)
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        result = ctx.run(yaml_path, mode="preview")
+
+        assert result.status == "success", result.warnings
+        e112 = [d for d in result.diagnostics if d.code == "E112"]
+        assert len(e112) == 1
+        assert e112[0].expected == ("RuntimeError",)
+        assert e112[0].node == "pe112"
+        assert "steps" not in (result.preview_metadata or {}).get("pe112", {})
 
 
 @pytest.mark.spark

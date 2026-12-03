@@ -2195,6 +2195,90 @@ class TestDisplayPurity:
         assert hits == [], f"DataFrame computation crept into display.py: {hits}"
 
 
+class TestStepsTable:
+    """Execute and preview reports show each thread's pipeline steps."""
+
+    def _steps(self) -> list[Any]:
+        from weevr.telemetry.tree import StepRecord
+
+        return [
+            StepRecord(index=0, type="filter", label="amount > 0", rows_in=1000, rows_out=8),
+            StepRecord(index=0, type="derive", label="<b>", scope="prepped", rows_in=None),
+        ]
+
+    def test_execute_thread_detail_has_steps_table(self) -> None:
+        from datetime import datetime
+
+        from weevr.telemetry.span import ExecutionSpan, SpanStatus
+        from weevr.telemetry.tree import RunTelemetry, ThreadNode
+
+        span = ExecutionSpan(
+            trace_id="a" * 32,
+            span_id="b" * 16,
+            name="thread:orders",
+            status=SpanStatus.OK,
+            start_time=datetime(2026, 1, 1, tzinfo=UTC),
+            end_time=datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC),
+        )
+        node = ThreadNode(span=span, steps=self._steps())
+        tr = _fake_thread_result(thread_name="orders", telemetry=node)
+        result = type(
+            "R",
+            (),
+            {
+                "mode": "execute",
+                "status": "success",
+                "config_type": "thread",
+                "config_name": "orders",
+                "duration_ms": 100,
+                "detail": tr,
+                "warnings": [],
+                "telemetry": RunTelemetry(trace_id="a" * 32, root=node),
+                "thread_models": {},
+                "execution_plan": None,
+            },
+        )()
+        html_out = render_result_html(result)
+        assert "Pipeline Steps" in html_out
+        assert "amount &gt; 0" in html_out
+        assert "1,000" in html_out
+        assert "prepped.0" in html_out
+        assert "&lt;b&gt;" in html_out
+        assert ">\u2014<" in html_out
+
+    def test_no_steps_no_table(self) -> None:
+        from weevr.engine.display import _render_steps_table
+
+        assert _render_steps_table([]) == ""
+        assert _render_steps_table(None) == ""
+
+    def test_preview_has_steps_table(self) -> None:
+        import types as _types
+
+        from weevr.engine.display import _render_preview_html
+
+        result = _types.SimpleNamespace(
+            status="success",
+            config_type="thread",
+            config_name="orders",
+            duration_ms=0,
+            preview_data={"orders": object()},
+            preview_metadata={
+                "orders": {
+                    "output_schema": [("id", "bigint")],
+                    "row_count": 8,
+                    "steps": self._steps(),
+                }
+            },
+            telemetry=None,
+            thread_models=None,
+            warnings=[],
+        )
+        html_out = _render_preview_html(result)
+        assert "Pipeline Steps" in html_out
+        assert "amount &gt; 0" in html_out
+
+
 class TestPreviewZeroRows:
     """A 0-row preview renders '0', never '(unavailable)'."""
 

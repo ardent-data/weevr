@@ -13,10 +13,12 @@ import pytest
 from pydantic import ValidationError
 
 from telemetry_goldens import GOLDENS, STORED_RUN, normalize, span_structure
+from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.model.pipeline import DeriveStep, FilterStep, ResolveStep
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import AssertionResult, ExportResult, ValidationResult
 from weevr.telemetry.span import ExecutionSpan, InstrumentationScope, Resource, SpanStatus
-from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
+from weevr.telemetry.tree import LoomNode, RunTelemetry, StepRecord, ThreadNode, WeaveNode
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = STORED_RUN
@@ -73,7 +75,9 @@ class TestThreadNode:
         assert node.rows_read == 0
         assert node.rows_written == 0
         assert node.rows_quarantined == 0
-        assert node.step_stats is None
+        assert node.steps == []
+        assert node.diagnostics == []
+        assert "step_stats" not in ThreadNode.model_fields
 
     def test_create_with_results(self) -> None:
         node = _thread(
@@ -119,6 +123,87 @@ class TestThreadNode:
     def test_to_spans(self) -> None:
         node = _thread("customer", "t1", child_spans=[_span("cte:x", "c1", "t1")])
         assert [s.name for s in node.to_spans()] == ["thread:customer", "cte:x"]
+
+
+class TestStepRecord:
+    """A thread's pipeline step: planned facts plus observed row counts."""
+
+    def test_defaults(self) -> None:
+        record = StepRecord(index=0, type="filter", label="amount > 0")
+        assert record.scope == "main"
+        assert record.settings == {}
+        assert record.rows_in is None
+        assert record.rows_out is None
+        assert record.extras == {}
+
+    def test_planned_from_filter_step(self) -> None:
+        step = FilterStep.model_validate({"filter": {"expr": "amount > 0"}})
+        record = StepRecord.planned(0, step)
+        assert record.index == 0
+        assert record.type == "filter"
+        assert record.label == "amount > 0"
+        assert record.settings == {"expr": "amount > 0"}
+        assert record.scope == "main"
+
+    def test_planned_label_names_derived_columns(self) -> None:
+        step = DeriveStep.model_validate({"derive": {"columns": {"a": "1", "b": "2"}}})
+        record = StepRecord.planned(3, step, scope="prepped")
+        assert record.type == "derive"
+        assert record.label == "a, b"
+        assert record.scope == "prepped"
+        assert record.settings == {"columns": {"a": "1", "b": "2"}}
+
+    def test_planned_resolve_settings_omit_unset_values(self) -> None:
+        step = ResolveStep.model_validate(
+            {"resolve": {"name": "customer_sk", "lookup": "dim", "match": {"id": "id"}, "pk": "sk"}}
+        )
+        record = StepRecord.planned(1, step)
+        assert record.type == "resolve"
+        assert record.label == "customer_sk"
+        assert "where" not in record.settings
+        assert record.settings["lookup"] == "dim"
+
+    def test_planned_long_label_is_shortened(self) -> None:
+        step = FilterStep.model_validate({"filter": {"expr": "x = '" + "y" * 200 + "'"}})
+        record = StepRecord.planned(0, step)
+        assert len(record.label) <= 80
+        assert record.label.endswith("\u2026")
+
+    def test_json_round_trip(self) -> None:
+        record = StepRecord(
+            index=2,
+            type="map",
+            label="code",
+            settings={"column": "code", "values": {"A": "alpha"}},
+            rows_in=10,
+            rows_out=10,
+            extras={"code": {"unmapped_count": 3}},
+        )
+        assert StepRecord.model_validate_json(record.model_dump_json()) == record
+
+
+class TestThreadNodeSteps:
+    def test_steps_round_trip(self) -> None:
+        node = _thread(
+            "customer",
+            "t1",
+            steps=[StepRecord(index=0, type="filter", label="x", rows_in=5, rows_out=3)],
+        )
+        back = ThreadNode.model_validate_json(node.model_dump_json())
+        assert back.steps == node.steps
+
+    def test_diagnostics_round_trip_through_json(self) -> None:
+        found = diagnostic("E113", "1 observation read timed out", node="customer")
+        node = _thread("customer", "t1", diagnostics=[found])
+        data = json.loads(node.model_dump_json())
+        assert data["diagnostics"][0]["code"] == "E113"
+        back = ThreadNode.model_validate(data)
+        assert back.diagnostics == [found]
+        assert isinstance(back.diagnostics[0], Diagnostic)
+
+    def test_diagnostics_reject_non_diagnostic(self) -> None:
+        with pytest.raises(ValidationError):
+            _thread("customer", "t1", diagnostics=["not a diagnostic"])
 
 
 class TestWeaveNode:

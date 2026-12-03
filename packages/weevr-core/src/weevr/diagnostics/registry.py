@@ -97,6 +97,11 @@ def _platform(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntr
     return RegistryEntry(code, name, Category.PLATFORM, Severity.ERROR, summary, **kwargs)
 
 
+def _platform_warning(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A platform-category entry with warning severity."""
+    return RegistryEntry(code, name, Category.PLATFORM, Severity.WARNING, summary, **kwargs)
+
+
 _ENTRIES: tuple[RegistryEntry, ...] = (
     # C0xx — reading and parsing a config file
     _config("C001", "config-file-not-found", "The config file does not exist."),
@@ -587,6 +592,11 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "source-probe-failed",
         "A source's existence could not be checked, because probing its location failed.",
     ),
+    # E1xx — execution
+    _platform_warning(
+        "E112", "capture-failed", "A sample, row count or step-stats capture failed."
+    ),
+    _platform_warning("E113", "observation-harvest-timeout", "An observation read timed out."),
 )
 
 RETIRED_CODES: frozenset[str] = frozenset()

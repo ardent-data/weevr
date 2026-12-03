@@ -170,6 +170,10 @@ class Context:
 
         self._spark = spark
         self._params = params
+        # Per-step row counts (StepRecord.rows_in/rows_out) cost one
+        # CollectMetrics node per step, so they are off by default. A
+        # telemetry setting will drive this switch.
+        self._step_rows = False
         self._strict_params = strict_params
         self._log_level = resolved_level
         self._project_root, self._project = self._resolve_project_path(
@@ -630,6 +634,7 @@ class Context:
                 registry=self._registry(model.connections),
                 scope=loaded.document.effective,
                 column_sets=resolved_column_sets,
+                step_rows=self._step_rows,
             )
             if engine_result.status not in ("success", "failure"):
                 raise ExecutionError(
@@ -716,6 +721,7 @@ class Context:
                 weave_name=loaded.config_name,
                 effective_lookups=scope.lookups,
                 thread_scopes=_thread_scopes(loaded),
+                step_rows=self._step_rows,
             )
             if engine_result.status not in ("success", "failure", "partial"):
                 raise ExecutionError(f"Unexpected weave execution status: '{engine_result.status}'")
@@ -775,6 +781,7 @@ class Context:
             document=loaded.document,
             run_attributes=self._run_attributes(correlation_id),
             registry=self._registry(loaded.document.effective.connections),
+            step_rows=self._step_rows,
         )
         result = RunResult(
             status=engine_result.status,
@@ -1263,6 +1270,10 @@ class Context:
 
         from weevr.operations.hashing import compute_keys
         from weevr.operations.pipeline import ObservationRegistry, run_pipeline
+        from weevr.operations.pipeline._observations import (
+            ObservationReader,
+            timeout_diagnostic,
+        )
         from weevr.operations.readers import read_sources
         from weevr.operations.validation import validate_dataframe
         from weevr.operations.writers import apply_target_mapping
@@ -1278,6 +1289,10 @@ class Context:
         preview_data: dict[str, Any] = {}
         preview_metadata: dict[str, PreviewThreadMetadata] = {}
         errors: list[str] = []
+        capture_problems: list[Diagnostic] = []
+        # One reader for the whole preview: a timed-out observation read
+        # parks at most one worker for the run.
+        reader = ObservationReader()
 
         for thread_name, thread in all_threads.items():
             try:
@@ -1314,7 +1329,7 @@ class Context:
                 frames = {**read_dfs, **lookup_dfs}
                 sources_map = {key: frames[key].limit(sample_rows) for key in thread.sources}
 
-                obs_registry = ObservationRegistry(scope="main")
+                obs_registry = ObservationRegistry(scope="main", step_rows=self._step_rows)
                 if thread.with_:
                     sources_map = resolve_with_block(
                         thread,
@@ -1358,23 +1373,33 @@ class Context:
                 }
                 with contextlib.suppress(Exception):
                     meta["samples"] = {"output": df.limit(10).toPandas().to_dict("records")}
-                # Harvest step stats after the sampling action fulfilled the
+                # Harvest the steps after the sampling action fulfilled the
                 # observations. Sample-scoped by construction (no write in
                 # preview). Deliberately OUTSIDE the samples suppress with
-                # its own guard: a harvest failure warns and degrades — it
+                # its own guard: a harvest failure records E112 and degrades — it
                 # must never demote the thread to errors. Skipped entirely
                 # when the sample capture failed: no action executed the
                 # plan, so every observation would just time out.
                 if "samples" in meta:
                     try:
-                        step_stats = obs_registry.harvest()
-                        if step_stats:
-                            meta["step_stats"] = step_stats
-                    except Exception:
-                        logger.warning(
-                            "Preview step-statistics harvest failed for thread '%s'",
-                            thread_name,
+                        steps = obs_registry.harvest_steps(reader)
+                        if steps:
+                            meta["steps"] = steps
+                    except Exception as exc:
+                        capture_problems.append(
+                            diagnostic(
+                                "E112",
+                                f"Preview step-stats capture failed for thread "
+                                f"'{thread_name}'; its steps are absent",
+                                node=thread_name,
+                                expected=[type(exc).__name__],
+                            )
                         )
+                    harvest_timeout = timeout_diagnostic(
+                        reader.drain_timeouts(), timeout=reader.timeout, node=thread_name
+                    )
+                    if harvest_timeout is not None:
+                        capture_problems.append(harvest_timeout)
                 # Row count captured once here so rendering never has to
                 # compute it. Rides its own suppress — a flaky count must
                 # degrade to a missing key (renderers show "(unavailable)"),
@@ -1387,6 +1412,7 @@ class Context:
                 preview_metadata[thread_name] = meta
             except Exception as exc:
                 errors.append(f"Preview failed for thread '{thread_name}': {exc}")
+        reader.close()
 
         status = "failure" if errors and not preview_data else "success"
         if errors and preview_data:
@@ -1399,6 +1425,7 @@ class Context:
             config_name=loaded.config_name,
             preview_data=preview_data if preview_data else None,
             warnings=warnings + errors,
+            diagnostics=capture_problems,
         )
         result.preview_metadata = preview_metadata if preview_metadata else None
         result.thread_models = MappingProxyType(dict(all_threads))

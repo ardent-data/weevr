@@ -502,6 +502,20 @@ A thread declares a dependency on a thread the weave does not define.
 
 A loom lists a weave the loaded config does not hold.
 
+## E1xx — Execution
+
+### E112
+
+`capture-failed` · warning · stable
+
+A sample, row count or step-stats capture failed.
+
+### E113
+
+`observation-harvest-timeout` · warning · stable
+
+An observation read timed out.
+
 ## P1xx — Variables and parameters
 
 ### P101

@@ -5,3 +5,10 @@ Time:   <DUR>
 
 Weaves:
   l_weave  success  2 threads  <DUR>
+
+Steps:
+  l_a
+    none.0  filter  id < 0
+    0  union  none
+  l_b
+    0  join  lk

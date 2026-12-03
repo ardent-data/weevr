@@ -66,7 +66,7 @@ keeps its name and meaning on `X`.
 | `ThreadTelemetry` | `rows_read` | `ThreadNode.rows_read` |
 | `ThreadTelemetry` | `rows_written` | `ThreadNode.rows_written` |
 | `ThreadTelemetry` | `span` | `ThreadNode.span` |
-| `ThreadTelemetry` | `step_stats` | `ThreadNode.step_stats` |
+| `ThreadTelemetry` | `step_stats` | `ThreadNode.steps` — `rows_in`/`rows_out` per step (stable; filled only when per-step counting is enabled by a telemetry setting); the remaining keys under each step's `extras` (experimental) |
 | `ThreadTelemetry` | `validation_results` | `ThreadNode.validation_results` |
 | `ThreadTelemetry` | `warp_enforcement` | `ThreadNode.warp_enforcement` |
 | `ThreadTelemetry` | `warp_name` | `ThreadNode.warp_name` |
@@ -76,6 +76,13 @@ keeps its name and meaning on `X`.
 | `ThreadTelemetry` | `watermark_new_value` | `ThreadNode.watermark_new_value` |
 | `ThreadTelemetry` | `watermark_persisted` | `ThreadNode.watermark_persisted` |
 | `ThreadTelemetry` | `watermark_previous_value` | `ThreadNode.watermark_previous_value` |
+
+`ThreadNode.steps` keys each former `step_stats` entry by step: a
+`<scope>.<step>.<name>` key becomes `extras["<name>"]` on the step
+record with that `scope`. The preview metadata changes the same way:
+`PreviewThreadMetadata.step_stats` is replaced by
+`PreviewThreadMetadata.steps`, a list of the same step records with
+sample-scoped counts.
 
 ## Trace wrappers
 

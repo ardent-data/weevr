@@ -10,10 +10,12 @@ to OTel-shaped spans with :meth:`RunTelemetry.to_spans`.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, PlainSerializer, PlainValidator, WithJsonSchema
 
+from weevr.diagnostics.record import Diagnostic
 from weevr.model.base import FrozenBase
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import (
@@ -23,6 +25,152 @@ from weevr.telemetry.results import (
     ValidationResult,
 )
 from weevr.telemetry.span import ExecutionSpan, InstrumentationScope, Resource
+
+
+def _load_diagnostic(value: Any) -> Diagnostic:
+    """Accept a Diagnostic, or the dict :meth:`Diagnostic.to_dict` wrote.
+
+    Raises:
+        ValueError: If ``value`` is neither.
+    """
+    if isinstance(value, Diagnostic):
+        return value
+    if isinstance(value, Mapping):
+        return Diagnostic.from_dict(value)
+    raise ValueError(f"expected a Diagnostic or its dict form, got {type(value).__name__}")
+
+
+def _dump_diagnostic(value: Diagnostic) -> dict[str, Any]:
+    """Serialize a Diagnostic to its JSON-ready dict."""
+    return value.to_dict()
+
+
+type NodeDiagnostic = Annotated[
+    Diagnostic,
+    PlainValidator(_load_diagnostic),
+    PlainSerializer(_dump_diagnostic),
+    WithJsonSchema({"type": "object"}),
+]
+"""A :class:`~weevr.diagnostics.Diagnostic` held on a tree node; JSON round-trips via its dict."""
+
+
+_LABEL_FIELDS = (
+    "name",
+    "target",
+    "column",
+    "source",
+    "sources",
+    "pivot_column",
+    "keys",
+    "columns",
+    "functions",
+    "measures",
+    "group_by",
+    "column_set",
+    "expr",
+)
+"""Params fields a step's label is read from, first non-empty wins."""
+
+_LABEL_MAX = 80
+
+
+def _label_text(value: Any) -> str:
+    """Render one params value as label text: strings as-is, collections by their names."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        return ", ".join(str(key) for key in value)
+    if isinstance(value, list):
+        return ", ".join(str(item) for item in value)
+    return ""
+
+
+def _step_label(step_type: str, settings: Mapping[str, Any]) -> str:
+    """A short human label for a step, read from its resolved settings.
+
+    A batch resolve is labelled by its item names. Otherwise the first
+    non-empty field of :data:`_LABEL_FIELDS` wins; with none, the step type.
+    Labels longer than 80 characters end in an ellipsis.
+    """
+    text = ""
+    batch = settings.get("batch")
+    if isinstance(batch, list) and batch:
+        text = ", ".join(str(item.get("name", "")) for item in batch if isinstance(item, Mapping))
+    for field_name in _LABEL_FIELDS:
+        if text:
+            break
+        text = _label_text(settings.get(field_name))
+    text = text or step_type
+    if len(text) > _LABEL_MAX:
+        text = text[: _LABEL_MAX - 1] + "\u2026"
+    return text
+
+
+class StepRecord(FrozenBase):
+    """One pipeline step of a thread: what was planned and what flowed through it.
+
+    Steps are lazy, so a step has no span and no timing. Its row counts are
+    collected only when per-step counting is on (an engine switch for now,
+    driven by the telemetry settings later); they then come from Spark
+    observed metrics fulfilled by the thread's write, at no extra Spark job.
+
+    ``index``, ``type``, ``label``, ``scope``, ``rows_in`` and ``rows_out``
+    are the stable core. ``extras`` is experimental: its keys and value
+    shapes may change in a minor release.
+
+    Attributes:
+        index: Zero-based position of the step in its pipeline, the same base
+            as ``Diagnostic.step_index``.
+        type: Step type key as written in config (``filter``, ``case_when``).
+        label: Short human label read from the settings (a resolve's name,
+            a derive's columns, a filter's expression), capped at 80
+            characters.
+        scope: The pipeline the step belongs to: ``"main"`` for the thread's
+            ``steps``, the CTE name for a ``with:`` sub-pipeline.
+        settings: The step's resolved settings as JSON-safe values
+            (``model_dump(mode="json", by_alias=True, exclude_none=True)`` of
+            its params). Config-derived and unbounded: never a span
+            attribute.
+        rows_in: Rows that entered the step; ``None`` when per-step counting
+            is off or the count could not be read.
+        rows_out: Rows that left the step; ``None`` when per-step counting
+            is off or the count could not be read.
+        extras: Step-specific statistics (resolve match counts, map unmapped
+            counts), keyed by the stat's name. Experimental.
+    """
+
+    index: int
+    type: str
+    label: str
+    scope: str = "main"
+    settings: dict[str, Any] = {}
+    rows_in: int | None = None
+    rows_out: int | None = None
+    extras: dict[str, dict[str, Any]] = {}
+
+    @classmethod
+    def planned(cls, index: int, step: Any, scope: str = "main") -> StepRecord:
+        """Build the planned record of a pipeline step, without row counts.
+
+        Args:
+            index: Zero-based position of the step in its pipeline.
+            step: A pipeline step model (``FilterStep``, ``DeriveStep``, ...),
+                whose single field is named by its step type.
+            scope: ``"main"`` or the CTE name.
+
+        Returns:
+            The record with type, label and resolved settings filled in.
+        """
+        step_type = next(iter(type(step).model_fields))
+        params = getattr(step, step_type)
+        settings = params.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return cls(
+            index=index,
+            type=step_type,
+            label=_step_label(step_type, settings),
+            scope=scope,
+            settings=settings,
+        )
 
 
 class _Node(FrozenBase):
@@ -97,9 +245,11 @@ class ThreadNode(_Node):
         drift_missing_columns: Columns present in the target but not the output.
         drift_mode: Configured schema drift handling mode.
         drift_action_taken: What the engine did about the drift.
-        step_stats: Per-step pipeline statistics harvested after the write,
-            keyed ``<scope>.<step>.<name>``. Engine-internal — the key set
-            and value shapes are unstable and may change without notice.
+        steps: The thread's pipeline steps in plan order — ``with:`` CTE
+            steps first, then the main pipeline; row counts only when
+            per-step counting is on.
+        diagnostics: Coded problems recorded while the thread ran, such as
+            an observation read that timed out (E113).
     """
 
     kind: Literal["thread"] = "thread"
@@ -129,7 +279,8 @@ class ThreadNode(_Node):
     drift_missing_columns: list[str] = []
     drift_mode: str | None = None
     drift_action_taken: str | None = None
-    step_stats: dict[str, dict[str, Any]] | None = None
+    steps: list[StepRecord] = []
+    diagnostics: list[NodeDiagnostic] = []
 
 
 class WeaveNode(_Node):

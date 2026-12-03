@@ -314,7 +314,8 @@ assertions:
 ## Resolution statistics
 
 Each resolve step records per-FK statistics, surfaced on thread
-telemetry after the write (`step_stats`, engine-internal):
+telemetry after the write in the step's `extras` (`steps`,
+experimental):
 
 - `total` — total fact rows processed
 - `matched` — rows with a successful FK match
