@@ -184,7 +184,7 @@ class TestStepRowsOffByDefault:
         assert plan.count("CollectMetrics") == expected
 
     def test_selective_filter_plan_is_unchanged(self, spark: SparkSession, ten_rows: str) -> None:
-        # Pre-A6, a registry on a pipeline without stat steps attached
+        # Without per-step counting, a registry on a pipeline without stat steps attaches
         # nothing, so the plan equals a registry-free build. The filter
         # still reaches the Delta scan.
         source = spark.read.format("delta").load(ten_rows)

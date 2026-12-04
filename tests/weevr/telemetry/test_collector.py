@@ -6,6 +6,11 @@ from weevr.telemetry.collector import SpanBuilder, SpanCollector
 from weevr.telemetry.span import SpanStatus, generate_trace_id
 
 
+def _raise(exc: BaseException) -> None:
+    """Raise ``exc`` from a call, so the raise is not a bare statement in the test body."""
+    raise exc
+
+
 class TestSpanBuilder:
     def test_finish_produces_span(self) -> None:
         builder = SpanBuilder(trace_id="a" * 32, span_id="b" * 16, name="test", parent_span_id=None)
@@ -202,7 +207,7 @@ class TestActionSpan:
             pytest.raises(ValueError, match="bad input"),
             action_span(collector, "cte:x", "b" * 16),
         ):
-            raise ValueError("bad input")
+            _raise(ValueError("bad input"))
         [span] = collector.get_spans()
         assert span.status == SpanStatus.ERROR
         assert span.status_message == "bad input"
@@ -213,7 +218,7 @@ class TestActionSpan:
 
         collector = SpanCollector(generate_trace_id())
         with pytest.raises(KeyError), action_span(collector, "read:x", "b" * 16):
-            raise KeyError
+            _raise(KeyError())
         assert collector.get_spans()[0].status_message == "KeyError"
 
     def test_no_collector_yields_none_and_records_nothing(self) -> None:
