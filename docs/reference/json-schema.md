@@ -51,7 +51,9 @@ may be tier 2, capped and redacted like records; so may records,
 with one exception: a thread's watermark values
 (`watermark_previous_value`, `watermark_new_value`) are run state, kept in
 `telemetry.json` as tier-2 values and never on a span or link attribute or
-a metric label. The run summary does not carry them.
+a metric label. The run summary does not carry them. Error text is kept
+verbatim apart from secret masking, so an error raised by Spark may quote a
+data value from the row it failed on.
 A name holding `<...>` stands for a family of names. The file also gives
 the size caps: strings are cut at `string_max_bytes` UTF-8 bytes and
 lists and mappings at `collection_max_items` entries, with the cut part
