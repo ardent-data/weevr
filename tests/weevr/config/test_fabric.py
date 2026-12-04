@@ -1,9 +1,18 @@
 """Tests for Fabric context provider."""
 
+from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
 from weevr.config.connection_registry import SessionSeed
-from weevr.config.fabric import build_fabric_context, build_session_seed
+from weevr.config.fabric import (
+    build_fabric_context,
+    build_session_seed,
+    has_schema_folder,
+    lakehouse_has_schemas,
+)
 
 
 class TestBuildFabricContext:
@@ -98,3 +107,74 @@ class TestBuildSessionSeed:
 
     def test_nothing(self):
         assert build_session_seed(_spark()) is None
+
+
+ABFSS = "abfss://ws@onelake.dfs.fabric.microsoft.com/lh"
+
+
+def _fs_spark(existing: set[str]) -> MagicMock:
+    """A session whose Hadoop FileSystem reports the ``existing`` URIs as present."""
+    fs = MagicMock()
+    fs.exists.side_effect = lambda path: path.uri in existing
+
+    def _path(uri: str) -> MagicMock:
+        path = MagicMock(uri=uri)
+        path.getFileSystem.return_value = fs
+        return path
+
+    spark = MagicMock()
+    spark._jvm.org.apache.hadoop.fs.Path.side_effect = _path
+    return spark
+
+
+class TestLakehouseHasSchemas:
+    """Whether a Run Store base is a schema-enabled lakehouse: its ``Tables/dbo`` folder."""
+
+    def test_a_dbo_folder_means_schemas(self) -> None:
+        spark = _fs_spark({f"{ABFSS}/Tables", f"{ABFSS}/Tables/dbo"})
+        assert lakehouse_has_schemas(spark, ABFSS) is True
+
+    def test_tables_without_dbo_means_no_schemas(self) -> None:
+        spark = _fs_spark({f"{ABFSS}/Tables"})
+        assert lakehouse_has_schemas(spark, ABFSS) is False
+
+    def test_a_table_named_dbo_is_unknown(self) -> None:
+        dbo = f"{ABFSS}/Tables/dbo"
+        spark = _fs_spark({f"{ABFSS}/Tables", dbo, f"{dbo}/_delta_log"})
+        assert lakehouse_has_schemas(spark, ABFSS) is None
+
+    def test_no_tables_folder_is_unknown(self) -> None:
+        assert lakehouse_has_schemas(_fs_spark(set()), ABFSS) is None
+
+    def test_the_default_lakehouse_mount_is_read_as_a_local_file(self) -> None:
+        spark = _fs_spark({"file:/lakehouse/default/Tables"})
+        assert lakehouse_has_schemas(spark, "/lakehouse/default") is False
+
+    @pytest.mark.parametrize("base", ["/tmp/project/.weevr/run_store", "s3://bucket/x"])
+    def test_any_other_base_is_unknown_without_asking(self, base: str) -> None:
+        spark = MagicMock()
+        assert lakehouse_has_schemas(spark, base) is None
+        spark._jvm.org.apache.hadoop.fs.Path.assert_not_called()
+
+    def test_a_failure_to_ask_is_unknown(self) -> None:
+        spark = MagicMock()
+        spark._jvm.org.apache.hadoop.fs.Path.side_effect = RuntimeError("no jvm")
+        assert lakehouse_has_schemas(spark, ABFSS) is None
+
+
+@pytest.mark.spark
+class TestHasSchemaFolderSpark:
+    """The Hadoop FileSystem check on a local lakehouse-like folder."""
+
+    def test_both_forms(self, spark: Any, tmp_path: Path) -> None:
+        (tmp_path / "Tables" / "weevr_sales_execution_history").mkdir(parents=True)
+        assert has_schema_folder(spark, f"file:{tmp_path}") is False
+        (tmp_path / "Tables" / "dbo").mkdir()
+        assert has_schema_folder(spark, f"file:{tmp_path}") is True
+
+    def test_a_table_named_dbo(self, spark: Any, tmp_path: Path) -> None:
+        (tmp_path / "Tables" / "dbo" / "_delta_log").mkdir(parents=True)
+        assert has_schema_folder(spark, f"file:{tmp_path}") is None
+
+    def test_no_tables_folder(self, spark: Any, tmp_path: Path) -> None:
+        assert has_schema_folder(spark, f"file:{tmp_path}") is None

@@ -1792,6 +1792,54 @@ class TestContextRunStore:
             == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh.Lakehouse"
         )
 
+    @pytest.mark.parametrize(
+        ("has_schemas", "layout", "table"),
+        [
+            (True, "per_project", "weevr_sales/execution_history"),
+            (None, "per_project", "weevr_sales/execution_history"),
+            (False, "per_project", "weevr_sales_execution_history"),
+            (True, "shared", "weevr/execution_history"),
+            (False, "shared", "weevr_execution_history"),
+        ],
+    )
+    def test_the_lakehouse_decides_the_table_form(
+        self, tmp_path: Path, has_schemas: bool | None, layout: str, table: str
+    ) -> None:
+        settings = {"connection": "central", "layout": layout}
+        project = self._project_with_connection(tmp_path, "proj-ws", run_store=settings)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        with patch("weevr.config.fabric.lakehouse_has_schemas", return_value=has_schemas):
+            store = ctx.run_store
+        assert store is not None
+        assert store.schema_enabled is (has_schemas is not False)
+        assert store.tables["execution_history"].path == f"{store.base}/Tables/{table}"
+
+    def test_the_lakehouse_is_asked_once_per_base(self, tmp_path: Path) -> None:
+        project = self._project_with_connection(tmp_path, "proj-ws")
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        with patch("weevr.config.fabric.lakehouse_has_schemas", return_value=False) as detect:
+            forms = [ctx.run_store.schema_enabled for _ in range(3)]  # type: ignore[union-attr]
+        assert forms == [False, False, False]
+        detect.assert_called_once()
+        assert detect.call_args.args[1] == ctx.run_store.base  # type: ignore[union-attr]
+
+    def test_an_unknown_answer_is_asked_again(self, tmp_path: Path) -> None:
+        project = self._project_with_connection(tmp_path, "proj-ws")
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        answers = [None, False, True]
+        with patch("weevr.config.fabric.lakehouse_has_schemas", side_effect=answers) as detect:
+            forms = [ctx.run_store.schema_enabled for _ in range(3)]  # type: ignore[union-attr]
+        assert forms == [True, False, False]
+        assert detect.call_count == 2
+
+    def test_a_local_store_keeps_the_schema_form(self, tmp_path: Path) -> None:
+        project = self._project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        store = ctx.run_store
+        assert store is not None
+        assert store.schema_enabled is True
+        assert store.tables["execution_history"].path.endswith("/weevr_sales/execution_history")
+
     def test_loaded_config_connection_wins_by_name(self, tmp_path: Path) -> None:
         project = self._project_with_connection(tmp_path, "proj-ws")
         write_document(
@@ -2406,7 +2454,7 @@ class TestDefaultSinks:
                 ctx.run("broken.weave", correlation_id="job-7")
         else:
             assert ctx.run("broken.weave", mode=mode, correlation_id="job-7").status == "failure"
-        events = [json.loads(line)["event_name"] for line in capsys.readouterr().out.splitlines()]
+        events = _json_events(capsys.readouterr().out)
         assert events[-1] == "run_completed"
         assert (events.count("run_started"), events.count("run_completed")) == (1, 1)
         files = _run_files(project)

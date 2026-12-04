@@ -117,7 +117,8 @@ weevr-cli.
 
 A run from the command line reports to the
 [default sinks](../../guides/observability.md#default-sinks) of a headless
-run: one JSON line per record on stdout while it runs, and its run files and
+run: a short plain opening line, then one JSON line per record, on stdout
+while it runs, and its run files and
 `execution_history` row in the project's Run Store. A config that fails to
 load still reaches them. On every completed run, the last line on stdout is
 a one-line status, printed after the sinks have closed:

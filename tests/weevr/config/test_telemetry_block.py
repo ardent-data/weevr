@@ -381,13 +381,33 @@ class TestSettingsThatDoNotApply:
         loom = _tree(tmp_path, weave={"level": "debug", "spans": False})
         assert with_code(load_at(loom).diagnostics, "C494") == []
 
-    def test_sinks_below_the_root_do_not_warn(self, tmp_path: Path) -> None:
-        loom = _tree(
+    def test_weave_sinks_under_a_loom_warn_naming_them(self, tmp_path: Path) -> None:
+        loom = _tree(tmp_path, weave={"sinks": {"b": {"type": "file"}, "a": {"type": "stdout"}}})
+        [diag] = with_code(load_at(loom).diagnostics, "C494")
+        assert (diag.node, diag.resolved_path) == ("w", "/telemetry/sinks")
+        assert diag.expected == ("a", "b")
+
+    @pytest.mark.parametrize("root", ["l.loom", "w.weave"])
+    def test_thread_sinks_under_a_weave_warn_naming_them(self, tmp_path: Path, root: str) -> None:
+        _tree(tmp_path, thread={"sinks": {"json": {"type": "stdout"}}})
+        [diag] = with_code(load_at(tmp_path / root).diagnostics, "C494")
+        assert (diag.node, diag.resolved_path) == ("t", "/telemetry/sinks")
+        assert diag.expected == ("json",)
+
+    def test_sinks_warn_apart_from_other_settings(self, tmp_path: Path) -> None:
+        loom = _tree(tmp_path, thread={"level": "debug", "sinks": {"json": {"type": "stdout"}}})
+        found = {d.resolved_path: d.expected for d in with_code(load_at(loom).diagnostics, "C494")}
+        assert found == {"/telemetry": ("level",), "/telemetry/sinks": ("json",)}
+
+    @pytest.mark.parametrize("root", ["l.loom", "w.weave", "t.thread"])
+    def test_root_sinks_do_not_warn(self, tmp_path: Path, root: str) -> None:
+        kind = root.split(".")[1]
+        _tree(
             tmp_path,
-            weave={"sinks": {"a": {"type": "file"}}},
-            thread={"sinks": {"b": {"type": "stdout"}}},
+            project={"sinks": {"p": {"type": "stdout"}}},
+            **{kind: {"sinks": {"a": {"type": "file"}}}},
         )
-        assert with_code(load_at(loom).diagnostics, "C494") == []
+        assert with_code(load_at(tmp_path / root).diagnostics, "C494") == []
 
     @pytest.mark.parametrize("root", ["l.loom", "w.weave", "t.thread"])
     def test_everything_at_the_root_applies(self, tmp_path: Path, root: str) -> None:

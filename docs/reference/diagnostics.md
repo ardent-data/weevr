@@ -475,8 +475,9 @@ in memory).
 `telemetry-setting-ignored` · warning · stable
 
 A thread or weave below the run's root declares a telemetry setting that only a wider scope applies:
-a thread's level, spans, redact, user_identity, spark_conf, spark_conf_dump or defaults, or a
-weave's redact, user_identity, spark_conf, spark_conf_dump or defaults under a loom.
+a thread's level, spans, redact, user_identity, spark_conf, spark_conf_dump or defaults, a weave's
+redact, user_identity, spark_conf, spark_conf_dump or defaults under a loom, or sinks on either: a
+run builds its sinks from its root config only.
 
 ## D1xx — Plan and dependencies
 

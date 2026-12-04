@@ -583,7 +583,8 @@ class TestDeclaredSinksInARun:
     ) -> None:
         ctx = _context(_project(tmp_path, {"sinks": {"json": {"type": "stdout"}}}))
         ctx.run("w.weave", mode="plan")
-        lines = capsys.readouterr().out.splitlines()
+        opening, *lines = capsys.readouterr().out.splitlines()
+        assert opening.startswith("weevr: run ")
         events = [json.loads(line)["event_name"] for line in lines]
         assert events[0] == "run_started"
         assert events[-1] == "run_completed"
@@ -594,7 +595,8 @@ class TestDeclaredSinksInARun:
         kept = KeepingSink(name="json")
         ctx = _context(_project(tmp_path, {"sinks": {"json": {"type": "stdout"}}}), sinks=[kept])
         ctx.run("w.weave", mode="plan")
-        yaml_events = [json.loads(line)["event_name"] for line in capsys.readouterr().out.split()]
+        _, *lines = capsys.readouterr().out.splitlines()
+        yaml_events = [json.loads(line)["event_name"] for line in lines]
         assert kept.events()[0] == "run_started"
         assert yaml_events[0] == "run_started"
         assert len(kept.closed) == 1

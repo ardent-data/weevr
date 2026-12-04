@@ -438,10 +438,10 @@ with the loom's and the project's; every other key overrides theirs. See
 | `redact` | `bool` | no | `true` | Mask secrets in telemetry output; `false` warns [`E123`](../diagnostics.md#e123) |
 | `defaults` | `bool` | no | `true` | Keep the invocation's default sinks beside the declared ones |
 
-When a loom runs the weave, `level` and `spans` apply to the weave, the
-weave's sinks are not added, and `spark_conf`, `spark_conf_dump`,
-`user_identity`, `redact` and `defaults` have no effect
-([`C494`](../diagnostics.md#c494)): the loom's apply.
+When a loom runs the weave, `level` and `spans` apply to the weave; the
+weave's sinks are not added, and they and `spark_conf`,
+`spark_conf_dump`, `user_identity`, `redact` and `defaults` have no
+effect ([`C494`](../diagnostics.md#c494)): the loom's apply.
 
 ---
 

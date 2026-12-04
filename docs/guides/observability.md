@@ -24,7 +24,7 @@ markers are published in
 | Type | Writes | Where |
 |------|--------|-------|
 | `cell` | Short human lines: the run, each loom, weave and thread with its outcome, and each diagnostic | The notebook cell running the run (standard output) |
-| `stdout` | One JSON line per record | Standard output |
+| `stdout` | A short opening line, then one JSON line per record | Standard output |
 | `log4j` | One JSON line per record, on the log4j logger `weevr` | The Spark driver log (`sparkdriver.log`, driver stderr, and any Diagnostic Emitter destination) |
 | `file` | `run-summary.json` and `telemetry.json` for each execute run | Under its `path`, else the Run Store's run files |
 | `run_store` | The same two run files, and one row in `execution_history` | The project's [Run Store](../reference/project-layout.md) |
@@ -35,6 +35,15 @@ the run (`[3/22]`, from the `weevr.progress.ordinal` and
 `weevr.progress.total` attributes of its node records). It shows at
 most 500 lines per run, then a final line counting the rest; the run's
 final status line always shows. The durable sinks keep every record.
+
+The `stdout` sink starts with one short plain-text line,
+`weevr: run <run_id> started`, then writes one JSON line per record. On
+a Spark Job Definition, Fabric's driver-log redirection inserts a line
+of its own about 1 KB into the job's first stdout output, which split
+the first record (`run_started`, always longer than that) in two; the
+short opening line takes that position instead. It is not JSON, so a
+reader that parses JSON lines can skip any line that doesn't start with
+`{`.
 
 The `stdout` and `log4j` sinks write the same line for a record
 (`weevr.telemetry.serialize.to_json_line`): compact JSON with a fixed
@@ -48,7 +57,13 @@ The `run_store` sink writes each execute run to the project's Run
 Store: its `run-summary.json` and `telemetry.json` in the run's own
 folder, `<run files>/<utc-ts>_<run_id>/` (for example
 `20261204T153012Z_<run_id>`), and one row in the `execution_history`
-table. A failed run is written too.
+table. A failed run is written too. In a lakehouse with schemas the
+tables take the schema form (`Tables/weevr_<name>/execution_history`);
+in a lakehouse without schemas they take the prefix form
+(`Tables/weevr_<name>_execution_history`), so each is a registered
+table rather than a folder. weevr tells them apart by the lakehouse's
+`Tables/dbo` folder, which every lakehouse with schemas has; when it
+can't tell, or the Run Store is local, it uses the schema form.
 
 The `file` sink writes the same two files under its `path`, or under
 the Run Store's run files when it names none. A `path` may be local,
@@ -132,9 +147,10 @@ fails the load with `C103`; pass a sink of your own to
 
 A run delivers each record to the sinks passed to `Context` first, then
 to the defaults and the ones its config declares (the config's own over
-its parents' and the project's). The run delivers to one sink set, that
-of the config you run: sinks a weave or thread inside a loom declares
-for itself are not added to the loom's run.
+the project's). Sinks apply from the run's root config only: the run
+delivers to one sink set, that of the config you run. Sinks a weave
+declares inside a loom, or a thread inside a weave or loom, are not
+used, and the load warns with `C494` naming them.
 
 Delivery is synchronous and ordered: a slow sink slows the run. Records
 of threads running in parallel interleave, but each thread's records
@@ -159,7 +175,9 @@ weave or thread:
 | `defaults` | `true` | Keep the invocation's [default sinks](#default-sinks) beside the declared ones |
 
 Except `sinks`, every key is a value: the nearest tier that sets it
-wins. Not every key applies at every scope. A run applies `level` and
+wins. Not every key applies at every scope. `sinks` applies from the
+config you run (over the project's) only; sinks on a weave or thread
+below it warn with `C494`. A run applies `level` and
 `spans` per weave (the loom's, or a weave's own over it), and
 `redact`, `user_identity`, `spark_conf`, `spark_conf_dump` and
 `defaults` once, from the config you run. A thread inside a weave that
@@ -876,7 +894,8 @@ Fabric Runtime 2.0:
 In a notebook, Python output never reaches the driver logs, so the
 `log4j` sink is what carries a notebook run's records to Log Analytics,
 Event Hubs or Azure Storage through a Diagnostic Emitter. A Spark Job
-Definition's default `stdout` sink lands in the driver's stdout log.
+Definition's default `stdout` sink lands in the driver's stdout log,
+after its short opening line (see [Built-in sinks](#built-in-sinks)).
 
 ### The driver log4j level
 
@@ -903,29 +922,34 @@ With an Environment whose Diagnostic Emitter sends driver logs to a
 Log Analytics workspace, the `log4j` sink's lines land in the Spark
 logging table, one row per record, the record's JSON in the message
 column. A run's id is its trace id, which every record carries as
-`trace_id`.
+`trace_id`. Only notebook runs reach Log Analytics this way, through
+the `log4j` sink: a Spark Job Definition's `stdout` lines go to the
+driver's stdout log and are not log4j events.
 
 <!-- Log Analytics query: requires a Diagnostic Emitter -->
 
 !!! example "Requires a Diagnostic Emitter"
 
     ```kusto
+    let runId = "<run_id>";   // the run's run_id (its trace_id)
     SparkLoggingEvent_CL
-    | where Properties_logger_name_s == "weevr"
-    | extend record = parse_json(Properties_message_s)
-    | where tostring(record.trace_id) == "<run_id>"
-    | project TimeGenerated,
-        event = tostring(record.event_name),
-        severity = tostring(record.severity_text),
-        node = tostring(record.attributes["weevr.node.path"]),
-        status = tostring(record.attributes["weevr.status"]),
-        body = tostring(record.body)
+    | where TimeGenerated > ago(7d)
+    | where logger_name_s == "weevr"
+    | extend rec = parse_json(Message)
+    | where tostring(rec.trace_id) == runId
+    | project TimeGenerated, Level,
+              event = tostring(rec.event_name),
+              node = tostring(rec.attributes["weevr.node.path"]),
+              status = tostring(rec.attributes["weevr.status"]),
+              severity = tostring(rec.severity_text),
+              body = rec.body, rec
     | order by TimeGenerated asc
     ```
 
     Drop the `trace_id` filter and keep `event == "run_completed"` to list
     recent runs with their outcome. Column names follow the emitter's
-    Log Analytics schema; check them against your workspace.
+    Log Analytics schema; if a column is missing, run
+    `SparkLoggingEvent_CL | getschema` to see your workspace's names.
 
 ### Silent failure modes
 
@@ -941,8 +965,6 @@ These cost no warning, so check them when output is missing:
   `sparkdriver.log`; nothing reaches Log Analytics.
 - **No Run Store.** A default `run_store` sink with no Run Store to
   write to (a project held in memory) is left out without `E122`.
-- **Sinks below the run's root.** Sinks a weave or thread inside a loom
-  declares are not added to the loom's run.
 
 ## Debugging a failing pipeline
 

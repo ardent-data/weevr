@@ -237,6 +237,7 @@ class Context:
             project, workspace, lakehouse
         )
         self._run_store_override = run_store
+        self._store_schemas: dict[str, bool] = {}
         self._connections: dict[str, OneLakeConnection] | None = None
         self._seed_arguments = (workspace, lakehouse)
         self._seed: SessionSeed | None = None
@@ -381,14 +382,42 @@ class Context:
         and Fabric context. A name neither declares raises
         :class:`~weevr.errors.ConfigLocationError` (``R201``). ``None`` means
         the root implies no store and no connection names one; persistence is
-        then skipped.
+        then skipped. Tables take the schema form unless the store's lakehouse
+        has no schemas, which this Context asks per store base until it gets
+        an answer (:meth:`_store_has_schemas`); a lakehouse without schemas
+        gets the prefix form.
         """
+        registry = self._registry(self._run_store_connections())
+        store = resolve_run_store(
+            self._project, self._project_root, self._run_store_override, registry=registry
+        )
+        if store is None or self._store_has_schemas(store.base):
+            return store
         return resolve_run_store(
             self._project,
             self._project_root,
             self._run_store_override,
-            registry=self._registry(self._run_store_connections()),
+            registry=registry,
+            schema_enabled=False,
         )
+
+    def _store_has_schemas(self, base: str) -> bool:
+        """Whether the Run Store at ``base`` takes the schema form.
+
+        The lakehouse's answer is kept per base once known. A local store, or
+        a lakehouse whose form can't be told
+        (:func:`~weevr.config.fabric.lakehouse_has_schemas` gives ``None``),
+        takes the schema form, logged at DEBUG, and is asked again next time.
+        """
+        if base not in self._store_schemas:
+            from weevr.config.fabric import lakehouse_has_schemas
+
+            found = lakehouse_has_schemas(self._spark, base)
+            if found is None:
+                logger.debug("Run Store at '%s': schema form assumed", base)
+                return True
+            self._store_schemas[base] = found
+        return self._store_schemas[base]
 
     def _run_store_connections(self) -> dict[str, OneLakeConnection] | None:
         """The connections ``run_store.connection`` is looked up in, nearest first by name.
