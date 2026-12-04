@@ -588,6 +588,12 @@ Preview failed for a thread; the run's status is partial or failure.
 
 A successful write's row count could not be attributed, so it is reported as unknown.
 
+### E123
+
+`redaction-disabled` · warning · stable
+
+Telemetry redaction was turned off; secret values may appear in telemetry output.
+
 ### E124
 
 `advisory-check-failed` · warning · stable

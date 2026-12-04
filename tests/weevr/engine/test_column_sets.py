@@ -632,9 +632,9 @@ class TestMaterializeColumnSets:
         spans = collector.get_spans()
         assert len(spans) == 1
         attrs = spans[0].attributes
-        assert attrs.get("column_set.name") == "my_delta_cs"
-        assert attrs.get("column_set.source_type") == "delta"
-        assert attrs.get("column_set.mappings_loaded") == 2
+        assert attrs.get("weevr.column_set.name") == "my_delta_cs"
+        assert attrs.get("weevr.column_set.source_type") == "delta"
+        assert attrs.get("weevr.column_set.mappings_loaded") == 2
 
     @patch("weevr.engine.column_sets.read_source")
     def test_span_attributes_param_source_type(self, mock_read):
@@ -649,8 +649,8 @@ class TestMaterializeColumnSets:
         spans = collector.get_spans()
         assert len(spans) == 1
         attrs = spans[0].attributes
-        assert attrs.get("column_set.source_type") == "param"
-        assert attrs.get("column_set.mappings_loaded") == 2
+        assert attrs.get("weevr.column_set.source_type") == "param"
+        assert attrs.get("weevr.column_set.mappings_loaded") == 2
 
     @patch("weevr.engine.column_sets.read_source")
     def test_empty_column_sets_returns_empty_dict(self, mock_read):

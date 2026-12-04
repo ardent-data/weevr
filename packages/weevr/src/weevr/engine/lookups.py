@@ -282,8 +282,8 @@ def materialize_lookups(
         span = None
         if collector:
             span = collector.start_span(f"lookup:materialize:{name}", parent_span_id=parent_span_id)
-            span.set_attribute("lookup.name", name)
-            span.set_attribute("lookup.strategy", lookup.strategy)
+            span.set_attribute("weevr.lookup.name", name)
+            span.set_attribute("weevr.lookup.strategy", lookup.strategy)
 
         start = time.monotonic()
         try:
@@ -341,13 +341,13 @@ def materialize_lookups(
             )
 
             if span:
-                span.set_attribute("lookup.row_count", row_count)
+                span.set_attribute("weevr.lookup.row_count", row_count)
                 if lookup.key:
-                    span.set_attribute("lookup.key_columns", ",".join(lookup.key))
+                    span.set_attribute("weevr.lookup.key_columns", ",".join(lookup.key))
                 if lookup.values:
-                    span.set_attribute("lookup.value_columns", ",".join(lookup.values))
-                span.set_attribute("lookup.filter_applied", filter_applied)
-                span.set_attribute("lookup.unique_key_checked", uk_checked)
+                    span.set_attribute("weevr.lookup.value_columns", ",".join(lookup.values))
+                span.set_attribute("weevr.lookup.filter_applied", filter_applied)
+                span.set_attribute("weevr.lookup.unique_key_checked", uk_checked)
                 collector.add_span(span.finish(SpanStatus.OK))  # type: ignore[union-attr]
 
             logger.info(
@@ -361,7 +361,7 @@ def materialize_lookups(
         except Exception as exc:
             if span:
                 reason = failure_reason(exc)
-                span.add_event("error", {"message": reason})
+                span.add_event("error", {"weevr.event.message": reason})
                 collector.add_span(span.finish(SpanStatus.ERROR, reason))  # type: ignore[union-attr]
             if isinstance(exc, LookupResolutionError):
                 raise

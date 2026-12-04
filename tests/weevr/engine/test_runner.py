@@ -632,8 +632,8 @@ class TestParallelismCap:
         assert result.telemetry is not None
         assert result.telemetry.span is not None
         attrs = result.telemetry.span.attributes
-        assert attrs["execution.max_parallel_threads"] == 2
-        assert attrs["execution.group_thread_counts"] == "3"
+        assert attrs["weevr.execution.max_parallel_threads"] == 2
+        assert attrs["weevr.execution.group_thread_counts"] == "3"
 
 
 # ---------------------------------------------------------------------------

@@ -285,11 +285,11 @@ def run_hook_steps(
         span = None
         if collector:
             span = collector.start_span(span_label, parent_span_id=parent_span_id)
-            span.set_attribute("hook.phase", phase)
-            span.set_attribute("hook.step_type", step_type)
-            span.set_attribute("hook.step_index", i)
+            span.set_attribute("weevr.hook.phase", phase)
+            span.set_attribute("weevr.hook.step_type", step_type)
+            span.set_attribute("weevr.hook.step_index", i)
             if step_name:
-                span.set_attribute("hook.step_name", step_name)
+                span.set_attribute("weevr.hook.step_name", step_name)
 
         start = time.monotonic()
         gate_result: GateResult | None = None
@@ -318,7 +318,10 @@ def run_hook_steps(
                     span_id=span.span_id if span else None,
                 )
                 if span:
-                    span.add_event("log", {"message": resolved_msg, "level": step.level})
+                    span.add_event(
+                        "log",
+                        {"weevr.event.message": resolved_msg, "weevr.event.level": step.level},
+                    )
 
         except HookError:
             raise
@@ -338,10 +341,10 @@ def run_hook_steps(
                 span_status = SpanStatus.OK
             elif status == HookStatus.WARNED:
                 span_status = SpanStatus.OK
-                span.add_event("warning", {"message": error_msg or ""})
+                span.add_event("warning", {"weevr.event.message": error_msg or ""})
             else:
                 span_status = SpanStatus.ERROR
-                span.add_event("error", {"message": error_msg or ""})
+                span.add_event("error", {"weevr.event.message": error_msg or ""})
             message = None
             if span_status == SpanStatus.ERROR:
                 message = failure_reason(failure) if failure is not None else (error_msg or "")

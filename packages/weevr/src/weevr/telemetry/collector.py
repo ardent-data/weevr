@@ -257,7 +257,7 @@ def action_span(
         yield builder
     except Exception as exc:
         message = failure_reason(exc)
-        builder.add_event("error", {"message": message})
+        builder.add_event("error", {"weevr.event.message": message})
         collector.add_span(builder.finish(SpanStatus.ERROR, message))
         raise
     collector.add_span(builder.finish())

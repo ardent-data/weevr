@@ -1340,7 +1340,7 @@ class TestResolveWithBlockTelemetry:
         spans = collector.get_spans()
         cte_spans = [s for s in spans if s.name == "cte:big"]
         assert len(cte_spans) == 1
-        assert cte_spans[0].attributes["row_count"] == 2
+        assert cte_spans[0].attributes["weevr.cte.row_count"] == 2
 
     def test_cte_span_parented_to_thread_span(self, spark: SparkSession) -> None:
         """CTE spans use the supplied parent_span_id so they appear under the thread span."""
@@ -1433,7 +1433,7 @@ class TestResolveWithBlockTelemetry:
 
         # Each CTE span should have a row_count attribute
         for span in cte_spans:
-            assert "row_count" in span.attributes
+            assert "weevr.cte.row_count" in span.attributes
 
 
 class TestWithBlockIntegration:
