@@ -461,7 +461,7 @@ A thread declares an execution block, which is not applied at thread scope.
 
 `weave-trace-ineffective` · warning · stable
 
-A weave sets trace: true under a loom whose effective trace is false.
+A weave sets telemetry spans: true under a loom whose effective spans setting is false.
 
 ### C493
 
@@ -469,6 +469,14 @@ A weave sets trace: true under a loom whose effective trace is false.
 
 A thread sets warp_mode: auto in a project loaded from a source the engine can't write to (remote or
 in memory).
+
+### C494
+
+`telemetry-setting-ignored` · warning · stable
+
+A thread or weave below the run's root declares a telemetry setting that only a wider scope applies:
+a thread's level, spans, redact, user_identity or spark_conf, or a weave's redact, user_identity or
+spark_conf under a loom.
 
 ## D1xx — Plan and dependencies
 
@@ -821,3 +829,11 @@ naming what to write instead. `*` matches any one key or list item.
 | weave | `/defaults/audit_columns` | `/defaults/target/audit_columns` | 2.0 |
 | loom | `/defaults/audit_columns` | `/defaults/target/audit_columns` | 2.0 |
 | project | `/defaults/audit_columns` | `/defaults/target/audit_columns` | 2.0 |
+| thread | `/execution/log_level` | `/telemetry/level` | 2.0 |
+| thread | `/execution/trace` | `/telemetry/spans` | 2.0 |
+| weave | `/execution/log_level` | `/telemetry/level` | 2.0 |
+| weave | `/execution/trace` | `/telemetry/spans` | 2.0 |
+| loom | `/execution/log_level` | `/telemetry/level` | 2.0 |
+| loom | `/execution/trace` | `/telemetry/spans` | 2.0 |
+| project | `/execution/log_level` | `/telemetry/level` | 2.0 |
+| project | `/execution/trace` | `/telemetry/spans` | 2.0 |

@@ -6,3 +6,7 @@ defaults:
 
 threads:
   - ref: threads/facts/fact_sales.thread
+
+execution:
+  trace: false
+  max_parallel_threads: 2

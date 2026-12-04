@@ -22,6 +22,7 @@ from weevr.model.pipeline import JoinStep, Step, UnionStep
 from weevr.model.source import Source
 from weevr.model.sub_pipeline import SubPipeline
 from weevr.model.target import Target
+from weevr.model.telemetry import TelemetryConfig
 from weevr.model.validation import Assertion, ValidationRule
 from weevr.model.variable import VariableSpec
 from weevr.model.warp import WarpBinding
@@ -176,7 +177,14 @@ class Thread(FrozenBase):
     )
     execution: ExecutionConfig | None = Field(
         default=None,
-        description="Runtime execution settings (log level, tracing).",
+        description="Runtime execution settings (thread parallelism, sample capture).",
+    )
+    telemetry: TelemetryConfig | None = Field(
+        default=None,
+        description=(
+            "Telemetry settings: named sinks, log level, span collection and redaction. "
+            "Sinks merge by name with the enclosing scopes'; other keys override theirs."
+        ),
     )
     cache: bool | None = Field(
         default=None,

@@ -258,17 +258,17 @@ class TestContextLoadParity:
             (
                 "nightly.loom",
                 [
-                    "WARN: loom '(unnamed)' declares defaults.execution (log_level)",
-                    "WARN: thread 'stg_orders' declares an execution block (log_level)",
+                    "WARN: loom '(unnamed)' declares defaults.execution (capture_samples)",
+                    "WARN: thread 'stg_orders' declares an execution block (capture_samples)",
                 ],
             ),
             (
                 "weaves/sales.weave",
-                ["WARN: thread 'stg_orders' declares an execution block (log_level)"],
+                ["WARN: thread 'stg_orders' declares an execution block (capture_samples)"],
             ),
             (
                 "threads/stg_orders.thread",
-                ["WARN: thread '#0' declares an execution block (log_level)"],
+                ["WARN: thread '#0' declares an execution block (capture_samples)"],
             ),
         ],
     )

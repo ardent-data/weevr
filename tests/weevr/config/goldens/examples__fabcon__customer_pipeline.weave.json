@@ -3,9 +3,6 @@
   "config_type": "weave",
   "model": {
     "config_version": "2.0",
-    "execution": {
-      "log_level": "verbose"
-    },
     "lookups": {
       "dim_customer": {
         "key": [
@@ -71,6 +68,9 @@
       }
     ],
     "qualified_key": "customer_pipeline.weave",
+    "telemetry": {
+      "level": "verbose"
+    },
     "threads": [
       {
         "name": "stg_customers",

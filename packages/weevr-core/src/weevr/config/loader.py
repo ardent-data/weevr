@@ -13,7 +13,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -69,6 +69,7 @@ from weevr.config.validation import (
     incremental_thread_diagnostics,
     partition_diagnostics,
     render_diagnostics,
+    telemetry_scope_diagnostics,
     trace_composition_diagnostics,
 )
 from weevr.config.warp import discover_warp, find_warp
@@ -81,6 +82,7 @@ from weevr.model.column_set import ColumnSet
 from weevr.model.connection import OneLakeConnection
 from weevr.model.lookup import Lookup
 from weevr.model.project import Project
+from weevr.model.telemetry import TelemetryConfig, resolve_effective_telemetry
 from weevr.model.warp import WarpBinding
 
 logger = logging.getLogger("weevr.config")
@@ -109,6 +111,8 @@ class ResolvedConfig:
         provenance: Where each of the config's own params came from.
         project_scope: The project's lookups and column sets, resolved in
             its own scope; ``None`` when it declares neither.
+        project_telemetry: The project's ``telemetry:`` block, resolved in its
+            own scope; ``None`` when it declares none.
         project_connections: The project's connections, resolved in its own
             scope, for the lookups and column sets a loom or weave
             materializes; ``None`` when it declares none.
@@ -128,6 +132,7 @@ class ResolvedConfig:
     provenance: Mapping[str, ParamProvenance] = field(default_factory=dict)
     project_scope: ScopeRegistries | None = None
     project_connections: dict[str, OneLakeConnection] | None = None
+    project_telemetry: TelemetryConfig | None = None
     declarations: Mapping[str, Mapping[str, RegistryDeclaration]] = field(default_factory=dict)
 
 
@@ -229,9 +234,10 @@ def resolve_config(
         project=project,
         project_file=None if project_file is None else str(project_file),
     )
-    project_tier, project_scope, project_connections, project_declarations = _project_layers(
-        project, project_file, walk, root
-    )
+    layers = _project_layers(project, project_file, walk, root)
+    project_tier, project_scope = layers.tier, layers.registries
+    project_connections, project_declarations = layers.connections, layers.declarations
+    project_telemetry = layers.telemetry
 
     inline_scopes: ScopePositions = {}
     try:
@@ -332,6 +338,7 @@ def resolve_config(
         provenance=walk.provenance,
         project_scope=project_scope,
         project_connections=project_connections,
+        project_telemetry=project_telemetry,
         declarations=declarations,
     )
 
@@ -389,13 +396,13 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
     )
 
     warnings = list(resolved.warnings)
-    # Trace composition needs hydrated models (model_fields_set): a weave's
-    # explicit trace: true under a traceless loom is a no-op.
+    # Span composition needs hydrated models (model_fields_set): a weave's
+    # explicit spans: true under a loom whose spans are off is a no-op.
     if isinstance(model, Loom):
         warnings.extend(
             trace_composition_diagnostics(
-                model.execution,
-                {name: w.execution for name, w in weaves.items()},
+                resolve_effective_telemetry(resolved.project_telemetry, model.telemetry),
+                {name: w.telemetry for name, w in weaves.items()},
             )
         )
 
@@ -564,6 +571,7 @@ def _assemble_document(
         project_root=str(resolved.project_root),
         project_scope=resolved.project_scope,
         project_connections=resolved.project_connections,
+        project_telemetry=resolved.project_telemetry,
         provenance=Provenance.of(resolved.provenance, resolved.declarations),
     ).with_scopes()
 
@@ -809,6 +817,29 @@ def load_resolved(
 _LOOKUPS: TypeAdapter[dict[str, Lookup]] = TypeAdapter(dict[str, Lookup])
 _COLUMN_SETS: TypeAdapter[dict[str, ColumnSet]] = TypeAdapter(dict[str, ColumnSet])
 _CONNECTIONS: TypeAdapter[dict[str, OneLakeConnection]] = TypeAdapter(dict[str, OneLakeConnection])
+_TELEMETRY: TypeAdapter[TelemetryConfig] = TypeAdapter(TelemetryConfig)
+
+
+class ProjectLayers(NamedTuple):
+    """What a project's ``weevr.yaml`` contributes to a load, its blocks resolved in its scope.
+
+    Attributes:
+        tier: The cascade tier from its ``defaults``, ``audit_templates`` and
+            ``connections``; ``None`` when it declares none of them.
+        registries: The registry layer from its ``lookups`` and
+            ``column_sets``; ``None`` when it declares neither.
+        connections: Its connections, hydrated; ``None`` when it declares none.
+        declarations: Where each block entry is declared in ``weevr.yaml``;
+            ``None`` with no project.
+        telemetry: Its ``telemetry:`` block, hydrated; ``None`` when it
+            declares none.
+    """
+
+    tier: CascadeTier | None = None
+    registries: ScopeRegistries | None = None
+    connections: dict[str, OneLakeConnection] | None = None
+    declarations: dict[str, dict[str, RegistryDeclaration]] | None = None
+    telemetry: TelemetryConfig | None = None
 
 
 def _project_layers(
@@ -816,12 +847,7 @@ def _project_layers(
     project_file: ConfigSource | None,
     walk: WalkState,
     root: ConfigSource,
-) -> tuple[
-    CascadeTier | None,
-    ScopeRegistries | None,
-    dict[str, OneLakeConnection] | None,
-    dict[str, dict[str, RegistryDeclaration]] | None,
-]:
+) -> ProjectLayers:
     """The project's cascade tier and registry layer, its blocks resolved in its own scope.
 
     Its ``defaults`` are checked under ``weevr.yaml``, so a malformed block is
@@ -829,15 +855,11 @@ def _project_layers(
     file paths in its lookups and column sets join ``root``, as a loom's do.
 
     Returns:
-        ``(tier, registries, connections, declarations)``: the cascade tier
-        from its ``defaults``, ``audit_templates`` and ``connections``; the
-        registry layer from its ``lookups`` and ``column_sets``; its
-        connections hydrated; and where each block entry is declared in
-        ``weevr.yaml``. The first three are ``None`` when the project
-        declares none of their blocks; all four with no project.
+        The project's layers (:class:`ProjectLayers`); every field ``None``
+        with no project.
     """
     if project is None or project_file is None:
-        return None, None, None, None
+        return ProjectLayers()
     file = str(project_file)
     with attribute_errors(project_file):
         blocks = walk.project_tier(project, file)
@@ -858,13 +880,14 @@ def _project_layers(
         registries = ScopeRegistries(lookups=lookups or None, column_sets=column_sets or None)
     connections = _project_block(blocks, "connections", _CONNECTIONS, file)
     declarations = layer_declarations(None, "project", file, blocks)
-    return tier, registries, connections or None, declarations
+    telemetry = _project_block(blocks, "telemetry", _TELEMETRY, file)
+    return ProjectLayers(tier, registries, connections or None, declarations, telemetry)
 
 
 def _project_block[V](
-    blocks: dict[str, Any], block: str, adapter: TypeAdapter[dict[str, V]], file: str
-) -> dict[str, V] | None:
-    """Hydrate one resolved project registry block; ``None`` when the project has none.
+    blocks: dict[str, Any], block: str, adapter: TypeAdapter[V], file: str
+) -> V | None:
+    """Hydrate one resolved project block; ``None`` when the project has none.
 
     Raises:
         ModelValidationError: A substituted value the block's model rejects,
@@ -1017,7 +1040,12 @@ def collect_execution_warnings(
     *,
     project_tier: CascadeTier | None = None,
 ) -> list[Diagnostic]:
-    """Gather thread-scope execution warnings from pre-cascade dicts and the project's defaults."""
+    """Gather the scope warnings of execution and telemetry settings from pre-cascade dicts.
+
+    Covers the project's ``defaults`` too: ``C490``/``C491`` for execution
+    settings at thread scope, and ``C494`` for telemetry settings below the
+    scope that applies them.
+    """
     defaults_by_scope: list[tuple[str, dict[str, Any] | None]] = []
     if project_tier is not None:
         defaults_by_scope.append(("project", project_tier.defaults))
@@ -1032,7 +1060,12 @@ def collect_execution_warnings(
         defaults_by_scope.append((weave_label, resolved.get("defaults")))
 
     threads = [thread for thread, _, _ in _pre_cascade_threads(config_type, resolved, children, "")]
-    return execution_scope_diagnostics(defaults_by_scope, threads)
+    weaves = [weave.data for weave in children] if config_type == "loom" else []
+    nested = threads if config_type != "thread" else []
+    return [
+        *execution_scope_diagnostics(defaults_by_scope, threads),
+        *telemetry_scope_diagnostics(weaves, nested),
+    ]
 
 
 def _pre_cascade_threads(

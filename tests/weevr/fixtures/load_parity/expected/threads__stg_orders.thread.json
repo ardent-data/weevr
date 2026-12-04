@@ -11,10 +11,8 @@
     "connections": null,
     "defaults": null,
     "execution": {
-      "capture_samples": false,
-      "log_level": "minimal",
-      "max_parallel_threads": null,
-      "trace": true
+      "capture_samples": true,
+      "max_parallel_threads": null
     },
     "exports": null,
     "failure": null,
@@ -84,6 +82,7 @@
       "warp_init": false,
       "warp_mode": null
     },
+    "telemetry": null,
     "template_ref": null,
     "validations": null,
     "variables": null,
@@ -100,7 +99,7 @@
     "source_ref": "<root>/threads/stg_orders.thread"
   },
   "warnings": [
-    "WARN: thread '#0' declares an execution block (log_level) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave."
+    "WARN: thread '#0' declares an execution block (capture_samples) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave."
   ],
   "weaves": {}
 }

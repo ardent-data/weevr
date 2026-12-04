@@ -18,6 +18,7 @@ from weevr.config.sources import LocalSource
 from weevr.context import Context
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
+from weevr.model.telemetry import TelemetryConfig
 from weevr.result import ExecutionMode, RunResult
 from weevr.telemetry.collector import SpanCollector, action_span
 from weevr.telemetry.dispatch import SinkDispatcher
@@ -490,6 +491,7 @@ def _loaded() -> MagicMock:
         config_name="t",
         diagnostics=[],
         model=MagicMock(config_version="2.0"),
+        document=MagicMock(telemetry=TelemetryConfig()),
     )
 
 

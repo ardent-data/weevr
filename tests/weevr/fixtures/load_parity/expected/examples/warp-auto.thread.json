@@ -77,6 +77,7 @@
       "warp_init": false,
       "warp_mode": "auto"
     },
+    "telemetry": null,
     "template_ref": null,
     "validations": null,
     "variables": null,

@@ -362,6 +362,54 @@ same block, as `defaults.target.audit_columns`:
 - Only a document's root `defaults:` is read; the `defaults:` block of an inline
   weave or thread is not changed.
 
+### 12. Move `execution.log_level` and `execution.trace` under `telemetry`
+
+v2 reads the log level from `telemetry.level` and the span setting from
+`telemetry.spans`; `execution.log_level` and `execution.trace` fail with
+`C112`. Both keys move to a `telemetry:` block in the same document, so a
+loom's or weave's override stays at its tier and the cascade carries over.
+Each key is renamed and its value is kept as written, comment included:
+
+| v1 key | v2 key |
+|--------|--------|
+| `execution.log_level` | `telemetry.level` |
+| `execution.trace` | `telemetry.spans` |
+
+When the root `execution:` block holds nothing else, its header line
+becomes `telemetry:` and the two lines are renamed in place:
+
+```diff
+-execution:  # nightly logging
+-  log_level: verbose
+-  trace: false
++telemetry:  # nightly logging
++  level: verbose
++  spans: false
+```
+
+When other keys stay (`max_parallel_threads`, `capture_samples`), the moved
+lines leave `execution:` and a new `telemetry:` block follows the last
+content line of the `execution:` block. It holds the renamed lines in
+their original order, at the indent of the `execution:` entries:
+
+```diff
+ execution:
+-  trace: false
+   max_parallel_threads: 2
++telemetry:
++  spans: false
+```
+
+- Every added line takes the line ending of the `execution:` line, or `\n`
+  when that line has none.
+- Only a one-line `key: value` entry of a block-style root `execution:`
+  block is moved. A document with any other shape, such as a flow mapping,
+  or one that already has a root `telemetry` key, is left as v1 and
+  reported.
+- Only a document's root `execution:` is read. The `execution:` block of an
+  inline weave or thread is not changed; v2 reports each key there with
+  `C112`, naming the `telemetry` key that replaces it.
+
 ### Example
 
 A v1 thread with a root `type:` and its v2 result:

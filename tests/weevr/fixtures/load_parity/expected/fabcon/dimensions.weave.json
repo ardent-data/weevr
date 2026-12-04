@@ -29,6 +29,7 @@
     "pre_steps": null,
     "qualified_key": "dimensions.weave",
     "strict_params": null,
+    "telemetry": null,
     "threads": [
       {
         "as_": null,
@@ -168,6 +169,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/dim_customer.thread",
         "validations": null,
         "variables": null,
@@ -271,6 +273,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/dim_product.thread",
         "validations": null,
         "variables": null,
@@ -397,6 +400,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/stg_customers.thread",
         "validations": null,
         "variables": null,
@@ -495,6 +499,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/stg_products.thread",
         "validations": null,
         "variables": null,

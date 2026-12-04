@@ -119,7 +119,7 @@ class TestValidateReports:
         root = write_project(tmp_path / "p.weevr")
         _write(
             root / "t.thread",
-            _thread("raw.a", str(tmp_path / "out"), execution={"log_level": "minimal"}),
+            _thread("raw.a", str(tmp_path / "out"), execution={"capture_samples": True}),
         )
         _write(root / "w.weave", {"config_version": "2.0", "threads": [{"ref": "t.thread"}]})
         result = Context(spark, root).run("w.weave", mode="validate")

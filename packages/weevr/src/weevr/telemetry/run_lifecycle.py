@@ -61,16 +61,19 @@ class TelemetryRun:
     Attributes:
         dispatch: The run's sink dispatcher.
         info: The run's identity, as the sinks received it.
-        redactor: The run's redactor, applied to the summaries it builds.
         project: The project the run loads under; ``None`` without one.
         engine_version: The engine version, recorded on the summaries.
     """
 
     dispatch: SinkDispatcher
     info: RunContextInfo
-    redactor: Redactor
     project: Project | None = None
     engine_version: str | None = None
+
+    @property
+    def redactor(self) -> Redactor:
+        """The run's redactor, applied to the summaries it builds: its dispatcher's."""
+        return self.dispatch.redactor
 
     def close(self, result: RunResult | None, error: BaseException | None = None) -> None:
         """Stream the run's outcome, then close every sink. Never raises.
@@ -233,7 +236,7 @@ def open_run(
         return None
     dispatch.open(info)
     dispatch.run_started(info)
-    return TelemetryRun(dispatch, info, redactor, project, engine_version)
+    return TelemetryRun(dispatch, info, project, engine_version)
 
 
 def add_sink_failures(result: RunResult, failures: Sequence[Diagnostic], sink_errors: int) -> None:

@@ -28,6 +28,35 @@
       "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to expressions. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions. Each entry\n        defines a column that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
       "title": "AuditTemplate"
     },
+    "CellSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "Concise progression in the notebook cell running the run.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "cell",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "CellSinkDeclaration",
+      "type": "object"
+    },
     "ColumnSet": {
       "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"pass_through\"`` keeps the column unchanged; ``\"error\"`` aborts.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"error\"`` aborts.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"skip\"`` silently skips the rename step.",
       "properties": {
@@ -231,6 +260,123 @@
       ],
       "title": "DedupConfig",
       "type": "object"
+    },
+    "DeltaSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "Records appended to a Delta table.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "delta",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        },
+        "table": {
+          "description": "The table the records are appended to.",
+          "title": "Table",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "table"
+      ],
+      "title": "DeltaSinkDeclaration",
+      "type": "object"
+    },
+    "FileSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "Run files written at the end of each run.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "file",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Folder the run files are written under; unset means the Run Store's.",
+          "title": "Path"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "FileSinkDeclaration",
+      "type": "object"
+    },
+    "Log4jSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "One JSON line per record in the Spark driver log.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "log4j",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Log4jSinkDeclaration",
+      "type": "object"
+    },
+    "LogLevel": {
+      "description": "Configurable log level for weevr output.\n\nThe level vocabulary of ``telemetry.level`` and of each telemetry sink's\n``level``. Maps to Python logging levels internally.",
+      "enum": [
+        "minimal",
+        "standard",
+        "verbose",
+        "debug"
+      ],
+      "title": "LogLevel",
+      "type": "string"
     },
     "Lookup": {
       "description": "A named data definition that can be referenced by threads.\n\nLookups define small reference datasets shared across threads in a project, loom or weave.\nWhen ``materialize`` is true, the data is read once and cached (or broadcast)\nbefore threads execute.\n\nNarrow lookup fields (``key``, ``values``, ``filter``) control projection\nand filtering applied during materialization or on-demand reads.  When set,\nonly the declared key and value columns are retained, reducing memory and\nimproving join performance.\n\nAttributes:\n    source: Source definition for the lookup data.\n    materialize: Whether to pre-read and cache/broadcast the data before\n        thread execution.\n    strategy: Materialization strategy. Only meaningful when ``materialize``\n        is true. ``\"broadcast\"`` uses Spark broadcast join hints;\n        ``\"cache\"`` uses DataFrame caching.\n    key: Column(s) used for matching (join key). Kept in the cached\n        projection alongside ``values``.\n    values: Payload column(s) to retrieve. When set, only ``key`` + ``values``\n        columns are retained in the cached DataFrame.\n    filter: SQL WHERE expression applied to the source before projection.\n    unique_key: When true, validate that ``key`` columns form a unique key\n        after filtering and projection.\n    on_failure: Behavior when ``unique_key`` check finds duplicates.\n        Only meaningful when ``unique_key`` is true.",
@@ -459,6 +605,35 @@
       "title": "RunStore",
       "type": "object"
     },
+    "RunStoreSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "The run's history rows in the project's Run Store.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "run_store",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "RunStoreSinkDeclaration",
+      "type": "object"
+    },
     "Source": {
       "description": "A data source declaration.\n\nA source is either a direct data reference (with ``type``), a connection-based\nreference (with ``connection`` + ``table``), a lookup reference (with ``lookup``),\nor a generated sequence (with ``type`` set to ``date_sequence`` or\n``int_sequence``). ``lookup`` is mutually exclusive with all other resolution modes.\n\nCross-field validation rules:\n\n- If ``lookup`` is set: ``type`` must not be set.\n- If ``connection`` is set: ``table`` must be set; ``alias`` must not be set;\n  ``type`` must be None or ``\"delta\"``; ``connection`` sources resolve via the\n  named connection rather than an inline alias.\n- ``table`` without ``connection`` names the ``default`` connection (the\n  session's attached lakehouse unless a tier declares ``default``).\n- ``connection`` and ``alias`` are mutually exclusive.\n- ``type``, when set, must be one of ``delta``, ``csv``, ``json``, ``parquet``,\n  ``date_sequence``, or ``int_sequence``.\n- If neither ``lookup`` nor ``connection`` is set: ``type`` is required.\n- ``type == \"delta\"`` without ``connection`` requires ``alias`` to be set.\n- ``type`` in file types (csv, json, parquet) requires ``path`` to be set.\n- Generated types (``date_sequence``, ``int_sequence``) require ``column``,\n  ``start``, and ``end``; ``alias``, ``path``, ``dedup``, ``connection``, and\n  non-empty ``options`` are rejected.\n- ``date_sequence`` step must be one of ``day``, ``week``, ``month``, ``year``,\n  or omitted.\n- ``int_sequence`` step must be a positive integer or omitted.",
       "properties": {
@@ -635,6 +810,117 @@
       },
       "title": "Source",
       "type": "object"
+    },
+    "StdoutSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "One JSON line per record on standard output.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "stdout",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "StdoutSinkDeclaration",
+      "type": "object"
+    },
+    "TelemetryConfig": {
+      "additionalProperties": false,
+      "description": "The ``telemetry:`` block of a project, loom, weave or thread.\n\nAttributes:\n    sinks: Named sink declarations; merged by name across tiers, the\n        nearest winning.\n    level: The console (notebook cell) log level.\n    spans: Whether execution spans are kept in the run's result. Off,\n        span collection still runs to report node and action boundaries\n        to the sinks; spans are not kept in the result.\n    spark_conf: Spark settings recorded with the run, beyond the\n        curated set.\n    user_identity: Whether the running user is recorded.\n    redact: Whether secrets are masked in telemetry output. ``false`` is\n        an explicit opt-out and warns (``E123``) once per run.",
+      "properties": {
+        "sinks": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/CellSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/StdoutSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/Log4jSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/FileSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/RunStoreSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/DeltaSinkDeclaration"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Named telemetry sinks. A sink of the same name declared lower down replaces this one; every other name is inherited.",
+          "title": "Sinks"
+        },
+        "level": {
+          "$ref": "#/$defs/LogLevel",
+          "default": "standard",
+          "description": "Console (notebook cell) log level."
+        },
+        "spans": {
+          "default": true,
+          "description": "Whether execution spans are kept in the run's result. When off, span collection still runs to report node and action boundaries to the sinks; spans are not kept in the result.",
+          "title": "Spans",
+          "type": "boolean"
+        },
+        "spark_conf": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Spark settings recorded with each run, in addition to the curated set.",
+          "title": "Spark Conf"
+        },
+        "user_identity": {
+          "default": true,
+          "description": "Whether the running user is recorded with each run.",
+          "title": "User Identity",
+          "type": "boolean"
+        },
+        "redact": {
+          "default": true,
+          "description": "Whether secret values are masked in telemetry output. false turns masking off and warns once per run.",
+          "title": "Redact",
+          "type": "boolean"
+        }
+      },
+      "title": "TelemetryConfig",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -778,6 +1064,18 @@
       "default": null,
       "description": "Named connection definitions every loom, weave and thread in the project sees; a connection of the same name declared lower down shadows the project's.",
       "title": "Connections"
+    },
+    "telemetry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TelemetryConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Telemetry settings every loom, weave and thread in the project sees: named sinks, log level, span collection and redaction. A sink of the same name declared lower down shadows the project's; other keys set lower down win."
     },
     "lookups": {
       "anyOf": [

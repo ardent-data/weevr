@@ -462,6 +462,35 @@
       "title": "CdcConfig",
       "type": "object"
     },
+    "CellSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "Concise progression in the notebook cell running the run.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "cell",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "CellSinkDeclaration",
+      "type": "object"
+    },
     "ChangeDetectionConfig": {
       "description": "Configuration for change detection hash generation.\n\nAttributes:\n    name: Output column name for the generated hash.\n    columns: Columns to include in the change detection hash.\n    algorithm: Hash algorithm to use. ``crc32`` has a small 32-bit output\n        space with higher collision risk. ``murmur3`` (Spark's ``hash()``)\n        may produce different results across Spark major versions. Neither\n        is recommended for high-cardinality change detection use cases.\n    output: Controls the output type for integer-returning algorithms\n        (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's\n        return type; ``string`` casts to StringType. Has no practical\n        effect on sha*/md5 which already return hex strings.",
       "properties": {
@@ -1054,6 +1083,41 @@
       "title": "DedupStep",
       "type": "object"
     },
+    "DeltaSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "Records appended to a Delta table.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "delta",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        },
+        "table": {
+          "description": "The table the records are appended to.",
+          "title": "Table",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "table"
+      ],
+      "title": "DeltaSinkDeclaration",
+      "type": "object"
+    },
     "DeriveParams": {
       "description": "Parameters for the derive step.\n\n``columns`` maps output column names to Spark SQL expressions.\nMultiple columns can be derived in a single step.",
       "properties": {
@@ -1358,19 +1422,8 @@
       "type": "object"
     },
     "ExecutionConfig": {
-      "description": "Runtime execution settings declared on the top-level ``execution:`` block.\n\nCanonical declaration sites are the top-level ``execution:`` field on\nLoom and Weave. The effective settings for a weave execution merge\nfield-level (see :func:`resolve_effective_execution`) rather than\nreplacing whole-block. Thread-scoped execution settings are declared\nbut not applied in v1.x.\n\nAttributes:\n    log_level: Logging verbosity for execution output.\n    trace: Whether to collect execution spans for telemetry.\n    max_parallel_threads: Upper bound on concurrently executing\n        threads within a weave's parallel group. Unset means\n        unbounded (pool sized to the group).\n    capture_samples: Whether output and quarantine samples are\n        captured at write time. Off by default; preview always\n        samples.",
+      "description": "Runtime execution settings declared on the top-level ``execution:`` block.\n\nCanonical declaration sites are the top-level ``execution:`` field on\nLoom and Weave. The effective settings for a weave execution merge\nfield-level (see :func:`resolve_effective_execution`) rather than\nreplacing whole-block. Thread-scoped execution settings are declared\nbut not applied in v1.x.\n\nThe log level and span collection are telemetry settings, declared on\nthe ``telemetry:`` block (:class:`weevr.model.telemetry.TelemetryConfig`).\n\nAttributes:\n    max_parallel_threads: Upper bound on concurrently executing\n        threads within a weave's parallel group. Unset means\n        unbounded (pool sized to the group).\n    capture_samples: Whether output and quarantine samples are\n        captured at write time. Off by default; preview always\n        samples.",
       "properties": {
-        "log_level": {
-          "$ref": "#/$defs/LogLevel",
-          "default": "standard",
-          "description": "Logging verbosity for execution output."
-        },
-        "trace": {
-          "default": true,
-          "description": "Whether to collect execution spans for telemetry.",
-          "title": "Trace",
-          "type": "boolean"
-        },
         "max_parallel_threads": {
           "anyOf": [
             {
@@ -1598,6 +1651,48 @@
         }
       },
       "title": "FailureConfig",
+      "type": "object"
+    },
+    "FileSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "Run files written at the end of each run.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "file",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Folder the run files are written under; unset means the Run Store's.",
+          "title": "Path"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "FileSinkDeclaration",
       "type": "object"
     },
     "FillNullParams": {
@@ -2145,8 +2240,37 @@
       "title": "LoadConfig",
       "type": "object"
     },
+    "Log4jSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "One JSON line per record in the Spark driver log.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "log4j",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Log4jSinkDeclaration",
+      "type": "object"
+    },
     "LogLevel": {
-      "description": "Configurable log level for weevr execution.\n\nControls the verbosity of structured logging output during pipeline\nexecution. Maps to Python logging levels internally.",
+      "description": "Configurable log level for weevr output.\n\nThe level vocabulary of ``telemetry.level`` and of each telemetry sink's\n``level``. Maps to Python logging levels internally.",
       "enum": [
         "minimal",
         "standard",
@@ -3341,6 +3465,35 @@
       "title": "ResolveStep",
       "type": "object"
     },
+    "RunStoreSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "The run's history rows in the project's Run Store.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "run_store",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "RunStoreSinkDeclaration",
+      "type": "object"
+    },
     "ScdColumnConfig": {
       "description": "SCD tracking column name configuration.\n\nAttributes:\n    valid_from: Column name for the row effective-from timestamp.\n    valid_to: Column name for the row effective-to timestamp.\n    is_current: Column name for the current-row flag.",
       "properties": {
@@ -3773,6 +3926,35 @@
         "sql"
       ],
       "title": "SqlStatementStep",
+      "type": "object"
+    },
+    "StdoutSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "One JSON line per record on standard output.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "stdout",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "StdoutSinkDeclaration",
       "type": "object"
     },
     "StringOpsParams": {
@@ -4265,6 +4447,88 @@
         }
       },
       "title": "Target",
+      "type": "object"
+    },
+    "TelemetryConfig": {
+      "additionalProperties": false,
+      "description": "The ``telemetry:`` block of a project, loom, weave or thread.\n\nAttributes:\n    sinks: Named sink declarations; merged by name across tiers, the\n        nearest winning.\n    level: The console (notebook cell) log level.\n    spans: Whether execution spans are kept in the run's result. Off,\n        span collection still runs to report node and action boundaries\n        to the sinks; spans are not kept in the result.\n    spark_conf: Spark settings recorded with the run, beyond the\n        curated set.\n    user_identity: Whether the running user is recorded.\n    redact: Whether secrets are masked in telemetry output. ``false`` is\n        an explicit opt-out and warns (``E123``) once per run.",
+      "properties": {
+        "sinks": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/CellSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/StdoutSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/Log4jSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/FileSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/RunStoreSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/DeltaSinkDeclaration"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Named telemetry sinks. A sink of the same name declared lower down replaces this one; every other name is inherited.",
+          "title": "Sinks"
+        },
+        "level": {
+          "$ref": "#/$defs/LogLevel",
+          "default": "standard",
+          "description": "Console (notebook cell) log level."
+        },
+        "spans": {
+          "default": true,
+          "description": "Whether execution spans are kept in the run's result. When off, span collection still runs to report node and action boundaries to the sinks; spans are not kept in the result.",
+          "title": "Spans",
+          "type": "boolean"
+        },
+        "spark_conf": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Spark settings recorded with each run, in addition to the curated set.",
+          "title": "Spark Conf"
+        },
+        "user_identity": {
+          "default": true,
+          "description": "Whether the running user is recorded with each run.",
+          "title": "User Identity",
+          "type": "boolean"
+        },
+        "redact": {
+          "default": true,
+          "description": "Whether secret values are masked in telemetry output. false turns masking off and warns once per run.",
+          "title": "Redact",
+          "type": "boolean"
+        }
+      },
+      "title": "TelemetryConfig",
       "type": "object"
     },
     "UnionParams": {
@@ -4946,7 +5210,19 @@
         }
       ],
       "default": null,
-      "description": "Runtime execution settings (log level, tracing)."
+      "description": "Runtime execution settings (thread parallelism, sample capture)."
+    },
+    "telemetry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TelemetryConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Telemetry settings: named sinks, log level, span collection and redaction. Sinks merge by name with the enclosing scopes'; other keys override theirs."
     },
     "cache": {
       "anyOf": [

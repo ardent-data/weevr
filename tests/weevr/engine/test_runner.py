@@ -645,15 +645,15 @@ class TestParallelismCap:
 
 
 class TestLoomLogLevelOverride:
-    def _loom_fixtures(self, weave_execution: dict | None, thread_fails: bool = False):
+    def _loom_fixtures(self, weave_telemetry: dict | None, thread_fails: bool = False):
         loom = Loom.model_validate({"name": "nightly", "config_version": "2.0", "weaves": ["w1"]})
         weave_data: dict[str, Any] = {
             "config_version": "2.0",
             "name": "w1",
             "threads": ["A"],
         }
-        if weave_execution is not None:
-            weave_data["execution"] = weave_execution
+        if weave_telemetry is not None:
+            weave_data["telemetry"] = weave_telemetry
         weaves = {"w1": Weave.model_validate(weave_data)}
         threads = {"w1": {"A": _make_thread("A")}}
         return loom, weaves, threads
@@ -666,7 +666,7 @@ class TestLoomLogLevelOverride:
         from weevr.model.execution import LogLevel
 
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures({"log_level": "debug"})
+        loom, weaves, threads = self._loom_fixtures({"level": "debug"})
 
         execute_loom(_MOCK_SPARK, loom, weaves, threads, log_level=LogLevel.STANDARD)
 
@@ -683,7 +683,7 @@ class TestLoomLogLevelOverride:
             raise ExecutionError("boom", thread_name=thread.name)
 
         mock_exec.side_effect = _fail
-        loom, weaves, threads = self._loom_fixtures({"log_level": "verbose"})
+        loom, weaves, threads = self._loom_fixtures({"level": "verbose"})
 
         result = execute_loom(_MOCK_SPARK, loom, weaves, threads, log_level=LogLevel.STANDARD)
 
@@ -710,7 +710,7 @@ class TestLoomLogLevelOverride:
         """log_level=None (explicit Context argument given) → YAML levels
         never applied by the loom."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures({"log_level": "debug"})
+        loom, weaves, threads = self._loom_fixtures({"level": "debug"})
 
         execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
@@ -718,40 +718,40 @@ class TestLoomLogLevelOverride:
 
 
 # ---------------------------------------------------------------------------
-# Trace gating
+# Span gating
 # ---------------------------------------------------------------------------
 
 
-class TestTraceGating:
+class TestSpanGating:
     def _loom_fixtures(
         self,
-        loom_execution: dict | None = None,
-        weave_execution: dict | None = None,
+        loom_telemetry: dict | None = None,
+        weave_telemetry: dict | None = None,
     ):
         loom_data: dict[str, Any] = {
             "name": "nightly",
             "config_version": "2.0",
             "weaves": ["w1"],
         }
-        if loom_execution is not None:
-            loom_data["execution"] = loom_execution
+        if loom_telemetry is not None:
+            loom_data["telemetry"] = loom_telemetry
         loom = Loom.model_validate(loom_data)
         weave_data: dict[str, Any] = {
             "config_version": "2.0",
             "name": "w1",
             "threads": ["A"],
         }
-        if weave_execution is not None:
-            weave_data["execution"] = weave_execution
+        if weave_telemetry is not None:
+            weave_data["telemetry"] = weave_telemetry
         weaves = {"w1": Weave.model_validate(weave_data)}
         threads = {"w1": {"A": _make_thread("A")}}
         return loom, weaves, threads
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_loom_trace_false_yields_no_telemetry(self, mock_exec):
-        """Effective trace: false at loom scope → no collector, telemetry None."""
+    def test_loom_spans_false_yields_no_telemetry(self, mock_exec):
+        """Effective spans: false at loom scope → no collector, telemetry None."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures(loom_execution={"trace": False})
+        loom, weaves, threads = self._loom_fixtures(loom_telemetry={"spans": False})
 
         result = execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
@@ -762,8 +762,8 @@ class TestTraceGating:
         assert result.weave_results[0].telemetry is None
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_loom_trace_default_keeps_telemetry(self, mock_exec):
-        """Default (trace unset) → telemetry populated as today."""
+    def test_loom_spans_default_keeps_telemetry(self, mock_exec):
+        """Default (spans unset) → telemetry populated as today."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
         loom, weaves, threads = self._loom_fixtures()
 
@@ -773,11 +773,11 @@ class TestTraceGating:
         assert result.weave_results[0].telemetry is not None
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_weave_trace_false_under_tracing_loom(self, mock_exec):
-        """Weave-level trace: false narrows: that weave's nodes are absent
+    def test_weave_spans_false_under_a_loom_with_spans(self, mock_exec):
+        """Weave-level spans: false narrows: that weave's nodes are absent
         while loom telemetry remains."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures(weave_execution={"trace": False})
+        loom, weaves, threads = self._loom_fixtures(weave_telemetry={"spans": False})
 
         result = execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
@@ -787,15 +787,15 @@ class TestTraceGating:
         assert "w1" not in result.telemetry.weaves
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_loom_trace_false_still_runs_hooks(self, mock_exec):
-        """A traceless loom still executes pre/post hook steps."""
+    def test_loom_spans_false_still_runs_hooks(self, mock_exec):
+        """A spanless loom still executes pre/post hook steps."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
         loom = Loom.model_validate(
             {
                 "name": "nightly",
                 "config_version": "2.0",
                 "weaves": ["w1"],
-                "execution": {"trace": False},
+                "execution": {"spans": False},
                 "pre_steps": [{"type": "log_message", "message": "starting"}],
             }
         )

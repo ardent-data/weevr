@@ -164,3 +164,33 @@ def test_a_loom_using_defaults_audit_columns_fails_the_load(tmp_path: Path) -> N
         load_config(path)
     [diag] = [d for d in exc_info.value.diagnostics if d.code == "C112"]
     assert (diag.file, diag.pointer) == (str(path), "/defaults/audit_columns")
+
+
+@pytest.mark.parametrize("kind", ["thread", "weave", "loom", "project"])
+@pytest.mark.parametrize(
+    ("key", "replacement"),
+    [("log_level", "/telemetry/level"), ("trace", "/telemetry/spans")],
+)
+def test_execution_logging_keys_moved_to_telemetry(kind: str, key: str, replacement: str) -> None:
+    document = {"execution": {key: "x", "max_parallel_threads": 2}}
+    [diag] = removed_key_diagnostics(document, kind)
+    assert (diag.code, diag.pointer, diag.expected) == ("C112", f"/execution/{key}", (replacement,))
+
+
+def test_other_execution_keys_are_accepted() -> None:
+    document = {"execution": {"max_parallel_threads": 2, "capture_samples": True}}
+    assert removed_key_diagnostics(document, "weave") == []
+
+
+def test_an_inline_weave_execution_key_names_its_replacement(tmp_path: Path) -> None:
+    path = tmp_path / "n.loom"
+    inline = {"name": "w", "threads": [], "execution": {"trace": False}}
+    data = {"config_version": "2.0", "kind": "loom", "weaves": [inline]}
+    write_document(path, yaml.safe_dump(data, sort_keys=False))
+    with pytest.raises(ConfigError) as exc_info:
+        load_config(path)
+    [diag] = [d for d in exc_info.value.diagnostics if d.code == "C112"]
+    assert (diag.pointer, diag.expected) == (
+        "/weaves/0/execution/trace",
+        ("/weaves/0/telemetry/spans",),
+    )

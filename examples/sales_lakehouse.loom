@@ -1,7 +1,7 @@
 # Full Loom Example
 #
 # A deployment unit that groups two weaves with shared defaults,
-# parameters, and execution settings. Configuration cascades from
+# parameters, and telemetry settings. Configuration cascades from
 # loom defaults down to individual threads.
 
 kind: loom
@@ -45,8 +45,6 @@ weaves:
 defaults:
   write:
     mode: overwrite
-  execution:
-    log_level: standard
 
 # Parameters injected into thread configs via ${param.x} syntax
 params:
@@ -62,6 +60,6 @@ params:
     default: "2025-01-01"
     description: "Date to use for incremental load boundaries"
 
-execution:
-  log_level: standard
-  trace: true
+telemetry:
+  level: standard
+  spans: true

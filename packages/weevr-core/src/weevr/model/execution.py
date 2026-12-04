@@ -8,10 +8,10 @@ from weevr.model.base import FrozenBase
 
 
 class LogLevel(StrEnum):
-    """Configurable log level for weevr execution.
+    """Configurable log level for weevr output.
 
-    Controls the verbosity of structured logging output during pipeline
-    execution. Maps to Python logging levels internally.
+    The level vocabulary of ``telemetry.level`` and of each telemetry sink's
+    ``level``. Maps to Python logging levels internally.
     """
 
     MINIMAL = "minimal"
@@ -29,9 +29,10 @@ class ExecutionConfig(FrozenBase):
     replacing whole-block. Thread-scoped execution settings are declared
     but not applied in v1.x.
 
+    The log level and span collection are telemetry settings, declared on
+    the ``telemetry:`` block (:class:`weevr.model.telemetry.TelemetryConfig`).
+
     Attributes:
-        log_level: Logging verbosity for execution output.
-        trace: Whether to collect execution spans for telemetry.
         max_parallel_threads: Upper bound on concurrently executing
             threads within a weave's parallel group. Unset means
             unbounded (pool sized to the group).
@@ -40,14 +41,6 @@ class ExecutionConfig(FrozenBase):
             samples.
     """
 
-    log_level: LogLevel = Field(
-        default=LogLevel.STANDARD,
-        description="Logging verbosity for execution output.",
-    )
-    trace: bool = Field(
-        default=True,
-        description="Whether to collect execution spans for telemetry.",
-    )
     max_parallel_threads: int | None = Field(
         default=None,
         ge=1,
@@ -74,9 +67,8 @@ def resolve_effective_execution(
 
     Merges field-level: a field the child explicitly set wins, otherwise
     a field the parent explicitly set, otherwise the field default.
-    Explicitness is read from Pydantic's ``model_fields_set`` — required
-    because ``log_level`` and ``trace`` have non-None defaults, so
-    explicit-vs-default is only knowable on hydrated instances.
+    Explicitness is read from Pydantic's ``model_fields_set``, so a field
+    set to its default value still wins over the parent's.
 
     Args:
         parent: The enclosing scope's ``execution:`` block (e.g. Loom),

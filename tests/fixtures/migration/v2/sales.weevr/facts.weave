@@ -8,3 +8,8 @@ defaults:
 
 threads:
   - ref: threads/facts/fact_sales.thread
+
+execution:
+  max_parallel_threads: 2
+telemetry:
+  spans: false
