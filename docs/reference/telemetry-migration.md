@@ -205,8 +205,19 @@ every event with its marker and attributes, and
 `weevr.telemetry.serialize.to_json_line` writes a record as one line of
 JSON with a fixed key order.
 
+`StructuredJsonFormatter` and `configure_logging` (and the
+`weevr.telemetry.logging` module) are removed, with no alias. weevr no
+longer configures logging: the `weevr` logger gets a `NullHandler` only,
+and a run's output goes to its sinks — the `cell` sink for progress in a
+notebook cell, the `stdout` sink for JSON lines. Every delivered record
+is also logged to `weevr.telemetry.records`, so a handler your
+application attaches still receives it. `LogLevel` is still exported
+from `weevr.telemetry`.
+
 | v1 class | v1 field | v2 home |
 |---|---|---|
+| `weevr.telemetry` | `StructuredJsonFormatter` | Removed with `weevr.telemetry.logging`: the `stdout` sink (`weevr.telemetry.sinks.StdoutSink`) writes each record as one JSON line (`to_json_line`) |
+| `weevr.telemetry` | `configure_logging` | Removed with `weevr.telemetry.logging`: weevr configures no logging handler or level; declare sinks under `telemetry.sinks` or pass them to `Context(sinks=...)`, and attach your own handler to the `weevr` logger to receive records logged to `weevr.telemetry.records` |
 | `LogEvent` | `attributes` | Removed with `LogEvent`: `TelemetryRecord.attributes` (names under `weevr.*`; every record also carries `weevr.stability`) |
 | `LogEvent` | `component` | Removed with `LogEvent`: `TelemetryRecord.attributes["weevr.log.logger"]` (the Python logger name) |
 | `LogEvent` | `level` | Removed with `LogEvent`: `TelemetryRecord.severity_number` and `severity_text` (OTel severities: `WARNING` becomes `WARN`, number 13) |

@@ -4,79 +4,77 @@ weevr provides structured telemetry at every level of execution. This guide
 covers logging, execution spans, the telemetry tree, coded diagnostics, the
 run summary, and how to route telemetry data to external systems.
 
-## Structured JSON logging
+## Where output goes
 
-All log output from weevr is emitted as structured JSON through Python's
-standard `logging` module. The `StructuredJsonFormatter` formats each log
-record as a single-line JSON object with OTel-compatible field names:
+weevr is a library: it configures no logging. Importing it attaches a
+`NullHandler` to the `weevr` logger and nothing else; it never adds
+handlers or sets levels on its own loggers or the root logger. A run's
+output reaches you through its telemetry sinks instead:
 
-```json
-{
-  "timestamp": "2025-06-15T14:30:22.451000+00:00",
-  "level": "INFO",
-  "logger": "weevr.engine.executor",
-  "message": "Thread 'stg_customers' completed: 1204 rows written",
-  "weevr_thread": "stg_customers",
-  "weevr_weave": "staging",
-  "trace_id": "a1b2c3d4e5f67890a1b2c3d4e5f67890",
-  "span_id": "f1e2d3c4b5a67890"
-}
+- The `cell` sink writes concise progress lines to the notebook cell —
+  the run, each loom, weave and thread with its outcome, and each
+  diagnostic. A thread's lines carry its place in the run (`[3/22]`).
+  It shows at most 500 lines per run, then a final line counting the
+  rest; the run's final status line always shows.
+- The `stdout` sink writes each record as one line of JSON.
+
+Declare sinks by name under `telemetry.sinks` in `weevr.yaml`, a loom,
+weave or thread, or pass sink objects to `Context(sinks=[...])`:
+
+```yaml
+telemetry:
+  sinks:
+    notebook:
+      type: cell
+    json:
+      type: stdout
+      level: verbose
 ```
 
-Each entry includes:
-
-- **timestamp** -- ISO 8601 UTC timestamp
-- **level** -- Python log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`)
-- **logger** -- Dotted module path that emitted the record
-- **message** -- Human-readable description
-- **weevr_thread**, **weevr_weave**, **weevr_loom** -- Execution context
-  (included when available)
-- **trace_id**, **span_id** -- Correlation IDs linking the log entry to
-  its execution span
-- **attributes** -- Optional key-value map with additional context
-
-Because the output is JSON, it integrates directly with log aggregation
-systems (Azure Monitor, Elasticsearch, Splunk) without custom parsing.
+A run delivers to the sinks passed to `Context` first, then to the ones
+its config declares (the config's own over its parents' and the
+project's). Sinks a weave or thread inside a loom declares for itself
+are not added to the loom's run. Without any sink, a run prints
+nothing.
 
 ## Log levels
 
-weevr defines four log levels that map to Python's built-in levels:
+Each sink has one of four levels, the lowest record severity it
+receives:
 
-| weevr level  | Python level | What it includes |
-|--------------|-------------|------------------|
-| `minimal`    | `WARNING`   | Warnings and errors only |
-| `standard`   | `INFO`      | Execution milestones, row counts, timing |
-| `verbose`    | `DEBUG`     | Step-level detail, cache events, DAG decisions |
-| `debug`      | `DEBUG`     | Full diagnostic output including config dumps |
+| weevr level  | Lowest severity | What the `cell` sink shows |
+|--------------|-----------------|----------------------------|
+| `minimal`    | `WARN`          | Warnings and errors only |
+| `standard`   | `INFO`          | The run, each node with its outcome, row counts and timing |
+| `verbose`    | `DEBUG`         | Also each node's actions and steps |
+| `debug`      | `TRACE`         | Everything |
 
 The default is `standard`, which provides enough information to confirm
 execution success and diagnose common issues without flooding the output.
 
 ### Configuring log level
 
-Set the log level when constructing a `Context`:
-
-```python
-from weevr import Context
-
-ctx = Context(spark, "my-project.weevr", log_level="verbose")
-result = ctx.run("nightly.loom")
-```
-
-You can also set it in the top-level `execution:` block of a loom or
-weave:
+`telemetry.level` sets the console level: the level of the `cell` sink.
+Set it in `weevr.yaml` or in the config you run:
 
 ```yaml
 # nightly.loom
-execution:
-  log_level: standard
+telemetry:
+  level: verbose
 ```
 
-The `Context` constructor value takes precedence over YAML settings.
-Loom and weave blocks merge field-level; `defaults.execution` lands at
-thread scope, where execution settings are not applied. See
-[Execution Settings](execution-settings.md) for the full precedence and
-merge rules.
+The `WEEVR_LOG_LEVEL` environment variable overrides every config's
+level. The level a run's `cell` sink uses is the first of
+`WEEVR_LOG_LEVEL`, the sink's own `level`, the run's effective
+`telemetry.level`, and `standard`. `Context(log_level=...)` still works,
+ahead of `WEEVR_LOG_LEVEL`, but is deprecated. Other sinks use their own
+`level`, else `standard`.
+
+In a loom run, a weave's own `telemetry.level` applies to that weave:
+the `cell` sink shows the weave's node, its threads and their
+diagnostics at the weave's level, and the rest of the run at the run's
+level. `WEEVR_LOG_LEVEL`, `Context(log_level=...)` and a `level` on the
+`cell` sink itself set one level for the whole run instead.
 
 ## Execution spans
 
@@ -641,25 +639,25 @@ see only warnings and errors.
 
 ## Custom logging handlers
 
-weevr logs through a standard Python logger named `"weevr"`. To route log
-output to an external system, attach a custom handler:
+Every record a run delivers is also logged to the standard Python logger
+`weevr.telemetry.records`, at the level matching its severity (`DEBUG`,
+`INFO`, `WARNING`, `ERROR`, `CRITICAL`). weevr's other loggers are named
+after their modules, all under `weevr`. Because weevr attaches only a
+`NullHandler`, nothing is printed until your application attaches a
+handler:
 
 ```python
 import logging
 
 weevr_logger = logging.getLogger("weevr")
-
-# Example: send logs to a file
-file_handler = logging.FileHandler("/tmp/weevr-execution.log")
-weevr_logger.addHandler(file_handler)
-
-# Example: send logs to Azure Monitor, Datadog, etc.
-# weevr_logger.addHandler(your_custom_handler)
+weevr_logger.setLevel(logging.INFO)
+weevr_logger.addHandler(logging.FileHandler("/tmp/weevr-execution.log"))
 ```
 
-Because weevr uses `StructuredJsonFormatter`, each record is already a JSON
-string. Custom handlers can parse the JSON for routing, filtering, or
-enrichment.
+Each record logged to `weevr.telemetry.records` carries the record's
+attribution as attributes of the `LogRecord`: `event_name`, `trace_id`,
+`span_id`, `run_id`, `node_path`, `attributes` (the record's `weevr.*`
+attributes) and `telemetry_record` (the `TelemetryRecord` itself).
 
 ## Custom telemetry sinks
 
@@ -676,8 +674,8 @@ When a thread fails, use this progression:
 
 1. **Check `result.status` and `result.summary()`** -- Quick overview of
    what failed.
-2. **Set `log_level="verbose"`** -- Rerun with verbose logging to see
-   step-by-step execution detail.
+2. **Set `WEEVR_LOG_LEVEL=verbose`** -- Rerun with a verbose `cell` sink
+   to see each node's actions and steps.
 3. **Read the thread's error** -- Each failed thread's `ThreadResult` in
    `result.detail` carries the failure message in `error`, and its
    node in `result.telemetry` holds the coded error in `diagnostics`.
@@ -694,7 +692,7 @@ When a thread fails, use this progression:
    in the transform logic or the write step.
 
 ```python
-ctx = Context(spark, "my-project.weevr", log_level="verbose")
+ctx = Context(spark, "my-project.weevr")
 result = ctx.run("nightly.loom")
 
 if result.status != "success":

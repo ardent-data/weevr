@@ -161,24 +161,26 @@ watermark state, and CDC operation counts. `to_spans()` flattens the
 tree into a list of `ExecutionSpan` objects suitable for export to
 OTel-compatible backends (see the custom telemetry sink how-to).
 
-### Structured logging
+### Sinks and logging
 
-The `StructuredJsonFormatter` formats Python log records as single-line JSON
-with OTel-compatible fields:
+weevr configures no logging: the `weevr` logger has a `NullHandler` and
+nothing else. Records reach users through sinks. The sink dispatcher
+(`telemetry/dispatch.py`) delivers each record to every sink whose level
+admits it and mirrors it to the standard library logger `weevr.telemetry.records`
+at the Python level of its severity, with the record's attribution on
+the `LogRecord`:
 
-- Standard fields: `timestamp`, `level`, `logger`, `message`
-- Correlation fields: `trace_id`, `span_id` (when available)
-- Context fields: `weevr_thread`, `weevr_weave`, `weevr_loom`
-- Extra: `attributes` dict for custom key-value context
+| Severity | Python level |
+|----------|--------------|
+| `TRACE`, `DEBUG` | `DEBUG` |
+| `INFO` | `INFO` |
+| `WARN` | `WARNING` |
+| `ERROR` | `ERROR` |
+| `FATAL` | `CRITICAL` |
 
-Log level mapping from weevr config values to Python levels:
-
-| weevr level | Python level |
-|-------------|-------------|
-| `minimal` | `WARNING` |
-| `standard` | `INFO` |
-| `verbose` | `DEBUG` |
-| `debug` | `DEBUG` |
+A run opens on the sinks passed to `Context(sinks=...)`. The sinks its
+config declares in `telemetry.sinks` join once the config loads, and
+the records produced before that are replayed to them.
 
 ## Module map
 
@@ -190,7 +192,6 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 |--------|---------|----------------|
 | `telemetry/span.py` | weevr-core | `ExecutionSpan`, `SpanEvent`, `SpanStatus`, `SpanKind`, `SpanLink`, `Resource`, `InstrumentationScope`, ID generators |
 | `telemetry/collector.py` | weevr | `SpanBuilder` (mutable), `SpanCollector` (accumulator) |
-| `telemetry/logging.py` | weevr | `StructuredJsonFormatter`, `configure_logging`, and the `LogLevel` → Python level mapping (`LogLevel` itself is defined in `weevr.model.execution` and re-exported from `weevr.telemetry`) |
 | `telemetry/payloads.py` | weevr-core | `HookResult`, `HookStatus`, `LookupResult`, `GateResult` |
 | `telemetry/tree.py` | weevr-core | `RunTelemetry`, `LoomNode`, `WeaveNode`, `ThreadNode`, `StepRecord`, `ParamOrigin` |
 | `telemetry/summary.py` | weevr-core | `RunSummary` and its rollup models (`ThreadRollup`, `WeaveRollup`, `RunTotals`) |
@@ -198,6 +199,7 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 | `telemetry/results.py` | weevr-core | `ValidationResult`, `AssertionResult`, `AssertionStatus`, `ExportResult`, `ColumnSetResult` |
 | `telemetry/record.py` | weevr-core | `TelemetryRecord` (the OTel `LogRecord` mirror), the event vocabulary `EventName` and its specs `EVENTS`, stability markers, `SeverityNumber` |
 | `telemetry/serialize.py` | weevr-core | `to_json_line` / `from_json_line`, the JSON-line form every text sink shares |
+| `telemetry/sinks/` | weevr-core | The built-in `cell` (`CellSink`) and `stdout` (`StdoutSink`) sinks, and `build_declared_sinks`, which builds the sinks a config declares |
 | `telemetry/measurement.py` | weevr-core | `Measurement` and `InstrumentKind`: metric values carried on tree nodes and records |
 
 ## Design decisions
