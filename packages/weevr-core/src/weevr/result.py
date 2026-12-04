@@ -87,7 +87,9 @@ class RunResult:
         config_type: Config kind that was executed (``"thread"``, ``"weave"``, ``"loom"``).
         config_name: Name derived from the config file path.
         duration_ms: Wall-clock duration in milliseconds.
-        detail: Underlying engine result (execute mode only).
+        detail: Underlying engine result (execute mode only). Its nodes are
+            the engine's own build: without the load's provenance and not
+            redacted. ``telemetry`` is the run's tree of record.
         telemetry: The run's telemetry tree, rooted at the node of the config
             that ran (execute mode only).
         execution_plan: Resolved execution plans (plan mode only).
@@ -232,6 +234,14 @@ class RunResult:
         Empty when the run's tree holds them (on its root).
         """
         return self._run_diagnostics
+
+    def add_run_diagnostics(self, *diagnostics: Diagnostic) -> None:
+        """Append run-level diagnostics: ones raised after the result was built.
+
+        Args:
+            *diagnostics: The diagnostics, listed after the existing ones.
+        """
+        self._run_diagnostics = (*self._run_diagnostics, *diagnostics)
 
     @property
     def diagnostics(self) -> list[Diagnostic]:

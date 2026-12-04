@@ -195,6 +195,24 @@
           "required": true,
           "stability": "stable",
           "description": "Path of the loom, weave and thread."
+        },
+        "weevr.progress.ordinal": {
+          "type": "integer",
+          "required": false,
+          "stability": "experimental",
+          "description": "A thread's 1-based start order in the run."
+        },
+        "weevr.progress.total": {
+          "type": "integer",
+          "required": false,
+          "stability": "experimental",
+          "description": "Threads the run plans to run, when known."
+        },
+        "weevr.param_provenance": {
+          "type": "object",
+          "required": false,
+          "stability": "experimental",
+          "description": "On the run's root: by param name, where its value came from (source, tier, file, pointer); never the value."
         }
       }
     },
@@ -263,6 +281,18 @@
           "required": true,
           "stability": "stable",
           "description": "Measurement objects (name, value, unit, kind, labels)."
+        },
+        "weevr.progress.ordinal": {
+          "type": "integer",
+          "required": false,
+          "stability": "experimental",
+          "description": "A thread's 1-based start order in the run."
+        },
+        "weevr.progress.total": {
+          "type": "integer",
+          "required": false,
+          "stability": "experimental",
+          "description": "Threads the run plans to run, when known."
         }
       }
     },

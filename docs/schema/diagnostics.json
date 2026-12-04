@@ -892,6 +892,16 @@
       "docs_anchor": "e119"
     },
     {
+      "code": "E120",
+      "name": "sink-failed",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A telemetry sink raised; the run went on, and the sink kept receiving records.",
+      "docs_anchor": "e120"
+    },
+    {
       "code": "E123",
       "name": "redaction-disabled",
       "category": "platform",

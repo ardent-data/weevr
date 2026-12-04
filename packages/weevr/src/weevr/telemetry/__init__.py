@@ -77,6 +77,7 @@ from weevr.telemetry.results import (  # noqa: E402
     ValidationResult,
 )
 from weevr.telemetry.serialize import from_json_line, to_json_line  # noqa: E402
+from weevr.telemetry.sink import RunContextInfo, TelemetrySink  # noqa: E402
 from weevr.telemetry.span import (  # noqa: E402
     ExecutionSpan,
     InstrumentationScope,
@@ -160,6 +161,9 @@ __all__ = [
     "Measurement",
     "InstrumentKind",
     "node_measurements",
+    # Sinks
+    "TelemetrySink",
+    "RunContextInfo",
     # Run summary
     "RunSummary",
     "ThreadRollup",

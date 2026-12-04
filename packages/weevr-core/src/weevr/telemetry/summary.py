@@ -36,6 +36,7 @@ _EXPERIMENTAL: dict[str, Any] = {STABILITY_KEY: "experimental"}
 
 type RunStatus = Literal["success", "failure", "partial"]
 type ConfigKind = Literal["thread", "weave", "loom"]
+type SummaryMode = Literal["execute", "validate", "plan", "preview"]
 
 
 class ModeReason(StrEnum):
@@ -242,7 +243,10 @@ class RunSummary(_SummaryModel):
             ``remote``, ``in_memory``).
         engine_version: The engine version that ran; ``None`` when unknown.
         config_version: The executed document's ``config_version``.
-        mode: The execution mode; always ``execute``.
+        mode: The run mode. ``RunResult.run_summary`` is set for execute
+            runs only; a telemetry sink's ``close`` receives the summary of
+            a run in any mode (``validate``, ``plan``, ``preview``), with no
+            tree behind it.
         status: ``success``, ``failure`` or ``partial``.
         started_at: When the root span started; ``None`` without a tree.
         ended_at: When the root span ended; ``None`` without a tree.
@@ -255,8 +259,9 @@ class RunSummary(_SummaryModel):
         diagnostics: Every diagnostic of the run with its node path:
             run-level ones first, then the tree's depth-first.
         diagnostic_counts: The diagnostics counted by severity.
-        sink_errors: Telemetry sinks that failed during the run. Reserved:
-            always 0 until sinks ship.
+        sink_errors: Telemetry sinks that raised during the run, each
+            counted once however often it raised; each is reported as
+            ``E120`` on the run's root.
         artifacts: Where the run's artifacts were written, by artifact name.
             Reserved: always empty until run artifacts are written.
     """
@@ -271,7 +276,7 @@ class RunSummary(_SummaryModel):
     source_kind: str | None = None
     engine_version: str | None = None
     config_version: str | None = None
-    mode: Literal["execute"] = "execute"
+    mode: SummaryMode = "execute"
     status: RunStatus
     started_at: datetime | None = None
     ended_at: datetime | None = None
@@ -301,6 +306,7 @@ class RunSummary(_SummaryModel):
         correlation_id: str | None = None,
         duration_ms: float | None = None,
         diagnostics: Sequence[Diagnostic] = (),
+        mode: SummaryMode = "execute",
     ) -> RunSummary:
         """Derive the summary of a run from its telemetry tree. Pure; no Spark.
 
@@ -327,6 +333,7 @@ class RunSummary(_SummaryModel):
             diagnostics: Run-level diagnostics not held on the tree (the
                 error of a run that ended before its tree existed); listed
                 before the tree's.
+            mode: The run mode.
 
         Returns:
             The summary.
@@ -362,6 +369,7 @@ class RunSummary(_SummaryModel):
             source_kind=run_source_kind,
             engine_version=run_engine_version,
             config_version=config_version,
+            mode=mode,
             status=run_status,
             started_at=started_at,
             ended_at=ended_at,
@@ -377,6 +385,30 @@ class RunSummary(_SummaryModel):
                     for severity in ("error", "warning", "info")
                 }
             ),
+        )
+
+    def with_sink_failures(self, failures: Sequence[Diagnostic], sink_errors: int) -> RunSummary:
+        """This summary with sink failures added: their diagnostics and the count.
+
+        Args:
+            failures: ``E120`` diagnostics not yet in the summary, each
+                listed at its own ``node``.
+            sink_errors: How many sinks failed during the run in all.
+
+        Returns:
+            A copy with ``failures`` appended to ``diagnostics``, counted in
+            ``diagnostic_counts``, and ``sink_errors`` set.
+        """
+        added = [_summary_diagnostic(d.node, d) for d in failures]
+        counts = self.diagnostic_counts.model_dump()
+        for entry in added:
+            counts[entry.severity] += 1
+        return self.model_copy(
+            update={
+                "diagnostics": [*self.diagnostics, *added],
+                "diagnostic_counts": DiagnosticCounts(**counts),
+                "sink_errors": sink_errors,
+            }
         )
 
 

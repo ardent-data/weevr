@@ -588,6 +588,12 @@ Preview failed for a thread; the run's status is partial or failure.
 
 A successful write's row count could not be attributed, so it is reported as unknown.
 
+### E120
+
+`sink-failed` · warning · stable
+
+A telemetry sink raised; the run went on, and the sink kept receiving records.
+
 ### E123
 
 `redaction-disabled` · warning · stable

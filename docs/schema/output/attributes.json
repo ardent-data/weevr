@@ -272,6 +272,21 @@
       "type": "string",
       "description": "Path of the loom, weave and thread."
     },
+    "weevr.param_provenance": {
+      "tier": 2,
+      "type": "object",
+      "description": "On the run's root: by param name, where its value came from (source, tier, file, pointer); never the value."
+    },
+    "weevr.progress.ordinal": {
+      "tier": 1,
+      "type": "integer",
+      "description": "A thread's 1-based start order in the run."
+    },
+    "weevr.progress.total": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Threads the run plans to run, when known."
+    },
     "weevr.registry.<block>.<name>.tier": {
       "tier": 1,
       "type": "string",

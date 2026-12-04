@@ -6,7 +6,7 @@ import importlib.metadata
 import logging
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
@@ -38,7 +38,7 @@ from weevr.config.validation import (
 from weevr.delta import probe_delta_table_exists
 from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.diagnostics.positions import json_pointer
-from weevr.engine.executor import execute_thread, resolve_with_block
+from weevr.engine.executor import RunObservation, execute_thread, resolve_with_block
 from weevr.engine.lookups import resolve_lookup_frames
 from weevr.engine.planner import (
     build_plan,
@@ -76,10 +76,13 @@ from weevr.result import (
     with_derived_load_warnings,
 )
 from weevr.telemetry.attributes import apply_document_rules
+from weevr.telemetry.dispatch import SinkDispatcher
 from weevr.telemetry.logging import configure_logging
 from weevr.telemetry.provenance import with_provenance
 from weevr.telemetry.redaction import Redactor
-from weevr.telemetry.span import InstrumentationScope
+from weevr.telemetry.run_lifecycle import TelemetryRun, open_run
+from weevr.telemetry.sink import TelemetrySink, sink_threshold
+from weevr.telemetry.span import InstrumentationScope, generate_trace_id
 from weevr.telemetry.summary import RunSummary
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
 
@@ -139,6 +142,16 @@ class Context:
             document's setting, most specific wins, absent is lenient. Under
             strict params, pass only the params each run needs, or declare
             the shared ones: a declared param counts as used.
+        sinks: Telemetry sinks (:class:`~weevr.telemetry.sink.TelemetrySink`)
+            that receive each run's records as it runs, in every mode: the
+            sink is opened with the run's identity, sent every record at or
+            above its level in execution order, and closed with the run's
+            summary — also when the run raises. A sink that raises never
+            fails the run: it is logged, counted in
+            ``RunSummary.sink_errors`` and reported as ``E120``. The run
+            opens when it starts, so a config whose file can't be
+            identified as a thread, weave or loom opens none. A scope whose
+            trace is off streams no node or action records.
     """
 
     def __init__(
@@ -152,12 +165,20 @@ class Context:
         lakehouse: str | None = None,
         run_store: RunStore | None = None,
         strict_params: bool | None = None,
+        sinks: Sequence[TelemetrySink] | None = None,
     ) -> None:
         """Initialize a Context with a SparkSession and project reference."""
         if not isinstance(spark, SparkSession):
             raise TypeError(f"'spark' must be a SparkSession, got {type(spark).__name__}")
         if run_store is not None and not isinstance(run_store, RunStore):
             raise TypeError(f"'run_store' must be a RunStore, got {type(run_store).__name__}")
+        self._sinks: tuple[TelemetrySink, ...] = tuple(sinks or ())
+        for sink in self._sinks:
+            if not isinstance(sink, TelemetrySink):
+                raise TypeError(
+                    f"'sinks' must hold TelemetrySink objects, got {type(sink).__name__}"
+                )
+            sink_threshold(sink.level)
 
         # An explicit argument is a runtime override that beats YAML
         # execution blocks. When omitted, STANDARD applies provisionally
@@ -455,6 +476,44 @@ class Context:
                 f"'correlation_id' must be a string, got {type(correlation_id).__name__}"
             )
 
+        telemetry_run = self._open_run(path, resolved_mode, correlation_id)
+        if telemetry_run is None:
+            return self._run_mode(
+                path, resolved_mode, tags, threads, sample_rows, orphan_warps, correlation_id
+            )
+        result: RunResult | None = None
+        error: Exception | None = None
+        try:
+            result = self._run_mode(
+                path,
+                resolved_mode,
+                tags,
+                threads,
+                sample_rows,
+                orphan_warps,
+                correlation_id,
+                dispatch=telemetry_run.dispatch,
+            )
+            return result
+        except Exception as exc:
+            error = exc
+            raise
+        finally:
+            telemetry_run.close(result, error)
+
+    def _run_mode(
+        self,
+        path: str | Path,
+        resolved_mode: ExecutionMode,
+        tags: list[str] | None,
+        threads: list[str] | None,
+        sample_rows: int,
+        orphan_warps: bool | None,
+        correlation_id: str | None,
+        *,
+        dispatch: SinkDispatcher | None = None,
+    ) -> RunResult:
+        """Run a config in a checked mode; the body of :meth:`run`."""
         start_ns = time.monotonic_ns()
         if resolved_mode is ExecutionMode.VALIDATE:
             result = self._with_project(self._validate(path, orphan_warps), correlation_id)
@@ -474,11 +533,17 @@ class Context:
         # Single application point for the effective YAML log level —
         # before mode dispatch, so all four modes behave identically.
         self._apply_effective_log_level(loaded)
+        if dispatch is not None:
+            dispatch.set_document(loaded.document)
 
         try:
             if resolved_mode is ExecutionMode.EXECUTE:
                 result = self._run_execute(
-                    loaded, tags=tags, thread_names=threads, correlation_id=correlation_id
+                    loaded,
+                    tags=tags,
+                    thread_names=threads,
+                    correlation_id=correlation_id,
+                    dispatch=dispatch,
                 )
             elif resolved_mode is ExecutionMode.PLAN:
                 result = self._run_plan(loaded, tags=tags, thread_names=threads)
@@ -611,6 +676,48 @@ class Context:
         """The redactor of this run's telemetry output; redaction is on by default."""
         return Redactor()
 
+    # ------------------------------------------------------------------
+    # Telemetry sinks
+    # ------------------------------------------------------------------
+
+    def _open_run(
+        self, path: str | Path, mode: ExecutionMode, correlation_id: str | None
+    ) -> TelemetryRun | None:
+        """Open the run on this Context's sinks (:func:`~weevr.telemetry.run_lifecycle.open_run`).
+
+        Telemetry setup never fails the run: a setup error is logged and the
+        run goes on without sinks. A bad config path is left to the run,
+        which reports it as it would without sinks.
+
+        Returns:
+            The open run; ``None`` without sinks, when the file names no
+            thread, weave or loom, or when setting up failed.
+        """
+        if not self._sinks:
+            return None
+        # A bad path is the run's own error, not a telemetry failure: let it raise as it
+        # would without sinks.
+        location = self._resolve_config_path(path)
+        try:
+            return open_run(
+                self._sinks,
+                location,
+                name=Path(str(path)).stem,
+                mode=mode.value,  # type: ignore[arg-type]
+                correlation_id=correlation_id,
+                source_kind=self._project_root.kind,
+                project=self._project,
+                redactor=self._redactor(),
+                engine_version=_engine_version(),
+            )
+        except Exception as exc:
+            logger.error(
+                "Telemetry run could not open; the run goes on without sinks: %s",
+                failure_reason(exc),
+                exc_info=exc,
+            )
+            return None
+
     def _run_attributes(
         self, correlation_id: str | None = None
     ) -> dict[str, str | int | float | bool]:
@@ -698,18 +805,27 @@ class Context:
         tags: list[str] | None = None,
         thread_names: list[str] | None = None,
         correlation_id: str | None = None,
+        dispatch: SinkDispatcher | None = None,
     ) -> RunResult:
-        """Execute a resolved config and wrap the result."""
+        """Execute a resolved config and wrap the result.
+
+        With a sink dispatcher, every collector of the run carries it and
+        the run's trace id is the dispatcher's.
+        """
+        trace_id = dispatch.trace_id if dispatch is not None else None
         if loaded.config_type == "thread":
             model = loaded.model
             if not isinstance(model, Thread):
                 raise TypeError(f"Expected Thread, got {type(model).__name__}")
             from weevr.telemetry.collector import SpanCollector
-            from weevr.telemetry.span import generate_trace_id
 
             thread_collector = SpanCollector(
-                generate_trace_id(), self._run_attributes(correlation_id)
+                trace_id or generate_trace_id(),
+                self._run_attributes(correlation_id),
+                dispatch=dispatch,
             )
+            if dispatch is not None:
+                dispatch.set_progress_total(1)
             # Project column sets the thread renames resolve in the thread,
             # under its span, where a weave would resolve them.
             project_column_sets = used_project_registries(loaded.document).column_sets
@@ -722,7 +838,7 @@ class Context:
                     registry=self._registry(model.connections),
                     scope=loaded.document.effective,
                     unresolved_column_sets=project_column_sets,
-                    step_rows=self._step_rows,
+                    observation=RunObservation(step_rows=self._step_rows),
                 )
             except (ExecutionError, DataValidationError) as exc:
                 # The failed thread is the tree: its node holds the error.
@@ -787,17 +903,22 @@ class Context:
                     thread_conditions[te.effective_name] = te.condition
 
             from weevr.telemetry.collector import SpanCollector
-            from weevr.telemetry.span import generate_trace_id
 
             # The weave's effective trace gates collector creation for
             # standalone weave runs. (Standalone thread runs always trace —
             # thread-scoped execution settings are unapplied in v1.x.)
             standalone_execution = resolve_effective_execution(None, model.execution)
             weave_collector = (
-                SpanCollector(generate_trace_id(), self._run_attributes(correlation_id))
+                SpanCollector(
+                    trace_id or generate_trace_id(),
+                    self._run_attributes(correlation_id),
+                    dispatch=dispatch,
+                )
                 if standalone_execution.trace
                 else None
             )
+            if dispatch is not None:
+                dispatch.set_progress_total(len(weave_threads))
 
             scope = loaded.document.effective
             engine_result = execute_weave(
@@ -819,7 +940,7 @@ class Context:
                 weave_name=loaded.config_name,
                 effective_lookups=scope.lookups,
                 thread_scopes=_thread_scopes(loaded),
-                step_rows=self._step_rows,
+                observation=RunObservation(step_rows=self._step_rows),
             )
             if engine_result.status not in ("success", "failure", "partial"):
                 raise ExecutionError(f"Unexpected weave execution status: '{engine_result.status}'")
@@ -862,6 +983,8 @@ class Context:
         # Baseline for per-weave log-level overrides; None suppresses YAML
         # levels entirely (explicit Context argument in force).
         baseline_level = None if self._explicit_log_level else self._log_level
+        if dispatch is not None:
+            dispatch.set_progress_total(sum(len(t) for t in filtered_threads.values()))
         engine_result = execute_loom(
             self._spark,
             model,
@@ -872,7 +995,8 @@ class Context:
             document=loaded.document,
             run_attributes=self._run_attributes(correlation_id),
             registry=self._registry(loaded.document.effective.connections),
-            step_rows=self._step_rows,
+            observation=RunObservation(step_rows=self._step_rows),
+            dispatch=dispatch,
         )
         result = self._execute_result(engine_result, loaded, correlation_id, filter_misses)
         merged_threads: dict[str, Any] = {}

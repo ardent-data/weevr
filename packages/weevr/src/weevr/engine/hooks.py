@@ -21,6 +21,7 @@ from weevr.operations.gates import (
     check_table_exists,
     snapshot_row_count,
 )
+from weevr.telemetry.collector import SpanCollector, action_span
 from weevr.telemetry.payloads import GateResult, HookResult, HookStatus
 from weevr.telemetry.span import SpanStatus
 
@@ -28,7 +29,6 @@ if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
     from weevr.model.hooks import HookStep
-    from weevr.telemetry.collector import SpanCollector
 
 logger = logging.getLogger("weevr.engine.hooks")
 
@@ -201,17 +201,27 @@ def _execute_log_message(
     return resolved_msg
 
 
-def snapshot_row_counts(spark: SparkSession, steps: Sequence[Any] | None) -> dict[str, int | None]:
+def snapshot_row_counts(
+    spark: SparkSession,
+    steps: Sequence[Any] | None,
+    *,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
+) -> dict[str, int | None]:
     """Count each target a ``row_count_delta`` step will check.
 
     Call it just before a scope's threads run and pass the result to that
-    scope's post-step :func:`run_hook_steps`. Each target is counted once.
-    A count that fails is recorded as ``None`` and logged; the gate then
-    fails under its own ``on_failure`` instead of the scope aborting here.
+    scope's post-step :func:`run_hook_steps`. Each target is counted once,
+    under its own ``snapshot:row_count_delta`` action span. A count that
+    fails finishes its span as ERROR, is recorded as ``None`` and logged;
+    the gate then fails under its own ``on_failure`` instead of the scope
+    aborting here.
 
     Args:
         spark: Active SparkSession.
         steps: The scope's post-steps.
+        collector: Optional span collector for telemetry.
+        parent_span_id: The span of the scope the snapshot is taken for.
 
     Returns:
         Row counts keyed by target. Empty when no step needs a baseline.
@@ -223,7 +233,8 @@ def snapshot_row_counts(spark: SparkSession, steps: Sequence[Any] | None) -> dic
         if step.target is None or step.target in counts:
             continue
         try:
-            counts[step.target] = snapshot_row_count(spark, step.target)
+            with action_span(collector, "snapshot:row_count_delta", parent_span_id):
+                counts[step.target] = snapshot_row_count(spark, step.target)
         except Exception as exc:
             logger.warning("Row count snapshot failed for '%s': %s", step.target, exc)
             counts[step.target] = None

@@ -1,5 +1,13 @@
 [
   {
+    "attribute_keys": [],
+    "events": [],
+    "links": [],
+    "name": "assert",
+    "parent": "thread:w_a",
+    "status": "OK"
+  },
+  {
     "attribute_keys": [
       "weevr.cte.from",
       "weevr.cte.row_count",

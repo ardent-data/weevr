@@ -1,0 +1,42 @@
+{
+  "validate": [
+    "run_started validate loom",
+    "run_completed validate loom -> success"
+  ],
+  "plan": [
+    "run_started plan loom",
+    "run_completed plan loom -> success"
+  ],
+  "preview": [
+    "run_started preview loom",
+    "run_completed preview loom -> success"
+  ],
+  "execute": [
+    "run_started execute loom",
+    "node_started l",
+    "node_started l/w",
+    "action_started l/w snapshot:row_count_delta",
+    "action_completed l/w snapshot:row_count_delta -> success",
+    "node_started l/w/a [1/2]",
+    "action_started l/w/a read:main",
+    "action_completed l/w/a read:main -> success",
+    "step_planned l/w/a main.0:filter",
+    "action_started l/w/a write",
+    "action_completed l/w/a write -> success",
+    "action_started l/w/a assert",
+    "action_completed l/w/a assert -> success",
+    "node_completed l/w/a [1/2] -> success",
+    "node_started l/w/b [2/2]",
+    "action_started l/w/b read:main",
+    "action_completed l/w/b read:main -> success",
+    "step_planned l/w/b main.0:filter",
+    "action_started l/w/b write",
+    "action_completed l/w/b write -> success",
+    "node_completed l/w/b [2/2] -> success",
+    "action_started l/w hook:post:quality_gate",
+    "action_completed l/w hook:post:quality_gate -> success",
+    "node_completed l/w -> success",
+    "node_completed l -> success",
+    "run_completed execute loom -> success"
+  ]
+}
