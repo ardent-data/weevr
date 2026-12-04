@@ -437,6 +437,10 @@ class ObservationRegistry:
         self._last_rows = obs
         return df
 
+    def planned_steps(self) -> list[StepRecord]:
+        """The steps that joined the plan, in plan order, without row counts or stats."""
+        return [planned.record for planned in self._steps]
+
     def __bool__(self) -> bool:
         """Whether any stat observation or step is registered."""
         return bool(self._entries) or bool(self._steps)

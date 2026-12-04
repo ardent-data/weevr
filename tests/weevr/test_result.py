@@ -2259,3 +2259,16 @@ class TestProjectIdentity:
         )
         assert result.project is None
         assert result.project_root is None
+
+
+def test_add_run_diagnostics_appends() -> None:
+    first, later = diagnostic("E115", "none"), diagnostic("E120", "sink raised")
+    result = RunResult(
+        status="success",
+        mode=ExecutionMode.EXECUTE,
+        config_type="thread",
+        config_name="t",
+        run_diagnostics=[first],
+    )
+    result.add_run_diagnostics(later)
+    assert result.run_level_diagnostics == (first, later)

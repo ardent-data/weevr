@@ -1,5 +1,13 @@
 [
   {
+    "attribute_keys": [],
+    "events": [],
+    "links": [],
+    "name": "assert",
+    "parent": "thread:t_thread",
+    "status": "OK"
+  },
+  {
     "attribute_keys": [
       "weevr.load.mode",
       "weevr.source.alias",

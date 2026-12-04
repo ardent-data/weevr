@@ -1,0 +1,130 @@
+"""Telemetry sinks: the extension point that receives a run's records as it runs.
+
+A sink is any object with a ``name``, a ``level`` and three methods (the
+:class:`TelemetrySink` protocol). Pass sinks to ``Context(sinks=[...])``;
+for every run the engine calls, in order and on the calling thread:
+
+1. ``open(run)`` once, with the run's identity (:class:`RunContextInfo`);
+2. ``emit(record)`` for each :class:`~weevr.telemetry.record.TelemetryRecord`
+   the run produces at or above the sink's level, in execution order —
+   ``run_started``, then each node's ``node_started``, its actions, steps
+   and diagnostics and its ``node_completed``, then ``run_completed``;
+3. ``close(summary)`` once, with the run's
+   :class:`~weevr.telemetry.summary.RunSummary` — also when the run raised.
+
+Delivery is synchronous: a slow sink slows the run. Records of threads
+running in parallel interleave, but each thread's records keep their order.
+A sink that raises never fails the run: the error is logged once per sink,
+counted in ``RunSummary.sink_errors`` and reported as ``E120`` on the run's
+root; the sink keeps receiving records.
+
+Levels use weevr's log-level vocabulary, each standing for an OTel severity
+threshold (:data:`SINK_LEVEL_SEVERITY`). Lifecycle records and
+``step_stats`` are INFO (``standard``), ``step_planned`` is DEBUG
+(``verbose``), and a diagnostic carries its own severity.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime
+from types import MappingProxyType
+from typing import Protocol, runtime_checkable
+
+from weevr.model.base import FrozenBase
+from weevr.model.execution import LogLevel
+from weevr.telemetry.record import SeverityNumber, TelemetryRecord
+from weevr.telemetry.summary import ConfigKind, RunSummary, SummaryMode
+
+SINK_LEVEL_SEVERITY: Mapping[LogLevel, SeverityNumber] = MappingProxyType(
+    {
+        LogLevel.MINIMAL: SeverityNumber.WARN,
+        LogLevel.STANDARD: SeverityNumber.INFO,
+        LogLevel.VERBOSE: SeverityNumber.DEBUG,
+        LogLevel.DEBUG: SeverityNumber.TRACE,
+    }
+)
+"""The lowest severity a sink of each level receives (read-only)."""
+
+
+def sink_threshold(level: LogLevel | str) -> SeverityNumber:
+    """The lowest record severity a sink of ``level`` receives.
+
+    Args:
+        level: ``minimal``, ``standard``, ``verbose`` or ``debug``.
+
+    Returns:
+        The OTel severity number: WARN, INFO, DEBUG or TRACE.
+
+    Raises:
+        ValueError: If ``level`` is not one of the four levels.
+    """
+    try:
+        return SINK_LEVEL_SEVERITY[LogLevel(level)]
+    except ValueError:
+        valid = ", ".join(f"'{v.value}'" for v in LogLevel)
+        raise ValueError(f"Invalid sink level {level!r}. Must be one of: {valid}") from None
+
+
+class RunContextInfo(FrozenBase):
+    """Who is running what: the identity a sink receives when a run opens.
+
+    Attributes:
+        run_id: The run's id; today the run's trace id.
+        trace_id: 32-character hex id of the run's trace; every record of
+            the run carries it.
+        correlation_id: The id the caller passed to ``Context.run``;
+            ``None`` when none was given.
+        source_kind: Where the project was loaded from (``local``,
+            ``remote``, ``in_memory``).
+        mode: The run mode: ``execute``, ``validate``, ``plan`` or
+            ``preview``.
+        config_kind: The kind of config that runs: ``thread``, ``weave`` or
+            ``loom``.
+        config_name: The name of the config that runs.
+        project_id: The project's id; ``None`` without one.
+        started_at: When the run opened (UTC).
+    """
+
+    run_id: str
+    trace_id: str
+    correlation_id: str | None = None
+    source_kind: str | None = None
+    mode: SummaryMode
+    config_kind: ConfigKind
+    config_name: str
+    project_id: str | None = None
+    started_at: datetime
+
+
+@runtime_checkable
+class TelemetrySink(Protocol):
+    """Receives one run's telemetry records, in order, as the run produces them.
+
+    Attributes:
+        name: Names the sink in logs and in ``E120`` when it fails.
+        level: The sink's level: ``minimal``, ``standard``, ``verbose`` or
+            ``debug``; records below its threshold are not sent to it.
+    """
+
+    @property
+    def name(self) -> str:
+        """Names the sink in logs and in ``E120``."""
+        ...
+
+    @property
+    def level(self) -> str:
+        """The sink's level: ``minimal``, ``standard``, ``verbose`` or ``debug``."""
+        ...
+
+    def open(self, run: RunContextInfo) -> None:
+        """Called once, before any record of the run."""
+        ...
+
+    def emit(self, record: TelemetryRecord) -> None:
+        """Called for each record at or above the sink's level, in execution order."""
+        ...
+
+    def close(self, summary: RunSummary) -> None:
+        """Called once, after the run's last record, whatever the run's outcome."""
+        ...

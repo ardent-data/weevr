@@ -1,0 +1,27 @@
+{
+  "validate": [
+    "run_started validate thread",
+    "run_completed validate thread -> success"
+  ],
+  "plan": [
+    "run_started plan thread",
+    "run_completed plan thread -> success"
+  ],
+  "preview": [
+    "run_started preview thread",
+    "run_completed preview thread -> success"
+  ],
+  "execute": [
+    "run_started execute thread",
+    "node_started a [1/1]",
+    "action_started a read:main",
+    "action_completed a read:main -> success",
+    "step_planned a main.0:filter",
+    "action_started a write",
+    "action_completed a write -> success",
+    "action_started a assert",
+    "action_completed a assert -> success",
+    "node_completed a [1/1] -> success",
+    "run_completed execute thread -> success"
+  ]
+}

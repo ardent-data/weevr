@@ -216,6 +216,15 @@
       "title": "SummaryError",
       "type": "object"
     },
+    "SummaryMode": {
+      "enum": [
+        "execute",
+        "validate",
+        "plan",
+        "preview"
+      ],
+      "type": "string"
+    },
     "ThreadRollup": {
       "additionalProperties": false,
       "description": "One thread of the run.\n\nAttributes:\n    name: The thread's name in its weave.\n    path: Node path (``loom/weave/thread``, ``weave/thread`` or\n        ``thread``).\n    weave: The weave the thread ran in; ``None`` for a thread run.\n    status: ``success``, ``failure`` or ``skipped``.\n    duration_ms: Duration of the thread span; ``None`` for a skipped\n        thread.\n    rows_read: Rows read from sources.\n    rows_written: Rows written; ``None`` when unknown.\n    rows_quarantined: Source rows sent to quarantine.\n    load_mode: Configured load mode; ``None`` when not recorded.\n    write_mode: Write mode used; ``None`` when the thread did not write.\n    mode_reason: Why the thread read what it read. Experimental.\n    target: Physical path of the table written \u2014 the thread's lineage\n        output; ``None`` when the thread did not write.\n    validations_failed: Validation rules with at least one failed row.\n    assertions_failed: Assertions evaluated that did not hold.\n    assertions_errored: Assertions that could not be evaluated.\n    skip_reason: The condition that skipped the thread; ``None`` when it\n        ran or was skipped after an upstream failure.\n    error: The error that failed the thread; ``None`` otherwise.",
@@ -461,7 +470,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "A compact, versioned description of one execute run.\n\nAttributes:\n    version: The artifact version, ``\"1\"``.\n    run_id: The run's trace id; ``None`` when the run recorded no tree.\n    correlation_id: The id the caller passed to ``Context.run``.\n    project_id: The project's id (its ``weevr.yaml``); ``None`` without\n        one.\n    project_name: The project's name; ``None`` without one.\n    config_name: The executed config's name (the ref that ran).\n    config_kind: The executed config's kind.\n    source_kind: Where the project was loaded from (``local``,\n        ``remote``, ``in_memory``).\n    engine_version: The engine version that ran; ``None`` when unknown.\n    config_version: The executed document's ``config_version``.\n    mode: The execution mode; always ``execute``.\n    status: ``success``, ``failure`` or ``partial``.\n    started_at: When the root span started; ``None`` without a tree.\n    ended_at: When the root span ended; ``None`` without a tree.\n    duration_ms: Duration of the run in milliseconds.\n    error: The error that failed the run \u2014 the first error raised, at\n        the node that raised it; ``None`` when nothing failed.\n    weaves: Every weave of the run, in run order; empty for a thread run.\n    threads: Every thread of the run, in run order.\n    totals: Totals across the threads.\n    diagnostics: Every diagnostic of the run with its node path:\n        run-level ones first, then the tree's depth-first.\n    diagnostic_counts: The diagnostics counted by severity.\n    sink_errors: Telemetry sinks that failed during the run. Reserved:\n        always 0 until sinks ship.\n    artifacts: Where the run's artifacts were written, by artifact name.\n        Reserved: always empty until run artifacts are written.",
+  "description": "A compact, versioned description of one execute run.\n\nAttributes:\n    version: The artifact version, ``\"1\"``.\n    run_id: The run's trace id; ``None`` when the run recorded no tree.\n    correlation_id: The id the caller passed to ``Context.run``.\n    project_id: The project's id (its ``weevr.yaml``); ``None`` without\n        one.\n    project_name: The project's name; ``None`` without one.\n    config_name: The executed config's name (the ref that ran).\n    config_kind: The executed config's kind.\n    source_kind: Where the project was loaded from (``local``,\n        ``remote``, ``in_memory``).\n    engine_version: The engine version that ran; ``None`` when unknown.\n    config_version: The executed document's ``config_version``.\n    mode: The run mode. ``RunResult.run_summary`` is set for execute\n        runs only; a telemetry sink's ``close`` receives the summary of\n        a run in any mode (``validate``, ``plan``, ``preview``), with no\n        tree behind it.\n    status: ``success``, ``failure`` or ``partial``.\n    started_at: When the root span started; ``None`` without a tree.\n    ended_at: When the root span ended; ``None`` without a tree.\n    duration_ms: Duration of the run in milliseconds.\n    error: The error that failed the run \u2014 the first error raised, at\n        the node that raised it; ``None`` when nothing failed.\n    weaves: Every weave of the run, in run order; empty for a thread run.\n    threads: Every thread of the run, in run order.\n    totals: Totals across the threads.\n    diagnostics: Every diagnostic of the run with its node path:\n        run-level ones first, then the tree's depth-first.\n    diagnostic_counts: The diagnostics counted by severity.\n    sink_errors: Telemetry sinks that raised during the run, each\n        counted once however often it raised; each is reported as\n        ``E120`` on the run's root.\n    artifacts: Where the run's artifacts were written, by artifact name.\n        Reserved: always empty until run artifacts are written.",
   "properties": {
     "version": {
       "const": "1",
@@ -561,10 +570,8 @@
       "title": "Config Version"
     },
     "mode": {
-      "const": "execute",
-      "default": "execute",
-      "title": "Mode",
-      "type": "string"
+      "$ref": "#/$defs/SummaryMode",
+      "default": "execute"
     },
     "status": {
       "$ref": "#/$defs/RunStatus"

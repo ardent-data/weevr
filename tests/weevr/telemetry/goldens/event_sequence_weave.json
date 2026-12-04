@@ -1,0 +1,40 @@
+{
+  "validate": [
+    "run_started validate weave",
+    "run_completed validate weave -> success"
+  ],
+  "plan": [
+    "run_started plan weave",
+    "run_completed plan weave -> success"
+  ],
+  "preview": [
+    "run_started preview weave",
+    "run_completed preview weave -> success"
+  ],
+  "execute": [
+    "run_started execute weave",
+    "node_started w",
+    "action_started w snapshot:row_count_delta",
+    "action_completed w snapshot:row_count_delta -> success",
+    "node_started w/a [1/2]",
+    "action_started w/a read:main",
+    "action_completed w/a read:main -> success",
+    "step_planned w/a main.0:filter",
+    "action_started w/a write",
+    "action_completed w/a write -> success",
+    "action_started w/a assert",
+    "action_completed w/a assert -> success",
+    "node_completed w/a [1/2] -> success",
+    "node_started w/b [2/2]",
+    "action_started w/b read:main",
+    "action_completed w/b read:main -> success",
+    "step_planned w/b main.0:filter",
+    "action_started w/b write",
+    "action_completed w/b write -> success",
+    "node_completed w/b [2/2] -> success",
+    "action_started w hook:post:quality_gate",
+    "action_completed w hook:post:quality_gate -> success",
+    "node_completed w -> success",
+    "run_completed execute weave -> success"
+  ]
+}

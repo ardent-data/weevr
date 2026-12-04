@@ -1,8 +1,11 @@
 """Span collector — mutable accumulator for execution spans."""
 
+from __future__ import annotations
+
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from weevr.errors import failure_reason
 from weevr.telemetry.span import (
@@ -12,6 +15,17 @@ from weevr.telemetry.span import (
     SpanStatus,
     generate_span_id,
 )
+
+if TYPE_CHECKING:
+    from weevr.telemetry.dispatch import SinkDispatcher
+
+NODE_SPAN_PREFIXES = ("loom:", "weave:", "thread:")
+"""Name prefixes of node spans; every other span is an action span."""
+
+
+def is_node_span(name: str) -> bool:
+    """Whether a span name names a loom, weave or thread span."""
+    return name.startswith(NODE_SPAN_PREFIXES)
 
 
 class SpanBuilder:
@@ -43,6 +57,16 @@ class SpanBuilder:
     def trace_id(self) -> str:
         """The trace ID this span belongs to."""
         return self._trace_id
+
+    @property
+    def name(self) -> str:
+        """The span's name."""
+        return self._name
+
+    @property
+    def parent_span_id(self) -> str | None:
+        """The span id of the parent span; ``None`` for a root span."""
+        return self._parent_span_id
 
     def set_attribute(self, key: str, value: str | int | float | bool) -> None:
         """Set a key-value attribute on the span."""
@@ -112,12 +136,18 @@ class SpanCollector:
     Each execution scope (thread, weave, loom) gets its own collector.
     Thread-level collectors are merged into the weave-level collector after
     thread completion, ensuring no contention during concurrent execution.
+
+    With a ``dispatch``, the collector reports each action span (any span
+    not named ``loom:``, ``weave:`` or ``thread:``) to it when the span
+    starts and when it is added finished; spans arriving by :meth:`merge`
+    were reported by the collector that recorded them.
     """
 
     def __init__(
         self,
         trace_id: str,
         run_attributes: Mapping[str, str | int | float | bool] | None = None,
+        dispatch: SinkDispatcher | None = None,
     ) -> None:
         """Initialize a collector bound to a trace ID.
 
@@ -126,8 +156,10 @@ class SpanCollector:
             run_attributes: Attributes describing the whole run (for example
                 ``weevr.source_kind``), set on every root span this collector
                 starts — a span with no parent.
+            dispatch: The run's sink dispatcher; ``None`` streams nothing.
         """
         self._trace_id = trace_id
+        self._dispatch = dispatch
         self._run_attributes = dict(run_attributes or {})
         self._spans: list[ExecutionSpan] = []
         self._children_index: tuple[int, dict[str, list[ExecutionSpan]]] | None = None
@@ -136,6 +168,11 @@ class SpanCollector:
     def trace_id(self) -> str:
         """The trace ID this collector is bound to."""
         return self._trace_id
+
+    @property
+    def dispatch(self) -> SinkDispatcher | None:
+        """The run's sink dispatcher; ``None`` when the run streams no records."""
+        return self._dispatch
 
     def start_span(self, name: str, parent_span_id: str | None = None) -> SpanBuilder:
         """Start building a new span.
@@ -156,13 +193,17 @@ class SpanCollector:
         if parent_span_id is None:
             for key, value in self._run_attributes.items():
                 builder.set_attribute(key, value)
+        if self._dispatch is not None and not is_node_span(name):
+            self._dispatch.action_started(builder)
         return builder
 
     def add_span(self, span: ExecutionSpan) -> None:
         """Add a finished span to the collector."""
         self._spans.append(span)
+        if self._dispatch is not None and not is_node_span(span.name):
+            self._dispatch.action_completed(span)
 
-    def merge(self, other: "SpanCollector") -> None:
+    def merge(self, other: SpanCollector) -> None:
         """Merge spans from another collector into this one.
 
         Used to combine thread-level collectors into the weave-level collector

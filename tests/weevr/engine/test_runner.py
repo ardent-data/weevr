@@ -13,6 +13,7 @@ from pyspark.sql import SparkSession
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.cache_manager import CacheManager
+from weevr.engine.executor import RunObservation
 from weevr.engine.planner import build_plan
 from weevr.engine.result import ThreadResult, WeaveResult
 from weevr.engine.runner import execute_loom, execute_weave
@@ -489,8 +490,10 @@ class TestStepRowsPassThrough:
         if step_rows is None:
             execute_weave(_MOCK_SPARK, plan, threads)
         else:
-            execute_weave(_MOCK_SPARK, plan, threads, step_rows=step_rows)
-        assert mock_exec.call_args.kwargs["step_rows"] is bool(step_rows)
+            execute_weave(
+                _MOCK_SPARK, plan, threads, observation=RunObservation(step_rows=step_rows)
+            )
+        assert mock_exec.call_args.kwargs["observation"].step_rows is bool(step_rows)
 
     @patch("weevr.engine.runner.execute_thread")
     def test_loom_passes_switch(self, mock_exec) -> None:
@@ -502,8 +505,8 @@ class TestStepRowsPassThrough:
             )
         }
         threads = {"dims": {"dim_a": _make_thread("dim_a")}}
-        execute_loom(_MOCK_SPARK, loom, weaves, threads, step_rows=True)
-        assert mock_exec.call_args.kwargs["step_rows"] is True
+        execute_loom(_MOCK_SPARK, loom, weaves, threads, observation=RunObservation(step_rows=True))
+        assert mock_exec.call_args.kwargs["observation"].step_rows is True
 
 
 class TestParallelismCap:

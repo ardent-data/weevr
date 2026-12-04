@@ -485,6 +485,30 @@ def _rows(name: str, value: int, labels: dict[str, str]) -> Measurement:
     )
 
 
+def action_measurements(node_kind: str, node_name: str, span: ExecutionSpan) -> list[Measurement]:
+    """The measurements of one action span of a node: its duration, once finished.
+
+    Args:
+        node_kind: Kind of the node the action ran under.
+        node_name: Config name of that node.
+        span: The action's span (``read:orders``, ``write``, ...).
+
+    Returns:
+        One ``weevr.action.duration`` histogram measurement labelled with
+        the node and the action; empty while the span is open.
+    """
+    if span.duration_ms is None:
+        return []
+    kind, _ = _span_name_parts(span.name)
+    labels = {
+        "weevr.node.kind": node_kind,
+        "weevr.node.name": node_name,
+        "weevr.action.kind": kind,
+        "weevr.action.name": span.name,
+    }
+    return [_duration("weevr.action.duration", span.duration_ms, labels)]
+
+
 def node_measurements(node: LoomNode | WeaveNode | ThreadNode) -> list[Measurement]:
     """Derive a node's measurements from the fields it already carries.
 
@@ -525,15 +549,7 @@ def node_measurements(node: LoomNode | WeaveNode | ThreadNode) -> list[Measureme
                     )
                 )
     for span in node.child_spans:
-        if span.duration_ms is not None:
-            kind, _ = _span_name_parts(span.name)
-            found.append(
-                _duration(
-                    "weevr.action.duration",
-                    span.duration_ms,
-                    {**labels, "weevr.action.kind": kind, "weevr.action.name": span.name},
-                )
-            )
+        found.extend(action_measurements(node.kind, labels["weevr.node.name"], span))
     return found
 
 

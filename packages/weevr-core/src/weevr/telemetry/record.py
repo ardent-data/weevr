@@ -207,6 +207,20 @@ _NODE = (
     _a("weevr.node.name", "string", "Config name of the node.", required=True),
     _NODE_PATH,
 )
+_PROGRESS = (
+    _a(
+        "weevr.progress.ordinal",
+        "integer",
+        "A thread's 1-based start order in the run.",
+        stability=Stability.EXPERIMENTAL,
+    ),
+    _a(
+        "weevr.progress.total",
+        "integer",
+        "Threads the run plans to run, when known.",
+        stability=Stability.EXPERIMENTAL,
+    ),
+)
 _ACTION = (
     _NODE_PATH,
     _a("weevr.action.kind", "string", "Action kind: read, lookup, cte, hook, ...", required=True),
@@ -280,7 +294,20 @@ EVENTS: Mapping[EventName, EventSpec] = MappingProxyType(
                 _a("weevr.correlation_id", "string", "The caller's correlation id."),
                 _a("weevr.source_kind", "string", "Where the project was loaded from."),
             ),
-            _event(EventName.NODE_STARTED, "A loom, weave or thread starts.", *_NODE),
+            _event(
+                EventName.NODE_STARTED,
+                "A loom, weave or thread starts.",
+                *_NODE,
+                *_PROGRESS,
+                _a(
+                    "weevr.param_provenance",
+                    "object",
+                    "On the run's root: by param name, where its value came from "
+                    "(source, tier, file, pointer); never the value.",
+                    stability=Stability.EXPERIMENTAL,
+                    tier=_UNBOUNDED,
+                ),
+            ),
             _event(
                 EventName.NODE_COMPLETED,
                 "A loom, weave or thread ends.",
@@ -289,6 +316,7 @@ EVENTS: Mapping[EventName, EventSpec] = MappingProxyType(
                 _DURATION,
                 *_ROWS,
                 _MEASUREMENTS,
+                *_PROGRESS,
             ),
             _event(
                 EventName.RUN_COMPLETED,
@@ -427,6 +455,11 @@ _DIAGNOSTIC_SEVERITY = {
     Severity.WARNING: SeverityNumber.WARN,
     Severity.INFO: SeverityNumber.INFO,
 }
+
+
+def diagnostic_severity(diagnostic: Diagnostic) -> SeverityNumber:
+    """The OTel severity a diagnostic's record carries: ERROR, WARN or INFO."""
+    return _DIAGNOSTIC_SEVERITY[diagnostic.severity]
 
 
 class TelemetryRecord(FrozenBase):
@@ -577,7 +610,7 @@ class TelemetryRecord(FrozenBase):
             EventName.DIAGNOSTIC,
             attributes,
             body=diagnostic.message,
-            severity=_DIAGNOSTIC_SEVERITY[diagnostic.severity],
+            severity=diagnostic_severity(diagnostic),
             trace_id=trace_id,
             span_id=span_id,
             timestamp=timestamp,
