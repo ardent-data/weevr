@@ -51,7 +51,7 @@ WEAVE_ENTRY_KEYS = frozenset({"name", "params", "condition"})
 THREAD_ENTRY_KEYS = frozenset({"name", "as", "params", "dependencies", "condition"})
 
 PROJECT_TIER_BLOCKS = frozenset(
-    {"connections", "audit_templates", "defaults", "lookups", "column_sets"}
+    {"connections", "audit_templates", "defaults", "lookups", "column_sets", "telemetry"}
 )
 """The ``weevr.yaml`` blocks that are the outermost tier of the load cascade and registries."""
 
@@ -269,8 +269,9 @@ class WalkState:
 
         Returns:
             The project's ``connections``, ``audit_templates``,
-            ``defaults``, ``lookups`` and ``column_sets`` that it declares
-            (of ``blocks``), resolved; empty with no project.
+            ``defaults``, ``lookups``, ``column_sets`` and ``telemetry``
+            that it declares (of ``blocks``), resolved; empty with no
+            project.
 
         Raises:
             ConfigSchemaError: A required project param has no value, or a

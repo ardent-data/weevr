@@ -56,12 +56,12 @@ class TestThreadConfig:
             "config_version": "2.0",
             "sources": {"customers": "table://dim_customer"},
             "target": {"table": "fact_orders"},
-            "execution": {"log_level": "verbose", "trace": False},
+            "execution": {"capture_samples": True},
+            "telemetry": {"level": "verbose", "spans": False},
         }
         config = ThreadConfig.model_validate(data)
-        assert config.execution is not None
-        assert config.execution["log_level"] == "verbose"
-        assert config.execution["trace"] is False
+        assert config.execution == {"capture_samples": True}
+        assert config.telemetry == {"level": "verbose", "spans": False}
 
     def test_missing_required_sources(self):
         """Missing required 'sources' field."""
@@ -110,11 +110,12 @@ class TestWeaveConfig:
         data = {
             "config_version": "2.0",
             "threads": ["thread1"],
-            "execution": {"log_level": "minimal"},
+            "execution": {"max_parallel_threads": 2},
+            "telemetry": {"level": "minimal"},
         }
         config = WeaveConfig.model_validate(data)
-        assert config.execution is not None
-        assert config.execution["log_level"] == "minimal"
+        assert config.execution == {"max_parallel_threads": 2}
+        assert config.telemetry == {"level": "minimal"}
 
     def test_weave_with_defaults(self):
         """Weave config with defaults."""
@@ -208,11 +209,12 @@ class TestLoomConfig:
         data = {
             "config_version": "2.0",
             "weaves": ["weave1"],
-            "execution": {"log_level": "debug", "trace": True},
+            "execution": {"max_parallel_threads": 4},
+            "telemetry": {"level": "debug", "spans": True},
         }
         config = LoomConfig.model_validate(data)
-        assert config.execution is not None
-        assert config.execution["log_level"] == "debug"
+        assert config.execution == {"max_parallel_threads": 4}
+        assert config.telemetry == {"level": "debug", "spans": True}
 
     def test_loom_with_defaults(self):
         """Loom config with defaults."""

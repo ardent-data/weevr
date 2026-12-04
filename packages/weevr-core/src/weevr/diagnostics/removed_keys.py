@@ -64,6 +64,12 @@ REMOVED_KEYS: tuple[RemovedKey, ...] = (
         )
         for kind in ("thread", "weave", "loom", "project")
     ),
+    # The log level and span collection moved from ``execution`` into ``telemetry``.
+    *(
+        RemovedKey(kind, f"/execution/{old}", replacement=f"/telemetry/{new}", removed_in="2.0")
+        for kind in ("thread", "weave", "loom", "project")
+        for old, new in (("log_level", "level"), ("trace", "spans"))
+    ),
 )
 """Every removed or renamed key, by the topic that removed it. Rows are only added."""
 

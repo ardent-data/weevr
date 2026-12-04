@@ -20,4 +20,4 @@ target:
   alias: stg.orders
 
 execution:
-  log_level: minimal
+  capture_samples: true

@@ -28,29 +28,16 @@ class TestLogLevel:
 class TestExecutionConfig:
     def test_defaults(self) -> None:
         ec = ExecutionConfig()
-        assert ec.log_level == LogLevel.STANDARD
-        assert ec.trace is True
-
-    def test_custom_values(self) -> None:
-        ec = ExecutionConfig(log_level=LogLevel.DEBUG, trace=False)
-        assert ec.log_level == LogLevel.DEBUG
-        assert ec.trace is False
-
-    def test_from_string_log_level(self) -> None:
-        ec = ExecutionConfig(log_level="verbose")  # type: ignore[arg-type]
-        assert ec.log_level == LogLevel.VERBOSE
-
-    def test_invalid_log_level_raises(self) -> None:
-        with pytest.raises(ValidationError):
-            ExecutionConfig(log_level="extreme")  # type: ignore[arg-type]
+        assert ec.max_parallel_threads is None
+        assert ec.capture_samples is False
 
     def test_frozen(self) -> None:
         ec = ExecutionConfig()
         with pytest.raises(ValidationError):
-            ec.log_level = LogLevel.DEBUG  # type: ignore[misc]
+            ec.capture_samples = True  # type: ignore[misc]
 
     def test_round_trip(self) -> None:
-        ec = ExecutionConfig(log_level=LogLevel.MINIMAL, trace=False)
+        ec = ExecutionConfig(max_parallel_threads=2, capture_samples=True)
         assert ExecutionConfig.model_validate(ec.model_dump()) == ec
 
     def test_max_parallel_threads_default_none(self) -> None:
@@ -74,60 +61,47 @@ class TestResolveEffectiveExecution:
 
     def test_both_absent_gives_defaults(self) -> None:
         eff = resolve_effective_execution(None, None)
-        assert eff.log_level == LogLevel.STANDARD
-        assert eff.trace is True
         assert eff.max_parallel_threads is None
+        assert eff.capture_samples is False
 
     def test_parent_only(self) -> None:
-        parent = ExecutionConfig(max_parallel_threads=3, log_level=LogLevel.VERBOSE)
+        parent = ExecutionConfig(max_parallel_threads=3)
         eff = resolve_effective_execution(parent, None)
         assert eff.max_parallel_threads == 3
-        assert eff.log_level == LogLevel.VERBOSE
-        assert eff.trace is True
 
     def test_child_only(self) -> None:
-        child = ExecutionConfig(log_level=LogLevel.DEBUG)
+        child = ExecutionConfig(capture_samples=True)
         eff = resolve_effective_execution(None, child)
-        assert eff.log_level == LogLevel.DEBUG
+        assert eff.capture_samples is True
         assert eff.max_parallel_threads is None
 
     def test_child_overrides_parent_field(self) -> None:
-        parent = ExecutionConfig(log_level=LogLevel.MINIMAL)
-        child = ExecutionConfig(log_level=LogLevel.DEBUG)
+        parent = ExecutionConfig(max_parallel_threads=2)
+        child = ExecutionConfig(max_parallel_threads=5)
         eff = resolve_effective_execution(parent, child)
-        assert eff.log_level == LogLevel.DEBUG
+        assert eff.max_parallel_threads == 5
 
     def test_partial_child_block_keeps_parent_cap(self) -> None:
-        """A logging-only child block must not drop the parent's cap."""
+        """A child block setting another field must not drop the parent's cap."""
         parent = ExecutionConfig(max_parallel_threads=3)
-        child = ExecutionConfig(log_level=LogLevel.VERBOSE)
+        child = ExecutionConfig(capture_samples=True)
         eff = resolve_effective_execution(parent, child)
         assert eff.max_parallel_threads == 3
-        assert eff.log_level == LogLevel.VERBOSE
+        assert eff.capture_samples is True
 
     def test_child_default_valued_field_not_treated_as_explicit(self) -> None:
-        """A child block declaring only log_level leaves trace at the
-        parent's value even though trace has a non-None default."""
-        parent = ExecutionConfig(trace=False)
-        child = ExecutionConfig(log_level=LogLevel.VERBOSE)
+        """A child block that leaves capture_samples unset keeps the parent's value."""
+        parent = ExecutionConfig(capture_samples=True)
+        child = ExecutionConfig(max_parallel_threads=2)
         eff = resolve_effective_execution(parent, child)
-        assert eff.trace is False
+        assert eff.capture_samples is True
 
     def test_child_explicit_default_value_wins(self) -> None:
         """Explicitly setting a field to its default still counts as set."""
-        parent = ExecutionConfig(log_level=LogLevel.MINIMAL)
-        child = ExecutionConfig(log_level=LogLevel.STANDARD)
+        parent = ExecutionConfig(capture_samples=True)
+        child = ExecutionConfig(capture_samples=False)
         eff = resolve_effective_execution(parent, child)
-        assert eff.log_level == LogLevel.STANDARD
-
-    def test_child_can_re_enable_trace_field_level(self) -> None:
-        """Pure field-level merge: child trace: true wins over parent
-        false. (The one-directional runtime limitation is enforced at the
-        collector layer, not in the merge.)"""
-        parent = ExecutionConfig(trace=False)
-        child = ExecutionConfig(trace=True)
-        eff = resolve_effective_execution(parent, child)
-        assert eff.trace is True
+        assert eff.capture_samples is False
 
     def test_returns_execution_config_instance(self) -> None:
         eff = resolve_effective_execution(ExecutionConfig(), ExecutionConfig())
@@ -136,11 +110,10 @@ class TestResolveEffectiveExecution:
     def test_hydrated_from_yaml_dict_partial(self) -> None:
         """Model_validate'd partial dicts behave like authored YAML."""
         parent = ExecutionConfig.model_validate({"max_parallel_threads": 2})
-        child = ExecutionConfig.model_validate({"log_level": "debug"})
+        child = ExecutionConfig.model_validate({"capture_samples": True})
         eff = resolve_effective_execution(parent, child)
         assert eff.max_parallel_threads == 2
-        assert eff.log_level == LogLevel.DEBUG
-        assert eff.trace is True
+        assert eff.capture_samples is True
 
 
 class TestCaptureSamples:

@@ -1,6 +1,10 @@
 # Nightly sales load: dimensions first, then facts.
 config_version: "1.0"
 
+execution:
+  log_level: verbose  # chatty nightly runs
+  trace: true
+
 weaves:
   - dims
   - name: facts

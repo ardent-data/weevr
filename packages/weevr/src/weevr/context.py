@@ -6,6 +6,7 @@ import importlib.metadata
 import logging
 import os
 import time
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -79,7 +80,7 @@ from weevr.telemetry.attributes import apply_document_rules
 from weevr.telemetry.dispatch import SinkDispatcher
 from weevr.telemetry.logging import configure_logging
 from weevr.telemetry.provenance import with_provenance
-from weevr.telemetry.redaction import Redactor
+from weevr.telemetry.redaction import Redactor, redaction_for_run
 from weevr.telemetry.run_lifecycle import TelemetryRun, open_run
 from weevr.telemetry.sink import TelemetrySink, sink_threshold
 from weevr.telemetry.span import InstrumentationScope, generate_trace_id
@@ -127,8 +128,13 @@ class Context:
             a param the loaded config neither declares nor references warns
             ``P121``. Shared environment params therefore warn when a config
             doesn't use them.
-        log_level: Logging verbosity — ``"minimal"``, ``"standard"`` (default),
-            ``"verbose"``, or ``"debug"``.
+        log_level: Deprecated: set ``telemetry.level`` in the config, or the
+            ``WEEVR_LOG_LEVEL`` environment variable, instead. The console
+            (notebook cell) log level — ``"minimal"``, ``"standard"``,
+            ``"verbose"`` or ``"debug"``; passing it warns with a
+            ``DeprecationWarning``. The level a run uses is the first of this
+            argument, ``WEEVR_LOG_LEVEL``, the loaded config's effective
+            ``telemetry.level``, and ``"standard"`` (see :attr:`log_level`).
         workspace: Fabric workspace ID for cross-lakehouse resolution.
         lakehouse: Fabric lakehouse ID for cross-lakehouse resolution.
         run_store: Run Store settings that replace the ``run_store`` block of
@@ -151,7 +157,9 @@ class Context:
             ``RunSummary.sink_errors`` and reported as ``E120``. The run
             opens when it starts, so a config whose file can't be
             identified as a thread, weave or loom opens none. A scope whose
-            trace is off streams no node or action records.
+            ``telemetry.spans`` is off still streams its node and action
+            records; only its spans are not collected. These sinks are
+            added to the ones the config declares in ``telemetry.sinks``.
     """
 
     def __init__(
@@ -180,20 +188,19 @@ class Context:
                 )
             sink_threshold(sink.level)
 
-        # An explicit argument is a runtime override that beats YAML
-        # execution blocks. When omitted, STANDARD applies provisionally
-        # and the effective YAML level (if any) takes over at run()/load().
-        self._explicit_log_level = log_level is not None
-        if log_level is None:
-            resolved_level = LogLevel.STANDARD
-        else:
-            try:
-                resolved_level = LogLevel(log_level)
-            except ValueError:
-                valid = ", ".join(f"'{v.value}'" for v in LogLevel)
-                raise ValueError(
-                    f"Invalid log_level '{log_level}'. Must be one of: {valid}"
-                ) from None
+        # The argument, then WEEVR_LOG_LEVEL, override the config's
+        # telemetry.level. Without either, STANDARD applies provisionally and
+        # the effective config level takes over at run()/load().
+        if log_level is not None:
+            warnings.warn(
+                "Context(log_level=...) is deprecated and will be removed in weevr 3.0; "
+                "set telemetry.level in the config or the WEEVR_LOG_LEVEL environment "
+                "variable instead",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        self._level_override = _level_override(log_level)
+        resolved_level = self._level_override or LogLevel.STANDARD
 
         self._spark = spark
         self._params = params
@@ -311,7 +318,12 @@ class Context:
 
     @property
     def log_level(self) -> LogLevel:
-        """Configured logging verbosity."""
+        """The console (notebook cell) log level of this Context's runs.
+
+        The first of ``Context(log_level=...)``, the ``WEEVR_LOG_LEVEL``
+        environment variable, the last loaded config's effective
+        ``telemetry.level``, and ``standard``.
+        """
         return self._log_level
 
     @property
@@ -400,19 +412,15 @@ class Context:
         return loaded
 
     def _apply_effective_log_level(self, loaded: LoadedConfig) -> None:
-        """Apply the effective YAML log level.
+        """Apply the loaded config's effective ``telemetry.level``.
 
-        No-op when an explicit ``Context(log_level=...)`` argument is in
-        force. The source is the top-level ``execution:`` block on a Loom or
-        Weave config. Thread-scoped execution settings are not applied
-        (uniformly unapplied in v1.x).
+        No-op when ``Context(log_level=...)`` or ``WEEVR_LOG_LEVEL`` is in
+        force. The level is the loaded config's own ``telemetry:`` block over
+        the project's, for a thread, weave or loom alike.
         """
-        if self._explicit_log_level:
+        if self._level_override is not None:
             return
-        block = None
-        if loaded.config_type in ("loom", "weave"):
-            block = getattr(loaded.model, "execution", None)
-        effective = resolve_effective_execution(None, block).log_level
+        effective = loaded.document.telemetry.level
         if effective != self._log_level:
             self._log_level = effective
             configure_logging(effective)
@@ -516,7 +524,9 @@ class Context:
         """Run a config in a checked mode; the body of :meth:`run`."""
         start_ns = time.monotonic_ns()
         if resolved_mode is ExecutionMode.VALIDATE:
-            result = self._with_project(self._validate(path, orphan_warps), correlation_id)
+            result = self._with_project(
+                self._validate(path, orphan_warps, dispatch), correlation_id
+            )
             result.param_manifest = self._param_manifest(path)
             result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
             return result
@@ -533,6 +543,7 @@ class Context:
         # Single application point for the effective YAML log level —
         # before mode dispatch, so all four modes behave identically.
         self._apply_effective_log_level(loaded)
+        redaction_off = self._use_redaction(loaded, dispatch)
         if dispatch is not None:
             dispatch.set_document(loaded.document)
 
@@ -553,22 +564,22 @@ class Context:
                 )
         except (ExecutionError, DataValidationError) as exc:
             duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
-            return self._with_project(
-                RunResult(
-                    status="failure",
-                    mode=resolved_mode,
-                    config_type=loaded.config_type,
-                    config_name=loaded.config_name,
-                    duration_ms=duration_ms,
-                    diagnostics=loaded.diagnostics,
-                    # A run that aborts here (a weave or loom abort, or a
-                    # plan or preview failure) has no tree, so the failure's
-                    # diagnostics are run-level ones on the result.
-                    run_diagnostics=failure_diagnostics(exc),
-                ),
-                correlation_id,
-                loaded,
+            failed = RunResult(
+                status="failure",
+                mode=resolved_mode,
+                config_type=loaded.config_type,
+                config_name=loaded.config_name,
+                duration_ms=duration_ms,
+                diagnostics=loaded.diagnostics,
+                # A run that aborts here (a weave or loom abort, or a
+                # plan or preview failure) has no tree, so the failure's
+                # diagnostics are run-level ones on the result.
+                run_diagnostics=failure_diagnostics(exc),
             )
+            _add_run_warnings(failed, redaction_off)
+            return self._with_project(failed, correlation_id, loaded)
+
+        _add_run_warnings(result, redaction_off)
 
         result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
         return self._with_project(result, correlation_id, loaded)
@@ -617,12 +628,11 @@ class Context:
     ) -> RunResult:
         """Wrap an engine result as the execute run's result.
 
-        Run-level diagnostics go on the tree's root; a traceless weave or
-        loom run has no tree, so they go on the result.
+        Run-level diagnostics go on the tree's root. A run whose effective
+        ``telemetry.spans`` is off has no tree, so they go on the result.
         """
-        telemetry = self._run_telemetry(
-            engine_result.telemetry, correlation_id, run_diagnostics, loaded.document
-        )
+        root = engine_result.telemetry if loaded.document.telemetry.spans else None
+        telemetry = self._run_telemetry(root, correlation_id, run_diagnostics, loaded.document)
         return RunResult(
             status=engine_result.status,  # type: ignore[arg-type]
             mode=ExecutionMode.EXECUTE,
@@ -658,7 +668,7 @@ class Context:
 
         Returns:
             The run's telemetry, or ``None`` for a run that recorded none
-            (a traceless weave or loom).
+            (one whose ``telemetry.spans`` is off).
         """
         if root is None:
             return None
@@ -670,11 +680,44 @@ class Context:
             scope=InstrumentationScope(name="weevr", version=_engine_version()),
             diagnostics=diagnostics,
         )
-        return apply_document_rules(telemetry, redactor=self._redactor())
+        return apply_document_rules(telemetry, redactor=self._redactor(document))
 
-    def _redactor(self) -> Redactor:
-        """The redactor of this run's telemetry output; redaction is on by default."""
-        return Redactor()
+    def _redaction(self, document: ResolvedDocument | None) -> tuple[Redactor, list[Diagnostic]]:
+        """The redactor of a run's telemetry output, and the warning turning it off raises.
+
+        The one place ``telemetry.redact`` is read: the loaded config's
+        effective setting (its own over the project's). Redaction is on by
+        default and before a config has loaded.
+
+        Args:
+            document: The loaded config's resolved document; ``None`` before
+                the load.
+
+        Returns:
+            The redactor, and ``[E123]`` when the config turned redaction off.
+        """
+        redact = document.telemetry.redact if document is not None else True
+        return redaction_for_run(redact=redact)
+
+    def _redactor(self, document: ResolvedDocument | None = None) -> Redactor:
+        """The redactor of a run's telemetry output (:meth:`_redaction`)."""
+        return self._redaction(document)[0]
+
+    def _use_redaction(
+        self, loaded: LoadedConfig, dispatch: SinkDispatcher | None
+    ) -> list[Diagnostic]:
+        """Apply the loaded config's redaction setting to the run's sinks.
+
+        Called once per run, after the load: the records streamed from here
+        on, and the summaries the sinks receive, are ruled with it.
+
+        Returns:
+            ``[E123]`` when redaction is off, for the run to report once.
+        """
+        redactor, warnings_ = self._redaction(loaded.document)
+        if dispatch is not None:
+            dispatch.set_redactor(redactor)
+        return warnings_
 
     # ------------------------------------------------------------------
     # Telemetry sinks
@@ -765,7 +808,7 @@ class Context:
             duration_ms=result.duration_ms,
             diagnostics=result.run_level_diagnostics,
         )
-        return apply_document_rules(summary, redactor=self._redactor())
+        return apply_document_rules(summary, redactor=self._redactor(loaded.document))
 
     def _check_standalone_column_sets(self, loaded: LoadedConfig, path: str | Path) -> None:
         """Fail a thread run on its own whose rename steps name sets it can't see.
@@ -819,10 +862,14 @@ class Context:
                 raise TypeError(f"Expected Thread, got {type(model).__name__}")
             from weevr.telemetry.collector import SpanCollector
 
-            thread_collector = SpanCollector(
-                trace_id or generate_trace_id(),
-                self._run_attributes(correlation_id),
-                dispatch=dispatch,
+            thread_collector = (
+                SpanCollector(
+                    trace_id or generate_trace_id(),
+                    self._run_attributes(correlation_id),
+                    dispatch=dispatch,
+                )
+                if _collects(loaded, dispatch)
+                else None
             )
             if dispatch is not None:
                 dispatch.set_progress_total(1)
@@ -904,9 +951,6 @@ class Context:
 
             from weevr.telemetry.collector import SpanCollector
 
-            # The weave's effective trace gates collector creation for
-            # standalone weave runs. (Standalone thread runs always trace —
-            # thread-scoped execution settings are unapplied in v1.x.)
             standalone_execution = resolve_effective_execution(None, model.execution)
             weave_collector = (
                 SpanCollector(
@@ -914,7 +958,7 @@ class Context:
                     self._run_attributes(correlation_id),
                     dispatch=dispatch,
                 )
-                if standalone_execution.trace
+                if _collects(loaded, dispatch)
                 else None
             )
             if dispatch is not None:
@@ -944,6 +988,8 @@ class Context:
             )
             if engine_result.status not in ("success", "failure", "partial"):
                 raise ExecutionError(f"Unexpected weave execution status: '{engine_result.status}'")
+            if not loaded.document.telemetry.spans:
+                engine_result = engine_result.model_copy(update={"telemetry": None})
             result = self._execute_result(engine_result, loaded, correlation_id, filter_misses)
             result.thread_models = MappingProxyType(dict(weave_threads))
             return result
@@ -982,7 +1028,7 @@ class Context:
 
         # Baseline for per-weave log-level overrides; None suppresses YAML
         # levels entirely (explicit Context argument in force).
-        baseline_level = None if self._explicit_log_level else self._log_level
+        baseline_level = None if self._level_override is not None else self._log_level
         if dispatch is not None:
             dispatch.set_progress_total(sum(len(t) for t in filtered_threads.values()))
         engine_result = execute_loom(
@@ -1046,7 +1092,9 @@ class Context:
     # Validate mode
     # ------------------------------------------------------------------
 
-    def _validate(self, path: str | Path, orphan_warps: bool | None) -> RunResult:
+    def _validate(
+        self, path: str | Path, orphan_warps: bool | None, dispatch: SinkDispatcher | None = None
+    ) -> RunResult:
         """Validate mode: report every config, plan and source problem; raise for none.
 
         Files that fail to load are reported and left out; the plan and
@@ -1071,10 +1119,11 @@ class Context:
         except ConfigError as exc:
             errors.extend(diagnostics_of([exc]))
         self._apply_effective_log_level(loaded)
+        redaction_off = self._use_redaction(loaded, dispatch)
         try:
-            return self._run_validate(loaded, errors, unused_warps, warp_check_skipped)
+            result = self._run_validate(loaded, errors, unused_warps, warp_check_skipped)
         except (ExecutionError, DataValidationError) as exc:
-            return RunResult(
+            result = RunResult(
                 status="failure",
                 mode=ExecutionMode.VALIDATE,
                 config_type=loaded.config_type,
@@ -1082,6 +1131,8 @@ class Context:
                 diagnostics=[*errors, *loaded.diagnostics, *unused_warps],
                 run_diagnostics=[*failure_diagnostics(exc), *warp_check_skipped],
             )
+        _add_run_warnings(result, redaction_off)
+        return result
 
     def _param_manifest(self, path: str | Path) -> ParamManifest | None:
         """The params *path* takes, read apart from the load so a failed load still has it.
@@ -1742,6 +1793,66 @@ class Context:
         loaded = LoadedConfig.from_document(document, warnings)
         self._remember_connections(loaded)
         return loaded, errors
+
+
+def _add_run_warnings(result: RunResult, found: Sequence[Diagnostic]) -> None:
+    """Record run-level warnings on a result: on its tree's run level, else on the result.
+
+    Args:
+        result: The run's result, before its summary is built.
+        found: The warnings.
+    """
+    if not found:
+        return
+    if result.telemetry is not None:
+        telemetry = result.telemetry
+        result.telemetry = telemetry.model_copy(
+            update={"diagnostics": [*telemetry.diagnostics, *found]}
+        )
+    else:
+        result.add_run_diagnostics(*found)
+
+
+def _collects(loaded: LoadedConfig, dispatch: SinkDispatcher | None) -> bool:
+    """Whether a standalone thread or weave run needs a span collector.
+
+    It does when the config's effective ``telemetry.spans`` is on, and,
+    with spans off, when the run streams records to sinks: the collector
+    carries node and action boundaries to the dispatcher, and the run drops
+    its span tree afterwards.
+    """
+    return loaded.document.telemetry.spans or dispatch is not None
+
+
+LOG_LEVEL_ENV = "WEEVR_LOG_LEVEL"
+"""The environment variable that overrides every config's ``telemetry.level``."""
+
+
+def _level_override(log_level: str | None) -> LogLevel | None:
+    """The level that overrides the config's: the argument, else ``WEEVR_LOG_LEVEL``.
+
+    Args:
+        log_level: The ``Context(log_level=...)`` argument.
+
+    Returns:
+        The overriding level; ``None`` when neither is set (an empty
+        environment variable counts as unset).
+
+    Raises:
+        ValueError: If the argument or the environment variable names no level.
+    """
+    if log_level is not None:
+        source, value = "log_level", log_level
+    else:
+        env = os.environ.get(LOG_LEVEL_ENV, "").strip().lower()
+        if not env:
+            return None
+        source, value = LOG_LEVEL_ENV, env
+    try:
+        return LogLevel(value)
+    except ValueError:
+        valid = ", ".join(f"'{v.value}'" for v in LogLevel)
+        raise ValueError(f"Invalid {source} '{value}'. Must be one of: {valid}") from None
 
 
 def _engine_version() -> str | None:

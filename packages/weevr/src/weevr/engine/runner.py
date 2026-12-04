@@ -37,6 +37,7 @@ from weevr.model.execution import ExecutionConfig, LogLevel, resolve_effective_e
 from weevr.model.hooks import HookStep
 from weevr.model.lookup import Lookup
 from weevr.model.loom import Loom
+from weevr.model.telemetry import resolve_effective_telemetry
 from weevr.model.thread import Thread
 from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, Weave
@@ -850,7 +851,7 @@ def failed_thread_node(
     """The node of a thread that raised: its ERROR span, the spans under it, its errors.
 
     Args:
-        collector: The thread's own collector; ``None`` in a traceless run.
+        collector: The thread's own collector; ``None`` in a collector-free run.
         parent_span_id: The span the thread span was opened under (its
             weave's, or ``None`` for a thread run on its own).
         diagnostics: The error diagnostics that failed the thread.
@@ -858,7 +859,7 @@ def failed_thread_node(
 
     Returns:
         The node, with its measurements, or ``None`` when the run is
-        traceless or the thread raised before opening its span. With the
+        collector-free or the thread raised before opening its span. With the
         run's sink dispatcher on the collector, the node is reported to it.
     """
     if collector is None:
@@ -987,13 +988,14 @@ def execute_loom(
         threads: Nested mapping of ``weave_name → thread_name → Thread`` config.
         params: Parameters for condition evaluation at weave and thread levels.
         log_level: The run's baseline log level. When set, a weave whose
-            effective level differs is applied at that weave's start and
-            restored afterward (weaves execute sequentially, so this is
-            race-free). When None, YAML log levels are suppressed — the
-            caller gave an explicit runtime override.
+            effective ``telemetry.level`` differs is applied at that weave's
+            start and restored afterward (weaves execute sequentially, so
+            this is race-free). When None, YAML log levels are suppressed —
+            the caller gave an explicit runtime override.
         document: The loom's resolved config tree, the source of each weave's
-            and thread's effective lookups, column sets and variables. Built
-            from ``loom``, ``weaves`` and ``threads`` when omitted.
+            and thread's effective lookups, column sets, variables and
+            telemetry settings. Built from ``loom``, ``weaves`` and
+            ``threads`` when omitted.
         run_attributes: Attributes describing the whole run, set on the
             loom span (for example ``weevr.source_kind``).
         registry: The loom's connection registry; only its session seed is
@@ -1007,12 +1009,15 @@ def execute_loom(
             run. Without a reader, one is created for this loom and closed
             when the loom ends.
         dispatch: The run's sink dispatcher. The loom's collector carries it
-            (and its trace id) to every weave and thread of the run; unused
-            when the loom's trace is off. ``None`` streams no records.
+            (and its trace id) to every weave and thread of the run, also
+            when spans are off: node and action records still stream, and
+            only the span tree is dropped (:func:`_scope_collector`).
+            ``None`` streams no records.
 
     Returns:
         :class:`~weevr.engine.result.LoomResult` with aggregate status and
-        per-weave results.
+        per-weave results; its ``telemetry`` is ``None`` when the loom's
+        effective ``telemetry.spans`` is off.
     """
     start_ns = time.monotonic_ns()
     observation = observation if observation is not None else RunObservation()
@@ -1025,18 +1030,16 @@ def execute_loom(
         else ResolvedDocument.from_models(loom, "loom", loom.name, threads=threads, weaves=weaves)
     )
 
-    # Create root collector and loom span — unless the loom's effective
-    # trace is off, in which case the whole run executes collector-free
-    # and LoomResult.telemetry is None. A weave cannot re-enable tracing
-    # under a traceless loom (no root collector to attach to).
-    loom_trace = resolve_effective_execution(None, loom.execution).trace
+    # Create root collector and loom span. With the loom's effective spans
+    # off, the collector exists only to stream records (with a dispatcher;
+    # else the run is collector-free) and LoomResult.telemetry is None. A
+    # weave cannot turn spans on under a loom whose spans are off.
+    loom_spans = tree.telemetry.spans
     loom_span_label = loom.qualified_key or loom.name
-    collector: SpanCollector | None = None
+    collector = _scope_collector(loom_spans, None, dispatch, run_attributes)
     loom_span_builder = None
     loom_span_id = None
-    if loom_trace:
-        trace_id = dispatch.trace_id if dispatch is not None else generate_trace_id()
-        collector = SpanCollector(trace_id, run_attributes, dispatch=dispatch)
+    if collector is not None:
         loom_span_builder = collector.start_span(f"loom:{loom_span_label}")
         loom_span_id = loom_span_builder.span_id
         if dispatch is not None:
@@ -1185,11 +1188,21 @@ def execute_loom(
             # Effective execution settings for this weave: field-level merge
             # of the loom and weave top-level execution blocks.
             effective_execution = resolve_effective_execution(loom.execution, weave.execution)
+            weave_telemetry = (
+                weave_doc.telemetry
+                if weave_doc is not None
+                else resolve_effective_telemetry(tree.telemetry, weave.telemetry)
+            )
+            # Spans are decided for the whole loom: a weave can turn them off,
+            # never on. A weave whose spans are off streams on a collector of
+            # its own, kept out of the loom's span tree.
+            weave_spans = loom_spans and weave_telemetry.spans
+            weave_collector = _scope_collector(weave_spans, collector, dispatch)
 
             # Per-weave log-level override, restored in the finally so the
             # baseline survives weave failures. Suppressed entirely when the
             # caller passed no baseline (explicit runtime override in force).
-            weave_level = effective_execution.log_level
+            weave_level = weave_telemetry.level
             override_level = log_level is not None and weave_level != log_level
             if override_level:
                 configure_logging(weave_level)
@@ -1198,9 +1211,7 @@ def execute_loom(
                     spark,
                     plan,
                     weave_threads,
-                    # A weave with effective trace: false runs collector-free;
-                    # its nodes are absent from the telemetry tree.
-                    collector=collector if effective_execution.trace else None,
+                    collector=weave_collector,
                     parent_span_id=loom_span_id,
                     thread_conditions=thread_conditions if thread_conditions else None,
                     params=params,
@@ -1231,6 +1242,9 @@ def execute_loom(
             finally:
                 if override_level and log_level is not None:
                     configure_logging(log_level)
+            if not weave_spans:
+                # Spans off: the weave's node is absent from the telemetry tree.
+                result = result.model_copy(update={"telemetry": None})
             weave_results.append(result)
 
             if result.status == "failure":
@@ -1296,7 +1310,8 @@ def execute_loom(
     else:
         loom_status = "failure"
 
-    # Build loom telemetry (None for a traceless run)
+    # Build loom telemetry (None when spans are off; the node is still built
+    # so a streaming run reports it to its sinks)
     loom_telemetry = None
     if collector is not None:
         loom_telemetry = _build_loom_telemetry(
@@ -1307,6 +1322,8 @@ def execute_loom(
             diagnostics=loom_diagnostics,
             status=loom_status,
         )
+        if not loom_spans:
+            loom_telemetry = None
 
     logger.debug(
         "Loom '%s' complete — status=%s, duration=%dms",
@@ -1322,6 +1339,40 @@ def execute_loom(
         duration_ms=duration_ms,
         telemetry=loom_telemetry,
     )
+
+
+def _scope_collector(
+    spans: bool,
+    parent: SpanCollector | None,
+    dispatch: SinkDispatcher | None,
+    run_attributes: Mapping[str, str | int | float | bool] | None = None,
+) -> SpanCollector | None:
+    """The collector a loom or weave runs with, from its effective ``telemetry.spans``.
+
+    With spans on, the scope collects on ``parent``, or on a new collector
+    when it is the run's root. With spans off and a sink dispatcher, it gets
+    a collector of its own: span collection still runs to report node and
+    action boundaries to the sinks, but the spans are not kept in the
+    result — they are never merged into an enclosing span tree, and the
+    caller drops the scope's node. With spans off and no dispatcher there is
+    nothing to report to, so the scope runs collector-free.
+
+    Args:
+        spans: The scope's effective ``telemetry.spans``.
+        parent: The enclosing scope's collector; ``None`` for the run's root.
+        dispatch: The run's sink dispatcher, if it streams records; a new
+            collector carries it and its trace id.
+        run_attributes: Attributes a new collector sets on its root spans.
+
+    Returns:
+        The collector, or ``None`` to run collector-free.
+    """
+    if spans and parent is not None:
+        return parent
+    if not spans and dispatch is None:
+        return None
+    trace_id = dispatch.trace_id if dispatch is not None else generate_trace_id()
+    return SpanCollector(trace_id, run_attributes, dispatch=dispatch)
 
 
 def _build_loom_telemetry(

@@ -4,7 +4,7 @@
   "model": {
     "config_version": "2.0",
     "execution": {
-      "log_level": "minimal"
+      "capture_samples": true
     },
     "name": "stg_orders",
     "qualified_key": "threads/stg_orders.thread",

@@ -63,5 +63,5 @@ threads:
     target:
       alias: curated.orders_enriched
 
-execution:
-  log_level: verbose
+telemetry:
+  level: verbose

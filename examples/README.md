@@ -27,7 +27,7 @@ one is a valid, current config.
 | `customer_pipeline.weave` | Weave orchestrating three inline threads with explicit dependencies. |
 | `orders_pipeline.weave` | Weave with pre/post quality gates, SQL variables, and log messages. |
 | `enrichment_pipeline.weave` | Weave with materialized (broadcast) and on-demand lookups used by its threads. |
-| `sales_lakehouse.loom` | Complete loom with two inline weaves, typed params, defaults, and execution settings. |
+| `sales_lakehouse.loom` | Complete loom with two inline weaves, typed params, defaults, and telemetry settings. |
 
 Weaves and the loom define their children inline so each example stands alone; in a
 project, children usually live in their own files and are listed with `ref:`.

@@ -22,12 +22,7 @@
     "config_version": "2.0",
     "connections": null,
     "defaults": null,
-    "execution": {
-      "capture_samples": false,
-      "log_level": "verbose",
-      "max_parallel_threads": null,
-      "trace": true
-    },
+    "execution": null,
     "kind": "weave",
     "lookups": {
       "dim_customer": {
@@ -144,6 +139,14 @@
     ],
     "qualified_key": "customer_pipeline.weave",
     "strict_params": null,
+    "telemetry": {
+      "level": "verbose",
+      "redact": true,
+      "sinks": null,
+      "spans": true,
+      "spark_conf": null,
+      "user_identity": true
+    },
     "threads": [
       {
         "as_": null,
@@ -299,6 +302,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/dim_customer.thread",
         "validations": null,
         "variables": null,
@@ -402,6 +406,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/dim_product.thread",
         "validations": null,
         "variables": null,
@@ -584,6 +589,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "facts/fact_orders.thread",
         "validations": null,
         "variables": null,
@@ -708,6 +714,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/stg_customers.thread",
         "validations": null,
         "variables": null,
@@ -806,6 +813,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/stg_products.thread",
         "validations": null,
         "variables": null,

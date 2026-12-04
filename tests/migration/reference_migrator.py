@@ -210,6 +210,7 @@ def _expected(
     """The parsed document the rules must produce, to check the line edits against."""
     expected = _rewrite_tree(copy.deepcopy(raw), tiers)
     _move_audit_tree(expected)
+    _move_logging_tree(expected)
     if converted:
         _convert_tree(expected, *converted)
     if raw.get("type") in KINDS:
@@ -646,6 +647,73 @@ def _move_audit_tree(expected: dict[str, Any]) -> None:
         target.setdefault("audit_columns", legacy)
 
 
+_EXECUTION_HEADER = re.compile(r"^execution\s*:\s*(#.*)?$")
+_TELEMETRY_KEY = re.compile(r"^telemetry\s*:")
+_LOGGING_KEYS = {"log_level": "level", "trace": "spans"}
+"""Rule 12: the ``execution`` keys that move under ``telemetry``, by their new name."""
+_LOGGING_ENTRY = re.compile(r"^(?P<key>log_level|trace)(?P<rest>\s*:\s+[^\s#|>].*)$")
+
+
+def _move_logging_keys(lines: _Lines) -> _Lines:
+    """Rule 12: move ``log_level`` and ``trace`` of the root ``execution:`` under ``telemetry``.
+
+    A shape the edit does not handle returns the lines unchanged.
+    """
+    header = next((i for i, (b, _) in enumerate(lines) if _EXECUTION_HEADER.match(b)), None)
+    if header is None or any(_TELEMETRY_KEY.match(b) for b, _ in lines):
+        return lines
+    last = _block_end(lines, header, 0)
+    children = [i for i in range(header + 1, last + 1) if _is_content(lines[i][0])]
+    if not children:
+        return lines
+    indent = _depth(lines[children[0]][0])
+    top = [i for i in children if _depth(lines[i][0]) == indent]
+    moved = {}
+    for i in top:
+        key = _entry_key(lines[i][0])
+        if key not in _LOGGING_KEYS:
+            continue
+        match = _LOGGING_ENTRY.match(lines[i][0][indent:])
+        if match is None or _block_end(lines, i, indent) != i:
+            return lines
+        moved[i] = (" " * indent + _LOGGING_KEYS[match["key"]] + match["rest"], lines[i][1])
+    if not moved:
+        return lines
+
+    if len(moved) == len(top):
+        # Nothing else in ``execution``: the block becomes the telemetry block.
+        body, eol = lines[header]
+        renamed = {header: ("telemetry" + body[len("execution") :], eol), **moved}
+        return [renamed.get(i, pair) for i, pair in enumerate(lines)]
+
+    eol = lines[header][1] or "\n"
+    block = [("telemetry:", eol), *(moved[i] for i in sorted(moved))]
+    out: _Lines = []
+    for index, pair in enumerate(lines):
+        if index not in moved:
+            out.append(pair)
+        if index == last:
+            out.extend(block)
+    out = [(body, line_eol or eol) for body, line_eol in out[:-1]] + out[-1:]
+    out[-1] = (out[-1][0], lines[-1][1])
+    return out
+
+
+def _move_logging_tree(expected: dict[str, Any]) -> None:
+    """The parsed result of :func:`_move_logging_keys`, for the equivalence check."""
+    execution = expected.get("execution")
+    if not isinstance(execution, dict) or not execution.keys() & _LOGGING_KEYS.keys():
+        return
+    telemetry = expected.setdefault("telemetry", {})
+    if not isinstance(telemetry, dict):
+        return
+    for old, new in _LOGGING_KEYS.items():
+        if old in execution:
+            telemetry[new] = execution.pop(old)
+    if not execution:
+        del expected["execution"]
+
+
 def _params_block(lines: list[tuple[str, str]]) -> tuple[int, int, int] | str | None:
     """The root ``params:`` block: ``(header, last content line, key indent)``.
 
@@ -891,6 +959,9 @@ def migrate_document(
 
     # Rule 11: move defaults.audit_columns under defaults.target.
     lines = _move_audit_columns(lines)
+
+    # Rule 12: move execution.log_level and execution.trace under telemetry.
+    lines = _move_logging_keys(lines)
     pre_conversion = list(lines)
 
     # Rule 3: drop the root type line naming a kind.

@@ -62,6 +62,7 @@ from weevr.model.project import Project, RunStore
 from weevr.model.source import DedupConfig, Source
 from weevr.model.sub_pipeline import SubPipeline
 from weevr.model.target import ColumnMapping, Target
+from weevr.model.telemetry import TelemetryConfig
 from weevr.model.thread import Thread
 from weevr.model.types import SparkExpr
 from weevr.model.validation import Assertion, ValidationRule
@@ -145,6 +146,8 @@ __all__ = [
     # Execution config
     "ExecutionConfig",
     "LogLevel",
+    # Telemetry config
+    "TelemetryConfig",
     # Types
     "SparkExpr",
     # Hooks

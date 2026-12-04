@@ -14,6 +14,7 @@ from weevr.model.hooks import HookStep, reject_pre_step_baseline_checks
 from weevr.model.lookup import Lookup
 from weevr.model.naming import NamingConfig
 from weevr.model.params import STRICT_PARAMS_DESCRIPTION, ParamSpec
+from weevr.model.telemetry import TelemetryConfig
 from weevr.model.variable import VariableSpec
 
 
@@ -159,7 +160,14 @@ class Weave(FrozenBase):
     )
     execution: ExecutionConfig | None = Field(
         default=None,
-        description="Runtime execution settings (log level, tracing).",
+        description="Runtime execution settings (thread parallelism, sample capture).",
+    )
+    telemetry: TelemetryConfig | None = Field(
+        default=None,
+        description=(
+            "Telemetry settings: named sinks, log level, span collection and redaction. "
+            "Sinks merge by name with the enclosing scopes'; other keys override theirs."
+        ),
     )
     naming: NamingConfig | None = Field(
         default=None,

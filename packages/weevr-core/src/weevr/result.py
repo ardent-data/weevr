@@ -272,7 +272,7 @@ class RunResult:
     def _tree_diagnostics(self) -> list[Diagnostic]:
         """Every diagnostic in the run's telemetry tree, depth-first.
 
-        A traceless weave or loom run has no tree, but each executed thread
+        A weave or loom run whose spans are off has no tree, but each executed thread
         still has its node on its ``ThreadResult``; those are read instead.
         """
         if self.telemetry is not None:

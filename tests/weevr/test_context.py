@@ -21,6 +21,7 @@ from weevr.diagnostics import Diagnostic, Severity
 from weevr.errors import ConfigError, DataValidationError, ExecutionError
 from weevr.model.source import Source
 from weevr.model.target import Target
+from weevr.model.telemetry import TelemetryConfig
 from weevr.model.thread import Thread
 from weevr.result import ExecutionMode, RunResult
 from weevr.telemetry.tree import ThreadNode
@@ -37,15 +38,16 @@ class TestContextValidation:
 
     def test_invalid_log_level(self) -> None:
         mock_spark = MagicMock(spec=SparkSession)
-        with pytest.raises(ValueError, match="log_level"):
+        with pytest.raises(ValueError, match="log_level"), pytest.warns(DeprecationWarning):
             Context(spark=mock_spark, project="dummy", log_level="nope")
 
     def test_valid_construction(self, tmp_path: Path) -> None:
         mock_spark = MagicMock(spec=SparkSession)
         project_dir = write_project(tmp_path / "test.weevr")
-        ctx = Context(
-            spark=mock_spark, project=str(project_dir), params={"a": "1"}, log_level="minimal"
-        )
+        with pytest.warns(DeprecationWarning):
+            ctx = Context(
+                spark=mock_spark, project=str(project_dir), params={"a": "1"}, log_level="minimal"
+            )
         assert ctx.spark is mock_spark
         assert ctx.params == {"a": "1"}
         assert ctx.log_level.value == "minimal"
@@ -348,6 +350,7 @@ class TestRunErrorHandling:
                 config_type="thread",
                 config_name="dim_test",
                 model=MagicMock(config_version="2.0"),
+                document=MagicMock(telemetry=TelemetryConfig()),
             )
             result = ctx.run(str(tmp_path / "threads" / "dim_test.yaml"))
 
@@ -386,6 +389,7 @@ class TestRunErrorHandling:
                 config_name="t",
                 diagnostics=[load_warning],
                 model=MagicMock(config_version="2.0"),
+                document=MagicMock(telemetry=TelemetryConfig()),
             )
             result = ctx.run("threads/t.thread", mode=mode)
 
@@ -1806,11 +1810,18 @@ class TestContextRunStore:
 
 
 class TestLogLevelWiring:
-    """YAML log_level application with Context-argument precedence."""
+    """The console level ladder: argument > WEEVR_LOG_LEVEL > telemetry.level > standard."""
+
+    @pytest.fixture(autouse=True)
+    def _no_env_level(self, monkeypatch) -> None:
+        monkeypatch.delenv("WEEVR_LOG_LEVEL", raising=False)
 
     def _ctx(self, project: Path, **kwargs) -> Context:
         mock_spark = MagicMock(spec=SparkSession)
-        return Context(spark=mock_spark, project=str(project), **kwargs)
+        if "log_level" not in kwargs:
+            return Context(spark=mock_spark, project=str(project), **kwargs)
+        with pytest.warns(DeprecationWarning, match="telemetry.level"):
+            return Context(spark=mock_spark, project=str(project), **kwargs)
 
     @staticmethod
     def _patch_modes(monkeypatch, ctx: Context, seen_levels: list) -> None:
@@ -1839,15 +1850,13 @@ class TestLogLevelWiring:
 
     def test_invalid_argument_still_raises(self) -> None:
         mock_spark = MagicMock(spec=SparkSession)
-        with pytest.raises(ValueError, match="log_level"):
+        with pytest.raises(ValueError, match="log_level"), pytest.warns(DeprecationWarning):
             Context(spark=mock_spark, project="dummy", log_level="nope")
 
     @pytest.mark.parametrize("mode", ["execute", "validate", "plan", "preview"])
     def test_yaml_applies_in_every_mode(self, tmp_path: Path, monkeypatch, mode: str) -> None:
         """Effective YAML level is applied before mode dispatch, all modes."""
-        project = _stub_execution_project(
-            tmp_path, weave_extra="execution:\n  log_level: minimal\n"
-        )
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project)
         seen: list = []
         self._patch_modes(monkeypatch, ctx, seen)
@@ -1859,9 +1868,7 @@ class TestLogLevelWiring:
 
     @pytest.mark.parametrize("mode", ["execute", "validate", "plan", "preview"])
     def test_argument_beats_yaml(self, tmp_path: Path, monkeypatch, mode: str) -> None:
-        project = _stub_execution_project(
-            tmp_path, weave_extra="execution:\n  log_level: minimal\n"
-        )
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project, log_level="verbose")
         seen: list = []
         self._patch_modes(monkeypatch, ctx, seen)
@@ -1882,7 +1889,7 @@ class TestLogLevelWiring:
         assert [lv.value for lv in seen] == ["standard"]
 
     def test_loom_yaml_level_applies(self, tmp_path: Path, monkeypatch) -> None:
-        project = _stub_execution_project(tmp_path, loom_extra="execution:\n  log_level: debug\n")
+        project = _stub_execution_project(tmp_path, loom_extra="telemetry:\n  level: debug\n")
         ctx = self._ctx(project)
         seen: list = []
         self._patch_modes(monkeypatch, ctx, seen)
@@ -1891,24 +1898,20 @@ class TestLogLevelWiring:
 
         assert [lv.value for lv in seen] == ["debug"]
 
-    def test_thread_scoped_yaml_never_applies(self, tmp_path: Path, monkeypatch) -> None:
-        """Standalone thread runs: argument > standard only (DEC-003)."""
-        project = _stub_execution_project(
-            tmp_path, thread_extra="execution:\n  log_level: minimal\n"
-        )
+    def test_thread_yaml_applies_to_a_standalone_thread(self, tmp_path: Path, monkeypatch) -> None:
+        """A standalone thread run uses the thread's own telemetry.level."""
+        project = _stub_execution_project(tmp_path, thread_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project)
         seen: list = []
         self._patch_modes(monkeypatch, ctx, seen)
 
         ctx.run("threads/stub.thread", mode="validate")
 
-        assert [lv.value for lv in seen] == ["standard"]
+        assert [lv.value for lv in seen] == ["minimal"]
 
     def test_load_applies_effective_level(self, tmp_path: Path) -> None:
         """load() applies the effective YAML level, same as run()."""
-        project = _stub_execution_project(
-            tmp_path, weave_extra="execution:\n  log_level: minimal\n"
-        )
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project)
 
         ctx.load("stub.weave")
@@ -1916,19 +1919,92 @@ class TestLogLevelWiring:
         assert ctx.log_level.value == "minimal"
 
     def test_load_argument_still_beats_yaml(self, tmp_path: Path) -> None:
-        project = _stub_execution_project(
-            tmp_path, weave_extra="execution:\n  log_level: minimal\n"
-        )
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project, log_level="verbose")
 
         ctx.load("stub.weave")
 
         assert ctx.log_level.value == "verbose"
 
+    def test_environment_beats_yaml(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", "debug")
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
+        ctx = self._ctx(project)
+        seen: list = []
+        self._patch_modes(monkeypatch, ctx, seen)
+
+        ctx.run("stub.weave", mode="validate")
+
+        assert [lv.value for lv in seen] == ["debug"]
+
+    def test_argument_beats_environment(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", "debug")
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
+        ctx = self._ctx(project, log_level="verbose")
+        seen: list = []
+        self._patch_modes(monkeypatch, ctx, seen)
+
+        ctx.run("stub.weave", mode="validate")
+
+        assert [lv.value for lv in seen] == ["verbose"]
+
+    def test_environment_level_is_case_insensitive(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", " Verbose ")
+        ctx = self._ctx(_stub_execution_project(tmp_path))
+        assert ctx.log_level.value == "verbose"
+
+    def test_empty_environment_is_unset(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", "")
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
+        ctx = self._ctx(project)
+        ctx.load("stub.weave")
+        assert ctx.log_level.value == "minimal"
+
+    def test_invalid_environment_raises(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", "loud")
+        with pytest.raises(ValueError, match="WEEVR_LOG_LEVEL"):
+            self._ctx(_stub_execution_project(tmp_path))
+
+    def test_project_level_applies(self, tmp_path: Path, monkeypatch) -> None:
+        project = _stub_execution_project(tmp_path)
+        (project / "weevr.yaml").write_text(
+            (project / "weevr.yaml").read_text() + "telemetry:\n  level: verbose\n"
+        )
+        ctx = self._ctx(project)
+        ctx.load("stub.weave")
+        assert ctx.log_level.value == "verbose"
+
+    def test_no_argument_no_deprecation_warning(self, tmp_path: Path) -> None:
+        import warnings as warnings_module
+
+        with warnings_module.catch_warnings():
+            warnings_module.simplefilter("error", DeprecationWarning)
+            self._ctx(_stub_execution_project(tmp_path))
+
 
 # ---------------------------------------------------------------------------
 # Trace gating — standalone weave and thread runs
 # ---------------------------------------------------------------------------
+
+
+class _Sink:
+    """A sink that keeps every record."""
+
+    name = "keeping"
+    level = "debug"
+
+    def __init__(self) -> None:
+        self.records: list[Any] = []
+
+    def open(self, run: Any) -> None:
+        """Ignore the run identity."""
+
+    def emit(self, record: Any) -> None:
+        """Keep the record."""
+        self.records.append(record)
+
+    def close(self, summary: Any) -> None:
+        """Ignore the summary."""
 
 
 class TestStandaloneTraceGating:
@@ -1955,10 +2031,10 @@ class TestStandaloneTraceGating:
         )
 
     @patch("weevr.context.execute_weave")
-    def test_standalone_weave_trace_false_creates_no_collector(
+    def test_standalone_weave_spans_false_creates_no_collector(
         self, mock_weave, tmp_path: Path
     ) -> None:
-        project = _stub_execution_project(tmp_path, weave_extra="execution:\n  trace: false\n")
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  spans: false\n")
         mock_weave.return_value = self._weave_result()
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(spark=mock_spark, project=str(project))
@@ -1982,10 +2058,8 @@ class TestStandaloneTraceGating:
         assert mock_weave.call_args.kwargs["collector"] is not None
 
     @patch("weevr.context.execute_thread")
-    def test_standalone_thread_always_traces(self, mock_thread, tmp_path: Path) -> None:
-        """Thread-scoped execution is unapplied — even trace: false in the
-        thread's own block never suppresses the collector (DEC-003)."""
-        project = _stub_execution_project(tmp_path, thread_extra="execution:\n  trace: false\n")
+    def test_standalone_thread_collects_spans_by_default(self, mock_thread, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path)
         mock_thread.return_value = self._thread_result()
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(spark=mock_spark, project=str(project))
@@ -1994,6 +2068,108 @@ class TestStandaloneTraceGating:
 
         assert result.status == "success"
         assert mock_thread.call_args.kwargs["collector"] is not None
+
+    @patch("weevr.context.execute_thread")
+    def test_standalone_thread_spans_false_creates_no_collector(
+        self, mock_thread, tmp_path: Path
+    ) -> None:
+        project = _stub_execution_project(tmp_path, thread_extra="telemetry:\n  spans: false\n")
+        mock_thread.return_value = self._thread_result()
+        mock_spark = MagicMock(spec=SparkSession)
+        ctx = Context(spark=mock_spark, project=str(project))
+
+        result = ctx.run("threads/stub.thread")
+
+        assert result.status == "success"
+        assert result.telemetry is None
+        assert mock_thread.call_args.kwargs["collector"] is None
+
+    @patch("weevr.context.execute_weave")
+    def test_spans_false_with_sinks_still_streams(self, mock_weave, tmp_path: Path) -> None:
+        """With spans off, a run with sinks keeps a collector carrying the dispatcher."""
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  spans: false\n")
+        mock_weave.return_value = self._weave_result()
+        sink = _Sink()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink])
+
+        result = ctx.run("stub.weave")
+
+        assert result.telemetry is None
+        collector = mock_weave.call_args.kwargs["collector"]
+        assert collector is not None
+        assert collector.dispatch is not None
+
+
+class TestTelemetryBlockAtRunTime:
+    """The run reads the loaded config's telemetry: sinks beside the Context's, redaction."""
+
+    def _weave_result(self):
+        from weevr.engine.result import WeaveResult
+
+        return WeaveResult(
+            status="success",
+            weave_name="stub",
+            thread_results=[],
+            threads_skipped=[],
+            duration_ms=1,
+        )
+
+    @patch("weevr.context.execute_weave")
+    def test_context_sinks_receive_records_beside_resolved_sink_declarations(
+        self, mock_weave, tmp_path: Path
+    ) -> None:
+        project = _stub_execution_project(
+            tmp_path, weave_extra="telemetry:\n  sinks:\n    files:\n      type: file\n"
+        )
+        mock_weave.return_value = self._weave_result()
+        sink = _Sink()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink])
+
+        assert ctx.run("stub.weave").status == "success"
+
+        assert [r.event_name.value for r in sink.records][-1] == "run_completed"
+        assert set(ctx.load("stub.weave").document.telemetry.sinks or {}) == {"files"}
+
+    @patch("weevr.context.execute_weave")
+    def test_redaction_off_warns_once_on_the_result(self, mock_weave, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  redact: false\n")
+        mock_weave.return_value = self._weave_result()
+        sink = _Sink()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink])
+
+        result = ctx.run("stub.weave")
+
+        assert [d.code for d in result.run_level_diagnostics] == ["E123"]
+        assert [d.code for d in result.run_summary.diagnostics] == ["E123"]
+        streamed = [r.attributes.get("weevr.diagnostic.code") for r in sink.records]
+        assert streamed.count("E123") == 1
+
+    @patch("weevr.context.execute_weave")
+    def test_redaction_off_turns_the_sinks_redactor_off(self, mock_weave, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  redact: false\n")
+        mock_weave.return_value = self._weave_result()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[_Sink()])
+        seen: list[bool] = []
+
+        def _run_execute(loaded: Any, **kwargs: Any) -> RunResult:
+            seen.append(kwargs["dispatch"].redactor.enabled)
+            return RunResult(
+                status="success",
+                mode=ExecutionMode.EXECUTE,
+                config_type="weave",
+                config_name="stub",
+            )
+
+        with patch.object(ctx, "_run_execute", side_effect=_run_execute):
+            ctx.run("stub.weave")
+        assert seen == [False]
+
+    @patch("weevr.context.execute_weave")
+    def test_redaction_on_by_default(self, mock_weave, tmp_path: Path) -> None:
+        mock_weave.return_value = self._weave_result()
+        project = _stub_execution_project(tmp_path)
+        result = Context(spark=MagicMock(spec=SparkSession), project=str(project)).run("stub.weave")
+        assert "E123" not in [d.code for d in result.run_level_diagnostics]
 
 
 # ---------------------------------------------------------------------------
@@ -2020,19 +2196,19 @@ class TestExecutionScopeWarnings:
 
     def test_authored_thread_block_warns(self, tmp_path: Path, caplog) -> None:
         project = _stub_execution_project(
-            tmp_path, thread_extra="execution:\n  log_level: minimal\n"
+            tmp_path, thread_extra="execution:\n  capture_samples: true\n"
         )
         warnings = self._run_validate(project, "stub.loom", caplog)
         assert any("stub" in w and "execution block" in w for w in warnings)
 
-    def test_trace_true_under_traceless_loom_warns(self, tmp_path: Path, caplog) -> None:
+    def test_spans_true_under_a_spanless_loom_warns(self, tmp_path: Path, caplog) -> None:
         project = _stub_execution_project(
             tmp_path,
-            loom_extra="execution:\n  trace: false\n",
-            weave_extra="execution:\n  trace: true\n",
+            loom_extra="telemetry:\n  spans: false\n",
+            weave_extra="telemetry:\n  spans: true\n",
         )
         warnings = self._run_validate(project, "stub.loom", caplog)
-        assert any("trace: true" in w and "stub" in w for w in warnings)
+        assert any("spans: true" in w and "stub" in w for w in warnings)
 
     def test_clean_project_warns_nothing(self, tmp_path: Path, caplog) -> None:
         project = _stub_execution_project(tmp_path)
@@ -2060,16 +2236,18 @@ class TestExecutionScopeWarnings:
     def test_standalone_weave_run_warns_for_authored_thread_block(
         self, tmp_path: Path, caplog
     ) -> None:
-        project = _stub_execution_project(tmp_path, thread_extra="execution:\n  trace: false\n")
+        project = _stub_execution_project(
+            tmp_path, thread_extra="execution:\n  capture_samples: true\n"
+        )
         warnings = self._run_validate(project, "stub.weave", caplog)
-        assert any("execution block" in w and "trace" in w for w in warnings)
+        assert any("execution block" in w and "capture_samples" in w for w in warnings)
 
     def test_standalone_thread_run_warns_for_own_block(self, tmp_path: Path, caplog) -> None:
         project = _stub_execution_project(
-            tmp_path, thread_extra="execution:\n  log_level: minimal\n"
+            tmp_path, thread_extra="execution:\n  max_parallel_threads: 2\n"
         )
         warnings = self._run_validate(project, "threads/stub.thread", caplog)
-        assert any("execution block" in w and "log_level" in w for w in warnings)
+        assert any("execution block" in w and "max_parallel_threads" in w for w in warnings)
 
 
 def _sample_without_pandas(monkeypatch: pytest.MonkeyPatch) -> None:

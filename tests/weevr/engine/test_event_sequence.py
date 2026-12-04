@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -253,3 +254,66 @@ def test_a_node_record_failure_never_fails_the_run(spark: SparkSession, project:
     events = {r.event_name for r in sink.records}
     assert EventName.NODE_STARTED not in events
     assert EventName.ACTION_COMPLETED in events
+
+
+def _project_with(project: Path, dest: Path, telemetry: str) -> Path:
+    """A copy of the event project whose ``weevr.yaml`` declares ``telemetry``."""
+    shutil.copytree(project, dest)
+    (dest / "weevr.yaml").write_text(
+        (project / "weevr.yaml").read_text(encoding="utf-8") + telemetry, encoding="utf-8"
+    )
+    return dest
+
+
+@pytest.mark.parametrize("root", list(ROOTS))
+def test_spans_off_streams_the_same_records_without_a_tree(
+    spark: SparkSession,
+    project: Path,
+    runs: dict[tuple[str, str], Any],
+    tmp_path: Path,
+    root: str,
+) -> None:
+    spanless = _project_with(project, tmp_path / "spanless.weevr", "telemetry:\n  spans: false\n")
+    sink = RecordingSink()
+    result = Context(spark, str(spanless), sinks=[sink]).run(ROOTS[root])
+    assert result.status == "success"
+    assert result.telemetry is None
+    expected = [_row(r) for r in runs[(root, "execute")]["sink"].records]
+    assert [_row(r) for r in sink.records] == expected
+
+
+def test_a_spanless_weave_under_a_loom_with_spans_still_streams(
+    spark: SparkSession, project: Path, runs: dict[tuple[str, str], Any], tmp_path: Path
+) -> None:
+    root = _project_with(project, tmp_path / "weave_spanless.weevr", "")
+    weave = root / "w.weave"
+    weave.write_text(
+        weave.read_text(encoding="utf-8") + "telemetry:\n  spans: false\n", encoding="utf-8"
+    )
+    sink = RecordingSink()
+    result = Context(spark, str(root), sinks=[sink]).run("l.loom")
+    assert result.status == "success"
+    assert result.telemetry is not None
+    assert result.telemetry.root.weaves == {}
+    expected = [_row(r) for r in runs[("loom", "execute")]["sink"].records]
+    assert [_row(r) for r in sink.records] == expected
+
+
+@pytest.mark.parametrize("mode", ["execute", "validate"])
+def test_redaction_off_streams_one_warning(
+    spark: SparkSession, project: Path, tmp_path: Path, mode: str
+) -> None:
+    root = _project_with(project, tmp_path / "unredacted.weevr", "telemetry:\n  redact: false\n")
+    sink = RecordingSink()
+    result = Context(spark, str(root), sinks=[sink]).run("w.weave", mode=mode)
+    streamed = [r for r in sink.records if r.attributes.get("weevr.diagnostic.code") == "E123"]
+    assert len(streamed) == 1
+    assert [d.code for d in result._run_time_diagnostics()].count("E123") == 1
+    if mode == "execute":
+        assert "E123" in [d.code for d in result.run_summary.diagnostics]
+
+
+def test_redaction_on_raises_no_warning(runs: dict[tuple[str, str], Any]) -> None:
+    for run in runs.values():
+        codes = [r.attributes.get("weevr.diagnostic.code") for r in run["sink"].records]
+        assert "E123" not in codes

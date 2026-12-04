@@ -89,5 +89,5 @@ post_steps:
     message: "Pipeline completed at ${var.batch_ts}"
     level: info
 
-execution:
-  log_level: verbose
+telemetry:
+  level: verbose

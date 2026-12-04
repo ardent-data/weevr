@@ -25,9 +25,8 @@ checking a record is caught at each entry point, logged at ERROR once per
 entry point (then at DEBUG), and the run goes on. Records no sink's level
 admits are not built at all (:meth:`SinkDispatcher.wants`).
 
-A scope that records no spans (``execution.trace: false``) reports no nodes
-or actions; ``run_started``, ``run_completed`` and the run's diagnostics
-still flow.
+A scope whose ``telemetry.spans`` is off still reports its nodes and actions:
+it runs on a collector of its own whose spans no tree keeps.
 """
 
 from __future__ import annotations
@@ -170,6 +169,19 @@ class SinkDispatcher:
     def trace_id(self) -> str:
         """The run's trace id."""
         return self._trace_id
+
+    @property
+    def redactor(self) -> Redactor:
+        """The run's redactor, applied to every record."""
+        return self._redactor
+
+    def set_redactor(self, redactor: Redactor) -> None:
+        """Replace the run's redactor once its config is loaded and its ``redact`` setting known.
+
+        Records emitted earlier (``run_started``) were ruled with the
+        redactor the run opened with, which redacts.
+        """
+        self._redactor = redactor
 
     @property
     def sink_errors(self) -> int:

@@ -115,6 +115,7 @@
     "pre_steps": null,
     "qualified_key": "forms.loom",
     "strict_params": null,
+    "telemetry": null,
     "variables": {
       "loom_var": {
         "default": "a",
@@ -214,6 +215,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/conv.thread",
         "validations": null,
         "variables": null,
@@ -366,6 +368,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/base.thread",
         "validations": null,
         "variables": {
@@ -472,6 +475,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": null,
         "validations": null,
         "variables": null,
@@ -565,6 +569,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/template.thread",
         "validations": null,
         "variables": null,
@@ -658,6 +663,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/template.thread",
         "validations": null,
         "variables": null,
@@ -746,6 +752,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": null,
         "validations": null,
         "variables": null,
@@ -1815,6 +1822,7 @@
       "pre_steps": null,
       "qualified_key": "conv.weave",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,
@@ -1904,6 +1912,7 @@
       "pre_steps": null,
       "qualified_key": "weaves/core.weave",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,
@@ -1996,6 +2005,7 @@
       "pre_steps": null,
       "qualified_key": "inline_w",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,
