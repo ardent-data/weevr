@@ -182,6 +182,22 @@ class TestDescendants:
         collector, _ = self._tree()
         assert collector.descendants("f" * 16) == []
 
+    def test_spans_added_after_a_lookup_are_seen(self) -> None:
+        collector, ids = self._tree()
+        assert [s.name for s in collector.descendants(ids["cte"])] == []
+        late = collector.start_span("late", ids["cte"])
+        collector.add_span(late.finish())
+        assert [s.name for s in collector.descendants(ids["cte"])] == ["late"]
+
+    def test_spans_merged_after_a_lookup_are_seen(self) -> None:
+        collector, ids = self._tree()
+        assert [s.name for s in collector.descendants(ids["thread"])] == ["cte"]
+        other = SpanCollector(collector.trace_id)
+        merged = other.start_span("merged", ids["thread"])
+        other.add_span(merged.finish())
+        collector.merge(other)
+        assert [s.name for s in collector.descendants(ids["thread"])] == ["cte", "merged"]
+
 
 class TestActionSpan:
     def test_records_an_ok_child_span_with_attributes(self) -> None:
