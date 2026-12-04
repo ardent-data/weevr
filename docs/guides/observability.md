@@ -174,10 +174,10 @@ them (loom, weave or thread); each tree node keeps its spans in its
 | Span | Where | Attributes |
 |------|-------|------------|
 | `read:<alias>` | A source read, a secondary source, an on-demand lookup read, a CDC change window | `weevr.source.alias`, `weevr.source.type`, `weevr.load.mode` (`weevr.lookup.name` for a lookup-bound source) |
-| `lookup:materialize:<name>` | A materialized lookup is read and cached | `lookup.name`, `lookup.strategy`, `lookup.row_count`, ... |
-| `column_set:resolve:<name>` | A column set is resolved | `column_set.name`, `column_set.source_type`, ... |
-| `cte:<name>` | A `with:` sub-pipeline is counted | `from`, `step_count`, `row_count` |
-| `hook:<phase>:<type>[:<name>]` | A pre or post hook step | `hook.phase`, `hook.step_type`, `hook.step_index`, `hook.step_name` |
+| `lookup:materialize:<name>` | A materialized lookup is read and cached | `weevr.lookup.name`, `weevr.lookup.strategy`, `weevr.lookup.row_count`, ... |
+| `column_set:resolve:<name>` | A column set is resolved | `weevr.column_set.name`, `weevr.column_set.source_type`, ... |
+| `cte:<name>` | A `with:` sub-pipeline is counted | `weevr.cte.from`, `weevr.cte.step_count`, `weevr.cte.row_count` |
+| `hook:<phase>:<type>[:<name>]` | A pre or post hook step | `weevr.hook.phase`, `weevr.hook.step_type`, `weevr.hook.step_index`, `weevr.hook.step_name` |
 | `validation` | Validation rules are evaluated and quarantine rows written | `weevr.validation.rule_count`, `weevr.rows.quarantined` |
 | `write` | The target write or merge (standard, dimension or CDC) | `weevr.write.mode`, `weevr.write.route`, `weevr.rows.written` |
 | `export:<name>` | An export is written | `weevr.export.name`, `weevr.export.type`, `weevr.export.status` |

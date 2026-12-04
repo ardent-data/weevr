@@ -150,7 +150,7 @@ When a thread is loaded from a template, its `template_ref`
 field records the original `.thread` file path. This
 appears in:
 
-- Telemetry span attributes (`thread.template_ref`)
+- Telemetry span attributes (`weevr.thread.template_ref`)
 - `explain()` output: `sap_adr6 (silver/sap_table.thread)`
 - Plan HTML table as a secondary label
 
