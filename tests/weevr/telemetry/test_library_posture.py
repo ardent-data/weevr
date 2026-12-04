@@ -17,6 +17,7 @@ from pyspark.sql import SparkSession
 from documents import write_document, write_project
 from weevr.context import Context
 from weevr.diagnostics import diagnostic
+from weevr.library_logging import attach_null_handler
 from weevr.model.execution import LogLevel
 from weevr.model.telemetry import TelemetryConfig
 from weevr.telemetry.dispatch import RECORDS_LOGGER, SinkDispatcher
@@ -109,7 +110,7 @@ class TestNoLoggingConfiguration:
 
         weevr_logger = logging.getLogger("weevr")
         assert len(weevr_logger.handlers) == 1
-        assert type(weevr_logger.handlers[0]) is logging.NullHandler
+        assert isinstance(weevr_logger.handlers[0], logging.NullHandler)
         assert weevr_logger.level == logging.NOTSET
         assert logging.getLogger().level == logging.WARNING
 
@@ -119,7 +120,8 @@ class TestNoLoggingConfiguration:
         ctx.run("w.weave", mode="plan")
         weevr_logger = logging.getLogger("weevr")
         assert weevr_logger.level == logging.NOTSET
-        assert [type(h) for h in weevr_logger.handlers] == [logging.NullHandler]
+        assert len(weevr_logger.handlers) == 1
+        assert isinstance(weevr_logger.handlers[0], logging.NullHandler)
 
     def test_no_sinks_means_no_output(self, tmp_path: Path, capfd: pytest.CaptureFixture) -> None:
         ctx = _context(_project(tmp_path))
@@ -139,7 +141,7 @@ if importlib.util.find_spec("weevr.context") is not None:
     raise SystemExit(0)
 importlib.import_module({module!r})
 weevr_logger = logging.getLogger("weevr")
-print([type(h).__name__ for h in weevr_logger.handlers], weevr_logger.level)
+print([isinstance(h, logging.NullHandler) for h in weevr_logger.handlers], weevr_logger.level)
 """
 
 CORE_SRC = Path(__file__).parents[3] / "packages" / "weevr-core" / "src"
@@ -161,6 +163,75 @@ CORE_ENTRY_POINTS = sorted(
 )
 
 
+class TestLibraryHandler:
+    """The one handler weevr attaches: a NullHandler that runs its filters and emits nothing."""
+
+    def test_attaching_twice_keeps_one_handler(self) -> None:
+        attach_null_handler()
+        attach_null_handler()
+        handlers = logging.getLogger("weevr").handlers
+        assert len(handlers) == 1
+        assert isinstance(handlers[0], logging.NullHandler)
+
+    def test_a_reloaded_module_keeps_one_handler(self) -> None:
+        import importlib
+
+        import weevr.library_logging as library_logging
+
+        attach_null_handler()
+        reloaded = importlib.reload(library_logging)
+        try:
+            reloaded.attach_null_handler()
+            reloaded.library_handler()
+            handlers = logging.getLogger("weevr").handlers
+            assert len(handlers) == 1
+            assert isinstance(handlers[0], logging.NullHandler)
+        finally:
+            importlib.reload(library_logging)
+
+    def test_a_plain_null_handler_is_replaced_not_joined(self) -> None:
+        weevr_logger = logging.getLogger("weevr")
+        before = list(weevr_logger.handlers)
+        for handler in before:
+            weevr_logger.removeHandler(handler)
+        plain = logging.NullHandler()
+        weevr_logger.addHandler(plain)
+        try:
+            attach_null_handler()
+            handlers = list(weevr_logger.handlers)
+        finally:
+            for handler in list(weevr_logger.handlers):
+                weevr_logger.removeHandler(handler)
+            for handler in before:
+                weevr_logger.addHandler(handler)
+        assert len(handlers) == 1
+        assert handlers[0] is not plain
+        assert isinstance(handlers[0], logging.NullHandler)
+
+    def test_the_handler_runs_its_filters(self) -> None:
+        (handler,) = logging.getLogger("weevr").handlers
+        seen: list[logging.LogRecord] = []
+
+        def keep(record: logging.LogRecord) -> bool:
+            seen.append(record)
+            return True
+
+        handler.addFilter(keep)
+        try:
+            record = logging.makeLogRecord({"name": "weevr.x", "msg": "m"})
+            handler.handle(record)
+        finally:
+            handler.removeFilter(keep)
+        assert seen == [record]
+
+    def test_the_handler_emits_nothing(self, capfd: pytest.CaptureFixture) -> None:
+        weevr_logger = logging.getLogger("weevr.tests.library_handler")
+        weevr_logger.warning("only the library handler sees this")
+        weevr_logger.error("nor this")
+        captured = capfd.readouterr()
+        assert (captured.out, captured.err) == ("", "")
+
+
 class TestCoreOnlyInstall:
     """A weevr-core-only install (no engine wheel, no ``weevr/__init__.py``) gets it too."""
 
@@ -176,7 +247,7 @@ class TestCoreOnlyInstall:
         out = done.stdout.strip()
         if out == "ENGINE-PRESENT":
             pytest.skip("the engine wheel is installed alongside the core here")
-        assert out == "['NullHandler'] 0"
+        assert out == "[True] 0"
 
 
 class TestMirror:

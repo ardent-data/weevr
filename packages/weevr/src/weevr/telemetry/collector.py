@@ -8,6 +8,12 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from weevr.errors import failure_reason
+from weevr.telemetry.context import (
+    Attribution,
+    current_attribution,
+    reset_attribution,
+    set_attribution,
+)
 from weevr.telemetry.span import (
     ExecutionSpan,
     SpanEvent,
@@ -278,6 +284,9 @@ def action_span(
     Only ``Exception`` is caught: an interrupt (``KeyboardInterrupt``,
     ``SystemExit``) leaves the span unfinished, as the thread span does.
 
+    While the body runs, the span is the active span of the attribution
+    (:mod:`weevr.telemetry.context`); the previous one is put back on exit.
+
     Args:
         collector: The collector the span goes to; ``None`` records nothing.
         name: Span name, for example ``"read:orders"``.
@@ -294,6 +303,7 @@ def action_span(
     builder = collector.start_span(name, parent_span_id=parent_span_id)
     for key, value in (attributes or {}).items():
         builder.set_attribute(key, value)
+    token = set_attribution((current_attribution() or Attribution()).for_span(builder.span_id))
     try:
         yield builder
     except Exception as exc:
@@ -301,4 +311,7 @@ def action_span(
         builder.add_event("error", {"weevr.event.message": message})
         collector.add_span(builder.finish(SpanStatus.ERROR, message))
         raise
-    collector.add_span(builder.finish())
+    else:
+        collector.add_span(builder.finish())
+    finally:
+        reset_attribution(token)

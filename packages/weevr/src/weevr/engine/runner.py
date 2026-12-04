@@ -44,6 +44,12 @@ from weevr.model.weave import ConditionSpec, Weave
 from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.operations.pipeline._observations import ObservationReader
 from weevr.telemetry.collector import SpanCollector
+from weevr.telemetry.context import (
+    Attribution,
+    current_attribution,
+    restores_attribution,
+    set_attribution,
+)
 from weevr.telemetry.dispatch import SinkDispatcher
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import ColumnSetResult
@@ -166,6 +172,7 @@ def _thread_links(
     return links
 
 
+@restores_attribution
 def execute_weave(
     spark: SparkSession,
     plan: ExecutionPlan,
@@ -198,6 +205,10 @@ def execute_weave(
     group to a :class:`~concurrent.futures.ThreadPoolExecutor` for concurrent
     execution. Respects ``on_failure`` config on each thread and manages the
     cache lifecycle via :class:`~weevr.engine.cache_manager.CacheManager`.
+
+    The weave's attribution (:mod:`weevr.telemetry.context`) is set when its
+    span opens, handed to each thread it submits, and reset when the weave
+    returns or raises.
 
     When hooks are provided, the lifecycle is:
     1. Initialize ``VariableContext`` from ``variables``.
@@ -306,10 +317,19 @@ def execute_weave(
             f"weave:{span_name}", parent_span_id=parent_span_id
         )
         weave_span_id = weave_span_builder.span_id
-        if collector.dispatch is not None:
-            collector.dispatch.node_started(
-                "weave", weave_name or plan.weave_name, weave_span_id, parent_span_id
-            )
+    # The weave's attribution, reset when the weave returns or raises; each
+    # thread gets it explicitly, since pool workers don't inherit it.
+    weave_attribution = (current_attribution() or Attribution()).for_node(
+        "weave",
+        weave_name or plan.weave_name,
+        span_id=weave_span_id,
+        trace_id=collector.trace_id if collector is not None else None,
+    )
+    set_attribution(weave_attribution)
+    if collector is not None and collector.dispatch is not None and weave_span_id is not None:
+        collector.dispatch.node_started(
+            "weave", weave_name or plan.weave_name, weave_span_id, parent_span_id
+        )
 
     logger.debug("Starting weave '%s' — %d threads", plan.weave_name, len(plan.threads))
 
@@ -615,6 +635,7 @@ def execute_weave(
                                 ),
                                 scope=(thread_scopes or {}).get(name),
                                 observation=replace(thread_observation, links=tuple(thread_links)),
+                                attribution=weave_attribution,
                             )
                         ] = name
                     else:
@@ -644,6 +665,7 @@ def execute_weave(
                                 ),
                                 scope=(thread_scopes or {}).get(name),
                                 observation=thread_observation,
+                                attribution=weave_attribution,
                             )
                         ] = name
 
@@ -960,6 +982,7 @@ def _build_weave_telemetry(
     return _completed(node.model_copy(update={"measurements": node_measurements(node)}), collector)
 
 
+@restores_attribution
 def execute_loom(
     spark: SparkSession,
     loom: Loom,
@@ -978,6 +1001,9 @@ def execute_loom(
     :class:`~weevr.engine.planner.ExecutionPlan` for each, and executes them
     via :func:`execute_weave`. Creates a root span collector for telemetry
     and passes it through the execution tree.
+
+    The loom's attribution (:mod:`weevr.telemetry.context`) is set when its
+    span opens and reset when the loom returns or raises.
 
     Args:
         spark: Active SparkSession.
@@ -1035,8 +1061,17 @@ def execute_loom(
     if collector is not None:
         loom_span_builder = collector.start_span(f"loom:{loom_span_label}")
         loom_span_id = loom_span_builder.span_id
-        if dispatch is not None:
-            dispatch.node_started("loom", loom.name, loom_span_id, None)
+    # Reset when the loom returns or raises.
+    set_attribution(
+        (current_attribution() or Attribution()).for_node(
+            "loom",
+            loom.name,
+            span_id=loom_span_id,
+            trace_id=collector.trace_id if collector is not None else None,
+        )
+    )
+    if dispatch is not None and loom_span_id is not None:
+        dispatch.node_started("loom", loom.name, loom_span_id, None)
 
     logger.debug("Starting loom '%s' — %d weaves", loom.name, len(loom.weaves))
 
