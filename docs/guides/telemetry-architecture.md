@@ -196,7 +196,9 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 | `telemetry/summary.py` | weevr-core | `RunSummary` and its rollup models (`ThreadRollup`, `WeaveRollup`, `RunTotals`) |
 | `telemetry/provenance.py` | weevr-core | Copies load-time param and registry provenance (names and locations, never values) onto the tree |
 | `telemetry/results.py` | weevr-core | `ValidationResult`, `AssertionResult`, `AssertionStatus`, `ExportResult`, `ColumnSetResult` |
-| `telemetry/events.py` | weevr-core | `LogEvent` model, `create_log_event` factory |
+| `telemetry/record.py` | weevr-core | `TelemetryRecord` (the OTel `LogRecord` mirror), the event vocabulary `EventName` and its specs `EVENTS`, stability markers, `SeverityNumber` |
+| `telemetry/serialize.py` | weevr-core | `to_json_line` / `from_json_line`, the JSON-line form every text sink shares |
+| `telemetry/measurement.py` | weevr-core | `Measurement` and `InstrumentKind`: metric values carried on tree nodes and records |
 
 ## Design decisions
 
