@@ -18,7 +18,14 @@ from weevr.model.pipeline import DeriveStep, FilterStep, ResolveStep
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import AssertionResult, ExportResult, ValidationResult
 from weevr.telemetry.span import ExecutionSpan, InstrumentationScope, Resource, SpanStatus
-from weevr.telemetry.tree import LoomNode, RunTelemetry, StepRecord, ThreadNode, WeaveNode
+from weevr.telemetry.tree import (
+    LoomNode,
+    RunTelemetry,
+    StepRecord,
+    ThreadNode,
+    WeaveNode,
+    _step_label,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = STORED_RUN
@@ -162,6 +169,13 @@ class TestStepRecord:
         assert record.label == "customer_sk"
         assert "where" not in record.settings
         assert record.settings["lookup"] == "dim"
+
+    def test_label_names_list_of_dict_items_instead_of_reprs(self) -> None:
+        label = _step_label(
+            "window", {"functions": [{"name": "rn", "expr": "row_number()"}, {"name": "tot"}]}
+        )
+        assert label == "rn, tot"
+        assert "{" not in _step_label("window", {"functions": [{"expr": "row_number()"}]})
 
     def test_planned_long_label_is_shortened(self) -> None:
         step = FilterStep.model_validate({"filter": {"expr": "x = '" + "y" * 200 + "'"}})

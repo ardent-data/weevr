@@ -12,6 +12,7 @@ from pyspark.sql import functions as F
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.planner import resolve_lookup_names
+from weevr.errors import failure_reason
 from weevr.errors.exceptions import LookupResolutionError
 from weevr.model.lookup import Lookup
 from weevr.model.source import Source
@@ -359,8 +360,9 @@ def materialize_lookups(
 
         except Exception as exc:
             if span:
-                span.add_event("error", {"message": str(exc)})
-                collector.add_span(span.finish(SpanStatus.ERROR, str(exc)))  # type: ignore[union-attr]
+                reason = failure_reason(exc)
+                span.add_event("error", {"message": reason})
+                collector.add_span(span.finish(SpanStatus.ERROR, reason))  # type: ignore[union-attr]
             if isinstance(exc, LookupResolutionError):
                 raise
             raise LookupResolutionError(
@@ -487,7 +489,6 @@ def resolve_named_lookups(
             spark,
             registry,
             uk_memo,
-            read_label=name,
             collector=collector,
             parent_span_id=parent_span_id,
         )
@@ -561,17 +562,19 @@ def _lookup_frame(
     registry: ConnectionRegistry | None,
     uk_memo: UniqueKeyMemo | None,
     *,
-    read_label: str,
+    read_label: str | None = None,
     collector: SpanCollector | None = None,
     parent_span_id: str | None = None,
 ) -> DataFrame:
     """The cached frame for a lookup, else an on-demand read through its narrow pipeline.
 
     The on-demand read (with its unique-key check) is a ``read:<read_label>``
-    span; a cached frame is no read and has none.
+    span (*read_label* defaults to the lookup name); a cached frame is no read and
+    has none.
     """
     if lookup_name in cached_dfs:
         return cached_dfs[lookup_name]
+    read_label = read_label or lookup_name
     attributes = {"weevr.source.alias": read_label, "weevr.lookup.name": lookup_name}
     if lookup_def.source.type is not None:
         attributes["weevr.source.type"] = lookup_def.source.type

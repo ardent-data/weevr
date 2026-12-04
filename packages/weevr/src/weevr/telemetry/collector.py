@@ -4,6 +4,7 @@ from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
+from weevr.errors import failure_reason
 from weevr.telemetry.span import (
     ExecutionSpan,
     SpanEvent,
@@ -129,6 +130,7 @@ class SpanCollector:
         self._trace_id = trace_id
         self._run_attributes = dict(run_attributes or {})
         self._spans: list[ExecutionSpan] = []
+        self._children_index: tuple[int, dict[str, list[ExecutionSpan]]] | None = None
 
     @property
     def trace_id(self) -> str:
@@ -172,6 +174,22 @@ class SpanCollector:
         """Return all collected spans."""
         return list(self._spans)
 
+    def _by_parent(self) -> dict[str, list[ExecutionSpan]]:
+        """Return the spans grouped by parent span id, rebuilt only when spans were added.
+
+        Spans are only ever appended (``add_span``, ``merge``), so the span count
+        identifies the collector state the index was built for.
+        """
+        cached = self._children_index
+        if cached is not None and cached[0] == len(self._spans):
+            return cached[1]
+        by_parent: dict[str, list[ExecutionSpan]] = {}
+        for span in self._spans:
+            if span.parent_span_id is not None:
+                by_parent.setdefault(span.parent_span_id, []).append(span)
+        self._children_index = (len(self._spans), by_parent)
+        return by_parent
+
     def descendants(
         self, span_id: str, exclude: Collection[str] = frozenset()
     ) -> list[ExecutionSpan]:
@@ -189,10 +207,7 @@ class SpanCollector:
             Every collected span with *span_id* as an ancestor, except the
             excluded subtrees.
         """
-        by_parent: dict[str, list[ExecutionSpan]] = {}
-        for span in self._spans:
-            if span.parent_span_id is not None:
-                by_parent.setdefault(span.parent_span_id, []).append(span)
+        by_parent = self._by_parent()
         found: set[str] = set()
         pending = [span_id]
         while pending:
@@ -241,7 +256,7 @@ def action_span(
     try:
         yield builder
     except Exception as exc:
-        message = str(exc) or type(exc).__name__
+        message = failure_reason(exc)
         builder.add_event("error", {"message": message})
         collector.add_span(builder.finish(SpanStatus.ERROR, message))
         raise

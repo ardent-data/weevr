@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.param_types import param_text
 from weevr.engine.variables import VariableContext
+from weevr.errors import failure_reason
 from weevr.errors.exceptions import ExecutionError, HookError
 from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
 from weevr.operations.gates import (
@@ -341,7 +342,9 @@ def run_hook_steps(
             else:
                 span_status = SpanStatus.ERROR
                 span.add_event("error", {"message": error_msg or ""})
-            message = (error_msg or "") if span_status == SpanStatus.ERROR else None
+            message = None
+            if span_status == SpanStatus.ERROR:
+                message = failure_reason(failure) if failure is not None else (error_msg or "")
             collector.add_span(span.finish(span_status, message))  # type: ignore[union-attr]
 
         result = HookResult(

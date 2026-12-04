@@ -518,3 +518,5 @@ class TestFailureDiagnostics:
 
         assert failure_reason(ValueError("first\nsecond")) == "first"
         assert failure_reason(KeyboardInterrupt()) == "KeyboardInterrupt"
+        assert failure_reason(ValueError("\n  spark summary\ndetail")) == "spark summary"
+        assert failure_reason(ValueError("  \n")) == "ValueError"

@@ -11,6 +11,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import StringType, StructField, StructType
 
 from weevr.config.connection_registry import ConnectionRegistry
+from weevr.errors import failure_reason
 from weevr.errors.exceptions import ConfigError, ExecutionError
 from weevr.model.column_set import ColumnSet
 from weevr.model.source import Source
@@ -89,8 +90,9 @@ def resolve_column_set(
 
     except Exception as exc:
         if span:
-            span.add_event("error", {"message": str(exc)})
-            collector.add_span(span.finish(SpanStatus.ERROR, str(exc)))  # type: ignore[union-attr]
+            reason = failure_reason(exc)
+            span.add_event("error", {"message": reason})
+            collector.add_span(span.finish(SpanStatus.ERROR, reason))  # type: ignore[union-attr]
         raise
 
 

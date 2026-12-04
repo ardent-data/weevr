@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,7 +55,11 @@ from weevr.operations.audit import build_sources_json, inject_audit_columns
 from weevr.operations.dimension import DimensionMergeBuilder, execute_dimension_merge
 from weevr.operations.drift import handle_drift
 from weevr.operations.exports import resolve_exports, write_export
-from weevr.operations.fact import check_fact_sentinels, validate_fact_schema
+from weevr.operations.fact import (
+    check_fact_sentinels,
+    sentinel_check_failed,
+    validate_fact_schema,
+)
 from weevr.operations.hashing import compute_dimension_keys, compute_keys
 from weevr.operations.naming import normalize_columns
 from weevr.operations.pipeline import LookupMeta, ObservationRegistry, run_pipeline
@@ -349,7 +353,7 @@ def execute_thread(
                     registry=registry,
                 )
         except Exception as exc:
-            _finish_error_span(span_builder, collector, str(exc) or type(exc).__name__)
+            _finish_error_span(span_builder, collector, failure_reason(exc))
             raise
 
         # Baseline for row_count_delta post-steps, before the core pipeline runs.
@@ -472,34 +476,44 @@ def execute_thread(
                 capture_samples=capture_samples,
                 cleanup=cleanup,
             )
-            if thread.target.dimension is not None and shaped.dim_builder is not None:
+            # The route and its writer are decided together, so the span's route
+            # attribute always names the branch taken.
+            dim_builder = shaped.dim_builder
+            cdc_config = thread.load.cdc if thread.load is not None else None
+            if thread.target.dimension is not None and dim_builder is not None:
                 route = "dimension"
-            elif load_mode == "cdc" and thread.load is not None and thread.load.cdc is not None:
+
+                def write_route() -> _WriteOutcome:
+                    return _write_dimension(
+                        spark,
+                        thread,
+                        shaped.df,
+                        dim_builder,
+                        write_ctx,
+                        rows_quarantined=shaped.rows_quarantined,
+                        rows_after_transforms=transformed.rows_after_transforms,
+                    )
+
+            elif load_mode == "cdc" and thread.load is not None and cdc_config is not None:
                 route = "cdc"
+                load = thread.load
+
+                def write_route() -> _WriteOutcome:
+                    return _write_cdc(spark, thread, shaped.df, load, cdc_config, write_ctx)
+
             else:
                 route = "standard"
+
+                def write_route() -> _WriteOutcome:
+                    return _write_standard(spark, thread, shaped.df, write_ctx)
+
             with action_span(
                 collector,
                 "write",
                 thread_span_id,
                 {"weevr.write.mode": write_mode, "weevr.write.route": route},
             ) as write_span:
-                if route == "dimension" and shaped.dim_builder is not None:
-                    written = _write_dimension(
-                        spark,
-                        thread,
-                        shaped.df,
-                        shaped.dim_builder,
-                        write_ctx,
-                        rows_quarantined=shaped.rows_quarantined,
-                        rows_after_transforms=transformed.rows_after_transforms,
-                    )
-                elif route == "cdc" and thread.load is not None and thread.load.cdc is not None:
-                    written = _write_cdc(
-                        spark, thread, shaped.df, thread.load, thread.load.cdc, write_ctx
-                    )
-                else:
-                    written = _write_standard(spark, thread, shaped.df, write_ctx)
+                written = write_route()
                 if write_span is not None and written.rows_written is not None:
                     write_span.set_attribute("weevr.rows.written", written.rows_written)
 
@@ -537,12 +551,7 @@ def execute_thread(
                 assertions = evaluate_assertions(spark, thread.assertions, target_path)
                 assertion_results = assertions.results
                 # E111 on the thread's node, prefixed so the message names the thread.
-                thread_diagnostics.extend(
-                    replace(
-                        found, message=f"Thread '{thread.name}': {found.message}", node=node_path
-                    )
-                    for found in assertions.diagnostics
-                )
+                thread_diagnostics.extend(_for_thread(thread, node_path, assertions.diagnostics))
 
             # Step 16 — write exports (secondary outputs)
             export_results: list[ExportResult] = []
@@ -640,17 +649,17 @@ def execute_thread(
             )
 
         except DataValidationError as exc:
-            _finish_error_span(span_builder, collector, str(exc))
+            _finish_error_span(span_builder, collector, failure_reason(exc))
             raise
 
         except (WarpEnforcementError, SchemaDriftError) as exc:
-            _finish_error_span(span_builder, collector, str(exc))
+            _finish_error_span(span_builder, collector, failure_reason(exc))
             if exc.thread_name is None:
                 exc.thread_name = thread.name
             raise
 
         except ExecutionError as exc:
-            _finish_error_span(span_builder, collector, str(exc))
+            _finish_error_span(span_builder, collector, failure_reason(exc))
             if exc.thread_name is None:
                 raise ExecutionError(
                     exc.message,
@@ -663,7 +672,7 @@ def execute_thread(
                 ) from exc
             raise
         except Exception as exc:
-            _finish_error_span(span_builder, collector, f"{type(exc).__name__}: {exc}")
+            _finish_error_span(span_builder, collector, failure_reason(exc))
             message = f"Thread '{thread.name}' failed unexpectedly"
             # The diagnostic stands alone: it names the underlying reason, not just the failure.
             reason = failure_reason(exc)
@@ -1355,14 +1364,9 @@ def _validate_and_key(
             outcome = validate_dataframe(df, thread.validations)
             validation_results = outcome.validation_results
             # Q202 on the thread's node, prefixed so the message names the thread.
-            unapplied = [
-                replace(
-                    found,
-                    message=f"Thread '{thread.name}': {found.message}",
-                    node=thread.qualified_key or thread.name,
-                )
-                for found in outcome.diagnostics
-            ]
+            unapplied = _for_thread(
+                thread, thread.qualified_key or thread.name, outcome.diagnostics
+            )
 
             if outcome.has_fatal:
                 raise DataValidationError(
@@ -1699,13 +1703,7 @@ def _run_post_write_checks(
                 thread.name,
                 exc_info=True,
             )
-            found = [
-                diagnostic(
-                    "E124",
-                    f"FK sentinel advisory check could not run: {failure_reason(exc)}",
-                    expected=[type(exc).__name__],
-                )
-            ]
+            found = [sentinel_check_failed(exc)]
 
     # Auto-generate warp after successful write (all paths)
     if thread.target.warp_mode == "auto":
@@ -1719,7 +1717,20 @@ def _run_post_write_checks(
                 destination[0],
                 adaptive=thread.target.schema_drift == "adaptive",
             )
-    # Prefixed so the message names the thread, as the other node diagnostics do.
+    return _for_thread(thread, node, found)
+
+
+def _for_thread(thread: Thread, node: str, found: Iterable[Diagnostic]) -> list[Diagnostic]:
+    """Move diagnostics onto the thread's node, their messages naming the thread.
+
+    Args:
+        thread: The thread the diagnostics belong to.
+        node: The thread's node path.
+        found: Diagnostics raised below the thread (assertions, validation, checks).
+
+    Returns:
+        Copies with ``node`` set and the message prefixed ``Thread '<name>': ``.
+    """
     return [
         replace(problem, message=f"Thread '{thread.name}': {problem.message}", node=node)
         for problem in found
