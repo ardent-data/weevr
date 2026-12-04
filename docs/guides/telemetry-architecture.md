@@ -149,8 +149,8 @@ to the result objects returned by `ctx.run()`:
 | `ThreadNode` | Thread span + full metrics, `steps`, outcome (`status`, `error`, `write_mode`, `target_path`) | Leaf nodes |
 
 `RunTelemetry.scope` names the instrumentation (`weevr` and the engine
-version), and `resource` is the OTel resource, which weevr leaves empty
-for now. `root` is whichever node matches the config that ran; each node's
+version), and `resource` is the OTel resource: the run's identity and
+the bounded facts of its environment. `root` is whichever node matches the config that ran; each node's
 `kind` tells them apart when the tree is read back from JSON. Every
 node also keeps `child_spans`: the spans recorded under it — hooks,
 lookups and column sets at every scope, and on a thread the action spans
@@ -178,9 +178,28 @@ the `LogRecord`:
 | `ERROR` | `ERROR` |
 | `FATAL` | `CRITICAL` |
 
-A run opens on the sinks passed to `Context(sinks=...)`. The sinks its
-config declares in `telemetry.sinks` join once the config loads, and
-the records produced before that are replayed to them.
+A run opens on the sinks passed to `Context(sinks=...)`. The
+invocation's default sinks (`telemetry/defaults.py`: `cell`, `log4j`
+and `run_store` in a notebook kernel, `stdout` and `run_store`
+elsewhere) and the sinks its config declares in `telemetry.sinks` join
+once the config loads, and the records produced before that are
+replayed to them. A run whose config fails to load gets the defaults
+and the project's own sinks as it closes. The sinks are built fresh
+for each run: `cell` and `stdout` in weevr-core, and `file`, `log4j`,
+`run_store` and `delta` by the engine, which owns the Spark session.
+
+Every record passes the attribute rule (`telemetry/attributes.py`:
+published names only, tiers, size caps) and redaction
+(`telemetry/redaction.py`) before any sink sees it, and is checked
+against its event's shape. Delivery is synchronous and serialized by
+one lock. A sink that raises is isolated (`E120`), and a failure
+building or checking a record is logged and dropped: telemetry never
+changes a run's outcome. Records no sink's level admits, and no
+enabled mirror logger wants, are not built at all.
+
+A `RunArtifactSink` (`run_store`, `file`) also lists its `artifacts()`
+for the run summary and receives the run's finished, redacted tree
+before `close`.
 
 `run_started` is emitted once the config loads, so it carries the run's
 environment, read by `weevr.engine.environment` under the config's
@@ -213,7 +232,16 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 | `telemetry/results.py` | weevr-core | `ValidationResult`, `AssertionResult`, `AssertionStatus`, `ExportResult`, `ColumnSetResult` |
 | `telemetry/record.py` | weevr-core | `TelemetryRecord` (the OTel `LogRecord` mirror), the event vocabulary `EventName` and its specs `EVENTS`, stability markers, `SeverityNumber` |
 | `telemetry/serialize.py` | weevr-core | `to_json_line` / `from_json_line`, the JSON-line form every text sink shares |
-| `telemetry/sinks/` | weevr-core | The built-in `cell` (`CellSink`) and `stdout` (`StdoutSink`) sinks, and `build_declared_sinks`, which builds the sinks a config declares |
+| `telemetry/sink.py` | weevr-core | The `TelemetrySink` and `RunArtifactSink` protocols, `RunContextInfo`, the level-to-severity map |
+| `telemetry/sinks/` | weevr-core | The built-in `cell` (`CellSink`), `stdout` (`StdoutSink`) and local `file` (`FileSink`) sinks, and `build_declared_sinks`, which builds the sinks a config declares |
+| `telemetry/sinks/` | weevr | The Spark-bound sinks: `log4j` (`Log4jSink`), `run_store` (`RunStoreSink`), `delta` (`DeltaSink`), and the OneLake writer for run files |
+| `telemetry/defaults.py` | weevr | The default sinks of a run, by invocation (notebook kernel or not) |
+| `telemetry/dispatch.py` | weevr | `SinkDispatcher`: builds, rules and delivers one run's records, and mirrors them to `weevr.telemetry.records` |
+| `telemetry/run_lifecycle.py` | weevr | Opens a run on its sinks and closes it whatever happened |
+| `telemetry/attributes.py` | weevr-core | The published attribute list, tiers and size caps, and the rule every emitted attribute passes |
+| `telemetry/redaction.py` | weevr-core | Secret masking: by key name, by known value, and credentials written inside values |
+| `telemetry/context.py` | weevr-core | The attribution (run, node, step) every weevr log record carries |
+| `telemetry/history.py`, `telemetry/delta_row.py` | weevr-core | The `execution_history` row and the `delta` sink's row |
 | `telemetry/environment.py` | weevr-core | `RunEnvironment` and its parts: where a run ran, on what and as whom |
 | `telemetry/measurement.py` | weevr-core | `Measurement` and `InstrumentKind`: metric values carried on tree nodes and records |
 
@@ -244,7 +272,7 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 
 ## Further reading
 
-- [Observability](observability.md) — User-facing guide to logging, spans,
-  and telemetry access
+- [Observability](observability.md) — User-facing guide to sinks, the
+  `telemetry:` block, spans, and telemetry access
 - [Implement Custom Telemetry Sink](../how-to/implement-custom-telemetry-sink.md)
-  — Export telemetry to Delta or external systems
+  — Send records to a system the built-in sinks don't reach

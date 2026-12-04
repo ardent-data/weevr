@@ -6,7 +6,7 @@
 
 - key: concepts/thread-weave-loom.md#289b3cf9
   reason: References dimension threads the page doesn't show.
-- key: concepts/thread-weave-loom.md#8e9a5b54
+- key: concepts/thread-weave-loom.md#730e540b
   reason: References weaves whose threads the page doesn't show.
 - key: guides/config-resolution.md#a43616c1
   reason: References weave files the page doesn't show.
@@ -22,7 +22,7 @@
   reason: Shows the invalid and the fixed config in one block (duplicate keys).
 - key: reference/api/errors.md#e57c7c25
   reason: Shows the invalid and the fixed config in one block (duplicate keys).
-- key: reference/yaml-schema/loom.md#ef592327
+- key: reference/yaml-schema/loom.md#e83021b1
   reason: References weave files the page doesn't show.
-- key: reference/yaml-schema/weave.md#0bb6f8bf
+- key: reference/yaml-schema/weave.md#c7885720
   reason: References thread files the page doesn't show.

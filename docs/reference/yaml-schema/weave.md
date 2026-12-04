@@ -23,7 +23,8 @@ runtime settings.
 | `defaults` | `dict[string, any]` | no | `null` | Default values cascaded into every thread in this weave. `audit_columns` and `exports` use additive merge (see [Exports guide](../../guides/exports.md)). |
 | `params` | `dict[string, ParamSpec]` | no | `null` | Typed parameter declarations for this weave and every thread in it. A declaration here shadows the loom's declaration of the same name. See the [Params guide](../../guides/params.md). |
 | `strict_params` | `bool` | no | `null` | `true` makes `P120` and `P113` errors for references in this weave and everything below it; each reference follows the nearest setting, and unset inherits. `P121` is judged once per load: this setting makes it an error only when this weave is the config you load. See [Params guide: Strict params](../../guides/params.md#strict-params). |
-| `execution` | `ExecutionConfig` | no | `null` | Runtime settings: `log_level`, `trace`, `max_parallel_threads`, `capture_samples`. Explicitly set fields override the loom's. See the [Execution Settings guide](../../guides/execution-settings.md). |
+| `execution` | `ExecutionConfig` | no | `null` | Runtime settings: `max_parallel_threads`, `capture_samples`. Explicitly set fields override the loom's. See the [Execution Settings guide](../../guides/execution-settings.md). |
+| `telemetry` | `TelemetryConfig` | no | `null` | Telemetry settings: sinks, level, spans, redaction. See [telemetry](#telemetry-telemetryconfig). |
 | `naming` | `NamingConfig` | no | `null` | Naming normalization cascaded to threads |
 | `audit_templates` | `dict[string, AuditTemplate]` | no | `null` | Named audit column templates cascaded to all threads in this weave. Thread-level definitions override weave-level definitions with the same name. A flat `dict[string, string]` shorthand is also accepted. See [Audit Templates guide](../../guides/audit-templates.md). |
 | `connections` | `dict[string, OneLakeConnection]` | no | `null` | Named connection definitions cascaded to threads. Thread-level connections with the same name override weave-level. See [Connections guide](../../guides/connections.md). |
@@ -411,10 +412,36 @@ blocks are declared but not applied. See the
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `log_level` | `string` | no | `"standard"` | Logging verbosity: `"minimal"`, `"standard"`, `"verbose"`, `"debug"` |
-| `trace` | `bool` | no | `true` | Collect execution spans for telemetry |
 | `max_parallel_threads` | `int` | no | unset | Cap on concurrently executing threads per group (`>= 1`); unset means unbounded |
 | `capture_samples` | `bool` | no | `false` | Capture 10-row output/quarantine samples at write time. Preview always samples. |
+
+`log_level` and `trace` moved to the `telemetry:` block as `level` and
+`spans`; under `execution:` they fail with
+[`C112`](../diagnostics.md#c112).
+
+---
+
+## telemetry (TelemetryConfig)
+
+Where the run's records go, and how much of them. `sinks` merge by name
+with the loom's and the project's; every other key overrides theirs. See
+[The telemetry block](../../guides/observability.md#the-telemetry-block).
+
+| Key | Type | Required | Default | Description |
+|-----|------|----------|---------|-------------|
+| `sinks` | `dict[string, SinkDeclaration]` | no | `null` | Named sinks, each with a `type` (`cell`, `stdout`, `log4j`, `file`, `run_store`, `delta`) and an optional `level`; `file` takes a `path`, `delta` a `table` |
+| `level` | `string` | no | `"standard"` | Console (notebook cell) log level: `"minimal"`, `"standard"`, `"verbose"`, `"debug"` |
+| `spans` | `bool` | no | `true` | Keep execution spans in the run's result. Under a loom, `false` drops this weave's nodes; `true` can't turn spans on under a loom whose spans are off ([`C492`](../diagnostics.md#c492)) |
+| `spark_conf` | `list[string]` | no | `null` | Spark settings recorded with the run, beyond the curated set |
+| `spark_conf_dump` | `bool` | no | `false` | Record every Spark setting with the run, redacted |
+| `user_identity` | `bool` | no | `true` | Record the running user |
+| `redact` | `bool` | no | `true` | Mask secrets in telemetry output; `false` warns [`E123`](../diagnostics.md#e123) |
+| `defaults` | `bool` | no | `true` | Keep the invocation's default sinks beside the declared ones |
+
+When a loom runs the weave, `level` and `spans` apply to the weave, the
+weave's sinks are not added, and `spark_conf`, `spark_conf_dump`,
+`user_identity`, `redact` and `defaults` have no effect
+([`C494`](../diagnostics.md#c494)): the loom's apply.
 
 ---
 
@@ -539,9 +566,9 @@ params:
     required: true
     description: "Pipeline execution date"
 
-execution:
-  log_level: verbose
-  trace: true
+telemetry:
+  level: verbose
+  spans: true
 
 naming:
   columns: snake_case

@@ -18,7 +18,8 @@ runtime settings that cascade down through weaves to threads.
 | `defaults` | `dict[string, any]` | no | `null` | Default values cascaded into every weave and thread. `audit_columns` and `exports` use additive merge (see [Exports guide](../../guides/exports.md)). |
 | `params` | `dict[string, ParamSpec]` | no | `null` | Typed parameter declarations for this loom and every weave and thread in it. See the [Params guide](../../guides/params.md). |
 | `strict_params` | `bool` | no | `null` | `true` makes `P120` and `P113` errors for references in this loom and everything below it; each reference follows the nearest setting, and unset inherits. `P121` is judged once per load: this setting makes it an error only when this loom is the config you load. See [Params guide: Strict params](../../guides/params.md#strict-params). |
-| `execution` | `ExecutionConfig` | no | `null` | Runtime settings: `log_level`, `trace`, `max_parallel_threads`, `capture_samples`. Merges field-level with weave blocks (weave-set fields win). See the [Execution Settings guide](../../guides/execution-settings.md). |
+| `execution` | `ExecutionConfig` | no | `null` | Runtime settings: `max_parallel_threads`, `capture_samples`. Merges field-level with weave blocks (weave-set fields win). See the [Execution Settings guide](../../guides/execution-settings.md). |
+| `telemetry` | `TelemetryConfig` | no | `null` | Telemetry settings for the run: sinks, level, spans, redaction, the recorded environment. Same keys as the [weave's](weave.md#telemetry-telemetryconfig); see [The telemetry block](../../guides/observability.md#the-telemetry-block). |
 | `naming` | `NamingConfig` | no | `null` | Naming normalization cascaded to weaves and threads |
 | `column_sets` | `dict[string, ColumnSet]` | no | `null` | Named column sets cascaded to weaves. Weave-level definitions with the same name override loom-level definitions. Column sets can read their mapping table via a loom-level `connections:` entry — see [Connections guide: Column sets via connections](../../guides/connections.md#column-sets-via-connections). See [Weave schema: column_sets](weave.md#column_sets) for field details. |
 | `lookups` | `dict[string, Lookup]` | no | `null` | Loom-level lookup definitions, available to every thread in the loom's weaves as a lookup source or by name in `resolve`. Merged with weave-level lookups (weave wins on name collision); a materialized loom lookup is read once per loom run. See [Weave schema: lookups](weave.md#lookups) for field details. |
@@ -157,6 +158,12 @@ The top-level `execution:` block is the exception: it is not part of
 weave field wins), and it never applies at thread scope. See the
 [Execution Settings guide](../../guides/execution-settings.md).
 
+The `telemetry:` block cascades from the project through the loom to
+each weave: `sinks` merge by name, and every other key takes the
+nearest tier that sets it. A weave's own `level` and `spans` apply to
+that weave. The run-wide keys (`redact`, `user_identity`, `spark_conf`,
+`spark_conf_dump`, `defaults`) and the sinks apply from the loom only.
+
 ---
 
 ## Complete example
@@ -185,9 +192,12 @@ params:
     default: true
     description: "Whether to run the curated layer"
 
-execution:
-  log_level: standard
-  trace: true
+telemetry:
+  level: standard
+  sinks:
+    history:
+      type: delta
+      table: ops.weevr_telemetry
 
 naming:
   columns: snake_case

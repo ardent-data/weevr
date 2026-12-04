@@ -209,10 +209,20 @@ JSON with a fixed key order.
 `weevr.telemetry.logging` module) are removed, with no alias. weevr no
 longer configures logging: the `weevr` logger gets a `NullHandler` only,
 and a run's output goes to its sinks — the `cell` sink for progress in a
-notebook cell, the `stdout` sink for JSON lines. Every delivered record
+notebook cell, the `stdout` sink for JSON lines, the `log4j` sink for
+JSON lines in the Spark driver log. Every delivered record
 is also logged to `weevr.telemetry.records`, so a handler your
 application attaches still receives it. `LogLevel` is still exported
 from `weevr.telemetry`.
+
+The log settings move too. `execution.log_level` and `execution.trace`
+become `telemetry.level` and `telemetry.spans` (they fail with `C112`;
+[migration rule 12](migration-rules.md#12-move-executionlog_level-and-executiontrace-under-telemetry)
+moves them). `Context(log_level=...)` still works but is deprecated, in
+favor of `telemetry.level` and the `WEEVR_LOG_LEVEL` environment
+variable. With nothing configured, a run reports to its
+[default sinks](../guides/observability.md#default-sinks): in a notebook
+`cell`, `log4j` and `run_store`, elsewhere `stdout` and `run_store`.
 
 | v1 class | v1 field | v2 home |
 |---|---|---|
