@@ -38,6 +38,22 @@ def validate_fact_schema(df: DataFrame, fact_config: FactConfig) -> list[Diagnos
     return diagnostics
 
 
+def sentinel_check_failed(exc: Exception) -> Diagnostic:
+    """The ``E124`` advisory for a sentinel check that raised.
+
+    Args:
+        exc: What the check raised.
+
+    Returns:
+        The diagnostic, with the exception class in ``expected``.
+    """
+    return diagnostic(
+        "E124",
+        f"FK sentinel advisory check could not run: {failure_reason(exc)}",
+        expected=[type(exc).__name__],
+    )
+
+
 def check_fact_sentinels(df: DataFrame, fact_config: FactConfig) -> list[Diagnostic]:
     """Warn when FK columns contain no sentinel values.
 
@@ -90,11 +106,7 @@ def check_fact_sentinels(df: DataFrame, fact_config: FactConfig) -> list[Diagnos
                 diagnostics.append(found)
                 logger.warning(found.message)
     except Exception as exc:
-        failed = diagnostic(
-            "E124",
-            f"FK sentinel advisory check could not run: {failure_reason(exc)}",
-            expected=[type(exc).__name__],
-        )
+        failed = sentinel_check_failed(exc)
         diagnostics.append(failed)
         logger.warning(failed.message, exc_info=True)
 

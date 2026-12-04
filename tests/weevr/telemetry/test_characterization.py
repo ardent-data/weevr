@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -73,8 +74,16 @@ def _check_text(path: Path, actual: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _build_runs(spark: Any, tmp_delta_path: Any) -> dict[str, Any]:
-    """Run a thread, a weave and a loom; return RunResults keyed by root kind."""
+@dataclass(frozen=True)
+class _Runs:
+    """The characterization runs: results and root collectors, both keyed by root kind."""
+
+    results: dict[str, Any]
+    collectors: dict[str, Any]
+
+
+def _build_runs(spark: Any, tmp_delta_path: Any) -> _Runs:
+    """Run a thread, a weave and a loom; return their RunResults and root collectors."""
     from spark_helpers import create_delta_table
     from weevr.engine.executor import execute_thread
     from weevr.engine.planner import build_plan
@@ -180,6 +189,8 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> dict[str, Any]:
                     "labels": {"source": {"type": "delta", "alias": lk_path}, "materialize": True}
                 },
                 "pre_steps": [{"type": "log_message", "message": "starting"}],
+                # Characterization, not intent: the goldens pin this post hook as
+                # ``warned`` because that is what the engine does today.
                 "post_steps": [
                     {"type": "quality_gate", "check": "row_count", "target": tgt_b, "min_count": 1}
                 ],
@@ -241,10 +252,9 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> dict[str, Any]:
         telemetry=_run_telemetry(l_res.telemetry),
         thread_models=l_threads,
     )
-    runs["_collectors"] = collectors
     if REGEN:
         _write_stored_run(runs["loom"])
-    return runs
+    return _Runs(results=runs, collectors=collectors)
 
 
 def _write_stored_run(result: Any) -> None:
@@ -280,7 +290,7 @@ def _write_stored_run(result: Any) -> None:
 
 
 @pytest.fixture(scope="module")
-def runs(spark: Any, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+def runs(spark: Any, tmp_path_factory: pytest.TempPathFactory) -> _Runs:
     base = tmp_path_factory.mktemp(TMP_BASENAME)
 
     def tmp_delta_path(name: str) -> str:
@@ -293,39 +303,43 @@ def runs(spark: Any, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]
 
 @pytest.mark.spark
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
-def test_span_structure(runs: dict[str, Any], root: str) -> None:
+def test_span_structure(runs: _Runs, root: str) -> None:
     """Span parity: the tree's node spans match the v1 ``*Trace`` span set."""
-    spans = node_spans(runs[root].telemetry.to_spans())
+    spans = node_spans(runs.results[root].telemetry.to_spans())
     _check_json(GOLDENS / f"spans_{root}.json", span_structure(spans))
 
 
 @pytest.mark.spark
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
-def test_collector_span_structure(runs: dict[str, Any], root: str) -> None:
-    spans = runs["_collectors"][root].get_spans()
+def test_collector_span_structure(runs: _Runs, root: str) -> None:
+    spans = runs.collectors[root].get_spans()
     _check_json(GOLDENS / f"collector_spans_{root}.json", span_structure(spans))
 
 
 @pytest.mark.spark
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
-def test_tree_span_structure(runs: dict[str, Any], root: str) -> None:
+def test_tree_span_structure(runs: _Runs, root: str) -> None:
     """The tree's full span set (node and child spans) matches the collector's."""
     if REGEN:
         pytest.skip("checks against the collector golden; nothing to regenerate")
-    spans = runs[root].telemetry.to_spans()
+    spans = runs.results[root].telemetry.to_spans()
     expected = json.loads((GOLDENS / f"collector_spans_{root}.json").read_text(encoding="utf-8"))
     assert span_structure(spans) == expected
 
 
 @pytest.mark.spark
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
-def test_render_summary(runs: dict[str, Any], root: str) -> None:
-    _check_text(GOLDENS / f"summary_{root}.txt", normalize(str(runs[root].summary())) + "\n")
+def test_render_summary(runs: _Runs, root: str) -> None:
+    _check_text(
+        GOLDENS / f"summary_{root}.txt", normalize(str(runs.results[root].summary())) + "\n"
+    )
 
 
 @pytest.mark.spark
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
-def test_render_html(runs: dict[str, Any], root: str) -> None:
+def test_render_html(runs: _Runs, root: str) -> None:
     from weevr.engine.display import render_result_html
 
-    _check_text(GOLDENS / f"html_{root}.html", normalize(render_result_html(runs[root])) + "\n")
+    _check_text(
+        GOLDENS / f"html_{root}.html", normalize(render_result_html(runs.results[root])) + "\n"
+    )

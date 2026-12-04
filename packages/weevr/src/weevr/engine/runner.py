@@ -29,7 +29,7 @@ from weevr.engine.project_usage import used_project_registries, without_unused_p
 from weevr.engine.result import LoomResult, ThreadResult, WeaveResult
 from weevr.engine.target_identity import resolve_target_identity
 from weevr.engine.variables import VariableContext
-from weevr.errors import failure_diagnostics
+from weevr.errors import failure_diagnostics, failure_reason
 from weevr.errors.exceptions import HookError
 from weevr.model.column_set import ColumnSet
 from weevr.model.execution import ExecutionConfig, LogLevel, resolve_effective_execution
@@ -84,11 +84,31 @@ def _skip_pending(thread_states: dict[str, _ThreadState]) -> None:
             thread_states[name] = "skipped"
 
 
+_LOOKUP_SPAN_PREFIX = "lookup:materialize:"
+
+
+def _lookup_span_index(collector: SpanCollector) -> dict[tuple[str, str | None], str]:
+    """Index the collector's lookup materialization spans by (lookup name, parent span id).
+
+    Args:
+        collector: The collector holding the ``lookup:materialize:<name>`` spans.
+
+    Returns:
+        The span id of each lookup's materialization span; the latest wins when
+        a name was materialized more than once under the same parent.
+    """
+    return {
+        (span.name.removeprefix(_LOOKUP_SPAN_PREFIX), span.parent_span_id): span.span_id
+        for span in collector.get_spans()
+        if span.name.startswith(_LOOKUP_SPAN_PREFIX)
+    }
+
+
 def _thread_links(
     thread: Thread,
     dependencies: Sequence[str],
     thread_span_ids: Mapping[str, str],
-    collector: SpanCollector,
+    lookup_spans: Mapping[tuple[str, str | None], str],
     trace_id: str,
     weave_span_id: str | None,
     parent_span_id: str | None,
@@ -100,7 +120,8 @@ def _thread_links(
         thread: The thread about to run.
         dependencies: Names of the threads it depends on.
         thread_span_ids: Span ids of the threads finished so far, by name.
-        collector: The collector holding the lookup materialization spans.
+        lookup_spans: Lookup materialization span ids by (name, parent span id), from
+            :func:`_lookup_span_index`.
         trace_id: The trace every link points into.
         weave_span_id: The span id of the weave the thread runs in.
         parent_span_id: The span id of the weave's parent (the loom), whose
@@ -122,7 +143,6 @@ def _thread_links(
         for dep in dependencies
         if dep in thread_span_ids
     ]
-    spans = collector.get_spans()
     # Same rule as the planner: lookup-bound sources, plus resolve-step
     # lookups that aren't one of the thread's own source aliases.
     bound = {alias for alias, src in thread.sources.items() if src.lookup is not None}
@@ -132,16 +152,12 @@ def _thread_links(
         # A weave lookup shadows a parent one, so the span is looked up under
         # the scope that owns the name — never under a sibling weave's.
         owner = weave_span_id if lookup_name in weave_lookup_names else parent_span_id
-        match = [
-            s
-            for s in spans
-            if s.name == f"lookup:materialize:{lookup_name}" and s.parent_span_id == owner
-        ]
-        if match:
+        lookup_span_id = lookup_spans.get((lookup_name, owner))
+        if lookup_span_id is not None:
             links.append(
                 SpanLink(
                     trace_id=trace_id,
-                    span_id=match[-1].span_id,
+                    span_id=lookup_span_id,
                     attributes={"weevr.link.kind": "lookup"},
                 )
             )
@@ -540,6 +556,10 @@ def execute_weave(
                 pool_size = group_size
             group_thread_counts.append(group_size)
 
+            # Spans merged from earlier groups are in the collector by now; none
+            # are added while this group's threads run (they use their own).
+            lookup_spans = _lookup_span_index(collector) if collector is not None else {}
+
             with ThreadPoolExecutor(max_workers=pool_size) as executor:
                 for name in to_run:
                     thread_states[name] = "running"
@@ -550,7 +570,7 @@ def execute_weave(
                             threads[name],
                             plan.dependencies.get(name, []),
                             thread_span_ids,
-                            collector,
+                            lookup_spans,
                             tc.trace_id,
                             weave_span_id,
                             parent_span_id,
@@ -729,7 +749,7 @@ def execute_weave(
 
     except BaseException as exc:
         _weave_raised = True
-        _weave_error = f"{type(exc).__name__}: {exc}"
+        _weave_error = failure_reason(exc)
         raise
     finally:
         if reader is None:
@@ -1209,7 +1229,7 @@ def execute_loom(
 
     except BaseException as exc:
         _loom_raised = True
-        _loom_error = f"{type(exc).__name__}: {exc}"
+        _loom_error = failure_reason(exc)
         raise
     finally:
         if reader is None:

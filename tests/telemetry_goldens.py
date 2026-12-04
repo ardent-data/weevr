@@ -62,6 +62,8 @@ _SUBS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b[0-9a-f]{32}\b"), "<TRACE_ID>"),
     (re.compile(r"\b[0-9a-f]{16}\b"), "<SPAN_ID>"),
     (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?"), "<TS>"),
+    # Deliberately loose: any "N s/m/h/ms" token is blanked, wherever it appears. Real
+    # durations vary run to run, and a tighter pattern would let one slip into a golden.
     (re.compile(r"\b\d+(\.\d+)?\s?(ms|s|m|h)\b"), "<DUR>"),
     (re.compile(r"\b\d+m \d+s\b"), "<DUR>"),
 ]

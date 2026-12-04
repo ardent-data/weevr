@@ -10,7 +10,7 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
 from weevr.diagnostics import Diagnostic, diagnostic
-from weevr.errors import DataValidationError
+from weevr.errors import DataValidationError, failure_reason
 from weevr.model.validation import ValidationRule
 from weevr.telemetry.results import ValidationResult
 
@@ -124,7 +124,7 @@ def validate_dataframe(
             expr = F.coalesce(F.expr(str(rule.rule)).cast("boolean"), F.lit(False))
             tagged.select(expr)  # analysis only — no job
         except Exception as exc:
-            reason = _first_line(exc)
+            reason = failure_reason(exc)
             if rule.severity in ("error", "fatal"):
                 text = (
                     f"Validation rule '{rule.name}' ({rule.severity}) cannot be evaluated: {reason}"
@@ -280,9 +280,3 @@ def _drop_tag_columns(
     """Remove temporary validation tag columns from a DataFrame."""
     tags = [col_name for _, col_name, _ in applied]
     return tagged.drop(*tags) if tags else tagged
-
-
-def _first_line(exc: Exception) -> str:
-    """The first non-empty line of an exception's message: Spark's own summary."""
-    text = str(exc).strip()
-    return text.splitlines()[0] if text else type(exc).__name__

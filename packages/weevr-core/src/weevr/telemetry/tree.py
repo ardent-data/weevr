@@ -82,7 +82,15 @@ def _label_text(value: Any) -> str:
     if isinstance(value, Mapping):
         return ", ".join(str(key) for key in value)
     if isinstance(value, list):
-        return ", ".join(str(item) for item in value)
+        names = (
+            item
+            if isinstance(item, str)
+            else item.get("name")
+            if isinstance(item, Mapping)
+            else None
+            for item in value
+        )
+        return ", ".join(name for name in names if isinstance(name, str) and name)
     return ""
 
 
@@ -97,10 +105,9 @@ def _step_label(step_type: str, settings: Mapping[str, Any]) -> str:
     batch = settings.get("batch")
     if isinstance(batch, list) and batch:
         text = ", ".join(str(item.get("name", "")) for item in batch if isinstance(item, Mapping))
-    for field_name in _LABEL_FIELDS:
-        if text:
-            break
-        text = _label_text(settings.get(field_name))
+    text = text or next(
+        (found for name in _LABEL_FIELDS if (found := _label_text(settings.get(name)))), ""
+    )
     text = text or step_type
     if len(text) > _LABEL_MAX:
         text = text[: _LABEL_MAX - 1] + "\u2026"

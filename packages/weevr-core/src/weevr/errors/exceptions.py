@@ -39,13 +39,16 @@ def failure_diagnostics(exc: BaseException) -> list[Diagnostic]:
 def failure_reason(exc: BaseException) -> str:
     """One line naming why *exc* failed: its text's first line, else its class name.
 
+    Surrounding whitespace is ignored, so a message that starts with a blank line
+    (Spark's do) still yields its first non-empty line.
+
     Args:
         exc: The exception.
 
     Returns:
         The reason, never empty.
     """
-    text = str(exc)
+    text = str(exc).strip()
     return text.splitlines()[0] if text else type(exc).__name__
 
 
