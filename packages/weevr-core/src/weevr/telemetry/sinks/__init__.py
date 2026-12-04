@@ -9,7 +9,7 @@ here, or a ``file`` sink without a ``path``) is skipped and its name returned,
 for the caller to warn about once. A builder that raises costs only its own
 sink: the failure is logged and passed to the caller's ``on_error``. The
 engine passes ``builders`` for the sinks it builds itself: ``run_store``,
-``log4j``, and ``file`` sinks writing to the Run Store or to OneLake.
+``log4j``, ``delta``, and ``file`` sinks writing to the Run Store or to OneLake.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from weevr.errors import failure_reason
 from weevr.model.execution import LogLevel
-from weevr.model.telemetry import FileSinkDeclaration, SinkDeclaration
+from weevr.model.telemetry import DeltaSinkDeclaration, FileSinkDeclaration, SinkDeclaration
 from weevr.telemetry.sink import TelemetrySink
 from weevr.telemetry.sinks.cell import CellSink
 from weevr.telemetry.sinks.file import FileSink
@@ -35,12 +35,24 @@ __all__ = [
     "StdoutSink",
     "build_declared_sinks",
     "declared_path",
+    "declared_table",
 ]
 
 
 def declared_path(declaration: SinkDeclaration) -> str | None:
     """The folder a declared ``file`` sink names; ``None`` for any other sink or without one."""
     return declaration.path if isinstance(declaration, FileSinkDeclaration) else None
+
+
+def declared_table(declaration: SinkDeclaration) -> str:
+    """The table a declared ``delta`` sink names.
+
+    Raises:
+        TypeError: ``declaration`` is not a ``delta`` sink's.
+    """
+    if not isinstance(declaration, DeltaSinkDeclaration):
+        raise TypeError(f"A {declaration.type!r} sink declares no table")
+    return declaration.table
 
 
 @dataclass(frozen=True)

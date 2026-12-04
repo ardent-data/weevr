@@ -36,7 +36,7 @@ from weevr.config.validation import (
     rename_column_set_diagnostics,
     render_diagnostics,
 )
-from weevr.delta import probe_delta_table_exists
+from weevr.delta import is_table_alias, probe_delta_table_exists
 from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.diagnostics.positions import json_pointer
 from weevr.engine.environment import RunEnvironmentRecorder
@@ -54,6 +54,7 @@ from weevr.engine.project_usage import (
 )
 from weevr.engine.result import LoomResult, ThreadResult, WeaveResult
 from weevr.engine.runner import execute_loom, execute_weave, failed_thread_node
+from weevr.engine.target_identity import resolve_target_identity, run_target_identities
 from weevr.errors import (
     ConfigError,
     ConfigLocationError,
@@ -87,7 +88,14 @@ from weevr.telemetry.provenance import with_provenance
 from weevr.telemetry.redaction import Redactor, redaction_for_run
 from weevr.telemetry.run_lifecycle import TelemetryRun, open_run
 from weevr.telemetry.sink import TelemetrySink, identity_attributes, sink_threshold
-from weevr.telemetry.sinks import FileSink, SinkBuilder, build_declared_sinks, declared_path
+from weevr.telemetry.sinks import (
+    FileSink,
+    SinkBuilder,
+    build_declared_sinks,
+    declared_path,
+    declared_table,
+)
+from weevr.telemetry.sinks.delta import DeltaSink
 from weevr.telemetry.sinks.log4j import Log4jSink, sink_fallback
 from weevr.telemetry.sinks.remote_files import run_files_target
 from weevr.telemetry.sinks.run_store import RunStoreSink, foreign_project_ids
@@ -883,7 +891,7 @@ class Context:
                 exc_info=exc,
             )
             telemetry, weave_levels = self._project_telemetry(), {}
-        warnings_ = self._join_sinks(dispatch, telemetry, weave_levels)
+        warnings_ = self._join_sinks(dispatch, telemetry, weave_levels, loaded.document)
         return (dispatch if dispatch.active else None), warnings_
 
     @staticmethod
@@ -917,7 +925,7 @@ class Context:
         try:
             if not dispatch.awaits_sinks:
                 return
-            warnings_ = self._join_sinks(dispatch, self._project_telemetry(), {})
+            warnings_ = self._join_sinks(dispatch, self._project_telemetry(), {}, None)
             if result is not None:
                 _add_run_warnings(result, warnings_)
         except Exception as exc:
@@ -932,8 +940,13 @@ class Context:
         dispatch: SinkDispatcher,
         telemetry: TelemetryConfig,
         weave_levels: Mapping[str, LogLevel],
+        document: ResolvedDocument | None,
     ) -> list[Diagnostic]:
         """Build the run's default and declared sinks under ``telemetry`` and add them.
+
+        ``document`` is the loaded config, whose targets a ``delta`` sink refuses
+        to write to; ``None`` when it failed to load (nothing ran, so there is
+        nothing to protect).
 
         Returns:
             ``E122`` and ``E121`` warnings (:meth:`_join_declared_sinks`).
@@ -957,7 +970,7 @@ class Context:
                 console_level=telemetry.level,
                 console_override=self._level_override,
                 weave_levels=weave_levels,
-                builders=self._engine_sink_builders(store),
+                builders=self._engine_sink_builders(store, document),
                 on_error=dispatch.sink_build_failed,
             )
             if skipped:
@@ -1031,8 +1044,10 @@ class Context:
         )
         return found, None, [skipped]
 
-    def _engine_sink_builders(self, store: RunStoreLocation | None) -> dict[str, SinkBuilder]:
-        """The builders of the sinks the engine builds itself: ``file``, ``run_store``, ``log4j``.
+    def _engine_sink_builders(
+        self, store: RunStoreLocation | None, document: ResolvedDocument | None
+    ) -> dict[str, SinkBuilder]:
+        """The engine-built sinks: ``file``, ``run_store``, ``log4j`` and ``delta``.
 
         A ``file`` sink writes under its ``path``, else the Run Store's run
         files; an ``abfss://``, relative or ``/lakehouse/…`` path is written
@@ -1041,6 +1056,8 @@ class Context:
         Args:
             store: The project's Run Store; ``None`` when no sink left to
                 build needs it (:meth:`_run_store_sinks`).
+            document: The run's resolved document; a ``delta`` sink refuses a
+                table that is a target of one of its threads.
         """
         spark = self._spark
 
@@ -1060,7 +1077,38 @@ class Context:
             """A log4j sink on the session's driver JVM."""
             return Log4jSink(spark, name=name, level=declaration.level or LogLevel.STANDARD)
 
-        return {"file": _file, "run_store": _run_store, "log4j": _log4j}
+        identities: set[str] | None = None
+
+        def _run_targets() -> set[str]:
+            """The run's target identities, computed once for the run."""
+            nonlocal identities
+            if identities is None:
+                identities = (
+                    set()
+                    if document is None
+                    else run_target_identities(spark, document, self._thread_registry)
+                )
+            return identities
+
+        def _identity(ref: str) -> str | None:
+            """A delta sink table's identity, keyed as the run's targets are."""
+            if is_table_alias(ref):
+                return resolve_target_identity(spark, alias=ref)
+            return resolve_target_identity(spark, path=ref)
+
+        def _delta(name: str, declaration: SinkDeclaration) -> TelemetrySink:
+            """A delta sink on its table, refusing a table the run writes as a target."""
+            level = declaration.level or LogLevel.STANDARD
+            return DeltaSink(
+                spark,
+                declared_table(declaration),
+                name=name,
+                level=level,
+                identity_of=_identity,
+                targets=_run_targets,
+            )
+
+        return {"file": _file, "run_store": _run_store, "log4j": _log4j, "delta": _delta}
 
     def _run_attributes(
         self, correlation_id: str | None = None, environment: RunEnvironment | None = None

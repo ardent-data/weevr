@@ -14,10 +14,7 @@ engine reports it as ``E120`` and the run's status stands.
 
 from __future__ import annotations
 
-import types
-import typing
 from collections.abc import Sequence
-from datetime import datetime
 from typing import TYPE_CHECKING
 
 from weevr.config.paths import resolve_fuse_path
@@ -28,6 +25,7 @@ from weevr.telemetry.record import TelemetryRecord
 from weevr.telemetry.sink import RunContextInfo, sink_threshold
 from weevr.telemetry.sinks.file import FileSink, check_lakehouse_mounted
 from weevr.telemetry.sinks.remote_files import run_files_target
+from weevr.telemetry.sinks.rows import row_schema
 from weevr.telemetry.summary import RunArtifact, RunSummary
 from weevr.telemetry.tree import RunTelemetry
 
@@ -43,31 +41,7 @@ HISTORY_TABLE = "execution_history"
 
 def history_schema() -> StructType:
     """The Spark schema of ``execution_history``: one nullable column per row field, in order."""
-    from pyspark.sql.types import (
-        BooleanType,
-        DataType,
-        DoubleType,
-        LongType,
-        StringType,
-        StructField,
-        StructType,
-        TimestampType,
-    )
-
-    spark_types: dict[type, DataType] = {
-        str: StringType(),
-        int: LongType(),
-        float: DoubleType(),
-        bool: BooleanType(),
-        datetime: TimestampType(),
-    }
-    fields = []
-    for name, info in ExecutionHistoryRow.model_fields.items():
-        annotation = info.annotation
-        kinds = typing.get_args(annotation) if isinstance(annotation, types.UnionType) else ()
-        (kind,) = [k for k in kinds if k is not type(None)] or [annotation]
-        fields.append(StructField(name, spark_types[kind], nullable=True))
-    return StructType(fields)
+    return row_schema(ExecutionHistoryRow)
 
 
 def history_table_path(spark: SparkSession, store: RunStoreLocation) -> str:

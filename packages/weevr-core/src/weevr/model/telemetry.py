@@ -76,10 +76,15 @@ class RunStoreSinkDeclaration(_SinkDeclarationBase):
 
 
 class DeltaSinkDeclaration(_SinkDeclarationBase):
-    """Records appended to a Delta table."""
+    """Records and one summary row per run, appended to a Delta table."""
 
     type: Literal["delta"] = Field(description="Sink type.")
-    table: str = Field(description="The table the records are appended to.")
+    table: str = Field(
+        description=(
+            "The table the records are appended to: a metastore table name (schema.table) "
+            "or a Delta path. Created if absent; never a Target of the run."
+        ),
+    )
 
 
 class _UnknownSinkDeclaration(FrozenBase):

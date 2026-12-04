@@ -19,7 +19,7 @@ from weevr.context import Context
 from weevr.diagnostics import diagnostic
 from weevr.library_logging import attach_null_handler
 from weevr.model.execution import LogLevel
-from weevr.model.telemetry import TelemetryConfig
+from weevr.model.telemetry import BUILTIN_SINK_TYPES, TelemetryConfig
 from weevr.telemetry.dispatch import RECORDS_LOGGER, SinkDispatcher
 from weevr.telemetry.record import EventName, SeverityNumber, TelemetryRecord
 from weevr.telemetry.redaction import Redactor
@@ -643,22 +643,7 @@ class TestDeclaredSinksInARun:
         (cell,) = built
         assert (cell.level, cell.weave_levels) == ("verbose", {})
 
-    def test_an_unavailable_sink_type_is_skipped_with_one_warning(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        telemetry = {
-            "sinks": {
-                "store": {"type": "delta", "table": "t"},
-                "more": {"type": "delta", "table": "u"},
-            }
-        }
-        ctx = _context(_project(tmp_path, telemetry))
-        with caplog.at_level(logging.WARNING, logger="weevr"):
-            result = ctx.run("w.weave", mode="plan")
-        assert result.status == "success"
-        warned = [
-            r for r in caplog.records if r.name == "weevr.context" and r.levelno == logging.WARNING
-        ]
-        assert len(warned) == 1
-        assert "store" in warned[0].getMessage()
-        assert "more" in warned[0].getMessage()
+    def test_the_engine_builds_every_builtin_sink_type(self, tmp_path: Path) -> None:
+        ctx = _context(_project(tmp_path, {}))
+        engine_built = set(ctx._engine_sink_builders(None, MagicMock()))
+        assert engine_built | {"cell", "stdout"} == set(BUILTIN_SINK_TYPES)

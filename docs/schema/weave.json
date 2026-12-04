@@ -278,7 +278,7 @@
     },
     "DeltaSinkDeclaration": {
       "additionalProperties": false,
-      "description": "Records appended to a Delta table.",
+      "description": "Records and one summary row per run, appended to a Delta table.",
       "properties": {
         "level": {
           "anyOf": [
@@ -299,7 +299,7 @@
           "type": "string"
         },
         "table": {
-          "description": "The table the records are appended to.",
+          "description": "The table the records are appended to: a metastore table name (schema.table) or a Delta path. Created if absent; never a Target of the run.",
           "title": "Table",
           "type": "string"
         }
