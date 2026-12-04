@@ -182,6 +182,20 @@ A run opens on the sinks passed to `Context(sinks=...)`. The sinks its
 config declares in `telemetry.sinks` join once the config loads, and
 the records produced before that are replayed to them.
 
+`run_started` is emitted once the config loads, so it carries the run's
+environment, read by `weevr.engine.environment` under the config's
+telemetry settings: the Spark and runtime versions, the Fabric run
+context, executor sizing, a curated set of Spark settings (extended by
+`telemetry.spark_conf`) and the running user (unless
+`telemetry.user_identity` is `false`). Every Spark setting is added at
+`debug` or with `telemetry.spark_conf_dump: true`, redacted by setting
+name and for credentials written inside a value (a password JVM
+option, a connection string's key, a URL's password).
+A run that ends before its config loads emits `run_started` as it closes,
+without the user. The same environment is on the run summary and the
+telemetry tree (`RunEnvironment`); its bounded facts are also the tree's
+OTel `Resource` and attributes of the run's root span.
+
 ## Module map
 
 The `weevr.telemetry` namespace is federated across the two packages:
@@ -200,6 +214,7 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 | `telemetry/record.py` | weevr-core | `TelemetryRecord` (the OTel `LogRecord` mirror), the event vocabulary `EventName` and its specs `EVENTS`, stability markers, `SeverityNumber` |
 | `telemetry/serialize.py` | weevr-core | `to_json_line` / `from_json_line`, the JSON-line form every text sink shares |
 | `telemetry/sinks/` | weevr-core | The built-in `cell` (`CellSink`) and `stdout` (`StdoutSink`) sinks, and `build_declared_sinks`, which builds the sinks a config declares |
+| `telemetry/environment.py` | weevr-core | `RunEnvironment` and its parts: where a run ran, on what and as whom |
 | `telemetry/measurement.py` | weevr-core | `Measurement` and `InstrumentKind`: metric values carried on tree nodes and records |
 
 ## Design decisions

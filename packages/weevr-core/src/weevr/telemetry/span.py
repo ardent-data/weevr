@@ -49,7 +49,8 @@ class SpanLink(FrozenBase):
 class Resource(FrozenBase):
     """The entity that produced the telemetry (OTel Resource).
 
-    Reserved: weevr does not populate ``attributes`` yet.
+    weevr populates it on a run's tree with the run's identity and
+    environment (:attr:`weevr.telemetry.tree.RunTelemetry.resource`).
 
     Attributes:
         attributes: Resource attributes.

@@ -133,6 +133,80 @@ def is_sensitive_name(name: str) -> bool:
     return any(_is_sensitive_word(word) for word in _words(name))
 
 
+_QUOTED = r""""[^"]*"|'[^']*'"""
+"""A single- or double-quoted value, delimiters inside it included."""
+
+_OPTION = re.compile(
+    r"(?P<lead>(?:-D|--conf[ =])(?P<name>[^\s=]{1,256})=)(?P<value>" + _QUOTED + r"|\S*)"
+)
+"""A ``-D<name>=<value>`` or ``--conf <name>=<value>`` token; the value may be quoted."""
+
+_USERINFO = re.compile(
+    r"(?P<lead>\b[a-zA-Z][a-zA-Z0-9+.-]{0,31}://[^\s/:@]{0,256}:)(?P<value>[^\s/@]{1,1024})(?=@)"
+)
+"""The password of ``scheme://user:password@host``."""
+
+_KEY_SEGMENT = re.compile(
+    r"(?i)(?P<lead>(?:^|(?<=[;\s]))(?:SharedAccessKey|SharedAccessSignature|AccountKey)\s*=\s*)"
+    r"(?P<value>" + _QUOTED + r"|[^;\s]*)"
+)
+"""A key or signature segment of a ``;``-separated connection string."""
+
+_PASSWORD = re.compile(
+    r"(?i)(?P<lead>(?:^|(?<=[;?&\s]))(?:Password|Pwd)\s*=\s*)(?P<value>" + _QUOTED + r"|[^;&\s]*)"
+)
+"""A ``password=`` or ``pwd=`` pair: a connection-string segment, a query parameter or a word."""
+
+_SAS_SIGNATURE = re.compile(r"(?i)(?P<lead>[?&]sig=)(?P<value>[^&;\s]*)")
+"""The ``sig`` query parameter of a shared access signature."""
+
+
+def _masked(match: re.Match[str]) -> str:
+    """The match with its non-empty ``value`` group replaced by :data:`REDACTED`."""
+    return match["lead"] + (REDACTED if match["value"] else "")
+
+
+def _masked_option(match: re.Match[str]) -> str:
+    """An option token with its value masked when its name is sensitive."""
+    return _masked(match) if is_sensitive_name(match["name"]) else match[0]
+
+
+def mask_embedded_secrets(text: str) -> str:
+    """Mask credentials written inside a value, whatever the key holding it is named.
+
+    These shapes are masked, case-insensitively:
+
+    - the value of a ``-D<name>=<value>`` or ``--conf <name>=<value>``
+      token whose name is sensitive (:func:`is_sensitive_name`), as in a
+      JVM options setting;
+    - the password of ``scheme://user:password@host``;
+    - the ``SharedAccessKey``, ``SharedAccessSignature`` and ``AccountKey``
+      segments of a ``;``-separated connection string;
+    - a ``Password=`` or ``Pwd=`` pair after a ``;``, ``?``, ``&`` or
+      whitespace, or at the start: a connection-string segment, a query
+      parameter (``jdbc:…?user=u&password=…``) or a ``key=value`` word;
+    - the ``sig`` query parameter of a shared access signature.
+
+    An option's or segment's value may be single- or double-quoted, with
+    spaces and ``;`` inside; the quotes are masked with it.
+
+    Every pattern's repetition is bounded or stops at a delimiter, so
+    masking stays linear in the length of ``text``.
+
+    Args:
+        text: Any string.
+
+    Returns:
+        ``text`` with each secret part replaced by :data:`REDACTED`; the
+        rest unchanged.
+    """
+    text = _OPTION.sub(_masked_option, text)
+    text = _USERINFO.sub(_masked, text)
+    text = _KEY_SEGMENT.sub(_masked, text)
+    text = _PASSWORD.sub(_masked, text)
+    return _SAS_SIGNATURE.sub(_masked, text)
+
+
 MIN_SECRET_LENGTH = 8
 """Shortest value a :class:`SecretRegistry` accepts.
 

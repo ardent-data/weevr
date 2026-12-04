@@ -8,7 +8,10 @@ for every run the engine calls, in order and on the calling thread:
 2. ``emit(record)`` for each :class:`~weevr.telemetry.record.TelemetryRecord`
    the run produces at or above the sink's level, in execution order —
    ``run_started``, then each node's ``node_started``, its actions, steps
-   and diagnostics and its ``node_completed``, then ``run_completed``;
+   and diagnostics and its ``node_completed``, then ``run_completed``.
+   ``run_started`` is emitted once the run's config has loaded and its
+   telemetry settings are known (it carries the run's environment), or
+   when the run closes if it never loaded;
 3. ``close(summary)`` once, with the run's
    :class:`~weevr.telemetry.summary.RunSummary` — also when the run raised.
 
@@ -83,6 +86,10 @@ class RunContextInfo(FrozenBase):
             ``loom``.
         config_name: The name of the config that runs.
         project_id: The project's id; ``None`` without one.
+        project_name: The project's name; ``None`` without one.
+        engine_version: The engine version; ``None`` when unknown.
+        config_version: The executed document's ``config_version``; known
+            once the config loads, so ``None`` in what ``open`` receives.
         started_at: When the run opened (UTC).
     """
 
@@ -94,7 +101,47 @@ class RunContextInfo(FrozenBase):
     config_kind: ConfigKind
     config_name: str
     project_id: str | None = None
+    project_name: str | None = None
+    engine_version: str | None = None
+    config_version: str | None = None
     started_at: datetime
+
+    def identity_attributes(self) -> dict[str, str]:
+        """The run's identity attributes (:func:`identity_attributes`)."""
+        return identity_attributes(
+            project_id=self.project_id,
+            project_name=self.project_name,
+            engine_version=self.engine_version,
+            config_version=self.config_version,
+        )
+
+
+def identity_attributes(
+    *,
+    project_id: str | None = None,
+    project_name: str | None = None,
+    engine_version: str | None = None,
+    config_version: str | None = None,
+) -> dict[str, str]:
+    """The identity attributes of a run, as ``run_started`` and the ``Resource`` carry them.
+
+    Args:
+        project_id: The project's id.
+        project_name: The project's name.
+        engine_version: The engine version.
+        config_version: The executed document's ``config_version``.
+
+    Returns:
+        ``weevr.project.id``, ``weevr.project.name``, ``weevr.engine.version``
+        and ``weevr.config.version``, each only when known.
+    """
+    found = {
+        "weevr.project.id": project_id,
+        "weevr.project.name": project_name,
+        "weevr.engine.version": engine_version,
+        "weevr.config.version": config_version,
+    }
+    return {name: value for name, value in found.items() if isinstance(value, str)}
 
 
 @runtime_checkable

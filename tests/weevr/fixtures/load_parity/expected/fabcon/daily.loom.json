@@ -62,6 +62,7 @@
       "sinks": null,
       "spans": true,
       "spark_conf": null,
+      "spark_conf_dump": false,
       "user_identity": true
     },
     "variables": null,

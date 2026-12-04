@@ -54,6 +54,7 @@ from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import failure_reason
 from weevr.telemetry.attributes import apply_record_rules
 from weevr.telemetry.context import current_attribution
+from weevr.telemetry.environment import RunEnvironment
 from weevr.telemetry.measurement import Measurement
 from weevr.telemetry.provenance import registry_tier_attributes
 from weevr.telemetry.record import (
@@ -221,6 +222,7 @@ class SinkDispatcher:
         # Records built before the late sinks join, replayed to them; None once they did.
         self._before_late: list[TelemetryRecord] | None = [] if late_sinks else None
         self._run: RunContextInfo | None = None
+        self._run_started = False
         self._redactor = redactor
         self._trace_id = trace_id
         self._lock = threading.RLock()
@@ -242,6 +244,11 @@ class SinkDispatcher:
         return self._trace_id
 
     @property
+    def run(self) -> RunContextInfo | None:
+        """The open run's identity; ``None`` before :meth:`open`."""
+        return self._run
+
+    @property
     def redactor(self) -> Redactor:
         """The run's redactor, applied to every record."""
         return self._redactor
@@ -249,8 +256,8 @@ class SinkDispatcher:
     def set_redactor(self, redactor: Redactor) -> None:
         """Replace the run's redactor once its config is loaded and its ``redact`` setting known.
 
-        Records emitted earlier (``run_started``) were ruled with the
-        redactor the run opened with, which redacts.
+        Records emitted earlier were ruled with the redactor the run opened
+        with, which redacts.
         """
         self._redactor = redactor
 
@@ -460,8 +467,18 @@ class SinkDispatcher:
         )
 
     @_guarded
-    def run_started(self, run: RunContextInfo) -> None:
-        """Emit ``run_started``."""
+    def run_started(self, run: RunContextInfo, environment: RunEnvironment | None = None) -> None:
+        """Emit ``run_started`` once: later calls do nothing.
+
+        Args:
+            run: The run's identity.
+            environment: The run's environment, read under its telemetry
+                settings; its attributes join the record's.
+        """
+        with self._lock:
+            if self._run_started:
+                return
+            self._run_started = True
         if not self.wants(SeverityNumber.INFO):
             return
         attributes: dict[str, Any] = {
@@ -473,6 +490,9 @@ class SinkDispatcher:
             attributes["weevr.correlation_id"] = run.correlation_id
         if run.source_kind is not None:
             attributes["weevr.source_kind"] = run.source_kind
+        attributes.update(run.identity_attributes())
+        if environment is not None:
+            attributes.update(environment.record_attributes())
         self._record(EventName.RUN_STARTED, attributes)
 
     @_guarded
@@ -492,6 +512,9 @@ class SinkDispatcher:
         }
         if summary.duration_ms is not None:
             attributes["weevr.duration_ms"] = summary.duration_ms
+        environment = summary.environment
+        if environment is not None and environment.spark.ansi_enabled_at_end is not None:
+            attributes["weevr.spark.ansi_enabled"] = environment.spark.ansi_enabled_at_end
         self._record(EventName.RUN_COMPLETED, attributes)
 
     def diagnostics(

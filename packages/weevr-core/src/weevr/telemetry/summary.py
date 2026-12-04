@@ -22,6 +22,7 @@ from pydantic import ConfigDict, Field
 
 from weevr.diagnostics.record import Diagnostic
 from weevr.model.base import FrozenBase
+from weevr.telemetry.environment import RunEnvironment
 from weevr.telemetry.results import AssertionStatus
 from weevr.telemetry.span import SpanStatus
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
@@ -264,6 +265,8 @@ class RunSummary(_SummaryModel):
             ``E120`` on the run's root.
         artifacts: Where the run's artifacts were written, by artifact name.
             Reserved: always empty until run artifacts are written.
+        environment: Where the run ran, on what and as whom; ``None`` when
+            not recorded. Experimental.
     """
 
     version: Literal["1"] = SUMMARY_VERSION
@@ -289,6 +292,7 @@ class RunSummary(_SummaryModel):
     diagnostic_counts: DiagnosticCounts = DiagnosticCounts()
     sink_errors: int = 0
     artifacts: dict[str, str] = {}
+    environment: RunEnvironment | None = Field(default=None, json_schema_extra=_EXPERIMENTAL)
 
     @classmethod
     def from_telemetry(
@@ -307,6 +311,7 @@ class RunSummary(_SummaryModel):
         duration_ms: float | None = None,
         diagnostics: Sequence[Diagnostic] = (),
         mode: SummaryMode = "execute",
+        environment: RunEnvironment | None = None,
     ) -> RunSummary:
         """Derive the summary of a run from its telemetry tree. Pure; no Spark.
 
@@ -334,6 +339,7 @@ class RunSummary(_SummaryModel):
                 error of a run that ended before its tree existed); listed
                 before the tree's.
             mode: The run mode.
+            environment: Used when the tree does not record one.
 
         Returns:
             The summary.
@@ -344,6 +350,7 @@ class RunSummary(_SummaryModel):
         run_status, run_duration = status, duration_ms
         run_source_kind, run_correlation_id = source_kind, correlation_id
         run_engine_version = engine_version
+        run_environment = environment
         started_at = ended_at = None
         if tree is not None:
             root = tree.root
@@ -358,6 +365,7 @@ class RunSummary(_SummaryModel):
             run_correlation_id = tree.correlation_id or correlation_id
             if tree.scope is not None and tree.scope.version is not None:
                 run_engine_version = tree.scope.version
+            run_environment = tree.environment or environment
         summary_diagnostics = [_summary_diagnostic(path, d) for path, d in _unique(located)]
         return cls(
             run_id=tree.trace_id if tree is not None else None,
@@ -385,6 +393,7 @@ class RunSummary(_SummaryModel):
                     for severity in ("error", "warning", "info")
                 }
             ),
+            environment=run_environment,
         )
 
     def with_sink_failures(self, failures: Sequence[Diagnostic], sink_errors: int) -> RunSummary:

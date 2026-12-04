@@ -163,6 +163,168 @@
           "required": false,
           "stability": "stable",
           "description": "Where the project was loaded from."
+        },
+        "weevr.project.id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The project's id."
+        },
+        "weevr.project.name": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The project's name."
+        },
+        "weevr.engine.version": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The engine version that runs."
+        },
+        "weevr.config.version": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The executed document's config_version."
+        },
+        "weevr.spark.app_id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Spark application id."
+        },
+        "weevr.spark.version": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Spark version."
+        },
+        "weevr.delta.version": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Delta Lake version."
+        },
+        "weevr.python.version": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The driver's Python version."
+        },
+        "weevr.spark.image": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Fabric runtime image."
+        },
+        "weevr.spark.native_enabled": {
+          "type": "boolean",
+          "required": false,
+          "stability": "experimental",
+          "description": "Whether the native execution engine is on."
+        },
+        "weevr.spark.resource_profile": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Fabric resource profile."
+        },
+        "weevr.spark.ansi_enabled": {
+          "type": "boolean",
+          "required": false,
+          "stability": "experimental",
+          "description": "spark.sql.ansi.enabled: at run start on run_started, at run end on run_completed."
+        },
+        "weevr.fabric.workspace.id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Fabric workspace id."
+        },
+        "weevr.fabric.workspace.name": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Fabric workspace name."
+        },
+        "weevr.fabric.item.id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The notebook or Spark Job Definition that runs."
+        },
+        "weevr.fabric.item.name": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "That item's name."
+        },
+        "weevr.fabric.is_for_interactive": {
+          "type": "boolean",
+          "required": false,
+          "stability": "experimental",
+          "description": "Whether the session is interactive."
+        },
+        "weevr.fabric.is_for_pipeline": {
+          "type": "boolean",
+          "required": false,
+          "stability": "experimental",
+          "description": "Whether a pipeline started it."
+        },
+        "weevr.fabric.activity_id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Fabric activity id."
+        },
+        "weevr.fabric.run_id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Fabric item run's id."
+        },
+        "weevr.fabric.parent_run_id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Fabric parent run's id."
+        },
+        "weevr.fabric.root_run_id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The Fabric root run's id."
+        },
+        "weevr.user.id": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "The running user's or service principal's id."
+        },
+        "weevr.user.name": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "Its display name."
+        },
+        "weevr.spark.sizing": {
+          "type": "object",
+          "required": false,
+          "stability": "experimental",
+          "description": "Driver and executor sizing, by field name."
+        },
+        "weevr.spark.conf": {
+          "type": "object",
+          "required": false,
+          "stability": "experimental",
+          "description": "The curated Spark settings and those telemetry.spark_conf adds: name to value or null."
+        },
+        "weevr.spark.conf_dump": {
+          "type": "object",
+          "required": false,
+          "stability": "experimental",
+          "description": "Every Spark setting, redacted; at debug or with telemetry.spark_conf_dump only."
         }
       }
     },
@@ -355,6 +517,12 @@
           "required": true,
           "stability": "stable",
           "description": "Threads that were skipped."
+        },
+        "weevr.spark.ansi_enabled": {
+          "type": "boolean",
+          "required": false,
+          "stability": "experimental",
+          "description": "spark.sql.ansi.enabled: at run start on run_started, at run end on run_completed."
         }
       }
     },
