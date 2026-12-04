@@ -1,8 +1,8 @@
 # Observability
 
 weevr provides structured telemetry at every level of execution. This guide
-covers logging, execution spans, trace hierarchies, and how to route
-telemetry data to external systems.
+covers logging, execution spans, the telemetry tree, coded diagnostics, the
+run summary, and how to route telemetry data to external systems.
 
 ## Structured JSON logging
 
@@ -96,9 +96,19 @@ Each span is an `ExecutionSpan` with the following fields:
 | `name`           | Human-readable label (e.g., `"thread:stg_customers"`) |
 | `status`         | `OK`, `ERROR`, or `UNSET` |
 | `start_time`     | UTC timestamp when the span started |
-| `end_time`       | UTC timestamp when the span ended |
+| `end_time`       | UTC timestamp when the span ended; `None` while the span is open |
+| `duration_ms`    | Milliseconds from `start_time` to `end_time`; `None` while the span is open. Computed, and included in the span's JSON |
 | `attributes`     | Key-value attributes (for example a lookup's row count) |
 | `events`         | Timestamped events within the span |
+| `kind`           | OTel span kind; always `INTERNAL` |
+| `status_message` | The error message when `status` is `ERROR` |
+| `trace_flags`    | OTel trace flags byte; `1` (sampled) |
+| `links`          | Links to other spans. A thread span links to the threads it depends on (`weevr.link.kind` = `upstream`) and to the lookups it read (`lookup`) |
+
+`trace_state` and the `dropped_*_count` fields exist as in OTel but are
+reserved: weevr does not populate them yet. `RunTelemetry` likewise carries
+a `resource` (reserved, empty) and a `scope` naming `weevr` and the engine
+version.
 
 Trace IDs and span IDs follow OTel conventions (hex-encoded random bytes),
 making them compatible with tracing backends that accept OTel data.
@@ -113,10 +123,13 @@ these spans:
   `level`), `warning`, and `error` (a failed hook step, with `message`)
 - **Lookup materialization and column set spans** -- `error`, with
   `message`, when the lookup or column set fails
+- **Action spans** (read, CTE, validation, write, export) -- `error`, with
+  `message`, when the action fails; an export that fails with
+  `on_failure: warn` gets a `warning` event instead
 
 Thread, weave, and loom spans carry no events. A thread's metrics (rows
 read and written, durations, validation results) are on its
-`ThreadTelemetry`, not on the span.
+`ThreadNode`, not on the span.
 
 ### Span hierarchy
 
@@ -153,11 +166,40 @@ legend: {
 }
 ```
 
-Step-level work (read, transform, validate, write, assert) is not
-modeled as child spans — that detail lives in the `ThreadTelemetry`
-fields and its `step_stats`.
-Hooks, lookups, column sets, and sub-pipeline CTEs do get their own
-spans, parented to the scope that ran them.
+Under each thread span sit **action spans**: one for each place Spark
+runs work. Hooks, lookups and column sets get spans at the scope that ran
+them (loom, weave or thread); each tree node keeps its spans in its
+`child_spans`.
+
+| Span | Where | Attributes |
+|------|-------|------------|
+| `read:<alias>` | A source read, a secondary source, an on-demand lookup read, a CDC change window | `weevr.source.alias`, `weevr.source.type`, `weevr.load.mode` (`weevr.lookup.name` for a lookup-bound source) |
+| `lookup:materialize:<name>` | A materialized lookup is read and cached | `lookup.name`, `lookup.strategy`, `lookup.row_count`, ... |
+| `column_set:resolve:<name>` | A column set is resolved | `column_set.name`, `column_set.source_type`, ... |
+| `cte:<name>` | A `with:` sub-pipeline is counted | `from`, `step_count`, `row_count` |
+| `hook:<phase>:<type>[:<name>]` | A pre or post hook step | `hook.phase`, `hook.step_type`, `hook.step_index`, `hook.step_name` |
+| `validation` | Validation rules are evaluated and quarantine rows written | `weevr.validation.rule_count`, `weevr.rows.quarantined` |
+| `write` | The target write or merge (standard, dimension or CDC) | `weevr.write.mode`, `weevr.write.route`, `weevr.rows.written` |
+| `export:<name>` | An export is written | `weevr.export.name`, `weevr.export.type`, `weevr.export.status` |
+
+Attributes are names, enums and counts — never paths, expressions,
+parameter values or error text (a failure's text is the span's
+`status_message`). A failed action finishes its span as `ERROR`.
+
+Pipeline steps get no span. Spark evaluates them lazily, so a span
+around a step would time building the plan, not running it; their row
+counts live in the `ThreadNode`'s `steps` list. For the same reason a
+`read:` span covers what the read itself runs — resolving the table,
+its metadata and schema, and for a CDC window or an incremental read
+the window's caching and high-water mark — while the scan of the rows
+runs inside the action that consumes them, usually `write`.
+
+Spark jobs a thread starts carry the thread in their job description
+(`spark.job.description`, shown in the Spark UI): `weevr
+<loom>/<weave>/<thread>`, with an empty segment outside a loom or weave
+(`weevr //dim_customer` for a standalone thread). The description is
+set for the thread's Python thread only and restored when the thread
+finishes.
 
 The `parent_span_id` on each span links it to its parent, forming a
 navigable tree. The `trace_id` is shared across all spans in a single
@@ -184,36 +226,46 @@ thread finishes.
 
 ## Trace hierarchy and serialization
 
-Telemetry forms a tree that mirrors the execution hierarchy — the same
-objects returned on `RunResult.telemetry`:
+Telemetry forms a tree that mirrors the execution hierarchy.
+`RunResult.telemetry` is a `RunTelemetry`: the run's `trace_id`,
+`source_kind` and `correlation_id`, and a `root` node for the config
+that ran:
 
-- `LoomTelemetry` -- Root of the tree, holding per-weave
-  `WeaveTelemetry` entries keyed by weave name
-- `WeaveTelemetry` -- Holds per-thread `ThreadTelemetry` entries keyed
-  by thread name
-- `ThreadTelemetry` -- Leaf carrying the thread's span plus its full
+- `LoomNode` -- Holds per-weave `WeaveNode` entries in `weaves`, keyed
+  by weave name
+- `WeaveNode` -- Holds per-thread `ThreadNode` entries in `threads`,
+  keyed by thread name
+- `ThreadNode` -- Leaf carrying the thread's span plus its full
   metrics (row counts, validation results, watermark state)
 
-Every level carries its own `ExecutionSpan`. Walking the tree gives
-hierarchical access; collecting the spans level by level yields a flat
-list suitable for export to any OTel-compatible backend:
+Every node also has `child_spans` (the hook, lookup, column set and
+action spans recorded under it), `diagnostics` (the coded problems
+raised while it ran; see [Diagnostics](#diagnostics)), and an outcome
+`status`.
+
+A thread run roots at a `ThreadNode` and a weave run at a `WeaveNode`;
+each node's `kind` (`"loom"`, `"weave"` or `"thread"`) says which.
+Every node carries its own `ExecutionSpan` and `duration_ms`. Walking
+the tree gives hierarchical access; `to_spans()` yields a flat list
+in tree order (each node's span, its `child_spans`, then its children),
+suitable for export to any OTel-compatible backend:
 
 ```python
 result = ctx.run("nightly.loom")
+loom = result.telemetry.root
 
 # Navigate the tree
-for weave_name, wt in result.telemetry.weave_telemetry.items():
-    for thread_name, tt in wt.thread_telemetry.items():
-        span = tt.span
-        elapsed = (span.end_time - span.start_time).total_seconds()
-        print(f"{thread_name}: {span.status} in {elapsed:.1f}s")
+for weave_name, weave in loom.weaves.items():
+    for thread_name, thread in weave.threads.items():
+        print(f"{thread_name}: {thread.span.status} in {thread.duration_ms:.0f} ms")
 
 # Flatten the spans for export
-spans = [result.telemetry.span]
-for wt in result.telemetry.weave_telemetry.values():
-    spans.append(wt.span)
-    spans.extend(tt.span for tt in wt.thread_telemetry.values())
+spans = result.telemetry.to_spans()
 ```
+
+The tree serializes to JSON with `model_dump_json()` and reads back
+with `RunTelemetry.model_validate_json()` — weevr-core alone is enough
+to read it.
 
 See the [custom telemetry sink how-to](../how-to/implement-custom-telemetry-sink.md)
 for a complete export example.
@@ -228,26 +280,26 @@ run: ctx.run("nightly.loom") {style.fill: "#E3F2FD"}
 result: RunResult {
   style.fill: "#E8F5E9"
 
-  telemetry: LoomTelemetry {
+  telemetry: RunTelemetry — LoomNode root {
     style.fill: "#C8E6C9"
 
     loom_span: loom span\ntrace_id, start/end time, status
 
-    weave_dim: WeaveTelemetry — dimensions {
+    weave_dim: WeaveNode — dimensions {
       style.fill: "#FFF3E0"
       weave_span: weave span
 
-      t1: ThreadTelemetry\ndim_customer {
+      t1: ThreadNode\ndim_customer {
         style.fill: "#FFE0B2"
         rows: "rows_read: 5000\nrows_written: 4800\nrows_quarantined: 12"
       }
-      t2: ThreadTelemetry\ndim_product {style.fill: "#FFE0B2"}
+      t2: ThreadNode\ndim_product {style.fill: "#FFE0B2"}
     }
 
-    weave_facts: WeaveTelemetry — facts {
+    weave_facts: WeaveNode — facts {
       style.fill: "#F3E5F5"
-      t3: ThreadTelemetry\nfact_orders {style.fill: "#E1BEE7"}
-      t4: ThreadTelemetry\nfact_returns {style.fill: "#E1BEE7"}
+      t3: ThreadNode\nfact_orders {style.fill: "#E1BEE7"}
+      t4: ThreadNode\nfact_returns {style.fill: "#E1BEE7"}
     }
   }
 }
@@ -256,18 +308,22 @@ run -> result
 ```
 
 Every `ctx.run()` call in execute mode returns a `RunResult` with a
-`telemetry` attribute containing structured telemetry data. The type
-depends on what was executed:
+`telemetry` attribute holding a `RunTelemetry`. The type of its `root`
+node depends on what was executed:
 
-| Config type | Telemetry type     | Contents |
-|-------------|--------------------|----------|
-| Thread      | `ThreadTelemetry`  | Span, validation/assertion results, row counts, watermark state |
-| Weave       | `WeaveTelemetry`   | Span, per-thread telemetry, column set results, lookup results |
-| Loom        | `LoomTelemetry`    | Span, per-weave telemetry keyed by weave name |
+| Config type | Root node    | Contents |
+|-------------|--------------|----------|
+| Thread      | `ThreadNode` | Span, validation/assertion results, row counts, watermark state |
+| Weave       | `WeaveNode`  | Span, per-thread nodes, column set results, lookup results |
+| Loom        | `LoomNode`   | Span, per-weave nodes keyed by weave name |
+
+Moving from the v1 telemetry classes? The
+[telemetry migration table](../reference/telemetry-migration.md) maps
+every v1 field to its new home.
 
 ### Thread telemetry fields
 
-`ThreadTelemetry` is the most detailed telemetry object. It includes:
+`ThreadNode` is the most detailed telemetry object. It includes:
 
 - **span** -- The thread's execution span
 - **rows_read**, **rows_written**, **rows_quarantined** -- Row counts.
@@ -282,11 +338,15 @@ depends on what was executed:
   own commit exactly even when concurrent writers interleave. In the
   rare case where attribution is truly impossible (the history read
   itself fails), `rows_written` is `None` — unknown, never a false
-  zero — and a warning naming the thread and target is surfaced on
+  zero — and an `E119` warning naming the thread and target is
+  recorded on the thread's node (`diagnostics`) and listed in
   `RunResult.warnings`. Merge-based paths (dimensions, CDC, merge
   write mode) retain direct counts.
 - **validation_results** -- Per-rule pass/fail counts and severity
-- **assertion_results** -- Post-write assertion outcomes
+- **assertion_results** -- Post-write assertion outcomes; each `status`
+  is `passed`, `failed`, or `errored` (the assertion could not be
+  evaluated, recorded as `E111` on the thread's node). Assertions report
+  only: neither `failed` nor `errored` changes the thread's status
 - **load_mode** -- The load mode used (full, incremental, CDC)
 - **watermark_column**, **watermark_previous_value**,
   **watermark_new_value** -- Watermark state for incremental loads
@@ -304,17 +364,40 @@ depends on what was executed:
   successfully persisted after write
 - **watermark_first_run** -- Whether this is the first run with
   no prior watermark state
-- **step_stats** -- Per-step pipeline statistics (resolve match
-  rates, validate-mode map counts), keyed `<scope>.<step>.<name>`.
-  Collected as a byproduct of the write rather than by extra Spark
-  jobs, and harvested best-effort: a failed harvest logs a warning
-  and leaves the field absent, never failing the thread. This field
-  is engine-internal — its key set and value shapes are unstable
-  and may change without notice. In preview mode the values are
-  sample-scoped (they reflect the sampled rows, not the full
-  source), and are present only when sample capture succeeded.
+- **steps** -- The thread's pipeline steps in plan order (`with:`
+  CTE steps first, then the main pipeline), one `StepRecord` each:
+  `index` (zero-based within its pipeline), `type`, `label`,
+  `scope` (`main` or the CTE name), `settings` (the step's resolved
+  settings), `rows_in` and `rows_out`. The row counts are filled
+  only when per-step counting is enabled, which a telemetry setting
+  will control; otherwise they are null. When enabled they come
+  from Spark observed metrics fulfilled by the write, so they cost
+  no extra Spark jobs, but each count adds a node to the Spark plan
+  that splits code generation and stops filters being pushed below
+  it. Steps get no spans and carry no timings, because a step is a
+  lazy transformation. `extras` holds step-specific
+  statistics (resolve match rates, validate-mode map counts) keyed
+  by stat name; it is experimental and its keys and value shapes
+  may change in a minor release. Collection is best-effort: an
+  observation read that fails leaves its count `None`, and a read
+  that times out adds an `E113` diagnostic to the thread node's
+  `diagnostics`, never failing the thread. In preview mode the
+  counts are sample-scoped (they reflect the sampled rows, not the
+  full source) and present only when sample capture succeeded; a
+  failed capture is reported as `E112` in `RunResult.diagnostics`.
+- **status**, **error** -- The thread's outcome (`success` or
+  `failure`) and, for a failed thread, the error text; the coded
+  error is in `diagnostics`
+- **write_mode**, **target_path** -- The write mode and the physical
+  path of the table written; `None` when the thread did not write
+- **output_schema** -- Column names and Spark type strings of the
+  output, captured before the write
+- **diagnostics** -- Coded errors and warnings raised on this thread
+  (see [Diagnostics](#diagnostics))
 - **resolved_params** -- Runtime parameter values that drove this
-  execution (populated on the outermost telemetry object)
+  execution (populated on the outermost node)
+- **param_provenance** -- By parameter name, where the run root's
+  value came from (tier, declaring file, pin); never the values
 - **warp_name**, **warp_source**, **warp_enforcement** -- Which warp
   applied (description), how it was resolved (`explicit`/`auto`),
   and the enforcement mode in force
@@ -358,14 +441,14 @@ zero.
 
 Of these, only the first-write insert count currently reaches the
 telemetry surface (as the thread's `rows_written`); the per-outcome
-split is not yet exposed on `ThreadTelemetry`.
+split is not yet exposed on `ThreadNode`.
 
 ### Weave telemetry fields
 
-`WeaveTelemetry` includes:
+`WeaveNode` includes:
 
 - **span** -- The weave's execution span
-- **thread_telemetry** -- Per-thread telemetry keyed by thread name
+- **threads** -- Per-thread nodes keyed by thread name
 - **hook_results** -- Pre/post hook step outcomes
 - **lookup_results** -- Lookup materialization outcomes
 - **column_set_results** -- Column set resolution outcomes
@@ -373,18 +456,27 @@ split is not yet exposed on `ThreadTelemetry`.
   mappings_loaded, skipped)
 - **variables** -- Final variable values
 - **resolved_params** -- Runtime parameter values
+- **status** -- `success`, `failure` or `partial`
+- **threads_skipped**, **skip_reasons** -- Threads that did not run
+  (skipped by a condition, or after an upstream failure) and, for a
+  condition skip, the expression. A skipped thread has no node
+
+`LoomNode` carries the same outcome fields for weaves: `status`,
+`weaves_skipped` and `skip_reasons`. Both node types hold their own
+`diagnostics`, and `RunTelemetry.diagnostics` holds run-level ones that
+belong to no node.
 
 ### Accessing telemetry
 
 ```python
 result = ctx.run("nightly.loom")
-telemetry = result.telemetry
+loom = result.telemetry.root
 
-for weave_name, weave_telem in telemetry.weave_telemetry.items():
+for weave_name, weave in loom.weaves.items():
     print(f"Weave: {weave_name}")
-    print(f"  Duration: {weave_telem.span.end_time - weave_telem.span.start_time}")
+    print(f"  Duration: {weave.duration_ms} ms")
 
-    for thread_name, t in weave_telem.thread_telemetry.items():
+    for thread_name, t in weave.threads.items():
         print(f"  Thread: {thread_name}")
         print(f"    Read:        {t.rows_read}")
         print(f"    Written:     {t.rows_written}")
@@ -395,6 +487,83 @@ for weave_name, weave_telem in telemetry.weave_telemetry.items():
 its count could not be attributed (unknown). Sinks and dashboards that
 aggregate counts should sum the known values and treat `None` as a
 data-quality signal, not as zero.
+
+## Diagnostics
+
+Every error and warning a run raises carries a stable code, the same
+scheme config problems use (see [Diagnostic Codes](../reference/diagnostics.md)).
+Match on the code, not the message. A diagnostic lives on the node where
+it happened: a failed thread's error (`E103`) is on its `ThreadNode`, a
+timed-out observation read (`E113`) on the thread that ran it, a
+thread filter that matched nothing in a weave (`E115`) on the run.
+
+`RunResult` gives three read-only views over them, each computed on
+access:
+
+| Attribute | Contents |
+|-----------|----------|
+| `diagnostics` | The load's diagnostics, the run-level ones, then every error in the tree, each listed once |
+| `warnings` | The messages of the warning-severity run-time diagnostics (run-level, then the tree's). Errors are never listed |
+| `run_level_diagnostics` | The diagnostics that belong to no tree node |
+
+For the code of a warning, read the node:
+
+```python
+result = ctx.run("nightly.loom")
+
+for diagnostic in result.diagnostics:
+    print(diagnostic.code, diagnostic.node, diagnostic.message)
+
+# Every diagnostic in the tree, warnings included
+for diagnostic in result.telemetry.all_diagnostics():
+    print(diagnostic.code, diagnostic.severity, diagnostic.message)
+```
+
+`ThreadResult.warnings` no longer exists; read
+`ThreadResult.telemetry.diagnostics` instead.
+
+## Run summary
+
+`RunResult.run_summary` is a compact, versioned `RunSummary` derived
+from the telemetry tree, meant for dashboards, alerts and anything that
+should not walk the whole tree. It is set for every execute run started
+through `Context.run`, including a run that failed before its tree
+existed, and is `None` in the other modes. (`RunResult.summary()` is a
+different thing: it returns text for reading.)
+
+A summary holds:
+
+- **Identity** -- `run_id` (the trace id), `correlation_id`,
+  `project_id`, `project_name`, `config_name`, `config_kind`,
+  `source_kind`, `engine_version`, `config_version`
+- **Outcome and timing** -- `status` (`success`, `failure` or
+  `partial`), `started_at`, `ended_at`, `duration_ms`, and `error`,
+  the first error raised and the node that raised it
+- **Per-weave and per-thread entries** -- `weaves` and `threads` lists in run order. Each entry
+  has its slash-separated node `path`, status, duration, and for a
+  thread its row counts, load and write mode, target, and the number
+  of failed validations and failed or errored assertions
+- **Totals** -- `totals` sums the threads, with
+  `rows_written_unknown` counting threads whose write count could not
+  be attributed (kept apart so they never read as zero)
+- **Diagnostics** -- every diagnostic of the run with its node path,
+  plus `diagnostic_counts` by severity
+
+```python
+summary = result.run_summary
+print(summary.status, summary.totals.rows_written)
+
+for thread in summary.threads:
+    if thread.status == "failure":
+        print(thread.path, thread.error.code, thread.error.message)
+```
+
+`sink_errors` and `artifacts` are reserved: always `0` and empty until
+later 2.0 prereleases add telemetry sinks and run artifacts.
+
+The summary carries `version: "1"`. Its JSON Schema is published as
+[`run-summary.json`](../reference/json-schema.md), and the full tree has one
+too. Serialize it with `summary.model_dump_json()`.
 
 ## Commit lineage stamps
 
@@ -508,12 +677,16 @@ When a thread fails, use this progression:
 2. **Set `log_level="verbose"`** -- Rerun with verbose logging to see
    step-by-step execution detail.
 3. **Read the thread's error** -- Each failed thread's `ThreadResult` in
-   `result.detail` carries the failure message in `error`. A failed
-   thread has no `ThreadTelemetry` entry, so look for it in the results,
-   not in `thread_telemetry`.
+   `result.detail` carries the failure message in `error`, and its
+   node in `result.telemetry` holds the coded error in `diagnostics`.
+   `result.run_summary.error` names the first error of the run and the
+   node that raised it. A skipped thread has no node; look for it in
+   the weave's `threads_skipped`.
 4. **Check validation results** -- If rows were quarantined, review the
    `validation_results` on the thread's telemetry to see which rules
-   failed and how many rows were affected.
+   failed and how many rows were affected. In a notebook, the result
+   display and `result.summary()` also list each thread's pipeline
+   steps, with row counts in and out when per-step counting is on.
 5. **Use preview mode** -- Run with `mode="preview"` to execute transforms
    against sampled data without writing, isolating whether the issue is
    in the transform logic or the write step.

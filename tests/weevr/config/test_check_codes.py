@@ -141,7 +141,7 @@ class TestIncrementalCodes:
         with pytest.raises(ExecutionError) as exc_info:
             _reject_invalid_incremental(thread)
         assert exc_info.value.thread_name == "fact"
-        assert "on_no_match_source: delete" in str(exc_info.value)
+        assert [d.code for d in exc_info.value.diagnostics] == ["C488"]
 
     def test_strings_are_rendered_from_the_diagnostics(self) -> None:
         config = {"load": {"mode": "cdc"}, "write": {"mode": "append"}}

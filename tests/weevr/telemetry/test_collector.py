@@ -6,6 +6,11 @@ from weevr.telemetry.collector import SpanBuilder, SpanCollector
 from weevr.telemetry.span import SpanStatus, generate_trace_id
 
 
+def _raise(exc: BaseException) -> None:
+    """Raise ``exc`` from a call, so the raise is not a bare statement in the test body."""
+    raise exc
+
+
 class TestSpanBuilder:
     def test_finish_produces_span(self) -> None:
         builder = SpanBuilder(trace_id="a" * 32, span_id="b" * 16, name="test", parent_span_id=None)
@@ -16,6 +21,15 @@ class TestSpanBuilder:
         assert span.status == SpanStatus.OK
         assert span.end_time is not None
         assert span.parent_span_id is None
+
+    def test_links_and_status_message(self) -> None:
+        builder = SpanCollector("a" * 32).start_span("x")
+        builder.add_link("b" * 16, {"weevr.link.kind": "upstream"})
+        span = builder.finish(SpanStatus.ERROR, status_message="boom")
+        assert span.status_message == "boom"
+        assert span.links[0].span_id == "b" * 16
+        assert span.links[0].trace_id == "a" * 32
+        assert span.links[0].attributes == {"weevr.link.kind": "upstream"}
 
     def test_set_attribute(self) -> None:
         builder = SpanBuilder(trace_id="a" * 32, span_id="b" * 16, name="test", parent_span_id=None)
@@ -134,3 +148,97 @@ class TestSpanCollector:
 
         spans = collector.get_spans()
         assert spans[1].parent_span_id == spans[0].span_id
+
+
+class TestDescendants:
+    def _tree(self) -> tuple[SpanCollector, dict[str, str]]:
+        collector = SpanCollector(generate_trace_id())
+        ids: dict[str, str] = {}
+
+        def add(name: str, parent: str | None) -> None:
+            builder = collector.start_span(name, ids.get(parent) if parent else None)
+            ids[name] = builder.span_id
+            collector.add_span(builder.finish())
+
+        add("weave", None)
+        add("hook", "weave")
+        add("thread", "weave")
+        add("cte", "thread")
+        add("other_root", None)
+        add("nested", "hook")
+        return collector, ids
+
+    def test_returns_transitive_children_in_collection_order(self) -> None:
+        collector, ids = self._tree()
+        names = [s.name for s in collector.descendants(ids["weave"])]
+        assert names == ["hook", "thread", "cte", "nested"]
+
+    def test_excluded_subtrees_are_left_out(self) -> None:
+        collector, ids = self._tree()
+        names = [s.name for s in collector.descendants(ids["weave"], exclude={ids["thread"]})]
+        assert names == ["hook", "nested"]
+
+    def test_unknown_span_has_no_descendants(self) -> None:
+        collector, _ = self._tree()
+        assert collector.descendants("f" * 16) == []
+
+    def test_spans_added_after_a_lookup_are_seen(self) -> None:
+        collector, ids = self._tree()
+        assert [s.name for s in collector.descendants(ids["cte"])] == []
+        late = collector.start_span("late", ids["cte"])
+        collector.add_span(late.finish())
+        assert [s.name for s in collector.descendants(ids["cte"])] == ["late"]
+
+    def test_spans_merged_after_a_lookup_are_seen(self) -> None:
+        collector, ids = self._tree()
+        assert [s.name for s in collector.descendants(ids["thread"])] == ["cte"]
+        other = SpanCollector(collector.trace_id)
+        merged = other.start_span("merged", ids["thread"])
+        other.add_span(merged.finish())
+        collector.merge(other)
+        assert [s.name for s in collector.descendants(ids["thread"])] == ["cte", "merged"]
+
+
+class TestActionSpan:
+    def test_records_an_ok_child_span_with_attributes(self) -> None:
+        from weevr.telemetry.collector import action_span
+
+        collector = SpanCollector(generate_trace_id())
+        parent = collector.start_span("thread:t")
+        with action_span(collector, "write", parent.span_id, {"weevr.write.mode": "append"}) as s:
+            assert s is not None
+            s.set_attribute("weevr.rows.written", 3)
+        [span] = collector.get_spans()
+        assert span.name == "write"
+        assert span.parent_span_id == parent.span_id
+        assert span.status == SpanStatus.OK
+        assert span.status_message is None
+        assert span.attributes == {"weevr.write.mode": "append", "weevr.rows.written": 3}
+
+    def test_failure_finishes_error_with_message_and_reraises(self) -> None:
+        from weevr.telemetry.collector import action_span
+
+        collector = SpanCollector(generate_trace_id())
+        with (
+            pytest.raises(ValueError, match="bad input"),
+            action_span(collector, "cte:x", "b" * 16),
+        ):
+            _raise(ValueError("bad input"))
+        [span] = collector.get_spans()
+        assert span.status == SpanStatus.ERROR
+        assert span.status_message == "bad input"
+        assert [e.name for e in span.events] == ["error"]
+
+    def test_message_falls_back_to_the_error_type(self) -> None:
+        from weevr.telemetry.collector import action_span
+
+        collector = SpanCollector(generate_trace_id())
+        with pytest.raises(KeyError), action_span(collector, "read:x", "b" * 16):
+            _raise(KeyError())
+        assert collector.get_spans()[0].status_message == "KeyError"
+
+    def test_no_collector_yields_none_and_records_nothing(self) -> None:
+        from weevr.telemetry.collector import action_span
+
+        with action_span(None, "write", None) as s:
+            assert s is None

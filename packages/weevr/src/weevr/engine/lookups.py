@@ -12,12 +12,14 @@ from pyspark.sql import functions as F
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.planner import resolve_lookup_names
+from weevr.errors import failure_reason
 from weevr.errors.exceptions import LookupResolutionError
-from weevr.model.base import FrozenBase
 from weevr.model.lookup import Lookup
 from weevr.model.source import Source
 from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.operations.readers import read_source
+from weevr.telemetry.collector import action_span
+from weevr.telemetry.payloads import LookupResult
 from weevr.telemetry.span import SpanStatus
 
 if TYPE_CHECKING:
@@ -27,37 +29,6 @@ if TYPE_CHECKING:
     from weevr.telemetry.collector import SpanCollector
 
 logger = logging.getLogger("weevr.engine.lookups")
-
-
-class LookupResult(FrozenBase):
-    """Result of a single lookup materialization.
-
-    Attributes:
-        name: Lookup name.
-        materialized: Whether the lookup was pre-materialized.
-        strategy: Materialization strategy used (broadcast or cache).
-        row_count: Number of rows in the materialized DataFrame.
-        duration_ms: Materialization time in milliseconds.
-        key_columns: Key columns declared on the lookup, if any.
-        value_columns: Value columns declared on the lookup, if any.
-        filter_applied: Whether a filter expression was applied.
-        unique_key_checked: Whether a unique-key check was performed.
-        unique_key_passed: Result of the unique-key check, if performed.
-        source_size_bytes: Delta snapshot size of the source table, when
-            resolvable — evidence for the broadcast hint policy.
-    """
-
-    name: str
-    materialized: bool = False
-    strategy: str = "cache"
-    row_count: int = 0
-    duration_ms: float = 0.0
-    key_columns: list[str] | None = None
-    value_columns: list[str] | None = None
-    filter_applied: bool = False
-    unique_key_checked: bool = False
-    unique_key_passed: bool | None = None
-    source_size_bytes: int | None = None
 
 
 def _delta_source_size(
@@ -389,8 +360,9 @@ def materialize_lookups(
 
         except Exception as exc:
             if span:
-                span.add_event("error", {"message": str(exc)})
-                collector.add_span(span.finish(SpanStatus.ERROR))  # type: ignore[union-attr]
+                reason = failure_reason(exc)
+                span.add_event("error", {"message": reason})
+                collector.add_span(span.finish(SpanStatus.ERROR, reason))  # type: ignore[union-attr]
             if isinstance(exc, LookupResolutionError):
                 raise
             raise LookupResolutionError(
@@ -424,6 +396,8 @@ def resolve_thread_lookups(
     spark: SparkSession,
     registry: ConnectionRegistry | None = None,
     uk_memo: UniqueKeyMemo | None = None,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> dict[str, DataFrame]:
     """Resolve thread source lookup references to DataFrames.
 
@@ -441,6 +415,9 @@ def resolve_thread_lookups(
         uk_memo: Per-weave validate-exactly-once memo for non-materialized
             ``unique_key`` lookups; when absent (direct callers) the check
             runs inline per call, as before.
+        collector: Optional span collector; an on-demand read is a
+            ``read:<alias>`` span under ``parent_span_id``.
+        parent_span_id: The span the reads run under (the thread's).
 
     Returns:
         Mapping of source alias to resolved DataFrame.
@@ -460,7 +437,15 @@ def resolve_thread_lookups(
                 f"Thread source '{alias}' references undefined lookup '{lookup_name}'"
             )
         resolved[alias] = _lookup_frame(
-            lookup_name, weave_lookups[lookup_name], cached_dfs, spark, registry, uk_memo
+            lookup_name,
+            weave_lookups[lookup_name],
+            cached_dfs,
+            spark,
+            registry,
+            uk_memo,
+            read_label=alias,
+            collector=collector,
+            parent_span_id=parent_span_id,
         )
 
     return resolved
@@ -473,6 +458,8 @@ def resolve_named_lookups(
     spark: SparkSession,
     registry: ConnectionRegistry | None = None,
     uk_memo: UniqueKeyMemo | None = None,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> dict[str, DataFrame]:
     """Resolve lookups referenced by name (``resolve`` steps) to DataFrames.
 
@@ -487,12 +474,24 @@ def resolve_named_lookups(
         registry: The scope's connection registry, for a source that names a
             connection; ``None`` when the scope sees none.
         uk_memo: Per-weave unique-key memo, as for :func:`resolve_thread_lookups`.
+        collector: Optional span collector; an on-demand read is a
+            ``read:<lookup name>`` span under ``parent_span_id``.
+        parent_span_id: The span the reads run under (the thread's).
 
     Returns:
         Mapping of lookup name to resolved DataFrame.
     """
     return {
-        name: _lookup_frame(name, lookups[name], cached_dfs, spark, registry, uk_memo)
+        name: _lookup_frame(
+            name,
+            lookups[name],
+            cached_dfs,
+            spark,
+            registry,
+            uk_memo,
+            collector=collector,
+            parent_span_id=parent_span_id,
+        )
         for name in sorted(names)
         if name in lookups
     }
@@ -505,6 +504,8 @@ def resolve_lookup_frames(
     spark: SparkSession,
     registry: ConnectionRegistry | None = None,
     uk_memo: UniqueKeyMemo | None = None,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> tuple[dict[str, DataFrame], dict[str, DataFrame]]:
     """Resolve every lookup a thread uses, for lookup-bound sources and ``resolve`` steps.
 
@@ -516,6 +517,9 @@ def resolve_lookup_frames(
         registry: The scope's connection registry, for a source that names a
             connection; ``None`` when the scope sees none.
         uk_memo: Per-weave unique-key memo, as for :func:`resolve_thread_lookups`.
+        collector: Optional span collector; each on-demand lookup read is a
+            ``read:`` span under ``parent_span_id``. Cached frames have none.
+        parent_span_id: The span the reads run under (the thread's).
 
     Returns:
         Frames for lookup-bound sources by source alias, and what ``resolve``
@@ -533,6 +537,8 @@ def resolve_lookup_frames(
         spark,
         registry=registry,
         uk_memo=uk_memo,
+        collector=collector,
+        parent_span_id=parent_span_id,
     )
     # Frames read by name are reused for bound sources (one read each)
     lookup_dfs = resolve_thread_lookups(
@@ -542,6 +548,8 @@ def resolve_lookup_frames(
         spark,
         registry=registry,
         uk_memo=uk_memo,
+        collector=collector,
+        parent_span_id=parent_span_id,
     )
     return lookup_dfs, {**by_name, **lookup_dfs}
 
@@ -553,18 +561,34 @@ def _lookup_frame(
     spark: SparkSession,
     registry: ConnectionRegistry | None,
     uk_memo: UniqueKeyMemo | None,
+    *,
+    read_label: str | None = None,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> DataFrame:
-    """The cached frame for a lookup, else an on-demand read through its narrow pipeline."""
+    """The cached frame for a lookup, else an on-demand read through its narrow pipeline.
+
+    The on-demand read (with its unique-key check) is a ``read:<read_label>``
+    span (*read_label* defaults to the lookup name); a cached frame is no read and
+    has none.
+    """
     if lookup_name in cached_dfs:
         return cached_dfs[lookup_name]
-    df = read_source(spark, lookup_name, lookup_def.source, registry=registry)
-    if uk_memo is not None:
-        # Narrow without the inline check; the memo validates
-        # exactly once per weave (first consumer wins, others —
-        # including concurrent group-mates — reuse the outcome)
-        df, _, _, _ = _apply_narrow_pipeline(df, lookup_def, lookup_name, run_unique_check=False)
-        uk_memo.validate(lookup_name, df, lookup_def)
-    else:
-        # Direct callers keep today's inline per-call check
-        df, _, _, _ = _apply_narrow_pipeline(df, lookup_def, lookup_name)
+    read_label = read_label or lookup_name
+    attributes = {"weevr.source.alias": read_label, "weevr.lookup.name": lookup_name}
+    if lookup_def.source.type is not None:
+        attributes["weevr.source.type"] = lookup_def.source.type
+    with action_span(collector, f"read:{read_label}", parent_span_id, attributes):
+        df = read_source(spark, lookup_name, lookup_def.source, registry=registry)
+        if uk_memo is not None:
+            # Narrow without the inline check; the memo validates
+            # exactly once per weave (first consumer wins, others —
+            # including concurrent group-mates — reuse the outcome)
+            df, _, _, _ = _apply_narrow_pipeline(
+                df, lookup_def, lookup_name, run_unique_check=False
+            )
+            uk_memo.validate(lookup_name, df, lookup_def)
+        else:
+            # Direct callers keep today's inline per-call check
+            df, _, _, _ = _apply_narrow_pipeline(df, lookup_def, lookup_name)
     return df

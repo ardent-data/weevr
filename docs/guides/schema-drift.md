@@ -142,7 +142,7 @@ Drift events are captured regardless of mode:
 
 - **Telemetry** — `drift_detected`, `drift_columns`,
   `drift_missing_columns`, `drift_mode`, and `drift_action_taken`
-  fields on the `ThreadTelemetry` object
+  fields on the thread's `ThreadNode`
 - **Drift report** — `ThreadResult.drift_report` lists
   `extra_columns`, `missing_columns`, and the action taken
 - **Notebook output** — drift report section in the

@@ -349,6 +349,7 @@ def _should_broadcast(meta: LookupMeta | None, spark: Any) -> bool:
     try:
         raw = spark.conf.get("spark.sql.autoBroadcastJoinThreshold", "10485760b")
     except Exception:
+        logger.debug("Broadcast threshold unavailable; no broadcast hint", exc_info=True)
         return False
     threshold = _parse_size_bytes(raw or "")
     if threshold is None or threshold <= 0:

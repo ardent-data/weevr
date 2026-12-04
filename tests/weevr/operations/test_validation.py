@@ -173,7 +173,8 @@ class TestUnevaluableRules:
         ]
         with pytest.raises(DataValidationError) as exc:
             validate_dataframe(sample_df, rules, compute_results=compute_results)
-        assert "bad_rule" in str(exc.value)
+        assert [d.code for d in exc.value.diagnostics] == ["Q201"]
+        assert exc.value.diagnostics[0].expected == ("bad_rule",)
 
     def test_raise_launches_no_job(self, sample_df, job_counter):
         """The broken rule is found by analysis alone, before any Spark job."""
@@ -185,7 +186,7 @@ class TestUnevaluableRules:
     @pytest.mark.parametrize("severity", ["warn", "info"])
     @pytest.mark.parametrize("expression", ["NONEXISTENT_COLUMN > 0", "amount >"])
     def test_warn_and_info_warn(self, sample_df, severity, expression, caplog):
-        """The rule is reported unapplied, named in the outcome's warnings and the log."""
+        """The rule is reported unapplied, as a Q202 diagnostic and in the log."""
         caplog.set_level("WARNING", logger="weevr.operations.validation")
         rules = [
             ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive"),
@@ -196,9 +197,10 @@ class TestUnevaluableRules:
         assert by_name["bad_rule"].applied is False
         assert by_name["bad_rule"].rows_passed == 0
         assert by_name["bad_rule"].rows_failed == 0
-        assert len(outcome.warnings) == 1
-        assert "bad_rule" in outcome.warnings[0]
-        assert any("bad_rule" in r.getMessage() for r in caplog.records)
+        assert not hasattr(outcome, "warnings")
+        assert [d.code for d in outcome.diagnostics] == ["Q202"]
+        assert outcome.diagnostics[0].expected == ("bad_rule",)
+        assert any(r.name == "weevr.operations.validation" for r in caplog.records)
         # Valid rules still split rows
         assert outcome.clean_df.count() == 2
         assert outcome.quarantine_df is not None
@@ -211,14 +213,15 @@ class TestUnevaluableRules:
             ValidationRule(rule=SparkExpr("missing_col > 0"), severity="warn", name="bad_rule"),
         ]
         outcome = validate_dataframe(sample_df, rules, compute_results=False)
-        assert len(outcome.warnings) == 1
-        assert "bad_rule" in outcome.warnings[0]
-        assert any("bad_rule" in r.getMessage() for r in caplog.records)
+        assert not hasattr(outcome, "warnings")
+        assert [d.code for d in outcome.diagnostics] == ["Q202"]
+        assert any(r.name == "weevr.operations.validation" for r in caplog.records)
         assert outcome.clean_df.count() == 2
 
     def test_all_rules_evaluable_has_no_warnings(self, sample_df):
         rules = [ValidationRule(rule=SparkExpr("amount > 0"), severity="warn", name="positive")]
-        assert validate_dataframe(sample_df, rules).warnings == []
+        outcome = validate_dataframe(sample_df, rules)
+        assert outcome.diagnostics == []
 
 
 @pytest.mark.spark

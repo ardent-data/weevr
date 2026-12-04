@@ -8,7 +8,6 @@ from pyspark.sql import SparkSession
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.lookups import (
-    LookupResult,
     UniqueKeyMemo,
     _apply_narrow_pipeline,
     _check_unique_key,
@@ -22,6 +21,7 @@ from weevr.model.connection import OneLakeConnection
 from weevr.model.lookup import Lookup
 from weevr.model.source import Source
 from weevr.telemetry.collector import SpanCollector
+from weevr.telemetry.payloads import LookupResult
 from weevr.telemetry.span import generate_trace_id
 
 
@@ -284,6 +284,24 @@ class TestMaterializeLookups:
         assert attrs["lookup.value_columns"] == "sk"
         assert attrs["lookup.filter_applied"] is False
         assert attrs["lookup.unique_key_checked"] is True
+
+
+class TestFailedLookupSpan:
+    """A failed materialization span carries the error message."""
+
+    @patch("weevr.engine.lookups.read_source")
+    def test_error_span_has_status_message(self, mock_read):
+        mock_read.side_effect = RuntimeError("table gone")
+        collector = SpanCollector(generate_trace_id())
+
+        with pytest.raises(LookupResolutionError):
+            materialize_lookups(
+                MagicMock(), {"ref": _make_lookup()}, collector=collector, parent_span_id="p1"
+            )
+
+        (span,) = collector.get_spans()
+        assert span.status == "ERROR"
+        assert span.status_message == "table gone"
 
 
 class TestValidateColumns:

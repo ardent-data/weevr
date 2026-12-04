@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -13,6 +14,8 @@ from weevr.model.pipeline import STEP_TYPES
 
 if TYPE_CHECKING:
     from weevr.model.thread import Thread
+
+logger = logging.getLogger(__name__)
 
 # Plans are duck-typed here: the shape is weevr.engine.planner.ExecutionPlan, but
 # planner imports this module for its dag() and notebook rendering, so an import
@@ -1565,8 +1568,8 @@ def render_timeline_svg(
 
     Args:
         weave_result: A WeaveResult with thread_results and telemetry.
-        hook_results: Hook execution results (from WeaveTelemetry).
-        lookup_results: Lookup materialization results (from WeaveTelemetry).
+        hook_results: Hook execution results (from the WeaveNode).
+        lookup_results: Lookup materialization results (from the WeaveNode).
         dark: Force dark (``True``) or light (``False``) palette. ``None``
             uses ``prefers-color-scheme`` media query (default).
 
@@ -1735,7 +1738,7 @@ def render_timeline_svg(
 
 def render_waterfall_svg(
     thread_result: Any,
-    thread_telemetry: Any | None,
+    thread_node: Any | None,
     mode: str = "execute",
     *,
     dark: bool | None = None,
@@ -1751,7 +1754,7 @@ def render_waterfall_svg(
 
     Args:
         thread_result: A ThreadResult (used for rows_written).
-        thread_telemetry: ThreadTelemetry with row counts and export_results.
+        thread_node: ThreadNode with row counts and export_results.
         mode: ``"execute"`` or ``"preview"``.
         dark: Force dark (``True``) or light (``False``) palette. ``None``
             uses ``prefers-color-scheme`` media query (default).
@@ -1770,11 +1773,11 @@ def render_waterfall_svg(
     rows_quarantined = 0
     rows_written = getattr(thread_result, "rows_written", 0)
     export_results: list[Any] = []
-    if thread_telemetry:
-        rows_read = getattr(thread_telemetry, "rows_read", 0)
-        rows_after = getattr(thread_telemetry, "rows_after_transforms", 0)
-        rows_quarantined = getattr(thread_telemetry, "rows_quarantined", 0)
-        export_results = getattr(thread_telemetry, "export_results", [])
+    if thread_node:
+        rows_read = getattr(thread_node, "rows_read", 0)
+        rows_after = getattr(thread_node, "rows_after_transforms", 0)
+        rows_quarantined = getattr(thread_node, "rows_quarantined", 0)
+        export_results = getattr(thread_node, "export_results", [])
 
     # Sankey layout constants
     col_w = 110  # width of each stage column
@@ -2390,7 +2393,7 @@ def render_plan_html(
     parts.append(_render_connections_table(getattr(result, "connection_bindings", ())))
 
     # Resolved parameters
-    telemetry = getattr(result, "telemetry", None)
+    telemetry = _root_telemetry(result)
     if telemetry:
         parts.append(_render_params_table(getattr(telemetry, "resolved_params", None)))
 
@@ -2416,6 +2419,7 @@ def render_plan_html(
                 flow_svg = render_flow_svg(thread_model)
                 parts.append(f"<div>{flow_svg}</div>")
             except Exception:
+                logger.debug("Plan flow diagram unavailable for '%s'", tname, exc_info=True)
                 parts.append(f'<span style="{_S_NONE}">(flow diagram unavailable)</span>')
             parts.append(_render_plan_warp_summary(thread_model))
             parts.append("</div></details>")
@@ -2438,6 +2442,13 @@ _STATUS_BADGE_MAP = {
     "failure": _S_BADGE_FAILURE,
     "partial": _S_BADGE_PARTIAL,
     "skipped": _S_BADGE_SKIPPED,
+}
+
+# Errored (could not evaluate) reads amber, apart from failed (did not hold).
+_ASSERTION_BADGE_MAP = {
+    "passed": _S_BADGE_SUCCESS,
+    "failed": _S_BADGE_FAILURE,
+    "errored": _S_BADGE_PARTIAL,
 }
 
 
@@ -2627,6 +2638,46 @@ def _render_validation_table(validation_results: list[Any] | None) -> str:
     return "\n".join(parts)
 
 
+def _fmt_step_rows(value: int | None) -> str:
+    """A step row count with thousands separators; an em dash when not collected."""
+    return "\u2014" if value is None else f"{value:,}"
+
+
+def _render_steps_table(steps: list[Any] | None) -> str:
+    """Render a thread's pipeline steps — position, type, label, rows in/out — as a table.
+
+    A ``with:`` CTE step's position reads ``<cte>.<index>``; a row count
+    that was not collected (per-step counting off, or the read failed)
+    reads as an em dash.
+    """
+    if not steps:
+        return ""
+    parts = [f'<h4 style="{_S_H4}">Pipeline Steps</h4>']
+    parts.append(f'<table style="{_S_TABLE}">')
+    parts.append(
+        f'<tr><th style="{_S_TH}">#</th>'
+        f'<th style="{_S_TH}">Step</th>'
+        f'<th style="{_S_TH}">Label</th>'
+        f'<th style="{_S_TH}">Rows In</th>'
+        f'<th style="{_S_TH}">Rows Out</th></tr>'
+    )
+    for step in steps:
+        index = getattr(step, "index", "")
+        scope = getattr(step, "scope", "main")
+        where = str(index) if scope == "main" else f"{scope}.{index}"
+        rows_in = getattr(step, "rows_in", None)
+        rows_out = getattr(step, "rows_out", None)
+        parts.append(
+            f'<tr><td style="{_S_TD}">{html.escape(where)}</td>'
+            f'<td style="{_S_TD}">{html.escape(str(getattr(step, "type", "")))}</td>'
+            f'<td style="{_S_TD}"><code>{html.escape(str(getattr(step, "label", "")))}</code></td>'
+            f'<td style="{_S_TD}">{_fmt_step_rows(rows_in)}</td>'
+            f'<td style="{_S_TD}">{_fmt_step_rows(rows_out)}</td></tr>'
+        )
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
 def _render_assertion_table(assertion_results: list[Any] | None) -> str:
     """Render post-execution assertion results as an HTML table."""
     if not assertion_results:
@@ -2642,9 +2693,10 @@ def _render_assertion_table(assertion_results: list[Any] | None) -> str:
     for ar in assertion_results:
         atype = html.escape(str(getattr(ar, "assertion_type", "")))
         severity = html.escape(str(getattr(ar, "severity", "")))
-        passed = getattr(ar, "passed", False)
+        status = str(getattr(ar, "status", ""))
         details = html.escape(str(getattr(ar, "details", "")))
-        result_badge = _status_badge("success" if passed else "failure")
+        style = _ASSERTION_BADGE_MAP.get(status, _S_BADGE)
+        result_badge = f'<span style="{style}">{html.escape(status)}</span>'
         parts.append(
             f'<tr><td style="{_S_TD}">{atype}</td>'
             f'<td style="{_S_TD}">{severity}</td>'
@@ -2983,7 +3035,7 @@ def _render_execute_thread_detail(
             flow_svg = render_flow_svg(thread_model)
             parts.append(f"<div>{flow_svg}</div>")
         except Exception:
-            pass  # SVG is best-effort; don't break the report
+            logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
     # Data flow waterfall SVG
     if telemetry:
@@ -2991,7 +3043,12 @@ def _render_execute_thread_detail(
             wf_svg = render_waterfall_svg(tr, telemetry, mode="execute")
             parts.append(f"<div>{wf_svg}</div>")
         except Exception:
-            pass  # SVG is best-effort; don't break the report
+            logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
+
+    # Pipeline steps
+    steps_table = _render_steps_table(getattr(telemetry, "steps", None))
+    if steps_table:
+        parts.append(steps_table)
 
     # Validation rules
     if telemetry:
@@ -3045,6 +3102,15 @@ def _render_execute_thread_detail(
     return "\n".join(parts)
 
 
+def _root_telemetry(result: Any) -> Any:
+    """Return the root node of a result's telemetry tree, or None without telemetry.
+
+    ``RunResult.telemetry`` is a ``RunTelemetry``; the renderers read the node
+    of the config that ran (its ``root``).
+    """
+    return getattr(getattr(result, "telemetry", None), "root", None)
+
+
 def _render_execute_html(result: Any) -> str:
     """Render a styled HTML report for execute mode results."""
     parts: list[str] = [f'<div style="{_S_CONTAINER}">']
@@ -3056,7 +3122,7 @@ def _render_execute_html(result: Any) -> str:
     duration_ms = getattr(result, "duration_ms", 0) or 0
     warnings: list[str] = getattr(result, "warnings", []) or []
     detail = getattr(result, "detail", None)
-    telemetry = getattr(result, "telemetry", None)
+    telemetry = _root_telemetry(result)
     resolved = getattr(result, "thread_models", None) or {}
 
     parts.append(f'<h3 style="{_S_H3}">Execution Summary</h3>')
@@ -3101,7 +3167,7 @@ def _render_execute_html(result: Any) -> str:
             parts.append(f'<h4 style="{_S_H4}">Execution DAG</h4>')
             parts.append(f"<div>{dag_svg}</div>")
         except Exception:
-            pass  # SVG is best-effort; don't break the report
+            logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
     # Execution timeline (weave/loom)
     if config_type == "weave" and detail:
@@ -3113,12 +3179,12 @@ def _render_execute_html(result: Any) -> str:
             parts.append(f'<h4 style="{_S_H4}">Execution Timeline</h4>')
             parts.append(f"<div>{tl_svg}</div>")
         except Exception:
-            pass  # SVG is best-effort; don't break the report
+            logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
     elif config_type == "loom" and detail:
         # Render timeline for each weave in the loom
         weave_results = getattr(detail, "weave_results", []) or []
         loom_telem = telemetry
-        weave_telem_map = getattr(loom_telem, "weave_telemetry", {}) or {}
+        weave_telem_map = getattr(loom_telem, "weaves", {}) or {}
         for wr in weave_results:
             wname = getattr(wr, "weave_name", "")
             wt = weave_telem_map.get(wname)
@@ -3130,7 +3196,7 @@ def _render_execute_html(result: Any) -> str:
                 parts.append(f'<h4 style="{_S_H4}">Timeline: {wname_esc}</h4>')
                 parts.append(f"<div>{tl_svg}</div>")
             except Exception:
-                pass  # SVG is best-effort; don't break the report
+                logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
     # Thread results summary table
     if thread_results:
@@ -3180,7 +3246,7 @@ def _render_execute_html(result: Any) -> str:
         # Two-level collapse for loom: weave → thread
         weave_results = getattr(detail, "weave_results", []) or []
         loom_telem = telemetry
-        weave_telem_map = getattr(loom_telem, "weave_telemetry", {}) or {}
+        weave_telem_map = getattr(loom_telem, "weaves", {}) or {}
         for wr in weave_results:
             wname = getattr(wr, "weave_name", "")
             wr_status = str(getattr(wr, "status", ""))
@@ -3199,7 +3265,7 @@ def _render_execute_html(result: Any) -> str:
                 parts.append(_render_hook_results_table(getattr(wt, "hook_results", None)))
                 parts.append(_render_lookup_results_table(getattr(wt, "lookup_results", None)))
             # Per-thread details within weave
-            wt_thread_telem = getattr(wt, "thread_telemetry", {}) or {} if wt else {}
+            wt_thread_telem = getattr(wt, "threads", {}) or {} if wt else {}
             for wtr in getattr(wr, "thread_results", []):
                 tname = getattr(wtr, "thread_name", "")
                 t_telem = wt_thread_telem.get(tname) or getattr(wtr, "telemetry", None)
@@ -3241,7 +3307,7 @@ def _render_validate_html(result: Any) -> str:
     diagnostics = getattr(result, "diagnostics", None) or []
     validation_errors = [str(d) for d in diagnostics if d.is_error]
     warnings: list[str] = getattr(result, "warnings", []) or []
-    telemetry = getattr(result, "telemetry", None)
+    telemetry = _root_telemetry(result)
     resolved = getattr(result, "thread_models", None) or {}
 
     parts.append(f'<h3 style="{_S_H3}">Validation Summary</h3>')
@@ -3354,7 +3420,7 @@ def _render_preview_html(result: Any) -> str:
     # weevr.result lazily imports this module, so any import edge back
     # would be cyclic).
     preview_meta: dict[str, dict[str, Any]] = getattr(result, "preview_metadata", None) or {}
-    telemetry = getattr(result, "telemetry", None)
+    telemetry = _root_telemetry(result)
     resolved = getattr(result, "thread_models", None) or {}
     warnings: list[str] = getattr(result, "warnings", []) or []
 
@@ -3429,7 +3495,7 @@ def _render_preview_html(result: Any) -> str:
                 flow_svg = render_flow_svg(thread_model)
                 parts.append(f"<div>{flow_svg}</div>")
             except Exception:
-                pass  # SVG is best-effort; don't break the report
+                logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
 
         # Data flow waterfall SVG (partial: preview mode)
         if meta:
@@ -3444,7 +3510,12 @@ def _render_preview_html(result: Any) -> str:
                 wf_svg = render_waterfall_svg(pr, pt, mode="preview")
                 parts.append(f"<div>{wf_svg}</div>")
             except Exception:
-                pass  # SVG is best-effort; don't break the report
+                logger.debug("Report diagram unavailable", exc_info=True)  # best-effort
+
+        # Pipeline steps (from preview metadata; sample-scoped counts)
+        steps_table = _render_steps_table(meta.get("steps"))
+        if steps_table:
+            parts.append(steps_table)
 
         # Variables (weave-level, from telemetry)
         if telemetry:
@@ -3459,6 +3530,12 @@ def _render_preview_html(result: Any) -> str:
         parts.append(_render_sample_table(samples, "output", "Data Sample"))
 
         parts.append("</div></details>")
+
+    errors = _result_errors(result)
+    if errors:
+        parts.append(f'<h4 style="{_S_H4}">Errors</h4>')
+        for err in errors:
+            parts.append(f'<div style="{_S_ERROR_BOX}">{html.escape(err)}</div>')
 
     if warnings:
         parts.append(f'<h4 style="{_S_H4}">Warnings</h4>')
@@ -3521,11 +3598,22 @@ def _collect_thread_results(result: Any) -> list[Any]:
 
 
 def _collect_errors(result: Any) -> list[str]:
-    """Extract error messages from failed threads."""
-    errors: list[str] = []
+    """The result's error diagnostics, then failed threads whose node holds none.
+
+    A failed thread's node error is in the result's diagnostics already, so
+    its error text is not repeated.
+    """
+    errors = _result_errors(result)
     for tr in _collect_thread_results(result):
         error = getattr(tr, "error", None)
-        if error:
+        node = getattr(tr, "telemetry", None)
+        node_errors = [d for d in getattr(node, "diagnostics", None) or [] if d.is_error]
+        if error and not node_errors:
             name = getattr(tr, "thread_name", "unknown")
             errors.append(f"[{name}] {error}")
     return errors
+
+
+def _result_errors(result: Any) -> list[str]:
+    """The result's error diagnostics, node errors included, as text."""
+    return [str(d) for d in getattr(result, "diagnostics", None) or [] if d.is_error]

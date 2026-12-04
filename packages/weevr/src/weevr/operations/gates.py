@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from weevr.delta import probe_delta_table_exists
 from weevr.duration import parse_duration
-from weevr.model.base import FrozenBase
+from weevr.telemetry.payloads import GateResult
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
@@ -65,24 +65,6 @@ def _quote_table_ref(alias: str) -> str:
     """
     parts = _split_table_ref(alias) or [alias]
     return ".".join(f"`{part.replace('`', '``')}`" for part in parts)
-
-
-class GateResult(FrozenBase):
-    """Result of a quality gate check.
-
-    Attributes:
-        check: Gate check type name.
-        passed: Whether the check passed.
-        measured_value: Measured value for diagnostics (e.g. actual age, count).
-        threshold: Threshold that was checked against.
-        message: Human-readable result message.
-    """
-
-    check: str
-    passed: bool
-    measured_value: Any = None
-    threshold: Any = None
-    message: str = ""
 
 
 def check_source_freshness(spark: SparkSession, source_alias: str, max_age_str: str) -> GateResult:
@@ -294,13 +276,18 @@ def check_expression(spark: SparkSession, sql_expr: str, message: str | None = N
     result_row = spark.sql(f"SELECT ({sql_expr}) AS result").collect()  # noqa: S608
     result_val = result_row[0]["result"] if result_row else False
     passed = bool(result_val)
+    measured = (
+        result_val
+        if result_val is None or isinstance(result_val, str | int | float | bool)
+        else str(result_val)
+    )
     msg = message or f"Expression '{sql_expr}' evaluated to {result_val}"
     if not passed and message:
         msg = f"{message} (expression evaluated to {result_val})"
     return GateResult(
         check="expression",
         passed=passed,
-        measured_value=result_val,
+        measured_value=measured,
         threshold=True,
         message=msg,
     )

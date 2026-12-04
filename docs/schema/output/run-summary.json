@@ -1,0 +1,691 @@
+{
+  "$defs": {
+    "ConfigKind": {
+      "enum": [
+        "thread",
+        "weave",
+        "loom"
+      ],
+      "type": "string"
+    },
+    "DiagnosticCounts": {
+      "additionalProperties": false,
+      "description": "Diagnostics of the run, counted by severity.\n\nAttributes:\n    error: Error-severity diagnostics.\n    warning: Warning-severity diagnostics.\n    info: Info-severity diagnostics.",
+      "properties": {
+        "error": {
+          "default": 0,
+          "title": "Error",
+          "type": "integer"
+        },
+        "warning": {
+          "default": 0,
+          "title": "Warning",
+          "type": "integer"
+        },
+        "info": {
+          "default": 0,
+          "title": "Info",
+          "type": "integer"
+        }
+      },
+      "title": "DiagnosticCounts",
+      "type": "object"
+    },
+    "ModeReason": {
+      "description": "Why a thread read its sources the way it did. Experimental.\n\nDerived from the thread's load mode and whether it found prior watermark\nstate; the write mode is reported separately (``write_mode``).\n\nAttributes:\n    FULL: ``load.mode: full`` \u2014 every run reads the whole source.\n    WATERMARK_FIRST_RUN: ``incremental_watermark`` with no prior\n        watermark state \u2014 the whole source was read.\n    WATERMARK: ``incremental_watermark`` past the stored high-water mark.\n    PARAMETER: ``incremental_parameter`` \u2014 the slice the params select.\n    CDC_FIRST_RUN: ``cdc`` with no prior state \u2014 the whole source was read.\n    CDC: ``cdc`` past the stored change position.",
+      "enum": [
+        "full",
+        "watermark_first_run",
+        "watermark",
+        "parameter",
+        "cdc_first_run",
+        "cdc"
+      ],
+      "title": "ModeReason",
+      "type": "string"
+    },
+    "RunStatus": {
+      "enum": [
+        "success",
+        "failure",
+        "partial"
+      ],
+      "type": "string"
+    },
+    "RunTotals": {
+      "additionalProperties": false,
+      "description": "Totals across every thread of the run.\n\nAttributes:\n    weaves: Weaves that ran or were skipped.\n    threads: Threads that ran or were skipped.\n    threads_succeeded: Threads that succeeded.\n    threads_failed: Threads that failed.\n    threads_skipped: Threads that did not run.\n    rows_read: Rows read, summed.\n    rows_written: Known written rows, summed.\n    rows_written_unknown: Threads whose written count is unknown; when\n        non-zero, ``rows_written`` is a lower bound.\n    rows_quarantined: Rows quarantined, summed.\n    validations_failed: Validation rules with failed rows, summed.\n    assertions_failed: Assertions that did not hold, summed.\n    assertions_errored: Assertions that could not be evaluated, summed.",
+      "properties": {
+        "weaves": {
+          "default": 0,
+          "title": "Weaves",
+          "type": "integer"
+        },
+        "threads": {
+          "default": 0,
+          "title": "Threads",
+          "type": "integer"
+        },
+        "threads_succeeded": {
+          "default": 0,
+          "title": "Threads Succeeded",
+          "type": "integer"
+        },
+        "threads_failed": {
+          "default": 0,
+          "title": "Threads Failed",
+          "type": "integer"
+        },
+        "threads_skipped": {
+          "default": 0,
+          "title": "Threads Skipped",
+          "type": "integer"
+        },
+        "rows_read": {
+          "default": 0,
+          "title": "Rows Read",
+          "type": "integer"
+        },
+        "rows_written": {
+          "default": 0,
+          "title": "Rows Written",
+          "type": "integer"
+        },
+        "rows_written_unknown": {
+          "default": 0,
+          "title": "Rows Written Unknown",
+          "type": "integer"
+        },
+        "rows_quarantined": {
+          "default": 0,
+          "title": "Rows Quarantined",
+          "type": "integer"
+        },
+        "validations_failed": {
+          "default": 0,
+          "title": "Validations Failed",
+          "type": "integer"
+        },
+        "assertions_failed": {
+          "default": 0,
+          "title": "Assertions Failed",
+          "type": "integer"
+        },
+        "assertions_errored": {
+          "default": 0,
+          "title": "Assertions Errored",
+          "type": "integer"
+        }
+      },
+      "title": "RunTotals",
+      "type": "object"
+    },
+    "SummaryDiagnostic": {
+      "additionalProperties": false,
+      "description": "One diagnostic of the run, with the node it was raised on.\n\nAttributes:\n    path: Node path of the node holding it (``loom/weave/thread``);\n        for a run-level diagnostic, the diagnostic's own ``node`` (or\n        ``None``).\n    code: Stable code (``E103``).\n    name: Kebab-case label of the code.\n    severity: ``error``, ``warning`` or ``info``.\n    category: ``config``, ``data`` or ``platform``.\n    message: Human-readable text; may be reworded in any release.",
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "config",
+            "data",
+            "platform"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "severity",
+        "category",
+        "message"
+      ],
+      "title": "SummaryDiagnostic",
+      "type": "object"
+    },
+    "SummaryError": {
+      "additionalProperties": false,
+      "description": "The error that failed a node or the run.\n\nAttributes:\n    path: Node path of the node that failed (``loom/weave/thread``);\n        ``None`` for a run-level error.\n    code: Stable diagnostic code (``E103``); ``None`` when the failure\n        carried no diagnostic.\n    message: Human-readable error text.",
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "title": "SummaryError",
+      "type": "object"
+    },
+    "ThreadRollup": {
+      "additionalProperties": false,
+      "description": "One thread of the run.\n\nAttributes:\n    name: The thread's name in its weave.\n    path: Node path (``loom/weave/thread``, ``weave/thread`` or\n        ``thread``).\n    weave: The weave the thread ran in; ``None`` for a thread run.\n    status: ``success``, ``failure`` or ``skipped``.\n    duration_ms: Duration of the thread span; ``None`` for a skipped\n        thread.\n    rows_read: Rows read from sources.\n    rows_written: Rows written; ``None`` when unknown.\n    rows_quarantined: Source rows sent to quarantine.\n    load_mode: Configured load mode; ``None`` when not recorded.\n    write_mode: Write mode used; ``None`` when the thread did not write.\n    mode_reason: Why the thread read what it read. Experimental.\n    target: Physical path of the table written \u2014 the thread's lineage\n        output; ``None`` when the thread did not write.\n    validations_failed: Validation rules with at least one failed row.\n    assertions_failed: Assertions evaluated that did not hold.\n    assertions_errored: Assertions that could not be evaluated.\n    skip_reason: The condition that skipped the thread; ``None`` when it\n        ran or was skipped after an upstream failure.\n    error: The error that failed the thread; ``None`` otherwise.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "weave": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Weave"
+        },
+        "status": {
+          "enum": [
+            "success",
+            "failure",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "rows_read": {
+          "default": 0,
+          "title": "Rows Read",
+          "type": "integer"
+        },
+        "rows_written": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 0,
+          "title": "Rows Written"
+        },
+        "rows_quarantined": {
+          "default": 0,
+          "title": "Rows Quarantined",
+          "type": "integer"
+        },
+        "load_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Load Mode"
+        },
+        "write_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Mode"
+        },
+        "mode_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModeReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-weevr-stability": "experimental"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        },
+        "validations_failed": {
+          "default": 0,
+          "title": "Validations Failed",
+          "type": "integer"
+        },
+        "assertions_failed": {
+          "default": 0,
+          "title": "Assertions Failed",
+          "type": "integer"
+        },
+        "assertions_errored": {
+          "default": 0,
+          "title": "Assertions Errored",
+          "type": "integer"
+        },
+        "skip_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Skip Reason"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SummaryError"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "status"
+      ],
+      "title": "ThreadRollup",
+      "type": "object"
+    },
+    "WeaveRollup": {
+      "additionalProperties": false,
+      "description": "One weave of the run.\n\nAttributes:\n    name: The weave's name in its loom (or the weave run's name).\n    path: Node path (``loom/weave`` or ``weave``).\n    status: ``success``, ``failure``, ``partial`` or ``skipped``.\n    duration_ms: Duration of the weave span; ``None`` when skipped.\n    threads: Threads of the weave that ran or were skipped.\n    threads_failed: Threads that failed.\n    threads_skipped: Threads that did not run.\n    skip_reason: The condition that skipped the weave; ``None`` when it\n        ran.\n    error: The first error raised in the weave; ``None`` when none.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "success",
+            "failure",
+            "partial",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "threads": {
+          "default": 0,
+          "title": "Threads",
+          "type": "integer"
+        },
+        "threads_failed": {
+          "default": 0,
+          "title": "Threads Failed",
+          "type": "integer"
+        },
+        "threads_skipped": {
+          "default": 0,
+          "title": "Threads Skipped",
+          "type": "integer"
+        },
+        "skip_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Skip Reason"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SummaryError"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "status"
+      ],
+      "title": "WeaveRollup",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A compact, versioned description of one execute run.\n\nAttributes:\n    version: The artifact version, ``\"1\"``.\n    run_id: The run's trace id; ``None`` when the run recorded no tree.\n    correlation_id: The id the caller passed to ``Context.run``.\n    project_id: The project's id (its ``weevr.yaml``); ``None`` without\n        one.\n    project_name: The project's name; ``None`` without one.\n    config_name: The executed config's name (the ref that ran).\n    config_kind: The executed config's kind.\n    source_kind: Where the project was loaded from (``local``,\n        ``remote``, ``in_memory``).\n    engine_version: The engine version that ran; ``None`` when unknown.\n    config_version: The executed document's ``config_version``.\n    mode: The execution mode; always ``execute``.\n    status: ``success``, ``failure`` or ``partial``.\n    started_at: When the root span started; ``None`` without a tree.\n    ended_at: When the root span ended; ``None`` without a tree.\n    duration_ms: Duration of the run in milliseconds.\n    error: The error that failed the run \u2014 the first error raised, at\n        the node that raised it; ``None`` when nothing failed.\n    weaves: Every weave of the run, in run order; empty for a thread run.\n    threads: Every thread of the run, in run order.\n    totals: Totals across the threads.\n    diagnostics: Every diagnostic of the run with its node path:\n        run-level ones first, then the tree's depth-first.\n    diagnostic_counts: The diagnostics counted by severity.\n    sink_errors: Telemetry sinks that failed during the run. Reserved:\n        always 0 until sinks ship.\n    artifacts: Where the run's artifacts were written, by artifact name.\n        Reserved: always empty until run artifacts are written.",
+  "properties": {
+    "version": {
+      "const": "1",
+      "default": "1",
+      "title": "Version",
+      "type": "string"
+    },
+    "run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Run Id"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correlation Id"
+    },
+    "project_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project Id"
+    },
+    "project_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project Name"
+    },
+    "config_name": {
+      "title": "Config Name",
+      "type": "string"
+    },
+    "config_kind": {
+      "$ref": "#/$defs/ConfigKind"
+    },
+    "source_kind": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Kind"
+    },
+    "engine_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Engine Version"
+    },
+    "config_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Config Version"
+    },
+    "mode": {
+      "const": "execute",
+      "default": "execute",
+      "title": "Mode",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/RunStatus"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Started At"
+    },
+    "ended_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ended At"
+    },
+    "duration_ms": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Duration Ms"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SummaryError"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "weaves": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/WeaveRollup"
+      },
+      "title": "Weaves",
+      "type": "array"
+    },
+    "threads": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ThreadRollup"
+      },
+      "title": "Threads",
+      "type": "array"
+    },
+    "totals": {
+      "$ref": "#/$defs/RunTotals",
+      "default": {
+        "weaves": 0,
+        "threads": 0,
+        "threads_succeeded": 0,
+        "threads_failed": 0,
+        "threads_skipped": 0,
+        "rows_read": 0,
+        "rows_written": 0,
+        "rows_written_unknown": 0,
+        "rows_quarantined": 0,
+        "validations_failed": 0,
+        "assertions_failed": 0,
+        "assertions_errored": 0
+      }
+    },
+    "diagnostics": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SummaryDiagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "diagnostic_counts": {
+      "$ref": "#/$defs/DiagnosticCounts",
+      "default": {
+        "error": 0,
+        "warning": 0,
+        "info": 0
+      }
+    },
+    "sink_errors": {
+      "default": 0,
+      "title": "Sink Errors",
+      "type": "integer"
+    },
+    "artifacts": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "title": "Artifacts",
+      "type": "object"
+    }
+  },
+  "required": [
+    "config_name",
+    "config_kind",
+    "status"
+  ],
+  "title": "RunSummary",
+  "type": "object"
+}

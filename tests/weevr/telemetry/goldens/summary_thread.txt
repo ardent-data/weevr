@@ -1,0 +1,4 @@
+Status: success
+Scope:  thread:t_thread
+Rows:   2 written
+Time:   <DUR>

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
@@ -22,7 +22,8 @@ if TYPE_CHECKING:
     from weevr.model.project import Project
     from weevr.model.thread import Thread
     from weevr.model.weave import Weave
-    from weevr.telemetry.results import LoomTelemetry, ThreadTelemetry, WeaveTelemetry
+    from weevr.telemetry.summary import RunSummary
+    from weevr.telemetry.tree import RunTelemetry, StepRecord
 
 
 class FormattedText(str):
@@ -70,7 +71,7 @@ class PreviewThreadMetadata(TypedDict, total=False):
     output_schema: list[tuple[str, str]]
     row_count: int
     samples: dict[str, list[dict[str, Any]]]
-    step_stats: dict[str, dict[str, Any]]
+    steps: list[StepRecord]
 
 
 class RunResult:
@@ -87,19 +88,27 @@ class RunResult:
         config_name: Name derived from the config file path.
         duration_ms: Wall-clock duration in milliseconds.
         detail: Underlying engine result (execute mode only).
-        telemetry: Structured telemetry data (execute mode only).
+        telemetry: The run's telemetry tree, rooted at the node of the config
+            that ran (execute mode only).
         execution_plan: Resolved execution plans (plan mode only).
         preview_data: Output DataFrames keyed by thread name (preview mode only).
-        diagnostics: Coded config problems: load warnings in every mode, and
-            in validate mode every config, plan and source-existence problem.
+        diagnostics: Read-only view, computed on access: the load's
+            diagnostics (and, in validate mode, every config, plan and
+            source-existence problem), then the run-level ones, then every
+            error-severity diagnostic in the tree, depth-first. Each appears
+            once (equal diagnostics are listed once). A failure that failed
+            a thread is an error on that thread's node in ``telemetry`` and
+            is listed here too. A run that aborts before its tree exists (a
+            weave or loom abort, or a plan or preview failure) has its error
+            here only. Warnings raised on a node stay on the node;
+            :attr:`warnings` lists them.
         validation_errors: Deprecated; use ``diagnostics``. Error messages
             from validation checks (validate mode only).
-        warnings: Non-fatal messages (e.g., zero threads matched a filter).
         thread_models: The run's threads by effective name, from the resolved
             config tree; reports and diagrams read sources, targets and
             steps from them. ``None`` when not populated.
         preview_metadata: Per-thread output schema, row count, samples and
-            step stats (preview mode only).
+            pipeline steps (preview mode only).
         project: The project the run loaded under (its ``weevr.yaml``);
             ``None`` without one.
         project_root: The project root the run resolved against; ``None``
@@ -117,6 +126,12 @@ class RunResult:
         connection_bindings: Every connection the run's config references:
             where it is declared and how each field gets its value (validate
             and plan modes; empty otherwise).
+        run_summary: The compact, versioned summary of an execute run,
+            derived from its telemetry tree: identity, status, per-weave and
+            per-thread rollups, totals and every diagnostic with its node
+            path. Set for every execute run started through ``Context.run``,
+            including one that failed before its tree existed; ``None`` in
+            the other modes. Not :meth:`summary`, which returns text.
     """
 
     __slots__ = (
@@ -129,9 +144,9 @@ class RunResult:
         "telemetry",
         "execution_plan",
         "preview_data",
-        "diagnostics",
+        "_diagnostics",
+        "_run_diagnostics",
         "_validation_errors",
-        "warnings",
         "thread_models",
         "preview_metadata",
         "project",
@@ -140,6 +155,7 @@ class RunResult:
         "source_kind",
         "correlation_id",
         "connection_bindings",
+        "run_summary",
     )
 
     def __init__(
@@ -151,14 +167,14 @@ class RunResult:
         config_name: str,
         duration_ms: int = 0,
         detail: ThreadResult | WeaveResult | LoomResult | None = None,
-        telemetry: ThreadTelemetry | WeaveTelemetry | LoomTelemetry | None = None,
+        telemetry: RunTelemetry | None = None,
         execution_plan: list[ExecutionPlan] | None = None,
         preview_data: dict[str, Any] | None = None,
         validation_errors: list[str] | None = None,
-        warnings: list[str] | None = None,
         thread_models: Mapping[str, Thread] | None = None,
         preview_metadata: dict[str, PreviewThreadMetadata] | None = None,
         diagnostics: Sequence[Diagnostic] | None = None,
+        run_diagnostics: Sequence[Diagnostic] = (),
         project: Project | None = None,
         project_root: str | None = None,
         param_manifest: ParamManifest | None = None,
@@ -166,7 +182,14 @@ class RunResult:
         correlation_id: str | None = None,
         connection_bindings: Sequence[ConnectionBinding] = (),
     ) -> None:
-        """Initialize a RunResult with execution outcome and telemetry."""
+        """Initialize a RunResult with execution outcome and telemetry.
+
+        ``diagnostics`` takes the load's diagnostics (and validate mode's
+        problems); ``run_diagnostics`` takes run-level ones that belong to no
+        tree node — a thread filter that matched nothing (``E115``), a
+        preview skip or failure, or the error of a run that ended before its
+        tree existed. Diagnostics on tree nodes are read from ``telemetry``.
+        """
         self.status = status
         self.mode = mode
         self.config_type = config_type
@@ -177,8 +200,8 @@ class RunResult:
         self.execution_plan = execution_plan
         self.preview_data = preview_data
         self._validation_errors = validation_errors
-        self.diagnostics: list[Diagnostic] = list(diagnostics or [])
-        self.warnings: list[str] = warnings if warnings is not None else []
+        self._diagnostics: tuple[Diagnostic, ...] = tuple(diagnostics or ())
+        self._run_diagnostics: tuple[Diagnostic, ...] = tuple(run_diagnostics)
         self.thread_models: Mapping[str, Thread] | None = (
             MappingProxyType(dict(thread_models)) if thread_models is not None else None
         )
@@ -189,6 +212,7 @@ class RunResult:
         self.source_kind = source_kind
         self.correlation_id = correlation_id
         self.connection_bindings: tuple[ConnectionBinding, ...] = tuple(connection_bindings)
+        self.run_summary: RunSummary | None = None
 
     @property
     def validation_errors(self) -> list[str] | None:
@@ -198,6 +222,57 @@ class RunResult:
         """
         _warn_deprecated_result("validation_errors", "diagnostics")
         return self._validation_errors
+
+    @property
+    def run_level_diagnostics(self) -> tuple[Diagnostic, ...]:
+        """The run-level diagnostics that belong to no tree node. Read-only.
+
+        A thread filter that matched nothing (``E115``), a preview skip or
+        failure, or the error of a run that ended before its tree existed.
+        Empty when the run's tree holds them (on its root).
+        """
+        return self._run_diagnostics
+
+    @property
+    def diagnostics(self) -> list[Diagnostic]:
+        """Every diagnostic of the result and every error in its tree, each once.
+
+        A new list on each access: the load's diagnostics, the run-level
+        ones, then the tree's error-severity diagnostics depth-first.
+        Changing the list changes nothing on the result.
+        """
+        tree_errors = (d for d in self._tree_diagnostics() if d.is_error)
+        return _unique((*self._diagnostics, *self._run_diagnostics, *tree_errors))
+
+    @property
+    def warnings(self) -> list[str]:
+        """Messages of the run's warning-severity run-time diagnostics.
+
+        Kept for compatibility; read :attr:`diagnostics` and the tree for the
+        codes. A new list on each access: the run-level warnings, then the
+        tree's (its root, then each node depth-first). Load warnings stay
+        out; errors are never listed here.
+        """
+        return [d.message for d in self._run_time_diagnostics() if d.severity == "warning"]
+
+    def _run_time_diagnostics(self) -> list[Diagnostic]:
+        """The run-level diagnostics, then the tree's, each once."""
+        return _unique((*self._run_diagnostics, *self._tree_diagnostics()))
+
+    def _tree_diagnostics(self) -> list[Diagnostic]:
+        """Every diagnostic in the run's telemetry tree, depth-first.
+
+        A traceless weave or loom run has no tree, but each executed thread
+        still has its node on its ``ThreadResult``; those are read instead.
+        """
+        if self.telemetry is not None:
+            return self.telemetry.all_diagnostics()
+        return [
+            d
+            for tr in _thread_results(self.detail)
+            if tr.telemetry is not None
+            for d in tr.telemetry.diagnostics
+        ]
 
     def dag(self, *, dark: bool | None = None) -> Any:
         """Return a DAG diagram for plan mode results.
@@ -401,14 +476,20 @@ class RunResult:
         if self.mode in (ExecutionMode.VALIDATE, ExecutionMode.PLAN):
             lines.extend(self._summary_connections())
 
-        config_warnings = [d for d in self.diagnostics if d.severity == "warning"]
-        if self.warnings or config_warnings:
+        if self.mode in (ExecutionMode.PLAN, ExecutionMode.PREVIEW):
+            # Validate and execute list their errors in their own sections.
+            errors = [d for d in self.diagnostics if d.is_error]
+            if errors:
+                lines.extend(["", "Errors:", *(f"  - {d}" for d in errors)])
+        warnings = [
+            d
+            for d in _unique((*self._diagnostics, *self._run_time_diagnostics()))
+            if d.severity == "warning"
+        ]
+        if warnings:
             lines.append("")
             lines.append("Warnings:")
-            for d in config_warnings:
-                lines.append(f"  - {d}")
-            for w in self.warnings:
-                lines.append(f"  - {w}")
+            lines.extend(f"  - {d}" for d in warnings)
         notes = [d for d in self.diagnostics if d.severity == "info"]
         if notes:
             lines.append("")
@@ -468,8 +549,10 @@ class RunResult:
                         f"  {wr.weave_name}  {wr.status}  {thread_count} threads  {wr_dur}"
                     )
 
-        # Collect thread errors from the detail tree
-        errors = self._collect_thread_errors()
+        # Every error of the run: its error diagnostics (node errors
+        # included), then failed threads whose node holds none.
+        errors = [str(d) for d in self.diagnostics if d.is_error]
+        errors.extend(self._collect_thread_errors())
         if errors:
             lines.append("")
             lines.append("Errors:")
@@ -487,34 +570,35 @@ class RunResult:
                     entry += f"  — {error}"
                 lines.append(entry)
 
+        lines.extend(_summary_steps(self._thread_nodes()))
         return lines
 
-    def _collect_thread_errors(self) -> list[str]:
-        """Extract error messages from failed threads in the detail tree."""
-        if self.detail is None:
+    def _thread_nodes(self) -> list[tuple[str, Any]]:
+        """Each thread node of the telemetry tree with its name, in tree order."""
+        root = getattr(self.telemetry, "root", None)
+        if root is None:
             return []
-
-        errors: list[str] = []
-        thread_results: list[Any] = []
-
         if self.config_type == "thread":
-            error = getattr(self.detail, "error", None)
-            if error:
-                name = getattr(self.detail, "thread_name", "unknown")
-                errors.append(f"[{name}] {error}")
-        elif self.config_type == "weave":
-            thread_results = getattr(self.detail, "thread_results", [])
-        elif self.config_type == "loom":
-            for wr in getattr(self.detail, "weave_results", []):
-                thread_results.extend(getattr(wr, "thread_results", []))
+            name = getattr(self.detail, "thread_name", None) or self.config_name
+            return [(name, root)]
+        weaves = getattr(root, "weaves", None)
+        weave_nodes = list(weaves.values()) if weaves is not None else [root]
+        return [
+            (name, node)
+            for weave in weave_nodes
+            for name, node in (getattr(weave, "threads", None) or {}).items()
+        ]
 
-        for tr in thread_results:
-            error = getattr(tr, "error", None)
-            if error:
-                name = getattr(tr, "thread_name", "unknown")
-                errors.append(f"[{name}] {error}")
+    def _collect_thread_errors(self) -> list[str]:
+        """Error text of failed threads whose node holds no error diagnostic.
 
-        return errors
+        A thread whose node holds one is reported through :attr:`diagnostics`.
+        """
+        return [
+            f"[{tr.thread_name}] {tr.error}"
+            for tr in _thread_results(self.detail)
+            if tr.error and not _node_has_error(tr)
+        ]
 
     def _collect_export_results(self) -> list[tuple[str, str, int, str, str | None]]:
         """Extract export results from telemetry."""
@@ -534,14 +618,15 @@ class RunResult:
                     )
                 )
 
+        root = getattr(self.telemetry, "root", None)
         if self.config_type == "thread":
-            _extract_from_thread_telem(self.telemetry)
+            _extract_from_thread_telem(root)
         elif self.config_type == "weave":
-            for tt in getattr(self.telemetry, "thread_telemetry", {}).values():
+            for tt in getattr(root, "threads", {}).values():
                 _extract_from_thread_telem(tt)
         elif self.config_type == "loom":
-            for wt in getattr(self.telemetry, "weave_telemetry", {}).values():
-                for tt in getattr(wt, "thread_telemetry", {}).values():
+            for wt in getattr(root, "weaves", {}).values():
+                for tt in getattr(wt, "threads", {}).values():
                     _extract_from_thread_telem(tt)
 
         return results
@@ -634,8 +719,65 @@ class RunResult:
                     lines.append(f"  {name}  {len(output_schema)} cols \u00d7 {rows} rows")
                 else:
                     lines.append(f"  {name}  (unavailable)")
+            lines.extend(
+                _summary_steps([(name, preview_meta.get(name) or {}) for name in self.preview_data])
+            )
 
         return lines
+
+
+def _thread_results(detail: Any) -> list[ThreadResult]:
+    """The thread results of an engine result, flattened; empty without one."""
+    if detail is None:
+        return []
+    if hasattr(detail, "weave_results"):
+        return [tr for wr in detail.weave_results for tr in wr.thread_results]
+    if hasattr(detail, "thread_results"):
+        return list(detail.thread_results)
+    return [detail]
+
+
+def _unique(diagnostics: Iterable[Diagnostic]) -> list[Diagnostic]:
+    """The diagnostics in order, each equal one listed once."""
+    return list(dict.fromkeys(diagnostics))
+
+
+def _node_has_error(thread_result: ThreadResult) -> bool:
+    """Whether a thread result's node holds an error diagnostic."""
+    node = thread_result.telemetry
+    return node is not None and any(d.is_error for d in node.diagnostics)
+
+
+def _step_rows(value: int | None) -> str:
+    """A step row count for the summary; an em dash when it was not collected."""
+    return "\u2014" if value is None else f"{value:,}"
+
+
+def _summary_steps(threads: Sequence[tuple[str, Any]]) -> list[str]:
+    """Summary lines listing each thread's pipeline steps; empty when none has steps.
+
+    Args:
+        threads: ``(thread name, holder)`` pairs, where the holder is a thread
+            node or a preview metadata dict carrying ``steps``.
+    """
+    lines: list[str] = []
+    for name, holder in threads:
+        steps = (
+            holder.get("steps") if isinstance(holder, Mapping) else getattr(holder, "steps", None)
+        )
+        if not steps:
+            continue
+        if not lines:
+            lines.extend(["", "Steps:"])
+        lines.append(f"  {name}")
+        for step in steps:
+            where = f"{step.index}" if step.scope == "main" else f"{step.scope}.{step.index}"
+            line = f"    {where}  {step.type}  {step.label}"
+            # Counts are collected only with per-step counting on.
+            if step.rows_in is not None or step.rows_out is not None:
+                line += f"  {_step_rows(step.rows_in)} \u2192 {_step_rows(step.rows_out)} rows"
+            lines.append(line)
+    return lines
 
 
 def _loaded_entries(weave: Any, threads: Mapping[str, Any]) -> list[Any]:

@@ -15,16 +15,25 @@ only after thread completion.
 ## Key concepts
 
 - **ExecutionSpan** — An immutable record of a unit of work. Carries a trace
-  ID, span ID, parent span ID, status, timestamps, attributes, and events.
+  ID, span ID, parent span ID, status, timestamps, a computed `duration_ms`,
+  attributes, events, and links to other spans (a thread links to the threads
+  it depends on and the lookups it read).
 - **SpanBuilder** — A mutable accumulator for constructing a span during
   execution. Attributes and events are added incrementally. Calling `finish()`
   produces an immutable `ExecutionSpan`.
 - **SpanCollector** — A mutable container that holds finished spans for a
   given scope (thread, weave, or loom). Collectors merge upward after
   execution completes.
-- **Telemetry tree** — The `LoomTelemetry` → `WeaveTelemetry` →
-  `ThreadTelemetry` hierarchy returned on `RunResult.telemetry`. Each level
-  carries its own span, giving navigable parent-child access to the run.
+- **Telemetry tree** — The `RunTelemetry` returned on
+  `RunResult.telemetry`, rooted at a `LoomNode`, `WeaveNode` or
+  `ThreadNode`. Each node carries its own span, giving navigable
+  parent-child access to the run.
+- **Run summary** — The `RunSummary` on `RunResult.run_summary`: a compact,
+  versioned artifact derived from the tree by a pure function. It needs no
+  Spark and reads nothing the tree does not hold.
+- **Diagnostics** — Coded errors and warnings. Each lives on the tree node
+  where it happened; `RunResult.diagnostics` and `RunResult.warnings` are
+  read-only views computed from the tree, not separate lists.
 
 ## How it works
 
@@ -65,6 +74,11 @@ immutable -> collect: stored in collector
 4. `builder.finish(SpanStatus.OK)` stamps the end time and produces an
    immutable `ExecutionSpan`. The builder cannot be used after this call.
 5. The finished span is added to the collector.
+
+Action spans use `action_span(collector, name, parent_span_id,
+attributes)`, a context manager that finishes the span `OK` when its
+body returns, or `ERROR` with the error as `status_message` (and an
+`error` event) when it raises.
 
 ### Collector isolation during parallel execution
 
@@ -124,20 +138,27 @@ The same pattern repeats at the weave → loom boundary.
 
 ### Telemetry tree composition
 
-The `telemetry.results` module provides the tree that execution attaches
+The `telemetry.tree` module provides the tree that execution attaches
 to the result objects returned by `ctx.run()`:
 
 | Model | Contains | Used for |
 |-------|----------|----------|
-| `LoomTelemetry` | Loom span + `dict[str, WeaveTelemetry]` | Root of the tree |
-| `WeaveTelemetry` | Weave span + `dict[str, ThreadTelemetry]` + hook/lookup/column-set results | Intermediate level |
-| `ThreadTelemetry` | Thread span + full metrics | Leaf nodes |
+| `RunTelemetry` | `trace_id`, `source_kind`, `correlation_id`, `resource`, `scope`, run-level `diagnostics` + `root` node | The run |
+| `LoomNode` | Loom span + `weaves: dict[str, WeaveNode]` | Loom level |
+| `WeaveNode` | Weave span + `threads: dict[str, ThreadNode]` + hook/lookup/column-set results | Weave level |
+| `ThreadNode` | Thread span + full metrics, `steps`, outcome (`status`, `error`, `write_mode`, `target_path`) | Leaf nodes |
 
-`ThreadTelemetry` carries the leaf detail: row counts
-(read/written/quarantined), validation and assertion results, watermark
-state, and CDC operation counts. Walking the tree gives navigable
-parent-child access; collecting each level's `span` attribute yields a
-flat list of `ExecutionSpan` objects suitable for export to
+`RunTelemetry.scope` names the instrumentation (`weevr` and the engine
+version), and `resource` is the OTel resource, which weevr leaves empty
+for now. `root` is whichever node matches the config that ran; each node's
+`kind` tells them apart when the tree is read back from JSON. Every
+node also keeps `child_spans`: the spans recorded under it — hooks,
+lookups and column sets at every scope, and on a thread the action spans
+(`read:`, `cte:`, `validation`, `write`, `export:`) listed in the
+[observability guide](observability.md#span-hierarchy). `ThreadNode` carries the leaf detail: row
+counts (read/written/quarantined), validation and assertion results,
+watermark state, and CDC operation counts. `to_spans()` flattens the
+tree into a list of `ExecutionSpan` objects suitable for export to
 OTel-compatible backends (see the custom telemetry sink how-to).
 
 ### Structured logging
@@ -167,11 +188,14 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 
 | Module | Package | Responsibility |
 |--------|---------|----------------|
-| `telemetry/span.py` | weevr-core | `ExecutionSpan`, `SpanEvent`, `SpanStatus`, ID generators |
+| `telemetry/span.py` | weevr-core | `ExecutionSpan`, `SpanEvent`, `SpanStatus`, `SpanKind`, `SpanLink`, `Resource`, `InstrumentationScope`, ID generators |
 | `telemetry/collector.py` | weevr | `SpanBuilder` (mutable), `SpanCollector` (accumulator) |
-| `telemetry/trace.py` | weevr-core | Legacy tree wrappers — not constructed by the engine; use the telemetry tree |
 | `telemetry/logging.py` | weevr | `StructuredJsonFormatter`, `configure_logging`, and the `LogLevel` → Python level mapping (`LogLevel` itself is defined in `weevr.model.execution` and re-exported from `weevr.telemetry`) |
-| `telemetry/results.py` | weevr-core | `ThreadTelemetry`, `WeaveTelemetry`, `LoomTelemetry`, `ValidationResult`, `AssertionResult`, `ExportResult`, `ColumnSetResult` |
+| `telemetry/payloads.py` | weevr-core | `HookResult`, `HookStatus`, `LookupResult`, `GateResult` |
+| `telemetry/tree.py` | weevr-core | `RunTelemetry`, `LoomNode`, `WeaveNode`, `ThreadNode`, `StepRecord`, `ParamOrigin` |
+| `telemetry/summary.py` | weevr-core | `RunSummary` and its rollup models (`ThreadRollup`, `WeaveRollup`, `RunTotals`) |
+| `telemetry/provenance.py` | weevr-core | Copies load-time param and registry provenance (names and locations, never values) onto the tree |
+| `telemetry/results.py` | weevr-core | `ValidationResult`, `AssertionResult`, `AssertionStatus`, `ExportResult`, `ColumnSetResult` |
 | `telemetry/events.py` | weevr-core | `LogEvent` model, `create_log_event` factory |
 
 ## Design decisions
@@ -187,10 +211,17 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
   sharing across threads and inclusion in result objects. `SpanBuilder`
   provides a natural accumulation API during execution. The `finish()` method
   enforces the transition from mutable to immutable.
-- **Two views of the same data** — The telemetry tree (`LoomTelemetry` →
-  `WeaveTelemetry` → `ThreadTelemetry`) provides hierarchical navigation
-  for programmatic access; collecting each level's span yields the flat
-  list used for serialization and export.
+- **One tree, derived views** — The tree is the single record of a run. The
+  summary, `RunResult.diagnostics` and `RunResult.warnings` are computed from
+  it, so they cannot disagree with it.
+- **No spans for pipeline steps** — Spark evaluates steps lazily, so a span
+  around one would time plan construction, not execution. Steps are
+  `StepRecord`s on the thread node, and their row counts are opt-in because
+  counting adds an observed-metrics node to the Spark plan.
+- **Two views of the same data** — The telemetry tree (`LoomNode` →
+  `WeaveNode` → `ThreadNode`) provides hierarchical navigation for
+  programmatic access; `to_spans()` yields the flat list used for
+  serialization and export.
 
 ## Further reading
 

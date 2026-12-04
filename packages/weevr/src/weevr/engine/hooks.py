@@ -10,11 +10,10 @@ from typing import TYPE_CHECKING, Any
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.param_types import param_text
 from weevr.engine.variables import VariableContext
+from weevr.errors import failure_reason
 from weevr.errors.exceptions import ExecutionError, HookError
-from weevr.model.base import FrozenBase
 from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
 from weevr.operations.gates import (
-    GateResult,
     check_expression,
     check_row_count,
     check_row_count_delta,
@@ -22,6 +21,7 @@ from weevr.operations.gates import (
     check_table_exists,
     snapshot_row_count,
 )
+from weevr.telemetry.payloads import GateResult, HookResult, HookStatus
 from weevr.telemetry.span import SpanStatus
 
 if TYPE_CHECKING:
@@ -39,28 +39,6 @@ _DEFAULT_ON_FAILURE: dict[str, str] = {
     "pre": "abort",
     "post": "warn",
 }
-
-
-class HookResult(FrozenBase):
-    """Result of a single hook step execution.
-
-    Attributes:
-        step_type: Hook step type (quality_gate, sql_statement, log_message).
-        step_name: Optional human-readable name for the step.
-        phase: Execution phase (pre or post).
-        status: Outcome status (passed, warned, aborted, error).
-        duration_ms: Execution time in milliseconds.
-        gate_result: Quality gate result, if applicable.
-        error: Error message, if the step failed.
-    """
-
-    step_type: str
-    step_name: str | None = None
-    phase: str = ""
-    status: str = "passed"
-    duration_ms: float = 0.0
-    gate_result: GateResult | None = None
-    error: str | None = None
 
 
 def _resolve_params(text: str, params: dict[str, Any]) -> str:
@@ -316,14 +294,18 @@ def run_hook_steps(
         start = time.monotonic()
         gate_result: GateResult | None = None
         error_msg: str | None = None
-        status = "passed"
+        failure: Exception | None = None
+        status = HookStatus.PASSED
 
         try:
             if isinstance(step, QualityGateStep):
-                gate_result = _execute_quality_gate(spark, step, row_counts)
-                if not gate_result.passed:
-                    error_msg = gate_result.message
-                    status = "aborted" if on_failure == "abort" else "warned"
+                # A non-optional local keeps pyright narrowing `gate.passed` below; it can't
+                # resolve the cross-wheel GateResult import well enough to narrow `gate_result`.
+                gate = _execute_quality_gate(spark, step, row_counts)
+                gate_result = gate
+                if not gate.passed:
+                    error_msg = gate.message
+                    status = HookStatus.ABORTED if on_failure == "abort" else HookStatus.WARNED
 
             elif isinstance(step, SqlStatementStep):
                 _execute_sql_statement(spark, step, variable_ctx, params)
@@ -342,24 +324,28 @@ def run_hook_steps(
             raise
         except Exception as exc:
             error_msg = str(exc)
+            failure = exc
             if on_failure == "abort":
-                status = "aborted"
+                status = HookStatus.ABORTED
             else:
-                status = "warned"
-                logger.warning("Hook step %s failed (warn): %s", span_label, exc)
+                status = HookStatus.WARNED
+                logger.warning("Hook step %s failed (warn): %s", span_label, exc, exc_info=exc)
 
         elapsed_ms = (time.monotonic() - start) * 1000
 
         if span:
-            if status == "passed":
+            if status == HookStatus.PASSED:
                 span_status = SpanStatus.OK
-            elif status == "warned":
+            elif status == HookStatus.WARNED:
                 span_status = SpanStatus.OK
                 span.add_event("warning", {"message": error_msg or ""})
             else:
                 span_status = SpanStatus.ERROR
                 span.add_event("error", {"message": error_msg or ""})
-            collector.add_span(span.finish(span_status))  # type: ignore[union-attr]
+            message = None
+            if span_status == SpanStatus.ERROR:
+                message = failure_reason(failure) if failure is not None else (error_msg or "")
+            collector.add_span(span.finish(span_status, message))  # type: ignore[union-attr]
 
         result = HookResult(
             step_type=step_type,
@@ -372,12 +358,13 @@ def run_hook_steps(
         )
         results.append(result)
 
-        if status == "aborted":
+        if status == HookStatus.ABORTED:
             raise HookError(
                 error_msg or f"Hook step '{step_name or step_type}' failed",
                 hook_name=step_name,
                 hook_type=step_type,
                 phase=phase,
-            )
+                cause=failure,
+            ) from failure
 
     return results

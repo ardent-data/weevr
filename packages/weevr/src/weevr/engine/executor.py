@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.document import ScopeRegistries
 from weevr.config.paths import resolve_fuse_path
 from weevr.delta import read_delta
+from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.hooks import run_hook_steps, snapshot_row_counts
@@ -32,6 +33,7 @@ from weevr.engine.lookups import (
 from weevr.engine.result import ThreadResult
 from weevr.engine.target_identity import resolve_target_identity
 from weevr.engine.variables import VariableContext
+from weevr.errors import failure_reason
 from weevr.errors.exceptions import (
     ConfigLocationError,
     DataValidationError,
@@ -53,11 +55,19 @@ from weevr.operations.audit import build_sources_json, inject_audit_columns
 from weevr.operations.dimension import DimensionMergeBuilder, execute_dimension_merge
 from weevr.operations.drift import handle_drift
 from weevr.operations.exports import resolve_exports, write_export
-from weevr.operations.fact import check_fact_sentinels, validate_fact_schema
+from weevr.operations.fact import (
+    check_fact_sentinels,
+    sentinel_check_failed,
+    validate_fact_schema,
+)
 from weevr.operations.hashing import compute_dimension_keys, compute_keys
 from weevr.operations.naming import normalize_columns
 from weevr.operations.pipeline import LookupMeta, ObservationRegistry, run_pipeline
-from weevr.operations.pipeline._observations import read_observation
+from weevr.operations.pipeline._observations import (
+    ObservationReader,
+    read_observation,
+    timeout_diagnostic,
+)
 from weevr.operations.quarantine import write_quarantine
 from weevr.operations.readers import (
     apply_source_dedup,
@@ -84,9 +94,16 @@ from weevr.operations.writers import (
     write_target,
 )
 from weevr.state import WatermarkState, WatermarkStore, resolve_store
-from weevr.telemetry.collector import SpanBuilder, SpanCollector
-from weevr.telemetry.results import ExportResult, ThreadTelemetry
-from weevr.telemetry.span import ExecutionSpan, SpanStatus, generate_span_id, generate_trace_id
+from weevr.telemetry.collector import SpanBuilder, SpanCollector, action_span
+from weevr.telemetry.results import ExportResult
+from weevr.telemetry.span import (
+    ExecutionSpan,
+    SpanLink,
+    SpanStatus,
+    generate_span_id,
+    generate_trace_id,
+)
+from weevr.telemetry.tree import StepRecord, ThreadNode
 
 logger = logging.getLogger(__name__)
 
@@ -109,14 +126,17 @@ class _ThreadCleanup:
         """Release thread-level lookups, then every persisted frame.
 
         Lookup cleanup is not suppressed; each frame release suppresses its
-        own failure.
+        own failure, logged at debug with its traceback.
         """
         if self.thread_lookups:
             cleanup_lookups(self.thread_lookups)
         for frame in (self.cdc_window, self.working_frame, self.quarantine_frame):
             if frame is not None:
-                with contextlib.suppress(Exception):
+                try:
                     frame.unpersist()
+                except Exception:
+                    # Best-effort: a frame left cached costs memory, never correctness.
+                    logger.debug("Unpersisting a thread frame failed", exc_info=True)
 
 
 @dataclass
@@ -142,14 +162,31 @@ def execute_thread(
     weave_name: str = "",
     column_sets: dict[str, dict[str, str]] | None = None,
     column_set_defs: dict[str, ColumnSet] | None = None,
+    unresolved_column_sets: Mapping[str, ColumnSet] | None = None,
     registry: ConnectionRegistry | None = None,
     lookup_meta: dict[str, LookupMeta] | None = None,
     capture_samples: bool = False,
     cache_registry: CacheManager | None = None,
     uk_memo: UniqueKeyMemo | None = None,
     scope: ScopeRegistries | None = None,
+    links: Sequence[SpanLink] | None = None,
+    step_rows: bool = False,
+    reader: ObservationReader | None = None,
 ) -> ThreadResult:
     """Execute a single thread from sources through transforms to a Delta target.
+
+    Spans: with a ``collector``, the thread span gets a child span at each
+    place Spark executes work — ``read:<alias>`` per source read,
+    ``lookup:materialize:<name>``, ``column_set:resolve:<name>``,
+    ``cte:<name>``, ``hook:<phase>:...``, ``validation``, ``write`` and
+    ``export:<name>``. Pipeline steps get none: they are lazy, so their work
+    runs inside the action that consumes the frame (usually ``write``).
+
+    Job description: while the thread runs, the calling Python thread's
+    ``spark.job.description`` local property reads
+    ``weevr <loom>/<weave>/<thread>`` (an empty segment for a run outside a
+    loom or weave, e.g. ``weevr //orders``), so Spark jobs show the thread
+    that started them. The previous value is restored afterwards.
 
     Execution order:
     1. Initialize thread-level resources (variables, lookups, column_sets).
@@ -187,7 +224,7 @@ def execute_thread(
         weave_lookups: The enclosing weave's effective lookup definitions.
             Used only when ``scope`` is not given.
         resolved_params: Runtime parameter values for telemetry capture.
-            Stored on ThreadTelemetry for thread-level runs.
+            Stored on the ThreadNode for thread-level runs.
         loom_name: Loom name for audit column context variables.
         weave_name: Weave name for audit column context variables.
             Derived from the prefix of ``thread.qualified_key`` when not
@@ -197,6 +234,11 @@ def execute_thread(
             resolved dictionaries.
         column_set_defs: The enclosing weave's effective column set models.
             Used only when ``scope`` is not given.
+        unresolved_column_sets: Column sets of an enclosing scope that runs
+            no span of its own (a standalone thread's project), resolved
+            under the thread span before the thread's own. The
+            ``column_sets`` mappings win over them, the thread's own over
+            both.
         scope: The thread's effective lookups and column sets from the
             resolved config tree (its own over its weave's and loom's). When
             omitted, they are computed from ``thread`` and the weave-level
@@ -216,6 +258,17 @@ def execute_thread(
             A miss falls back to a direct read.
         uk_memo: Per-weave validate-exactly-once memo for non-materialized
             ``unique_key`` lookups.
+        links: Links the thread span carries to the spans it depends on or
+            read — upstream threads and lookup materializations. Ignored
+            without a collector.
+        step_rows: Count the rows in and out of every pipeline step into
+            ``ThreadNode.steps``. Off by default: each count adds a
+            ``CollectMetrics`` node to the plan. An engine switch for now;
+            the telemetry settings drive it later.
+        reader: The run's observation reader. The thread reads through its
+            own ``scope()`` of it, so a timed-out read
+            parks at most one worker per run and the thread's E113 names only
+            its own reads. ``None`` gives the thread a reader of its own.
 
     Returns:
         :class:`ThreadResult` with status, row count, write mode, target path,
@@ -239,6 +292,8 @@ def execute_thread(
         span_builder = collector.start_span(f"thread:{span_label}", parent_span_id=parent_span_id)
         if thread.template_ref:
             span_builder.set_attribute("thread.template_ref", thread.template_ref)
+        for link in links or ():
+            span_builder.add_link(link.span_id, dict(link.attributes))
 
     load_mode = thread.load.mode if thread.load else "full"
 
@@ -248,41 +303,58 @@ def execute_thread(
     if load_mode != "full":
         _reject_invalid_incremental(thread)
 
+    # Action spans go under the thread span; without a collector there is none.
+    thread_span_id = span_builder.span_id if span_builder is not None else None
+
     # --- Thread-level resource lifecycle ---
     thread_variable_ctx = _build_thread_variable_context(thread)
     cleanup = _ThreadCleanup()
+    previous_description = _set_job_description(
+        spark, f"weevr {loom_name}/{weave_name}/{thread.name}"
+    )
 
     try:
-        if scope is None:
-            scope = ScopeRegistries.declared_by(thread).under(
-                ScopeRegistries(lookups=weave_lookups, column_sets=column_set_defs),
-                "weave",
-                "thread",
-            )
-        resources = _prepare_thread_resources(
-            spark,
-            thread,
-            cleanup,
-            cached_lookups=cached_lookups,
-            scope=scope,
-            weave_lookups=weave_lookups,
-            column_sets=column_sets,
-            column_set_defs=column_set_defs,
-            lookup_meta=lookup_meta,
-            resolved_params=resolved_params,
-            registry=registry,
-        )
-
-        # Run thread-level pre_steps
-        if thread.pre_steps:
-            run_hook_steps(
+        # Resources and pre-steps raise their own error types (a column set's
+        # ConfigError stays a ConfigError); the thread span still closes as ERROR.
+        try:
+            if scope is None:
+                scope = ScopeRegistries.declared_by(thread).under(
+                    ScopeRegistries(lookups=weave_lookups, column_sets=column_set_defs),
+                    "weave",
+                    "thread",
+                )
+            resources = _prepare_thread_resources(
                 spark,
-                thread.pre_steps,
-                "pre",
-                thread_variable_ctx,
-                params=resolved_params,
+                thread,
+                cleanup,
+                cached_lookups=cached_lookups,
+                scope=scope,
+                weave_lookups=weave_lookups,
+                column_sets=column_sets,
+                column_set_defs=column_set_defs,
+                lookup_meta=lookup_meta,
+                resolved_params=resolved_params,
                 registry=registry,
+                unresolved_column_sets=unresolved_column_sets,
+                collector=collector,
+                parent_span_id=thread_span_id,
             )
+
+            # Run thread-level pre_steps
+            if thread.pre_steps:
+                run_hook_steps(
+                    spark,
+                    thread.pre_steps,
+                    "pre",
+                    thread_variable_ctx,
+                    params=resolved_params,
+                    collector=collector,
+                    parent_span_id=thread_span_id,
+                    registry=registry,
+                )
+        except Exception as exc:
+            _finish_error_span(span_builder, collector, failure_reason(exc))
+            raise
 
         # Baseline for row_count_delta post-steps, before the core pipeline runs.
         post_row_counts = snapshot_row_counts(spark, thread.post_steps)
@@ -316,12 +388,14 @@ def execute_thread(
                 registry=registry,
                 cache_registry=cache_registry,
                 uk_memo=uk_memo,
+                collector=collector,
+                parent_span_id=thread_span_id,
             )
             new_hwm = source_read.new_hwm
 
             # Step statistics attach as Observations (harvested after the
             # write); CTE sub-pipelines contribute under their own scopes.
-            obs_registry = ObservationRegistry(scope="main")
+            obs_registry = ObservationRegistry(scope="main", step_rows=step_rows)
 
             # Merge-terminal paths (dimension, CDC, merge write mode) fix
             # observations with ZERO rows — the merge's internal execution
@@ -353,7 +427,15 @@ def execute_thread(
             # Steps 7-9b — validation and quarantine, naming, keys, SCD columns,
             # fact schema check
             shaped = _validate_and_key(
-                spark, thread, transformed.df, target_path, cleanup, capture_samples, run_timestamp
+                spark,
+                thread,
+                transformed.df,
+                target_path,
+                cleanup,
+                capture_samples,
+                run_timestamp,
+                collector=collector,
+                parent_span_id=thread_span_id,
             )
 
             # Step 10 — resolve and prepare audit columns
@@ -394,35 +476,69 @@ def execute_thread(
                 capture_samples=capture_samples,
                 cleanup=cleanup,
             )
-            if thread.target.dimension is not None and shaped.dim_builder is not None:
-                written = _write_dimension(
-                    spark,
-                    thread,
-                    shaped.df,
-                    shaped.dim_builder,
-                    write_ctx,
-                    rows_quarantined=shaped.rows_quarantined,
-                    rows_after_transforms=transformed.rows_after_transforms,
-                )
-            elif load_mode == "cdc" and thread.load is not None and thread.load.cdc is not None:
-                written = _write_cdc(
-                    spark, thread, shaped.df, thread.load, thread.load.cdc, write_ctx
-                )
-            else:
-                written = _write_standard(spark, thread, shaped.df, write_ctx)
+            # The route and its writer are decided together, so the span's route
+            # attribute always names the branch taken.
+            dim_builder = shaped.dim_builder
+            cdc_config = thread.load.cdc if thread.load is not None else None
+            if thread.target.dimension is not None and dim_builder is not None:
+                route = "dimension"
 
+                def write_route() -> _WriteOutcome:
+                    return _write_dimension(
+                        spark,
+                        thread,
+                        shaped.df,
+                        dim_builder,
+                        write_ctx,
+                        rows_quarantined=shaped.rows_quarantined,
+                        rows_after_transforms=transformed.rows_after_transforms,
+                    )
+
+            elif load_mode == "cdc" and thread.load is not None and cdc_config is not None:
+                route = "cdc"
+                load = thread.load
+
+                def write_route() -> _WriteOutcome:
+                    return _write_cdc(spark, thread, shaped.df, load, cdc_config, write_ctx)
+
+            else:
+                route = "standard"
+
+                def write_route() -> _WriteOutcome:
+                    return _write_standard(spark, thread, shaped.df, write_ctx)
+
+            with action_span(
+                collector,
+                "write",
+                thread_span_id,
+                {"weevr.write.mode": write_mode, "weevr.write.route": route},
+            ) as write_span:
+                written = write_route()
+                if write_span is not None and written.rows_written is not None:
+                    write_span.set_attribute("weevr.rows.written", written.rows_written)
+
+            # Diagnostics raised while the thread runs land on its node.
+            node_path = thread.qualified_key or thread.name
+            thread_diagnostics: list[Diagnostic] = [*shaped.diagnostics, *write_ctx.diagnostics]
             # A successful write whose count could not be attributed reads
             # as unknown, never as zero — surface it to the caller.
-            thread_warnings: list[str] = list(shaped.warnings)
             if written.rows_written is None:
-                thread_warnings.append(
-                    f"Thread '{thread.name}': rows written to '{target_path}' "
-                    f"could not be attributed to the engine's commit; "
-                    f"reported as unknown"
+                thread_diagnostics.append(
+                    diagnostic(
+                        "E119",
+                        f"Thread '{thread.name}': rows written to '{target_path}' "
+                        f"could not be attributed to the engine's commit; "
+                        f"reported as unknown",
+                        node=node_path,
+                    )
                 )
 
             # Steps 13b-13c — fact sentinel advisory, auto warp generation
-            _run_post_write_checks(spark, thread, written, target_path, resolved_warp)
+            thread_diagnostics.extend(
+                _run_post_write_checks(
+                    spark, thread, written, target_path, resolved_warp, node=node_path
+                )
+            )
 
             # Step 14 — persist watermark state
             watermark_persisted = _persist_watermark(
@@ -432,7 +548,10 @@ def execute_thread(
             # Step 15 — run post-write assertions
             assertion_results: list[Any] = []
             if thread.assertions:
-                assertion_results = evaluate_assertions(spark, thread.assertions, target_path)
+                assertions = evaluate_assertions(spark, thread.assertions, target_path)
+                assertion_results = assertions.results
+                # E111 on the thread's node, prefixed so the message names the thread.
+                thread_diagnostics.extend(_for_thread(thread, node_path, assertions.diagnostics))
 
             # Step 16 — write exports (secondary outputs)
             export_results: list[ExportResult] = []
@@ -443,7 +562,15 @@ def execute_thread(
                     if audit_ctx is not None
                     else _build_audit_context(thread, weave_name, loom_name, run_timestamp, run_id)
                 )
-                export_results = _write_exports(spark, thread, written, export_ctx, registry)
+                export_results = _write_exports(
+                    spark,
+                    thread,
+                    written,
+                    export_ctx,
+                    registry,
+                    collector=collector,
+                    parent_span_id=thread_span_id,
+                )
 
             # Run thread-level post_steps (after core execution, before result)
             if thread.post_steps:
@@ -453,15 +580,24 @@ def execute_thread(
                     "post",
                     thread_variable_ctx,
                     params=resolved_params,
+                    collector=collector,
+                    parent_span_id=thread_span_id,
                     row_counts=post_row_counts,
                     registry=registry,
                 )
 
             # Step 18 — build result. Harvest step observations — fulfilled
             # by the write (or the first action that executed the plan).
-            # Best-effort by design.
-            step_stats = obs_registry.harvest() or None
-            rows_read, rows_after_transforms = _harvest_row_counts(transformed)
+            # Best-effort by design: one reader per run, so a read that times
+            # out parks at most one worker and later reads are skipped (E113).
+            with reader.scope() if reader is not None else ObservationReader() as thread_reader:
+                steps = obs_registry.harvest_steps(thread_reader)
+                rows_read, rows_after_transforms = _harvest_row_counts(transformed, thread_reader)
+            harvest_timeout = timeout_diagnostic(
+                thread_reader.timed_out, timeout=thread_reader.timeout, node=node_path
+            )
+            if harvest_timeout is not None:
+                thread_diagnostics.append(harvest_timeout)
             drift_report = written.drift_report
             telemetry = _build_telemetry(
                 span_builder,
@@ -471,7 +607,8 @@ def execute_thread(
                 written.rows_written,
                 shaped.rows_quarantined,
                 collector=collector,
-                step_stats=step_stats,
+                steps=steps,
+                diagnostics=thread_diagnostics,
                 load_mode=load_mode,
                 watermark_column=thread.load.watermark_column if thread.load else None,
                 watermark_previous_value=prior_state.last_value if prior_state else None,
@@ -493,6 +630,9 @@ def execute_thread(
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
                 drift_mode=drift_report.drift_mode if drift_report else None,
                 drift_action_taken=drift_report.action_taken if drift_report else None,
+                write_mode=write_mode,
+                target_path=target_path,
+                output_schema=written.output_schema,
             )
 
             return ThreadResult(
@@ -506,21 +646,20 @@ def execute_thread(
                 samples=_result_samples(written.output_sample, shaped.quarantine_sample),
                 drift_report=_drift_report_dict(drift_report),
                 warp_findings=written.warp_findings or None,
-                warnings=thread_warnings or None,
             )
 
-        except DataValidationError:
-            _finish_error_span(span_builder, collector)
+        except DataValidationError as exc:
+            _finish_error_span(span_builder, collector, failure_reason(exc))
             raise
 
         except (WarpEnforcementError, SchemaDriftError) as exc:
-            _finish_error_span(span_builder, collector)
+            _finish_error_span(span_builder, collector, failure_reason(exc))
             if exc.thread_name is None:
                 exc.thread_name = thread.name
             raise
 
         except ExecutionError as exc:
-            _finish_error_span(span_builder, collector)
+            _finish_error_span(span_builder, collector, failure_reason(exc))
             if exc.thread_name is None:
                 raise ExecutionError(
                     exc.message,
@@ -529,19 +668,67 @@ def execute_thread(
                     step_index=exc.step_index,
                     step_type=exc.step_type,
                     source_name=exc.source_name,
+                    diagnostics=exc.diagnostics,
                 ) from exc
             raise
         except Exception as exc:
-            _finish_error_span(span_builder, collector)
+            _finish_error_span(span_builder, collector, failure_reason(exc))
+            message = f"Thread '{thread.name}' failed unexpectedly"
+            # The diagnostic stands alone: it names the underlying reason, not just the failure.
+            reason = failure_reason(exc)
             raise ExecutionError(
-                f"Thread '{thread.name}' failed unexpectedly",
+                message,
                 cause=exc,
                 thread_name=thread.name,
+                diagnostics=[
+                    diagnostic("E103", f"{message}: {reason}", expected=[type(exc).__name__])
+                ],
             ) from exc
 
     finally:
         # Thread-level resources only; weave-level cleanup is the caller's job
         cleanup.release()
+        _restore_job_description(spark, previous_description)
+
+
+_JOB_DESCRIPTION = "spark.job.description"
+# Marks a session whose local properties can't be read (Spark Connect has no
+# SparkContext): nothing was set, so nothing is restored.
+_NO_JOB_DESCRIPTION = object()
+
+
+def _set_job_description(spark: SparkSession, description: str) -> object:
+    """Set the calling thread's Spark job description; return the previous value.
+
+    Local properties are per Python thread under PySpark's pinned-thread
+    mode (the default), so concurrent threads of a weave each see their own.
+    With pinned threads turned off they are shared across Python threads, so
+    one thread's description can show on another's jobs; that is accepted as
+    best-effort. A session without a SparkContext is left alone.
+
+    Returns:
+        The previous description (``None`` when unset), or a marker that
+        nothing was set.
+    """
+    try:
+        context = spark.sparkContext
+        previous = context.getLocalProperty(_JOB_DESCRIPTION)
+        context.setLocalProperty(_JOB_DESCRIPTION, description)
+    except Exception:
+        logger.debug("Spark job description not set", exc_info=True)
+        return _NO_JOB_DESCRIPTION
+    return previous
+
+
+def _restore_job_description(spark: SparkSession, previous: object) -> None:
+    """Put back the job description :func:`_set_job_description` replaced."""
+    if previous is _NO_JOB_DESCRIPTION:
+        return
+    try:
+        # None removes the property, which is what it was before the thread.
+        spark.sparkContext.setLocalProperty(_JOB_DESCRIPTION, previous)  # type: ignore[arg-type]
+    except Exception:
+        logger.debug("Spark job description not restored", exc_info=True)
 
 
 @dataclass
@@ -576,7 +763,7 @@ class _Shaped:
     df: Any
     validation_results: list[Any]
     rows_quarantined: int
-    warnings: list[str]
+    diagnostics: list[Diagnostic]
     quarantine_sample: list[dict[str, Any]] | None
     dim_builder: DimensionMergeBuilder | None
 
@@ -594,6 +781,8 @@ class _WriteContext:
     run_timestamp: str
     capture_samples: bool
     cleanup: _ThreadCleanup
+    # Diagnostics a write route raises without failing, for the thread's node.
+    diagnostics: list[Diagnostic] = field(default_factory=list)
 
 
 @dataclass
@@ -623,15 +812,19 @@ def _prepare_thread_resources(
     lookup_meta: dict[str, LookupMeta] | None,
     resolved_params: dict[str, Any] | None,
     registry: ConnectionRegistry,
+    unresolved_column_sets: Mapping[str, ColumnSet] | None = None,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> _ThreadResources:
     """Materialize the thread's own lookups and column sets over the weave's.
 
-    Only the thread's declared lookups and column sets materialize here;
-    definitions are looked up in ``scope``, the thread's effective registries.
-    Where the scope has none, the weave-level values pass through as given
-    (an empty mapping still switches lookup resolution on).
-    Materialized thread lookups are registered with ``cleanup`` before any
-    later step can fail.
+    Only the thread's declared lookups and column sets materialize here,
+    plus ``unresolved_column_sets`` (an enclosing scope's sets that no
+    weave resolved); definitions are looked up in ``scope``, the thread's
+    effective registries. Where the scope has none, the weave-level values
+    pass through as given (an empty mapping still switches lookup resolution
+    on). Materialized thread lookups are registered with ``cleanup`` before
+    any later step can fail. Their spans go under ``parent_span_id``.
     """
     resources = _ThreadResources(
         cached_lookups=cached_lookups,
@@ -646,7 +839,11 @@ def _prepare_thread_resources(
     # Materialize thread-level lookups and merge with weave-level
     if thread.lookups:
         thread_cached_lookups, thread_lookup_results = materialize_lookups(
-            spark, thread.lookups, registry=registry
+            spark,
+            thread.lookups,
+            collector=collector,
+            parent_span_id=parent_span_id,
+            registry=registry,
         )
         cleanup.thread_lookups = thread_cached_lookups
         all_cached: dict[str, Any] = {}
@@ -663,6 +860,19 @@ def _prepare_thread_resources(
         # resolve steps can reuse unique-key outcomes at every scope
         resources.lookup_meta = build_lookup_meta(thread_lookup_results, base=lookup_meta)
 
+    # A standalone thread's project sets resolve here, under the thread span,
+    # where a weave would resolve them; the weave's mappings win over them.
+    if unresolved_column_sets:
+        inherited_cs, _ = materialize_column_sets(
+            spark,
+            dict(unresolved_column_sets),
+            resolved_params or {},
+            collector=collector,
+            parent_span_id=parent_span_id,
+            registry=registry,
+        )
+        resources.column_sets = {**inherited_cs, **(column_sets or {})}
+
     # Merge thread-level column_sets with weave-level (thread wins).
     # Only the THREAD's defs materialize here — the weave's mappings
     # arrive already resolved and merge as plain dicts, so a weave set
@@ -672,9 +882,11 @@ def _prepare_thread_resources(
             spark,
             dict(thread.column_sets),
             resolved_params or {},
+            collector=collector,
+            parent_span_id=parent_span_id,
             registry=registry,
         )
-        resources.column_sets = {**(column_sets or {}), **thread_resolved_cs}
+        resources.column_sets = {**(resources.column_sets or {}), **thread_resolved_cs}
 
     return resources
 
@@ -799,12 +1011,22 @@ def _read_sources(
     registry: ConnectionRegistry,
     cache_registry: CacheManager | None,
     uk_memo: UniqueKeyMemo | None,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> _SourceRead:
     """Resolve lookup-bound sources and read every other declared Source.
 
     The primary (first) Source is read per load mode — watermark-filtered,
     as a CDC change window, or in full; the new high-water mark is captured
     alongside.
+
+    Each read is a ``read:<alias>`` span under ``parent_span_id`` (a lookup
+    served from a materialized cache has none). Spark reads lazily, so a
+    span covers what the read itself executes — resolving the table, its
+    metadata and schema, and any action the read runs (a CDC window is
+    persisted and its high-water mark computed; an incremental read
+    computes its new high-water mark). The scan of the rows themselves runs
+    in the action that consumes the frame, usually the ``write`` span.
     """
     # lookup_dfs: frames for lookup-bound sources, by source alias.
     # resolve_lookups: what resolve steps see — every visible lookup
@@ -820,6 +1042,8 @@ def _read_sources(
             spark,
             registry=registry,
             uk_memo=uk_memo,
+            collector=collector,
+            parent_span_id=parent_span_id,
         )
         resolve_meta = _meta_for_resolve(thread, lookup_meta)
 
@@ -827,34 +1051,71 @@ def _read_sources(
     if load_mode == "incremental_watermark" and thread.load is not None:
         # Read primary source with watermark filter
         primary_alias = next(iter(thread.sources))
-        primary_df, new_hwm = read_source_incremental(
-            spark,
-            primary_alias,
-            thread.sources[primary_alias],
-            thread.load,
-            prior_state,
-            registry=registry,
-        )
+        primary_source = thread.sources[primary_alias]
+        with action_span(
+            collector,
+            f"read:{primary_alias}",
+            parent_span_id,
+            _read_attributes(primary_alias, primary_source, load_mode),
+        ):
+            primary_df, new_hwm = read_source_incremental(
+                spark,
+                primary_alias,
+                primary_source,
+                thread.load,
+                prior_state,
+                registry=registry,
+            )
         sources_map = _with_secondary_sources(
-            spark, thread, primary_alias, primary_df, lookup_dfs, registry, cache_registry
+            spark,
+            thread,
+            primary_alias,
+            primary_df,
+            lookup_dfs,
+            registry,
+            cache_registry,
+            collector=collector,
+            parent_span_id=parent_span_id,
         )
     elif load_mode == "cdc" and thread.load is not None and thread.load.cdc is not None:
         primary_alias = next(iter(thread.sources))
-        primary_df, new_hwm = _read_cdc_window(
-            spark, thread, thread.load, thread.load.cdc, prior_state, cleanup, registry
-        )
+        with action_span(
+            collector,
+            f"read:{primary_alias}",
+            parent_span_id,
+            _read_attributes(primary_alias, thread.sources[primary_alias], load_mode),
+        ):
+            primary_df, new_hwm = _read_cdc_window(
+                spark, thread, thread.load, thread.load.cdc, prior_state, cleanup, registry
+            )
         sources_map = _with_secondary_sources(
-            spark, thread, primary_alias, primary_df, lookup_dfs, registry, cache_registry
+            spark,
+            thread,
+            primary_alias,
+            primary_df,
+            lookup_dfs,
+            registry,
+            cache_registry,
+            collector=collector,
+            parent_span_id=parent_span_id,
         )
     else:
         # Full mode or incremental_parameter — read non-lookup
         # sources, serving registered cache snapshots when the
         # source's identity matches a same-run producer
-        normal_sources = {k: v for k, v in thread.sources.items() if k not in lookup_dfs}
-        sources_map = {
-            alias_name: _read_source_via_registry(spark, alias_name, src, registry, cache_registry)
-            for alias_name, src in normal_sources.items()
-        }
+        sources_map = {}
+        for alias_name, src in thread.sources.items():
+            if alias_name in lookup_dfs:
+                continue
+            with action_span(
+                collector,
+                f"read:{alias_name}",
+                parent_span_id,
+                _read_attributes(alias_name, src, load_mode),
+            ):
+                sources_map[alias_name] = _read_source_via_registry(
+                    spark, alias_name, src, registry, cache_registry
+                )
         sources_map.update(lookup_dfs)
 
     return _SourceRead(
@@ -873,21 +1134,40 @@ def _with_secondary_sources(
     lookup_dfs: dict[str, Any],
     registry: ConnectionRegistry,
     cache_registry: CacheManager | None,
+    *,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the sources map around an already-read primary Source.
 
     Secondary sources (the primary keeps its filtered read — snapshot
     semantics don't apply to it) consult the cache registry like any
-    full-mode source; lookup-bound frames are added last.
+    full-mode source, each as a ``read:<alias>`` span; lookup-bound frames
+    are added last.
     """
     sources_map = {primary_alias: primary_df}
     for alias, source in thread.sources.items():
         if alias != primary_alias and alias not in lookup_dfs:
-            sources_map[alias] = _read_source_via_registry(
-                spark, alias, source, registry, cache_registry
-            )
+            # Secondary sources are read in full whatever the load mode.
+            with action_span(
+                collector,
+                f"read:{alias}",
+                parent_span_id,
+                _read_attributes(alias, source, "full"),
+            ):
+                sources_map[alias] = _read_source_via_registry(
+                    spark, alias, source, registry, cache_registry
+                )
     sources_map.update(lookup_dfs)
     return sources_map
+
+
+def _read_attributes(alias: str, source: Any, load_mode: str) -> dict[str, str]:
+    """Tier-1 attributes of a ``read:<alias>`` span: alias, source type, load mode."""
+    attributes = {"weevr.source.alias": alias, "weevr.load.mode": load_mode}
+    if source.type is not None:
+        attributes["weevr.source.type"] = source.type
+    return attributes
 
 
 def _read_cdc_window(
@@ -1054,8 +1334,14 @@ def _validate_and_key(
     cleanup: _ThreadCleanup,
     capture_samples: bool,
     run_timestamp: str,
+    *,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> _Shaped:
     """Apply ValidationRules, naming, keys, and SCD columns; check fact schema.
+
+    Rule evaluation and the quarantine write run as one ``validation`` span
+    under ``parent_span_id``.
 
     Raises:
         DataValidationError: If a fatal-severity rule fails (before any write).
@@ -1063,37 +1349,51 @@ def _validate_and_key(
     """
     validation_results: list[Any] = []
     rows_quarantined = 0
-    warnings: list[str] = []
+    unapplied: list[Diagnostic] = []
+    capture_problems: list[Diagnostic] = []
     quarantine_sample: list[dict[str, Any]] | None = None
 
     # Step 7 — run validation rules
     if thread.validations:
-        outcome = validate_dataframe(df, thread.validations)
-        validation_results = outcome.validation_results
-        warnings = [f"Thread '{thread.name}': {warning}" for warning in outcome.warnings]
-
-        if outcome.has_fatal:
-            raise DataValidationError(
-                f"Fatal validation failure in thread '{thread.name}'",
+        with action_span(
+            collector,
+            "validation",
+            parent_span_id,
+            {"weevr.validation.rule_count": len(thread.validations)},
+        ) as validation_span:
+            outcome = validate_dataframe(df, thread.validations)
+            validation_results = outcome.validation_results
+            # Q202 on the thread's node, prefixed so the message names the thread.
+            unapplied = _for_thread(
+                thread, thread.qualified_key or thread.name, outcome.diagnostics
             )
 
-        # Write quarantine rows if present. The union computes once:
-        # persist, count from cache, write only when rows exist (an
-        # all-clean run leaves the prior quarantine table untouched),
-        # sample from cache. Released in finally.
-        if outcome.quarantine_df is not None:
-            quarantine_df = outcome.quarantine_df.persist(StorageLevel.MEMORY_AND_DISK)
-            cleanup.quarantine_frame = quarantine_df
-            write_quarantine(spark, quarantine_df, target_path)
-            # Source rows, counted once each; the table holds one row per
-            # failed rule.
-            rows_quarantined = outcome.rows_quarantined
-            if capture_samples:
-                with contextlib.suppress(Exception):
-                    quarantine_sample = quarantine_df.limit(10).toPandas().to_dict("records")
+            if outcome.has_fatal:
+                raise DataValidationError(
+                    f"Fatal validation failure in thread '{thread.name}'",
+                )
 
-        # Continue with clean_df
-        df = outcome.clean_df
+            # Write quarantine rows if present. The union computes once:
+            # persist, count from cache, write only when rows exist (an
+            # all-clean run leaves the prior quarantine table untouched),
+            # sample from cache. Released in finally.
+            if outcome.quarantine_df is not None:
+                quarantine_df = outcome.quarantine_df.persist(StorageLevel.MEMORY_AND_DISK)
+                cleanup.quarantine_frame = quarantine_df
+                write_quarantine(spark, quarantine_df, target_path)
+                # Source rows, counted once each; the table holds one row per
+                # failed rule.
+                rows_quarantined = outcome.rows_quarantined
+                if capture_samples:
+                    try:
+                        quarantine_sample = quarantine_df.limit(10).toPandas().to_dict("records")
+                    except Exception as exc:
+                        capture_problems.append(_capture_failed(thread, "quarantine sample", exc))
+
+            # Continue with clean_df
+            df = outcome.clean_df
+            if validation_span is not None:
+                validation_span.set_attribute("weevr.rows.quarantined", rows_quarantined)
 
     # Step 8 — apply naming normalization (before target mapping)
     if thread.target.naming is not None:
@@ -1124,13 +1424,13 @@ def _validate_and_key(
     if thread.target.fact is not None:
         fact_diags = validate_fact_schema(df, thread.target.fact)
         if fact_diags:
-            raise ExecutionError(fact_diags[0])
+            raise ExecutionError(fact_diags[0].message, diagnostics=fact_diags)
 
     return _Shaped(
         df=df,
         validation_results=validation_results,
         rows_quarantined=rows_quarantined,
-        warnings=warnings,
+        diagnostics=unapplied + capture_problems,
         quarantine_sample=quarantine_sample,
         dim_builder=dim_builder,
     )
@@ -1158,9 +1458,31 @@ def _capture_output(
     output_schema = [(name, str(dtype)) for name, dtype in df.dtypes]
     output_sample: list[dict[str, Any]] | None = None
     if ctx.capture_samples:
-        with contextlib.suppress(Exception):
+        try:
             output_sample = df.limit(10).toPandas().to_dict("records")
+        except Exception as exc:
+            ctx.diagnostics.append(_capture_failed(thread, "output sample", exc))
     return df, output_schema, output_sample
+
+
+def _capture_failed(thread: Thread, what: str, exc: Exception) -> Diagnostic:
+    """E112 for a sample capture that failed; the run degrades to no sample.
+
+    Args:
+        thread: The thread whose capture failed.
+        what: What was being captured, for the message.
+        exc: The exception the capture raised.
+
+    Returns:
+        The ``E112`` diagnostic for the thread's node.
+    """
+    logger.debug("Thread '%s': %s capture failed", thread.name, what, exc_info=True)
+    return diagnostic(
+        "E112",
+        f"Thread '{thread.name}': {what} capture failed; it is absent: {failure_reason(exc)}",
+        node=thread.qualified_key or thread.name,
+        expected=[type(exc).__name__],
+    )
 
 
 def _write_dimension(
@@ -1356,8 +1678,17 @@ def _run_post_write_checks(
     written: _WriteOutcome,
     target_path: str,
     resolved_warp: WarpConfig | None,
-) -> None:
-    """Run the fact sentinel advisory and auto Warp generation after a write."""
+    *,
+    node: str,
+) -> list[Diagnostic]:
+    """Run the fact sentinel advisory and auto Warp generation after a write.
+
+    Returns:
+        The advisory diagnostics for the thread's node: ``E114`` per FK
+        column with no sentinel values, ``E124`` when the advisory could not
+        run.
+    """
+    found: list[Diagnostic] = []
     # Step 13b — post-write fact sentinel advisory. Runs against
     # the written table, where columnar stats make per-column
     # scans cheap. Advisory only: failures never block the run.
@@ -1365,15 +1696,14 @@ def _run_post_write_checks(
     if fact_config is not None and target_path:
         try:
             written_df = read_delta(spark, target_path)
-            # Return value intentionally unused: the check logs its
-            # own WARNs, and advisory diagnostics are not stored.
-            check_fact_sentinels(written_df, fact_config)
-        except Exception:
-            logger.debug(
+            found = check_fact_sentinels(written_df, fact_config)
+        except Exception as exc:
+            logger.warning(
                 "Post-write fact sentinel advisory failed for thread '%s'",
                 thread.name,
                 exc_info=True,
             )
+            found = [sentinel_check_failed(exc)]
 
     # Auto-generate warp after successful write (all paths)
     if thread.target.warp_mode == "auto":
@@ -1387,6 +1717,24 @@ def _run_post_write_checks(
                 destination[0],
                 adaptive=thread.target.schema_drift == "adaptive",
             )
+    return _for_thread(thread, node, found)
+
+
+def _for_thread(thread: Thread, node: str, found: Iterable[Diagnostic]) -> list[Diagnostic]:
+    """Move diagnostics onto the thread's node, their messages naming the thread.
+
+    Args:
+        thread: The thread the diagnostics belong to.
+        node: The thread's node path.
+        found: Diagnostics raised below the thread (assertions, validation, checks).
+
+    Returns:
+        Copies with ``node`` set and the message prefixed ``Thread '<name>': ``.
+    """
+    return [
+        replace(problem, message=f"Thread '{thread.name}': {problem.message}", node=node)
+        for problem in found
+    ]
 
 
 def _persist_watermark(
@@ -1446,8 +1794,14 @@ def _write_exports(
     written: _WriteOutcome,
     audit_ctx: AuditContext,
     registry: ConnectionRegistry,
+    *,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> list[ExportResult]:
     """Write the thread's exports from the write-ready frame.
+
+    Each export is an ``export:<name>`` span under ``parent_span_id``; a
+    failed export with ``on_failure: warn`` stays OK with a ``warning`` event.
 
     Raises:
         ExportError: If an export's connection can't be resolved (its cause
@@ -1456,41 +1810,57 @@ def _write_exports(
     """
     export_results: list[ExportResult] = []
     for export in resolve_exports(thread.exports or [], audit_ctx):
-        exp = export
-        if export.connection:
-            try:
-                path = registry.location(export.connection, export.schema_override, export.table)
-            except ConfigLocationError as exc:
+        with action_span(
+            collector,
+            f"export:{export.name}",
+            parent_span_id,
+            {"weevr.export.name": export.name, "weevr.export.type": export.type},
+        ) as export_span:
+            exp = export
+            if export.connection:
+                try:
+                    path = registry.location(
+                        export.connection, export.schema_override, export.table
+                    )
+                except ConfigLocationError as exc:
+                    raise ExportError(
+                        f"Export '{export.name}': {exc}",
+                        thread_name=thread.name,
+                        export_name=export.name,
+                        export_type=export.type,
+                    ) from exc
+                exp = export.model_copy(update={"path": path})
+            elif export.path:
+                exp = export.model_copy(update={"path": resolve_fuse_path(export.path, spark)})
+            result = write_export(spark, written.df, exp, row_count=written.rows_written)
+            export_results.append(result)
+            if export_span is not None:
+                export_span.set_attribute("weevr.export.status", result.status)
+                if result.status == "warned":
+                    export_span.add_event("warning", {"message": result.error or ""})
+            if result.status == "aborted":
                 raise ExportError(
-                    f"Export '{export.name}': {exc}",
+                    f"Export '{export.name}' failed: {result.error}",
                     thread_name=thread.name,
                     export_name=export.name,
                     export_type=export.type,
-                ) from exc
-            exp = export.model_copy(update={"path": path})
-        elif export.path:
-            exp = export.model_copy(update={"path": resolve_fuse_path(export.path, spark)})
-        result = write_export(spark, written.df, exp, row_count=written.rows_written)
-        export_results.append(result)
-        if result.status == "aborted":
-            raise ExportError(
-                f"Export '{export.name}' failed: {result.error}",
-                thread_name=thread.name,
-                export_name=export.name,
-                export_type=export.type,
-            )
+                )
     return export_results
 
 
-def _harvest_row_counts(transformed: _Transformed) -> tuple[int, int]:
+def _harvest_row_counts(
+    transformed: _Transformed, reader: ObservationReader | None = None
+) -> tuple[int, int]:
     """Rows read and rows after transforms, from eager counts or observations."""
     rows_read = transformed.rows_read
     rows_after_transforms = transformed.rows_after_transforms
     if transformed.rows_read_obs is not None:
-        rr = read_observation(transformed.rows_read_obs)
+        rr = read_observation(transformed.rows_read_obs, reader, "rows_read")
         rows_read = int(rr["n"]) if rr and rr.get("n") is not None else 0
     if transformed.rows_after_transforms_obs is not None:
-        rat = read_observation(transformed.rows_after_transforms_obs)
+        rat = read_observation(
+            transformed.rows_after_transforms_obs, reader, "rows_after_transforms"
+        )
         rows_after_transforms = int(rat["n"]) if rat and rat.get("n") is not None else 0
     return rows_read, rows_after_transforms
 
@@ -1521,10 +1891,14 @@ def _drift_report_dict(drift_report: DriftReport | None) -> dict[str, Any] | Non
     }
 
 
-def _finish_error_span(span_builder: SpanBuilder | None, collector: SpanCollector | None) -> None:
-    """Close the thread span as ERROR and record it with the collector."""
+def _finish_error_span(
+    span_builder: SpanBuilder | None,
+    collector: SpanCollector | None,
+    message: str | None = None,
+) -> None:
+    """Close the thread span as ERROR with *message* and record it with the collector."""
     if span_builder is not None:
-        span = span_builder.finish(status=SpanStatus.ERROR)
+        span = span_builder.finish(status=SpanStatus.ERROR, status_message=message)
         if collector is not None:
             collector.add_span(span)
 
@@ -1567,6 +1941,8 @@ def resolve_with_block(
 
     When a ``collector`` is provided, a child span is emitted per CTE with
     ``row_count``, ``from``, and ``step_count`` attributes recorded on each.
+    The ``row_count`` is the CTE's cache action (collector-gated); a CTE that
+    fails finishes its span as ERROR with the error as its status message.
 
     Args:
         thread: Thread configuration with a populated ``with_`` block.
@@ -1584,38 +1960,40 @@ def resolve_with_block(
     """
     enriched: dict[str, Any] = dict(sources_map)
     for cte_name, cte in thread.with_.items():  # type: ignore[union-attr]
-        cte_builder = None
-        if collector is not None:
-            cte_builder = collector.start_span(f"cte:{cte_name}", parent_span_id=parent_span_id)
-
-        if cte.from_ not in enriched:
-            raise ExecutionError(
-                f"with: CTE '{cte_name}' references '{cte.from_}' "
-                f"which is not in loaded sources. "
-                f"Available: {sorted(enriched)}"
+        with action_span(
+            collector,
+            f"cte:{cte_name}",
+            parent_span_id,
+            {"from": cte.from_, "step_count": len(cte.steps)},
+        ) as cte_span:
+            if cte.from_ not in enriched:
+                raise ExecutionError(
+                    f"with: CTE '{cte_name}' references '{cte.from_}' "
+                    f"which is not in loaded sources. "
+                    f"Available: {sorted(enriched)}"
+                )
+            cte_df = enriched[cte.from_]
+            cte_registry = (
+                ObservationRegistry(scope=cte_name, step_rows=observations.step_rows)
+                if observations is not None
+                else None
             )
-        cte_df = enriched[cte.from_]
-        cte_registry = ObservationRegistry(scope=cte_name) if observations is not None else None
-        cte_df = run_pipeline(
-            cte_df,
-            cte.steps,
-            enriched,
-            lookups=lookups,
-            observations=cte_registry,
-            lookup_meta=lookup_meta,
-        )
-        if observations is not None and cte_registry is not None:
-            observations.merge(cte_registry)
-        enriched[cte_name] = cte_df
+            cte_df = run_pipeline(
+                cte_df,
+                cte.steps,
+                enriched,
+                lookups=lookups,
+                observations=cte_registry,
+                lookup_meta=lookup_meta,
+            )
+            if observations is not None and cte_registry is not None:
+                observations.merge(cte_registry)
+            enriched[cte_name] = cte_df
 
-        if cte_builder is not None:
-            # Collector-gated: the count exists only for the CTE span
-            # attribute — collector-less runs pay no CTE action at all
-            cte_builder.set_attribute("row_count", cte_df.count())
-            cte_builder.set_attribute("from", cte.from_)
-            cte_builder.set_attribute("step_count", len(cte.steps))
-            span = cte_builder.finish()
-            collector.add_span(span)  # type: ignore[union-attr]
+            if cte_span is not None:
+                # Collector-gated: the count exists only for the CTE span
+                # attribute — collector-less runs pay no CTE action at all
+                cte_span.set_attribute("row_count", cte_df.count())
 
     return enriched
 
@@ -2036,12 +2414,22 @@ def _build_telemetry(
     drift_missing_columns: list[str] | None = None,
     drift_mode: str | None = None,
     drift_action_taken: str | None = None,
-    step_stats: dict[str, dict[str, Any]] | None = None,
-) -> ThreadTelemetry:
-    """Build ThreadTelemetry and finalize the span if a builder is active."""
+    steps: list[StepRecord] | None = None,
+    diagnostics: list[Diagnostic] | None = None,
+    write_mode: str | None = None,
+    target_path: str | None = None,
+    output_schema: list[tuple[str, str]] | None = None,
+) -> ThreadNode:
+    """Build the node of a thread that succeeded and finalize the span if a builder is active.
+
+    The node's child spans are the collector's spans recorded under the
+    thread span (CTE spans, for example).
+    """
+    child_spans: list[ExecutionSpan] = []
     if span_builder is not None:
         span = span_builder.finish(status=status)
         if collector is not None:
+            child_spans = collector.descendants(span.span_id)
             collector.add_span(span)
     else:
         span = ExecutionSpan(
@@ -2053,8 +2441,9 @@ def _build_telemetry(
             end_time=datetime.now(UTC),
         )
 
-    return ThreadTelemetry(
+    return ThreadNode(
         span=span,
+        child_spans=child_spans,
         validation_results=validation_results,
         assertion_results=assertion_results,
         rows_read=rows_read,
@@ -2081,7 +2470,12 @@ def _build_telemetry(
         drift_missing_columns=drift_missing_columns or [],
         drift_mode=drift_mode,
         drift_action_taken=drift_action_taken,
-        step_stats=step_stats,
+        steps=steps or [],
+        diagnostics=diagnostics or [],
+        status="success",
+        write_mode=write_mode,
+        target_path=target_path,
+        output_schema=output_schema,
     )
 
 
@@ -2093,8 +2487,10 @@ def _reject_invalid_incremental(thread: Thread) -> None:
     Raises:
         ExecutionError: Naming the thread and every failed rule.
     """
-    from weevr.config.validation import incremental_diagnostics, split_diagnostics
+    from weevr.config.validation import incremental_thread_diagnostics, partition_diagnostics
 
-    errors, _ = split_diagnostics(incremental_diagnostics(thread))
+    errors, _ = partition_diagnostics(incremental_thread_diagnostics(thread))
     if errors:
-        raise ExecutionError("; ".join(errors), thread_name=thread.name)
+        raise ExecutionError(
+            "; ".join(d.message for d in errors), thread_name=thread.name, diagnostics=errors
+        )

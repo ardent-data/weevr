@@ -113,6 +113,9 @@ class MetadataTableStore(WatermarkStore):
         try:
             columns = read_delta(spark, self._table_path).columns
         except Exception:
+            # Silenced: a polled existence probe — "not there yet" is the
+            # expected answer, and the caller raises StateError with the
+            # create failure as its cause when the table never appears.
             return False
         return "thread_name" in columns
 

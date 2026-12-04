@@ -1,0 +1,11 @@
+Status: success
+Scope:  weave:w_weave
+Rows:   4 written
+Time:   <DUR>
+
+Steps:
+  w_a
+    none.0  filter  id < 0
+    0  union  none
+  w_b
+    0  join  lk

@@ -1,11 +1,14 @@
 """Span collector — mutable accumulator for execution spans."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
+from weevr.errors import failure_reason
 from weevr.telemetry.span import (
     ExecutionSpan,
     SpanEvent,
+    SpanLink,
     SpanStatus,
     generate_span_id,
 )
@@ -28,6 +31,7 @@ class SpanBuilder:
         self._start_time = datetime.now(UTC)
         self._attributes: dict[str, str | int | float | bool] = {}
         self._events: list[SpanEvent] = []
+        self._links: list[SpanLink] = []
         self._finished = False
 
     @property
@@ -56,11 +60,27 @@ class SpanBuilder:
             )
         )
 
-    def finish(self, status: SpanStatus = SpanStatus.OK) -> ExecutionSpan:
+    def add_link(
+        self, span_id: str, attributes: dict[str, str | int | float | bool] | None = None
+    ) -> None:
+        """Link this span to another span of the same trace.
+
+        Args:
+            span_id: The span id of the linked span.
+            attributes: What the link means (for example ``weevr.link.kind``).
+        """
+        self._links.append(
+            SpanLink(trace_id=self._trace_id, span_id=span_id, attributes=attributes or {})
+        )
+
+    def finish(
+        self, status: SpanStatus = SpanStatus.OK, status_message: str | None = None
+    ) -> ExecutionSpan:
         """Finalize the span and return an immutable ExecutionSpan.
 
         Args:
             status: Final status of the span.
+            status_message: Description of the failure for an ERROR status.
 
         Returns:
             Immutable ExecutionSpan with all accumulated attributes and events.
@@ -81,6 +101,8 @@ class SpanBuilder:
             end_time=datetime.now(UTC),
             attributes=self._attributes,
             events=self._events,
+            links=self._links,
+            status_message=status_message,
         )
 
 
@@ -108,6 +130,7 @@ class SpanCollector:
         self._trace_id = trace_id
         self._run_attributes = dict(run_attributes or {})
         self._spans: list[ExecutionSpan] = []
+        self._children_index: tuple[int, dict[str, list[ExecutionSpan]]] | None = None
 
     @property
     def trace_id(self) -> str:
@@ -150,3 +173,91 @@ class SpanCollector:
     def get_spans(self) -> list[ExecutionSpan]:
         """Return all collected spans."""
         return list(self._spans)
+
+    def _by_parent(self) -> dict[str, list[ExecutionSpan]]:
+        """Return the spans grouped by parent span id, rebuilt only when spans were added.
+
+        Spans are only ever appended (``add_span``, ``merge``), so the span count
+        identifies the collector state the index was built for.
+        """
+        cached = self._children_index
+        if cached is not None and cached[0] == len(self._spans):
+            return cached[1]
+        by_parent: dict[str, list[ExecutionSpan]] = {}
+        for span in self._spans:
+            if span.parent_span_id is not None:
+                by_parent.setdefault(span.parent_span_id, []).append(span)
+        self._children_index = (len(self._spans), by_parent)
+        return by_parent
+
+    def descendants(
+        self, span_id: str, exclude: Collection[str] = frozenset()
+    ) -> list[ExecutionSpan]:
+        """Return the spans recorded under *span_id*, in collection order.
+
+        Walks parent links transitively. A span whose id is in *exclude* is
+        left out together with everything under it — used to leave another
+        tree node's span (a weave's threads) to that node.
+
+        Args:
+            span_id: The span whose descendants to return.
+            exclude: Span ids to leave out, subtree included.
+
+        Returns:
+            Every collected span with *span_id* as an ancestor, except the
+            excluded subtrees.
+        """
+        by_parent = self._by_parent()
+        found: set[str] = set()
+        pending = [span_id]
+        while pending:
+            for child in by_parent.get(pending.pop(), []):
+                if child.span_id in exclude or child.span_id in found:
+                    continue
+                found.add(child.span_id)
+                pending.append(child.span_id)
+        return [s for s in self._spans if s.span_id in found]
+
+
+@contextmanager
+def action_span(
+    collector: SpanCollector | None,
+    name: str,
+    parent_span_id: str | None,
+    attributes: Mapping[str, str | int | float | bool] | None = None,
+) -> Iterator[SpanBuilder | None]:
+    """Record the body as a child span of *parent_span_id*, finished on exit.
+
+    Used around the places Spark executes work (a source read, a write, an
+    export). The span finishes OK when the body returns. When it raises, the
+    span finishes ERROR with the error as ``status_message`` and an ``error``
+    event, and the exception propagates. Attributes are tier 1 only — names,
+    enums and counts, never paths, expressions or error text.
+
+    Only ``Exception`` is caught: an interrupt (``KeyboardInterrupt``,
+    ``SystemExit``) leaves the span unfinished, as the thread span does.
+
+    Args:
+        collector: The collector the span goes to; ``None`` records nothing.
+        name: Span name, for example ``"read:orders"``.
+        parent_span_id: The span the action runs under.
+        attributes: Attributes known before the action runs.
+
+    Yields:
+        The span's builder, to add attributes known only after the action;
+        ``None`` without a collector.
+    """
+    if collector is None:
+        yield None
+        return
+    builder = collector.start_span(name, parent_span_id=parent_span_id)
+    for key, value in (attributes or {}).items():
+        builder.set_attribute(key, value)
+    try:
+        yield builder
+    except Exception as exc:
+        message = failure_reason(exc)
+        builder.add_event("error", {"message": message})
+        collector.add_span(builder.finish(SpanStatus.ERROR, message))
+        raise
+    collector.add_span(builder.finish())

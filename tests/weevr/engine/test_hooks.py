@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from weevr.engine.hooks import (
-    HookResult,
     _resolve_params,
     _resolve_text,
     run_hook_steps,
@@ -16,6 +15,7 @@ from weevr.errors.exceptions import HookError
 from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
 from weevr.model.variable import VariableSpec
 from weevr.telemetry.collector import SpanCollector
+from weevr.telemetry.payloads import HookResult
 from weevr.telemetry.span import generate_trace_id
 
 
@@ -33,7 +33,7 @@ class TestHookResult:
 
     def test_with_gate_result(self):
         """HookResult can carry a gate result."""
-        from weevr.operations.gates import GateResult
+        from weevr.telemetry.payloads import GateResult
 
         gate = GateResult(check="row_count", passed=True, measured_value=100)
         r = HookResult(step_type="quality_gate", gate_result=gate)
@@ -437,6 +437,7 @@ class TestRunHookStepsTelemetry:
         spans = collector.get_spans()
         assert len(spans) == 1
         assert spans[0].status == "ERROR"
+        assert spans[0].status_message
 
 
 class TestRunHookStepsGateDispatch:
@@ -682,3 +683,33 @@ class TestSnapshotRowCounts:
         spark.sql.return_value.collect.return_value = [row]
         assert gates.snapshot_row_count(spark, "a.t") == 42
         assert "`a`.`t`" in spark.sql.call_args[0][0]
+
+
+class TestHookFailureKeepsCause:
+    """A failed step's exception survives as the HookError's cause."""
+
+    def test_abort_chains_the_original_exception(self):
+        """HookError.__cause__ is the step's exception on the abort path."""
+        original = RuntimeError("Spark down")
+        spark = MagicMock()
+        spark.sql.side_effect = original
+        step = SqlStatementStep(type="sql_statement", sql="SELECT 1", on_failure="abort")
+
+        with pytest.raises(HookError) as info:
+            run_hook_steps(spark, [step], "pre", VariableContext())
+
+        assert info.value.__cause__ is original
+
+    def test_warn_logs_the_exception(self, caplog):
+        """The warn path logs the failure with its traceback."""
+        original = RuntimeError("Temporary glitch")
+        spark = MagicMock()
+        spark.sql.side_effect = original
+        step = SqlStatementStep(type="sql_statement", sql="SELECT 1", on_failure="warn")
+
+        with caplog.at_level(logging.WARNING):
+            run_hook_steps(spark, [step], "pre", VariableContext())
+
+        records = [r for r in caplog.records if r.levelno == logging.WARNING and r.exc_info]
+        assert records
+        assert records[0].exc_info[1] is original

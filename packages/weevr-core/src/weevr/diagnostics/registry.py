@@ -97,6 +97,21 @@ def _platform(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntr
     return RegistryEntry(code, name, Category.PLATFORM, Severity.ERROR, summary, **kwargs)
 
 
+def _platform_warning(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A platform-category entry with warning severity."""
+    return RegistryEntry(code, name, Category.PLATFORM, Severity.WARNING, summary, **kwargs)
+
+
+def _data(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A data-category entry with error severity."""
+    return RegistryEntry(code, name, Category.DATA, Severity.ERROR, summary, **kwargs)
+
+
+def _data_warning(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A data-category entry with warning severity."""
+    return RegistryEntry(code, name, Category.DATA, Severity.WARNING, summary, **kwargs)
+
+
 _ENTRIES: tuple[RegistryEntry, ...] = (
     # C0xx — reading and parsing a config file
     _config("C001", "config-file-not-found", "The config file does not exist."),
@@ -586,6 +601,74 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "S102",
         "source-probe-failed",
         "A source's existence could not be checked, because probing its location failed.",
+    ),
+    # E1xx — execution
+    _platform(
+        "E101",
+        "duplicate-batch-keys",
+        "A merge batch has duplicate business keys or match keys.",
+    ),
+    _platform("E102", "null-batch-keys", "A CDC window has rows with null match keys."),
+    _platform(
+        "E103",
+        "execution-failed",
+        "An uncoded exception failed a thread or the run; the exception class is in `expected`.",
+    ),
+    _platform(
+        "E104", "fact-fk-column-missing", "A fact foreign-key column is absent from the output."
+    ),
+    # E110 and E111 are raised by the condition-probe and assertion error paths.
+    _platform_warning(
+        "E110", "condition-probe-failed", "A condition builtin could not read its table."
+    ),
+    _platform_warning("E111", "assertion-errored", "An assertion could not be evaluated."),
+    _platform_warning(
+        "E112", "capture-failed", "A sample, row count or step-stats capture failed."
+    ),
+    _platform_warning("E113", "observation-harvest-timeout", "An observation read timed out."),
+    _platform_warning(
+        "E114", "fact-sentinel-missing", "A fact foreign-key column holds no sentinel values."
+    ),
+    # E115–E118 are run-level: raised by Context, held by the result or the tree's root.
+    _platform_warning(
+        "E115", "no-threads-matched", "The `tags` or `threads` filter matched no thread."
+    ),
+    _platform_warning(
+        "E116",
+        "orphan-warps-skipped",
+        "The unused-warp check was skipped for a remote project.",
+    ),
+    _platform_warning(
+        "E117",
+        "preview-thread-skipped",
+        "Preview skipped a thread that reads a table this run has not written yet.",
+    ),
+    _platform(
+        "E118",
+        "preview-thread-failed",
+        "Preview failed for a thread; the run's status is partial or failure.",
+    ),
+    _platform_warning(
+        "E119",
+        "rows-written-unknown",
+        "A successful write's row count could not be attributed, so it is reported as unknown.",
+    ),
+    # E120–E123 are reserved for the telemetry sinks and run files.
+    _platform_warning(
+        "E124",
+        "advisory-check-failed",
+        "A post-write advisory check could not run; the exception class is in `expected`.",
+    ),
+    # Q2xx — validation rules
+    _data(
+        "Q201",
+        "validation-rule-unevaluable",
+        "An error or fatal validation rule cannot be evaluated by Spark.",
+    ),
+    _data_warning(
+        "Q202",
+        "validation-rule-unapplied",
+        "A warn or info validation rule cannot be evaluated by Spark, so it was not applied.",
     ),
 )
 

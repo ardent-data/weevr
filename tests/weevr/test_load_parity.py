@@ -392,7 +392,7 @@ class TestValidateWording:
             weaves={"cyc": full.document.weaves()["cyc"]},
         )
         ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
-        result = ctx._run_validate(loaded, [])
+        result = ctx._run_validate(loaded, [], [], [])
         with pytest.deprecated_call():
             assert "Weave 'dup' not found" in (result.validation_errors or [])
         assert "D104" in {d.code for d in result.diagnostics}

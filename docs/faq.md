@@ -167,7 +167,10 @@ result = ctx.run("nightly.loom")
 At `verbose` level, weevr logs every step of execution -- source reads,
 transform steps, validation outcomes, and write operations. The failure
 message for each failed thread is in its `ThreadResult.error` (under
-`result.detail`); a failed thread has no telemetry entry. See
+`result.detail`). Its telemetry node has `status == "failure"`, the error text
+in `error` and the coded error in `diagnostics`, and the error is also listed
+in `result.diagnostics`. Only a skipped thread has no node; it is listed in
+the weave's `threads_skipped`. See
 [Debugging a failing pipeline](guides/observability.md#debugging-a-failing-pipeline).
 
 For transform logic issues, use preview mode to run against sampled data

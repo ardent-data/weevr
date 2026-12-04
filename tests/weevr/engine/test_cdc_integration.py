@@ -2376,7 +2376,7 @@ class TestCdcMatchKeyChecks:
         window = spark.createDataFrame(
             [(None, "n", op, 1), (2, "b", "I", 1)], "id long, name string, op string, seq long"
         )
-        with pytest.raises(ExecutionError, match="null match key"):
+        with pytest.raises(ExecutionError) as exc_info:
             execute_cdc_merge(
                 spark,
                 window,
@@ -2385,13 +2385,14 @@ class TestCdcMatchKeyChecks:
                 cdc,
                 load_config=load,
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
         assert self._rows(spark, tgt) == [(1, "a", 0)]
 
     def test_null_match_key_fails_on_first_write(self, spark: SparkSession, tmp_delta_path) -> None:
         tgt = tmp_delta_path("cdc_null_mk_first")
         cdc, load = self._generic(ordered=False)
         window = spark.createDataFrame([(None, "n", "I")], "id long, name string, op string")
-        with pytest.raises(ExecutionError, match="null match key"):
+        with pytest.raises(ExecutionError) as exc_info:
             execute_cdc_merge(
                 spark,
                 window,
@@ -2400,6 +2401,7 @@ class TestCdcMatchKeyChecks:
                 cdc,
                 load_config=load,
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
         assert not DeltaTable.isDeltaTable(spark, tgt)
 
     def test_null_match_key_fails_for_delta_cdf(self, spark: SparkSession, tmp_delta_path) -> None:
@@ -2409,7 +2411,7 @@ class TestCdcMatchKeyChecks:
             [(None, "n", "update_postimage", 3)],
             "id long, name string, _change_type string, _commit_version long",
         )
-        with pytest.raises(ExecutionError, match="null match key"):
+        with pytest.raises(ExecutionError) as exc_info:
             execute_cdc_merge(
                 spark,
                 window,
@@ -2417,6 +2419,7 @@ class TestCdcMatchKeyChecks:
                 WriteConfig(mode="merge", match_keys=["id"]),
                 CdcConfig(preset="delta_cdf"),
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
         assert self._rows(spark, tgt) == [(1, "a")]
 
     def test_null_match_key_on_unrecognised_op_is_ignored(
@@ -2449,7 +2452,7 @@ class TestCdcMatchKeyChecks:
         window = spark.createDataFrame(
             [(5, "x", "I"), (5, "y", "I")], "id long, name string, op string"
         )
-        with pytest.raises(ExecutionError, match="duplicate match keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             execute_cdc_merge(
                 spark,
                 window,
@@ -2458,6 +2461,7 @@ class TestCdcMatchKeyChecks:
                 cdc,
                 load_config=load,
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
         if first_write:
             assert not DeltaTable.isDeltaTable(spark, tgt)
         else:
@@ -2526,15 +2530,17 @@ class TestCdcInsertOnlyContract:
     ) -> None:
         tgt = tmp_delta_path("io_dup_held")
         self._merge(spark, tgt, [(1, "a", "I")])
-        with pytest.raises(ExecutionError, match="duplicate match keys"):
+        with pytest.raises(ExecutionError) as exc_info:
             self._merge(spark, tgt, [(1, "a2", "I"), (1, "a3", "I")])
+        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
         assert self._rows(spark, tgt) == [(1, "a")]
 
     def test_null_match_key_on_later_run_fails(self, spark: SparkSession, tmp_delta_path) -> None:
         tgt = tmp_delta_path("io_null_later")
         self._merge(spark, tgt, [(1, "a", "I")])
-        with pytest.raises(ExecutionError, match="null match key"):
+        with pytest.raises(ExecutionError) as exc_info:
             self._merge(spark, tgt, [(None, "n", "I"), (2, "b", "I")])
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
         assert self._rows(spark, tgt) == [(1, "a")]
 
     def test_partly_null_composite_match_key_fails(
@@ -2544,7 +2550,7 @@ class TestCdcInsertOnlyContract:
         window = spark.createDataFrame(
             [(1, None, "x", "I")], "a long, b long, val string, op string"
         )
-        with pytest.raises(ExecutionError, match="null match key"):
+        with pytest.raises(ExecutionError) as exc_info:
             execute_cdc_merge(
                 spark,
                 window,
@@ -2553,6 +2559,7 @@ class TestCdcInsertOnlyContract:
                 self._CDC,
                 load_config=LoadConfig(mode="cdc", cdc=self._CDC),
             )
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
         assert not DeltaTable.isDeltaTable(spark, tgt)
 
 

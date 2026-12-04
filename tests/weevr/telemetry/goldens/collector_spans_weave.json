@@ -1,0 +1,161 @@
+[
+  {
+    "attribute_keys": [
+      "from",
+      "row_count",
+      "step_count"
+    ],
+    "events": [],
+    "links": [],
+    "name": "cte:none",
+    "parent": "thread:w_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "hook.phase",
+      "hook.step_index",
+      "hook.step_type"
+    ],
+    "events": [
+      {
+        "attribute_keys": [
+          "message"
+        ],
+        "name": "warning"
+      }
+    ],
+    "links": [],
+    "name": "hook:post:quality_gate",
+    "parent": "weave:w_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "hook.phase",
+      "hook.step_index",
+      "hook.step_type"
+    ],
+    "events": [
+      {
+        "attribute_keys": [
+          "level",
+          "message"
+        ],
+        "name": "log"
+      }
+    ],
+    "links": [],
+    "name": "hook:pre:log_message",
+    "parent": "weave:w_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "lookup.filter_applied",
+      "lookup.name",
+      "lookup.row_count",
+      "lookup.strategy",
+      "lookup.unique_key_checked"
+    ],
+    "events": [],
+    "links": [],
+    "name": "lookup:materialize:labels",
+    "parent": "weave:w_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.load.mode",
+      "weevr.source.alias",
+      "weevr.source.type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "read:main",
+    "parent": "thread:w_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.load.mode",
+      "weevr.source.alias",
+      "weevr.source.type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "read:main",
+    "parent": "thread:w_b",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [],
+    "events": [],
+    "links": [],
+    "name": "thread:w_a",
+    "parent": "weave:w_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [],
+    "events": [],
+    "links": [
+      {
+        "kind": "lookup",
+        "target": "lookup:materialize:labels"
+      },
+      {
+        "kind": "upstream",
+        "target": "thread:w_a"
+      }
+    ],
+    "name": "thread:w_b",
+    "parent": "weave:w_weave",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.quarantined",
+      "weevr.validation.rule_count"
+    ],
+    "events": [],
+    "links": [],
+    "name": "validation",
+    "parent": "thread:w_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "execution.group_thread_counts"
+    ],
+    "events": [],
+    "links": [],
+    "name": "weave:w_weave",
+    "parent": null,
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.written",
+      "weevr.write.mode",
+      "weevr.write.route"
+    ],
+    "events": [],
+    "links": [],
+    "name": "write",
+    "parent": "thread:w_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.written",
+      "weevr.write.mode",
+      "weevr.write.route"
+    ],
+    "events": [],
+    "links": [],
+    "name": "write",
+    "parent": "thread:w_b",
+    "status": "OK"
+  }
+]

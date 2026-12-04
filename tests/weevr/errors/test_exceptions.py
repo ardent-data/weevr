@@ -485,3 +485,38 @@ class TestDiagnostics:
         exc = ConfigError("boom", file_path="inner.thread")
         exc.locate("outer.weave")
         assert exc.file_path == "inner.thread"
+
+
+class TestFailureDiagnostics:
+    """The coded diagnostics of an exception that failed a thread or a run."""
+
+    def test_coded_error_keeps_its_diagnostics(self):
+        from weevr.diagnostics import diagnostic
+        from weevr.errors import failure_diagnostics
+
+        coded = diagnostic("E101", "duplicate keys")
+        assert failure_diagnostics(ExecutionError("merge failed", diagnostics=[coded])) == [coded]
+
+    def test_uncoded_weevr_error_becomes_e103_naming_its_class(self):
+        from weevr.errors import failure_diagnostics
+
+        found = failure_diagnostics(DataValidationError("Fatal validation failure"))
+        assert [d.code for d in found] == ["E103"]
+        assert found[0].is_error
+        assert found[0].expected == ("DataValidationError",)
+        assert "Fatal validation failure" in found[0].message
+
+    def test_foreign_exception_becomes_e103(self):
+        from weevr.errors import failure_diagnostics
+
+        found = failure_diagnostics(RuntimeError())
+        assert [d.code for d in found] == ["E103"]
+        assert found[0].message == "RuntimeError"
+
+    def test_failure_reason_is_the_first_line_else_the_class(self):
+        from weevr.errors import failure_reason
+
+        assert failure_reason(ValueError("first\nsecond")) == "first"
+        assert failure_reason(KeyboardInterrupt()) == "KeyboardInterrupt"
+        assert failure_reason(ValueError("\n  spark summary\ndetail")) == "spark summary"
+        assert failure_reason(ValueError("  \n")) == "ValueError"

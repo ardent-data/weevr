@@ -272,8 +272,9 @@ class TestWatermarkOverwriteRejected:
         create_delta_table(spark, src, [{"id": 1, "ts": 10}])
 
         thread = _make_watermark_thread("t1", src, tgt, wm, write_mode="overwrite")
-        with pytest.raises(ExecutionError, match="incremental_watermark"):
+        with pytest.raises(ExecutionError) as exc_info:
             execute_thread(spark, thread)
+        assert [d.code for d in exc_info.value.diagnostics] == ["C482"]
 
         assert not DeltaTable.isDeltaTable(spark, tgt)
 

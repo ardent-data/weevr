@@ -1,0 +1,141 @@
+[
+  {
+    "attribute_keys": [
+      "column_set.mappings_loaded",
+      "column_set.name",
+      "column_set.skipped",
+      "column_set.source_type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "column_set:resolve:cs",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "from",
+      "row_count",
+      "step_count"
+    ],
+    "events": [],
+    "links": [],
+    "name": "cte:pos",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.export.name",
+      "weevr.export.status",
+      "weevr.export.type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "export:snap",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "hook.phase",
+      "hook.step_index",
+      "hook.step_type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "hook:post:quality_gate",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "hook.phase",
+      "hook.step_index",
+      "hook.step_name",
+      "hook.step_type"
+    ],
+    "events": [
+      {
+        "attribute_keys": [
+          "level",
+          "message"
+        ],
+        "name": "log"
+      }
+    ],
+    "links": [],
+    "name": "hook:pre:log_message:hello",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "lookup.filter_applied",
+      "lookup.name",
+      "lookup.row_count",
+      "lookup.strategy",
+      "lookup.unique_key_checked"
+    ],
+    "events": [],
+    "links": [],
+    "name": "lookup:materialize:codes",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.load.mode",
+      "weevr.source.alias",
+      "weevr.source.type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "read:main",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.load.mode",
+      "weevr.source.alias",
+      "weevr.source.type"
+    ],
+    "events": [],
+    "links": [],
+    "name": "read:side",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [],
+    "events": [],
+    "links": [],
+    "name": "thread:t_a",
+    "parent": null,
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.quarantined",
+      "weevr.validation.rule_count"
+    ],
+    "events": [],
+    "links": [],
+    "name": "validation",
+    "parent": "thread:t_a",
+    "status": "OK"
+  },
+  {
+    "attribute_keys": [
+      "weevr.rows.written",
+      "weevr.write.mode",
+      "weevr.write.route"
+    ],
+    "events": [],
+    "links": [],
+    "name": "write",
+    "parent": "thread:t_a",
+    "status": "OK"
+  }
+]

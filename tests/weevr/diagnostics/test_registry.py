@@ -132,3 +132,34 @@ class TestTrackUsage:
             pass
         diagnostic("C001", "missing")
         assert not usage
+
+
+class TestExecutionAndValidationCodes:
+    """The run-time codes: category and default severity."""
+
+    @pytest.mark.parametrize(
+        ("code", "category", "severity"),
+        [
+            ("E101", Category.PLATFORM, Severity.ERROR),
+            ("E102", Category.PLATFORM, Severity.ERROR),
+            ("E103", Category.PLATFORM, Severity.ERROR),
+            ("E104", Category.PLATFORM, Severity.ERROR),
+            ("E110", Category.PLATFORM, Severity.WARNING),
+            ("E111", Category.PLATFORM, Severity.WARNING),
+            ("E112", Category.PLATFORM, Severity.WARNING),
+            ("E113", Category.PLATFORM, Severity.WARNING),
+            ("E114", Category.PLATFORM, Severity.WARNING),
+            ("E115", Category.PLATFORM, Severity.WARNING),
+            ("E116", Category.PLATFORM, Severity.WARNING),
+            ("E117", Category.PLATFORM, Severity.WARNING),
+            ("E118", Category.PLATFORM, Severity.ERROR),
+            ("E119", Category.PLATFORM, Severity.WARNING),
+            ("E124", Category.PLATFORM, Severity.WARNING),
+            ("Q201", Category.DATA, Severity.ERROR),
+            ("Q202", Category.DATA, Severity.WARNING),
+        ],
+    )
+    def test_registered(self, code: str, category: Category, severity: Severity) -> None:
+        entry = REGISTRY[code]
+        assert entry.category is category
+        assert entry.severity is severity

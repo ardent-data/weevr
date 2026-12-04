@@ -502,6 +502,98 @@ A thread declares a dependency on a thread the weave does not define.
 
 A loom lists a weave the loaded config does not hold.
 
+## E1xx — Execution
+
+### E101
+
+`duplicate-batch-keys` · error · stable
+
+A merge batch has duplicate business keys or match keys.
+
+### E102
+
+`null-batch-keys` · error · stable
+
+A CDC window has rows with null match keys.
+
+### E103
+
+`execution-failed` · error · stable
+
+An uncoded exception failed a thread or the run; the exception class is in `expected`.
+
+### E104
+
+`fact-fk-column-missing` · error · stable
+
+A fact foreign-key column is absent from the output.
+
+### E110
+
+`condition-probe-failed` · warning · stable
+
+A condition builtin could not read its table.
+
+### E111
+
+`assertion-errored` · warning · stable
+
+An assertion could not be evaluated.
+
+### E112
+
+`capture-failed` · warning · stable
+
+A sample, row count or step-stats capture failed.
+
+### E113
+
+`observation-harvest-timeout` · warning · stable
+
+An observation read timed out.
+
+### E114
+
+`fact-sentinel-missing` · warning · stable
+
+A fact foreign-key column holds no sentinel values.
+
+### E115
+
+`no-threads-matched` · warning · stable
+
+The `tags` or `threads` filter matched no thread.
+
+### E116
+
+`orphan-warps-skipped` · warning · stable
+
+The unused-warp check was skipped for a remote project.
+
+### E117
+
+`preview-thread-skipped` · warning · stable
+
+Preview skipped a thread that reads a table this run has not written yet.
+
+### E118
+
+`preview-thread-failed` · error · stable
+
+Preview failed for a thread; the run's status is partial or failure.
+
+### E119
+
+`rows-written-unknown` · warning · stable
+
+A successful write's row count could not be attributed, so it is reported as unknown.
+
+### E124
+
+`advisory-check-failed` · warning · stable
+
+A post-write advisory check could not run; the exception class is in `expected`.
+
 ## P1xx — Variables and parameters
 
 ### P101
@@ -575,6 +667,20 @@ strict_params.
 `unconsumed-pin` · warning · stable
 
 A weave or thread entry pins a parameter that nothing beneath the entry reads or declares.
+
+## Q2xx — Validation rules
+
+### Q201
+
+`validation-rule-unevaluable` · error · stable
+
+An error or fatal validation rule cannot be evaluated by Spark.
+
+### Q202
+
+`validation-rule-unapplied` · warning · stable
+
+A warn or info validation rule cannot be evaluated by Spark, so it was not applied.
 
 ## R1xx — Lookups and column sets
 

@@ -17,6 +17,8 @@ from weevr.config.conditions import (
 )
 from weevr.config.param_types import param_text
 from weevr.delta import delta_table_exists, read_delta
+from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.errors import failure_reason
 from weevr.errors.exceptions import ConfigError, ExecutionError
 from weevr.model.weave import ConditionSpec
 
@@ -27,24 +29,45 @@ _PARAM_REF = re.compile(r"\$\{param\.([^}]+)\}")
 _WHOLE_PARAM_REF = re.compile(r"^\s*\$\{param\.([^}]+)\}\s*$")
 
 
+class _ProbeFailed(Exception):
+    """A builtin found its table but could not read it; carries the read error."""
+
+    def __init__(self, cause: Exception) -> None:
+        """Wrap the read error."""
+        super().__init__(str(cause))
+        self.cause = cause
+
+
+# What a builtin evaluates to when its table cannot be read.
+_MASKED_VALUES: dict[str, Any] = {"table_empty": True, "row_count": 0}
+
+
 def _table_empty(spark: SparkSession, path: str) -> bool:
-    """Check if a table is empty or doesn't exist."""
+    """Check if a table is empty or doesn't exist.
+
+    Raises:
+        _ProbeFailed: If the table exists but cannot be read.
+    """
     if not delta_table_exists(spark, path):
         return True
     try:
         return read_delta(spark, path).limit(1).count() == 0
-    except Exception:
-        return True
+    except Exception as exc:
+        raise _ProbeFailed(exc) from exc
 
 
 def _row_count(spark: SparkSession, path: str) -> int:
-    """Count rows in a Delta table. Returns 0 if table doesn't exist."""
+    """Count rows in a Delta table. Returns 0 if table doesn't exist.
+
+    Raises:
+        _ProbeFailed: If the table exists but cannot be read.
+    """
     if not delta_table_exists(spark, path):
         return 0
     try:
         return read_delta(spark, path).count()
-    except Exception:
-        return 0
+    except Exception as exc:
+        raise _ProbeFailed(exc) from exc
 
 
 _BUILTIN_FUNCS: dict[str, Any] = {
@@ -88,12 +111,17 @@ def _builtin_results(
     checks: list[Call],
     spark: SparkSession | None,
     memo: dict[tuple[str, str], Any] | None = None,
+    diagnostics: list[Diagnostic] | None = None,
 ) -> dict[Call, Any]:
     """Run each built-in check once, in order of appearance.
 
     Every check in the expression runs, whichever branch decides the result.
     When *memo* is provided, each (builtin, argument) pair is computed
     once and reused for the rest of the batch sharing the container.
+    A check that cannot read its table evaluates to its masked value
+    (``True`` for ``table_empty``, ``0`` for ``row_count``) and appends an
+    ``E110`` to *diagnostics*; that failed probe is never memoized, so the
+    next evaluation probes again.
     """
     results: dict[Call, Any] = {}
     for check in checks:
@@ -105,7 +133,22 @@ def _builtin_results(
         if memo is not None and key in memo:
             result = memo[key]
         else:
-            result = _BUILTIN_FUNCS[check.name](spark, check.arg)
+            try:
+                result = _BUILTIN_FUNCS[check.name](spark, check.arg)
+            except _ProbeFailed as failure:
+                result = _MASKED_VALUES[check.name]
+                if diagnostics is not None:
+                    diagnostics.append(
+                        diagnostic(
+                            "E110",
+                            f"{check.name}({check.arg}) could not read the table: "
+                            f"{failure_reason(failure.cause)}; evaluated as {result!r}",
+                            expected=[type(failure.cause).__name__],
+                            origin=__name__,
+                        )
+                    )
+                results[check] = result
+                continue
             if memo is not None:
                 memo[key] = result
         results[check] = result
@@ -117,6 +160,7 @@ def evaluate_condition(
     spark: SparkSession | None = None,
     params: dict[str, Any] | None = None,
     memo: dict[tuple[str, str], Any] | None = None,
+    diagnostics: list[Diagnostic] | None = None,
 ) -> bool:
     """Evaluate a condition specification.
 
@@ -135,6 +179,8 @@ def evaluate_condition(
             semantically simultaneous — results are keyed by
             (builtin, argument) with no invalidation, so a memo that
             outlives its batch replays stale table state.
+        diagnostics: Collector the caller owns; an ``E110`` is appended for
+            each built-in probe that could not read its table.
 
     Returns:
         True if the condition is met, False otherwise.
@@ -147,5 +193,5 @@ def evaluate_condition(
     """
     expr = _resolve_params(condition.when, params or {})
     parsed = parse_condition(expr)
-    results = _builtin_results(calls(parsed), spark, memo)
+    results = _builtin_results(calls(parsed), spark, memo, diagnostics)
     return evaluate_parsed(parsed, expr, results)

@@ -2,7 +2,7 @@
 
 
 # Federated namespace: weevr.telemetry splits across two wheels —
-# contract types (results, span, trace, events) live in weevr-core
+# contract types (results, span, tree, events) live in weevr-core
 # while runtime helpers (collector, logging) and this package's
 # __init__.py stay engine-side. The eager imports below pull in
 # weevr-core's contributions, so __path__ must include the core's
@@ -53,27 +53,58 @@ from weevr.telemetry.logging import (  # noqa: E402
     StructuredJsonFormatter,
     configure_logging,
 )
+from weevr.telemetry.payloads import (  # noqa: E402
+    GateResult,
+    HookResult,
+    HookStatus,
+    LookupResult,
+)
 from weevr.telemetry.results import (  # noqa: E402
     AssertionResult,
+    AssertionStatus,
+    ColumnSetResult,
     ExportResult,
-    LoomTelemetry,
-    ThreadTelemetry,
     ValidationResult,
-    WeaveTelemetry,
 )
 from weevr.telemetry.span import (  # noqa: E402
     ExecutionSpan,
+    InstrumentationScope,
+    Resource,
     SpanEvent,
+    SpanKind,
+    SpanLink,
     SpanStatus,
     generate_span_id,
     generate_trace_id,
 )
-from weevr.telemetry.trace import LoomTrace, ThreadTrace, WeaveTrace  # noqa: E402
+from weevr.telemetry.summary import (  # noqa: E402
+    DiagnosticCounts,
+    ModeReason,
+    RunSummary,
+    RunTotals,
+    SummaryDiagnostic,
+    SummaryError,
+    ThreadRollup,
+    WeaveRollup,
+)
+from weevr.telemetry.tree import (  # noqa: E402
+    LoomNode,
+    ParamOrigin,
+    RunTelemetry,
+    StepRecord,
+    TelemetryNode,
+    ThreadNode,
+    WeaveNode,
+)
 
 __all__ = [
     # Span model
     "ExecutionSpan",
     "SpanEvent",
+    "SpanKind",
+    "SpanLink",
+    "Resource",
+    "InstrumentationScope",
     "SpanStatus",
     "generate_trace_id",
     "generate_span_id",
@@ -86,15 +117,32 @@ __all__ = [
     "LogLevel",
     "StructuredJsonFormatter",
     "configure_logging",
+    # Hook, lookup and gate payloads
+    "GateResult",
+    "HookResult",
+    "HookStatus",
+    "LookupResult",
     # Telemetry results
     "ValidationResult",
     "AssertionResult",
+    "AssertionStatus",
+    "ColumnSetResult",
     "ExportResult",
-    "ThreadTelemetry",
-    "WeaveTelemetry",
-    "LoomTelemetry",
-    # Trace
-    "ThreadTrace",
-    "WeaveTrace",
-    "LoomTrace",
+    # Telemetry tree
+    "RunTelemetry",
+    "TelemetryNode",
+    "LoomNode",
+    "WeaveNode",
+    "ThreadNode",
+    "StepRecord",
+    "ParamOrigin",
+    # Run summary
+    "RunSummary",
+    "ThreadRollup",
+    "WeaveRollup",
+    "RunTotals",
+    "SummaryError",
+    "SummaryDiagnostic",
+    "DiagnosticCounts",
+    "ModeReason",
 ]

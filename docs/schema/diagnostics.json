@@ -752,6 +752,156 @@
       "docs_anchor": "d104"
     },
     {
+      "code": "E101",
+      "name": "duplicate-batch-keys",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A merge batch has duplicate business keys or match keys.",
+      "docs_anchor": "e101"
+    },
+    {
+      "code": "E102",
+      "name": "null-batch-keys",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A CDC window has rows with null match keys.",
+      "docs_anchor": "e102"
+    },
+    {
+      "code": "E103",
+      "name": "execution-failed",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An uncoded exception failed a thread or the run; the exception class is in `expected`.",
+      "docs_anchor": "e103"
+    },
+    {
+      "code": "E104",
+      "name": "fact-fk-column-missing",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A fact foreign-key column is absent from the output.",
+      "docs_anchor": "e104"
+    },
+    {
+      "code": "E110",
+      "name": "condition-probe-failed",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A condition builtin could not read its table.",
+      "docs_anchor": "e110"
+    },
+    {
+      "code": "E111",
+      "name": "assertion-errored",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An assertion could not be evaluated.",
+      "docs_anchor": "e111"
+    },
+    {
+      "code": "E112",
+      "name": "capture-failed",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A sample, row count or step-stats capture failed.",
+      "docs_anchor": "e112"
+    },
+    {
+      "code": "E113",
+      "name": "observation-harvest-timeout",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An observation read timed out.",
+      "docs_anchor": "e113"
+    },
+    {
+      "code": "E114",
+      "name": "fact-sentinel-missing",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A fact foreign-key column holds no sentinel values.",
+      "docs_anchor": "e114"
+    },
+    {
+      "code": "E115",
+      "name": "no-threads-matched",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The `tags` or `threads` filter matched no thread.",
+      "docs_anchor": "e115"
+    },
+    {
+      "code": "E116",
+      "name": "orphan-warps-skipped",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The unused-warp check was skipped for a remote project.",
+      "docs_anchor": "e116"
+    },
+    {
+      "code": "E117",
+      "name": "preview-thread-skipped",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Preview skipped a thread that reads a table this run has not written yet.",
+      "docs_anchor": "e117"
+    },
+    {
+      "code": "E118",
+      "name": "preview-thread-failed",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Preview failed for a thread; the run's status is partial or failure.",
+      "docs_anchor": "e118"
+    },
+    {
+      "code": "E119",
+      "name": "rows-written-unknown",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A successful write's row count could not be attributed, so it is reported as unknown.",
+      "docs_anchor": "e119"
+    },
+    {
+      "code": "E124",
+      "name": "advisory-check-failed",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A post-write advisory check could not run; the exception class is in `expected`.",
+      "docs_anchor": "e124"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",
@@ -860,6 +1010,26 @@
       "removed_in": null,
       "summary": "A weave or thread entry pins a parameter that nothing beneath the entry reads or declares.",
       "docs_anchor": "p123"
+    },
+    {
+      "code": "Q201",
+      "name": "validation-rule-unevaluable",
+      "category": "data",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An error or fatal validation rule cannot be evaluated by Spark.",
+      "docs_anchor": "q201"
+    },
+    {
+      "code": "Q202",
+      "name": "validation-rule-unapplied",
+      "category": "data",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A warn or info validation rule cannot be evaluated by Spark, so it was not applied.",
+      "docs_anchor": "q202"
     },
     {
       "code": "R101",

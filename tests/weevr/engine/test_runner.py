@@ -245,6 +245,28 @@ class TestWeaveRunnerFailureHandling:
         assert result.status == "failure"
 
     @patch("weevr.engine.runner.execute_thread")
+    def test_thread_failure_logged_at_error_with_traceback(self, mock_exec, caplog):
+        """A failed thread is logged at ERROR with its exception attached."""
+        import logging
+
+        def side_effect(spark, thread, **kwargs):
+            raise ExecutionError(f"{thread.name} failed", thread_name=thread.name)
+
+        mock_exec.side_effect = side_effect
+        with caplog.at_level(logging.ERROR, logger="weevr.engine.runner"):
+            result = _run_weave({"A": _make_thread("A")})
+
+        assert result.status == "failure"
+        failed = [
+            r
+            for r in caplog.records
+            if r.name == "weevr.engine.runner" and r.levelno == logging.ERROR
+        ]
+        assert len(failed) == 1
+        assert failed[0].exc_info is not None
+        assert isinstance(failed[0].exc_info[1], ExecutionError)
+
+    @patch("weevr.engine.runner.execute_thread")
     def test_mix_success_and_failure_partial_status(self, mock_exec):
         """Some succeed, some fail → status='partial'."""
 
@@ -453,6 +475,35 @@ class TestLoomRunner:
 # ---------------------------------------------------------------------------
 # Parallelism cap
 # ---------------------------------------------------------------------------
+
+
+class TestStepRowsPassThrough:
+    """The per-step counting switch reaches every thread; off unless asked for."""
+
+    @pytest.mark.parametrize("step_rows", [None, False, True])
+    @patch("weevr.engine.runner.execute_thread")
+    def test_weave_passes_switch(self, mock_exec, step_rows: bool | None) -> None:
+        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("rows_weave", threads, _entries("A"))
+        if step_rows is None:
+            execute_weave(_MOCK_SPARK, plan, threads)
+        else:
+            execute_weave(_MOCK_SPARK, plan, threads, step_rows=step_rows)
+        assert mock_exec.call_args.kwargs["step_rows"] is bool(step_rows)
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_loom_passes_switch(self, mock_exec) -> None:
+        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
+        loom = Loom.model_validate({"name": "n", "config_version": "2.0", "weaves": ["dims"]})
+        weaves = {
+            "dims": Weave.model_validate(
+                {"config_version": "2.0", "name": "dims", "threads": ["dim_a"]}
+            )
+        }
+        threads = {"dims": {"dim_a": _make_thread("dim_a")}}
+        execute_loom(_MOCK_SPARK, loom, weaves, threads, step_rows=True)
+        assert mock_exec.call_args.kwargs["step_rows"] is True
 
 
 class TestParallelismCap:
@@ -730,7 +781,7 @@ class TestTraceGating:
         assert result.status == "success"
         assert result.telemetry is not None
         assert result.weave_results[0].telemetry is None
-        assert "w1" not in result.telemetry.weave_telemetry
+        assert "w1" not in result.telemetry.weaves
 
     @patch("weevr.engine.runner.execute_thread")
     def test_loom_trace_false_still_runs_hooks(self, mock_exec):
@@ -810,8 +861,128 @@ class TestWeaveTelemetry:
         assert result.status == "success"
         assert result.telemetry is None
 
+    @patch("weevr.engine.runner.execute_thread")
+    def test_weave_node_carries_hook_spans_not_thread_spans(self, mock_exec):
+        """Spans under the weave span outside its threads become the node's child spans."""
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("tel_weave", threads, _entries("A"))
+        weave = Weave.model_validate(
+            {
+                "config_version": "2.0",
+                "name": "tel_weave",
+                "threads": ["A"],
+                "pre_steps": [{"type": "log_message", "message": "starting"}],
+            }
+        )
+
+        collector = SpanCollector(generate_trace_id())
+        result = execute_weave(
+            _MOCK_SPARK, plan, threads, collector=collector, pre_steps=weave.pre_steps
+        )
+
+        assert result.telemetry is not None
+        assert [s.name for s in result.telemetry.child_spans] == ["hook:pre:log_message"]
+        assert all(
+            s.parent_span_id == result.telemetry.span.span_id for s in result.telemetry.child_spans
+        )
+
+
+def _failing_thread(error: Exception):
+    """An execute_thread stand-in that records an ERROR thread span, then raises *error*."""
+    from weevr.telemetry.span import SpanStatus
+
+    def run(spark: Any, thread: Thread, **kwargs: Any) -> ThreadResult:
+        collector = kwargs.get("collector")
+        if collector is not None:
+            builder = collector.start_span(
+                f"thread:{thread.name}", parent_span_id=kwargs.get("parent_span_id")
+            )
+            collector.add_span(builder.finish(status=SpanStatus.ERROR))
+        raise error
+
+    return run
+
+
+class TestFailedThreadNode:
+    """A failed thread's node holds the error diagnostics that failed it."""
+
+    def _run(self, mock_exec: Any, error: Exception, *, traced: bool = True) -> WeaveResult:
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        mock_exec.side_effect = _failing_thread(error)
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("fail_weave", threads, _entries("A"))
+        collector = SpanCollector(generate_trace_id()) if traced else None
+        return execute_weave(_MOCK_SPARK, plan, threads, collector=collector)
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_coded_error_lands_on_the_failed_thread_node(self, mock_exec):
+        from weevr.diagnostics import diagnostic
+
+        result = self._run(
+            mock_exec, ExecutionError("merge failed", diagnostics=[diagnostic("E101", "dup")])
+        )
+
+        assert result.status == "failure"
+        failed = result.thread_results[0]
+        assert failed.status == "failure"
+        assert failed.telemetry is not None
+        assert [d.code for d in failed.telemetry.diagnostics] == ["E101"]
+        assert failed.telemetry.span.name == "thread:A"
+        assert result.telemetry is not None
+        assert result.telemetry.threads["A"] is failed.telemetry
+        assert all(s.name != "thread:A" for s in result.telemetry.child_spans)
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_uncoded_error_lands_as_e103(self, mock_exec):
+        result = self._run(mock_exec, RuntimeError("boom"))
+
+        node = result.thread_results[0].telemetry
+        assert node is not None
+        assert [d.code for d in node.diagnostics] == ["E103"]
+        assert node.diagnostics[0].expected == ("RuntimeError",)
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_traceless_run_has_no_failed_node(self, mock_exec):
+        result = self._run(mock_exec, RuntimeError("boom"), traced=False)
+
+        assert result.thread_results[0].telemetry is None
+        assert result.thread_results[0].error is not None
+
 
 class TestLoomTelemetry:
+    @patch("weevr.engine.runner.execute_weave")
+    def test_weave_condition_probe_failure_lands_on_the_loom_node(self, mock_weave, monkeypatch):
+        """A weave condition's E110 is on the loom node; the masked value decides the weave."""
+        _unreadable_table(monkeypatch)
+        mock_weave.return_value = WeaveResult(
+            status="success",
+            weave_name="w1",
+            thread_results=[],
+            threads_skipped=[],
+            duration_ms=1,
+        )
+        loom = Loom.model_validate(
+            {
+                "name": "l",
+                "config_version": "2.0",
+                "weaves": [{"name": "w1", "condition": {"when": "table_empty('t')"}}],
+            }
+        )
+        weaves = {
+            "w1": Weave.model_validate({"config_version": "2.0", "name": "w1", "threads": ["t1"]})
+        }
+        result = execute_loom(_MOCK_SPARK, loom, weaves, {"w1": {"t1": _make_thread("t1")}})
+
+        mock_weave.assert_called_once()
+        assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.diagnostics] == ["E110"]
+
     @patch("weevr.engine.runner.execute_thread")
     def test_loom_telemetry_always_populated(self, mock_exec):
         """LoomResult always has telemetry (collector created internally)."""
@@ -829,8 +1000,8 @@ class TestLoomTelemetry:
         assert result.telemetry.span.name == "loom:l"
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_loom_telemetry_contains_weave_telemetry(self, mock_exec):
-        """LoomTelemetry aggregates weave-level telemetry."""
+    def test_loom_node_contains_weave_nodes(self, mock_exec):
+        """The loom node holds a node per weave."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
 
         loom = Loom.model_validate({"name": "l", "config_version": "2.0", "weaves": ["w1", "w2"]})
@@ -845,8 +1016,74 @@ class TestLoomTelemetry:
         result = execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
         assert result.telemetry is not None
-        assert "w1" in result.telemetry.weave_telemetry
-        assert "w2" in result.telemetry.weave_telemetry
+        assert "w1" in result.telemetry.weaves
+        assert "w2" in result.telemetry.weaves
+
+
+class TestNodeOutcome:
+    """Weave, loom and failed-thread nodes record their outcome."""
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_failed_thread_node_holds_status_and_error(self, mock_exec):
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        mock_exec.side_effect = _failing_thread(RuntimeError("boom"))
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("w", threads, _entries("A"))
+        result = execute_weave(
+            _MOCK_SPARK, plan, threads, collector=SpanCollector(generate_trace_id())
+        )
+        node = result.thread_results[0].telemetry
+        assert node is not None
+        assert node.status == "failure"
+        assert node.error == result.thread_results[0].error
+        assert result.telemetry is not None
+        assert result.telemetry.status == "failure"
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_weave_node_lists_skipped_threads_and_reasons(self, mock_exec):
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        mock_exec.side_effect = lambda spark, thread, **kw: _make_result(thread.name)
+        threads = {"A": _make_thread("A"), "B": _make_thread("B")}
+        plan = build_plan("w", threads, _entries("A", "B"))
+        result = execute_weave(
+            _MOCK_SPARK,
+            plan,
+            threads,
+            thread_conditions={"B": ConditionSpec(when="false")},
+            collector=SpanCollector(generate_trace_id()),
+        )
+        node = result.telemetry
+        assert node is not None
+        assert node.status == "success"
+        assert node.threads_skipped == ["B"]
+        assert node.skip_reasons == {"B": "false"}
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_loom_node_lists_skipped_weaves(self, mock_exec):
+        mock_exec.side_effect = lambda spark, thread, **kw: _make_result(thread.name)
+        loom = Loom.model_validate(
+            {
+                "name": "l",
+                "config_version": "2.0",
+                "weaves": ["w1", {"name": "w2", "condition": {"when": "false"}}],
+            }
+        )
+        weaves = {
+            "w1": Weave.model_validate({"config_version": "2.0", "name": "w1", "threads": ["t1"]}),
+            "w2": Weave.model_validate({"config_version": "2.0", "name": "w2", "threads": ["t2"]}),
+        }
+        threads = {"w1": {"t1": _make_thread("t1")}, "w2": {"t2": _make_thread("t2")}}
+        result = execute_loom(_MOCK_SPARK, loom, weaves, threads)
+        node = result.telemetry
+        assert node is not None
+        assert node.status == "success"
+        assert node.weaves_skipped == ["w2"]
+        assert node.skip_reasons == {"w2": "false"}
+        assert node.weaves["w1"].status == "success"
 
 
 # ---------------------------------------------------------------------------
@@ -899,8 +1136,85 @@ class TestCacheManager:
 # ---------------------------------------------------------------------------
 
 
+def _unreadable_table(monkeypatch):
+    """Make every condition builtin find a table it cannot read; returns the read log."""
+    from weevr.engine import conditions as cond_mod
+
+    reads: list[str] = []
+
+    class _Frame:
+        def limit(self, _n):
+            return self
+
+        def count(self):
+            raise RuntimeError("unreadable")
+
+    def read(_spark, path):
+        reads.append(path)
+        return _Frame()
+
+    monkeypatch.setattr(cond_mod, "delta_table_exists", lambda spark, path: True)
+    monkeypatch.setattr(cond_mod, "read_delta", read)
+    return reads
+
+
 class TestConditionalThreadExecution:
     """Test that threads with conditions are evaluated and skipped correctly."""
+
+    @patch("weevr.engine.runner.execute_thread")
+    def test_real_probe_failure_evaluates_masked_and_lands_on_weave_node(
+        self, mock_exec, monkeypatch
+    ):
+        """An unreadable table masks to True/0 and the weave node holds the E110."""
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        _unreadable_table(monkeypatch)
+        mock_exec.side_effect = lambda spark, thread, **kw: _make_result(thread.name)
+        threads = {"A": _make_thread("A"), "B": _make_thread("B")}
+        plan = build_plan("test_weave", threads, [ThreadEntry(name="A"), ThreadEntry(name="B")])
+        result = execute_weave(
+            _MOCK_SPARK,
+            plan,
+            threads,
+            thread_conditions={
+                "A": ConditionSpec(when="table_empty('t')"),
+                "B": ConditionSpec(when="row_count('t') > 0"),
+            },
+            collector=SpanCollector(generate_trace_id()),
+        )
+        assert "B" in result.threads_skipped
+        assert "A" not in result.threads_skipped
+        assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.diagnostics] == ["E110", "E110"]
+
+    @patch("weevr.engine.runner.execute_thread")
+    @patch("weevr.engine.runner.evaluate_condition")
+    def test_probe_failure_lands_on_the_weave_node(self, mock_eval, mock_exec):
+        """E110s the condition evaluation records appear on the weave's node."""
+        from weevr.diagnostics import diagnostic
+
+        def evaluate(_condition, **kwargs):
+            kwargs["diagnostics"].append(diagnostic("E110", "probe failed"))
+            return True
+
+        mock_eval.side_effect = evaluate
+        mock_exec.return_value = _make_result("A")
+        threads = {"A": _make_thread("A")}
+        plan = build_plan("test_weave", threads, [ThreadEntry(name="A")])
+        from weevr.telemetry.collector import SpanCollector
+        from weevr.telemetry.span import generate_trace_id
+
+        collector = SpanCollector(generate_trace_id())
+        result = execute_weave(
+            _MOCK_SPARK,
+            plan,
+            threads,
+            thread_conditions={"A": ConditionSpec(when="table_empty('t')")},
+            collector=collector,
+        )
+        assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.diagnostics] == ["E110"]
 
     @patch("weevr.engine.runner.execute_thread")
     def test_condition_true_executes(self, mock_exec):
@@ -1210,9 +1524,9 @@ class TestWeaveLookupIntegration:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_lookups_materialized(self, mock_mat, mock_exec):
         """Lookups are materialized before thread execution."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1240,9 +1554,9 @@ class TestWeaveLookupIntegration:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_lookups_cleaned_up(self, mock_mat, mock_cleanup, mock_exec):
         """Lookups are cleaned up after execution."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1272,9 +1586,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_deferred_lookup_materialized_at_scheduled_group(self, mock_mat, mock_exec):
         """Internal lookup is materialized after its producer group, not upfront."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         # Track call ordering to verify materialization happens after producer
         call_order: list[str] = []
@@ -1331,9 +1645,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_no_schedule_falls_back_to_upfront(self, mock_mat, mock_exec):
         """Without lookup_schedule, all lookups are materialized upfront."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1362,9 +1676,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_external_lookup_materialized_at_group_0(self, mock_mat, mock_exec):
         """External lookup (no producer) is materialized before first group."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1402,9 +1716,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_cleanup_handles_deferred_lookups(self, mock_mat, mock_cleanup, mock_exec):
         """Cleanup receives all cached lookups regardless of materialization timing."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -1441,9 +1755,9 @@ class TestDeferredLookupMaterialization:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_mixed_lookups_materialized_at_different_groups(self, mock_mat, mock_exec):
         """External lookup at group 0, internal lookup deferred to after producer."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         call_log: list[dict] = []
 
@@ -1501,9 +1815,9 @@ class TestLoomSeededLookupOwnership:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_weave_cleanup_excludes_loom_seeded_lookups(self, mock_mat, mock_cleanup, mock_exec):
         """Loom-seeded entries are excluded from the weave's cleanup call."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         loom_df = MagicMock()
         weave_df = MagicMock()
@@ -1545,9 +1859,9 @@ class TestLoomSeededLookupOwnership:
         exclusion is by object identity, not by name, so the weave-materialized
         DataFrame must not leak.
         """
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         loom_df = MagicMock()
         weave_df = MagicMock()
@@ -1590,9 +1904,9 @@ class TestLoomSeededLookupOwnership:
         keep loom-seeded entries available to threads and still exclude them
         from the weave's cleanup.
         """
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         loom_df = MagicMock()
         weave_df = MagicMock()
@@ -2090,11 +2404,11 @@ class TestWeaveLifecycleOrder:
         self, mock_hooks, mock_mat_lookups, mock_mat_cs, mock_exec
     ):
         """Pre-steps must execute before lookups and column sets are materialized."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.column_set import ColumnSet, ColumnSetSource
         from weevr.model.hooks import LogMessageStep
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         call_order: list[str] = []
 
@@ -2278,9 +2592,9 @@ class TestLoomResourceLifecycle:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_loom_lookups_materialize_and_cleanup(self, mock_mat, mock_cleanup, mock_weave_exec):
         """Loom lookups are materialized before weaves and cleaned up after."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -2313,9 +2627,9 @@ class TestLoomResourceLifecycle:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_loom_lookups_passed_as_pre_cached(self, mock_mat, mock_weave_exec):
         """Loom cached lookup DFs are passed to execute_weave as pre_cached_lookups."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -2352,9 +2666,9 @@ class TestLoomResourceLifecycle:
         Regression for the multi-weave case: weave 1's cleanup used to
         unpersist the shared loom cache, forcing weaves 2..N to recompute.
         """
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         loom_df = MagicMock()
         mock_mat.return_value = (
@@ -2421,9 +2735,9 @@ class TestLoomResourceLifecycle:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_loom_cleanup_runs_on_failure(self, mock_mat, mock_cleanup, mock_weave_exec):
         """Loom lookup cleanup runs even when a weave fails."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -2529,9 +2843,9 @@ class TestConnectionPropagation:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_weave_upfront_lookups_receive_connections(self, mock_mat, mock_exec):
         """Upfront materialize_lookups receives connections from execute_weave."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         mock_df = MagicMock()
         mock_mat.return_value = (
@@ -2566,9 +2880,9 @@ class TestConnectionPropagation:
     @patch("weevr.engine.runner.materialize_lookups")
     def test_weave_scheduled_lookups_receive_connections(self, mock_mat, mock_exec):
         """Scheduled materialize_lookups receives connections from execute_weave."""
-        from weevr.engine.lookups import LookupResult
         from weevr.model.lookup import Lookup
         from weevr.model.source import Source
+        from weevr.telemetry.payloads import LookupResult
 
         call_order: list[str] = []
         mock_df = MagicMock()

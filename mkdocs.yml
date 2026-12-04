@@ -83,6 +83,7 @@ nav:
       - Diagnostic Codes: reference/diagnostics.md
       - JSON Schema: reference/json-schema.md
       - Migration Rules: reference/migration-rules.md
+      - Telemetry Migration: reference/telemetry-migration.md
       - Compatibility: reference/compatibility.md
   - Concepts:
       - Why weevr: concepts/why-weevr.md
