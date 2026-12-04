@@ -343,3 +343,8 @@ def test_render_html(runs: _Runs, root: str) -> None:
     _check_text(
         GOLDENS / f"html_{root}.html", normalize(render_result_html(runs.results[root])) + "\n"
     )
+
+
+def test_normalize_blanks_a_negative_duration() -> None:
+    """A span timed on the wall clock comes out negative when the host clock steps back."""
+    assert normalize("rows, -2930ms</td>") == normalize("rows, 2930ms</td>") == "rows, <DUR></td>"

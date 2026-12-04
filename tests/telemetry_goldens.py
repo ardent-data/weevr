@@ -64,7 +64,9 @@ _SUBS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?"), "<TS>"),
     # Deliberately loose: any "N s/m/h/ms" token is blanked, wherever it appears. Real
     # durations vary run to run, and a tighter pattern would let one slip into a golden.
-    (re.compile(r"\b\d+(\.\d+)?\s?(ms|s|m|h)\b"), "<DUR>"),
+    # Spans are timed on the wall clock, so a host clock stepping back mid-span yields a
+    # negative duration: its sign is blanked with it.
+    (re.compile(r"-?\b\d+(\.\d+)?\s?(ms|s|m|h)\b"), "<DUR>"),
     (re.compile(r"\b\d+m \d+s\b"), "<DUR>"),
 ]
 
