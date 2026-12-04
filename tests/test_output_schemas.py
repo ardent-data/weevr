@@ -210,7 +210,7 @@ def test_check_fails_on_output_schema_drift(
     gen = _generator()
     monkeypatch.setattr(gen, "OUTPUT_DIR", tmp_path)
     schemas = gen.generate_output()
-    assert set(schemas) == {"run-summary", "telemetry"}
+    assert set(schemas) == {"run-summary", "telemetry", "record"}
     gen.write_output_schemas(schemas)
     assert gen.check_output_schemas(schemas)
     (tmp_path / "run-summary.json").write_text("{}\n", encoding="utf-8")

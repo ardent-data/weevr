@@ -3,7 +3,8 @@
 
 Exports Thread, Weave, Loom, Warp and Project schemas to docs/schema/ as individual
 JSON files plus a combined weevr.json bundle, and the output-artifact schemas (the
-run summary and the run telemetry tree, as serialized) to docs/schema/output/.
+run summary, the run telemetry tree and the telemetry record with its event catalog,
+as serialized) to docs/schema/output/.
 
 Usage:
     python scripts/generate_schema.py          # Generate schema files
@@ -60,9 +61,25 @@ def generate() -> dict[str, dict]:
     return _schemas(MODELS, "validation")
 
 
+def generate_record() -> dict:
+    """The telemetry record schema, with every event's marker and attribute shape.
+
+    The record's JSON Schema (as serialized) plus an ``events`` annotation: per
+    event name, its stability marker, removal version, body type and attributes
+    (type, required, stability).
+    """
+    from weevr.telemetry.record import TelemetryRecord, event_catalog
+
+    schema = TelemetryRecord.model_json_schema(mode="serialization")
+    schema["events"] = event_catalog()
+    return schema
+
+
 def generate_output() -> dict[str, dict]:
     """Generate JSON Schema dicts for the output artifacts, as serialized."""
-    return _schemas(OUTPUT_MODELS, "serialization")
+    schemas = _schemas(OUTPUT_MODELS, "serialization")
+    schemas["record"] = generate_record()
+    return schemas
 
 
 def _render(schema: dict) -> str:
