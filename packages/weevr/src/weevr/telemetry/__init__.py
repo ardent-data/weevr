@@ -2,7 +2,7 @@
 
 
 # Federated namespace: weevr.telemetry splits across two wheels —
-# contract types (results, span, tree, events) live in weevr-core
+# contract types (results, span, tree, record) live in weevr-core
 # while runtime helpers (collector, logging) and this package's
 # __init__.py stay engine-side. The eager imports below pull in
 # weevr-core's contributions, so __path__ must include the core's
@@ -47,17 +47,27 @@ _extend_namespace_path()
 del _extend_namespace_path
 
 from weevr.telemetry.collector import SpanBuilder, SpanCollector  # noqa: E402
-from weevr.telemetry.events import LogEvent, create_log_event  # noqa: E402
 from weevr.telemetry.logging import (  # noqa: E402
     LogLevel,
     StructuredJsonFormatter,
     configure_logging,
 )
+from weevr.telemetry.measurement import InstrumentKind, Measurement  # noqa: E402
 from weevr.telemetry.payloads import (  # noqa: E402
     GateResult,
     HookResult,
     HookStatus,
     LookupResult,
+)
+from weevr.telemetry.record import (  # noqa: E402
+    EVENTS,
+    EventName,
+    EventSpec,
+    RecordProblem,
+    SeverityNumber,
+    Stability,
+    TelemetryRecord,
+    validate_record,
 )
 from weevr.telemetry.results import (  # noqa: E402
     AssertionResult,
@@ -66,6 +76,7 @@ from weevr.telemetry.results import (  # noqa: E402
     ExportResult,
     ValidationResult,
 )
+from weevr.telemetry.serialize import from_json_line, to_json_line  # noqa: E402
 from weevr.telemetry.span import (  # noqa: E402
     ExecutionSpan,
     InstrumentationScope,
@@ -95,6 +106,7 @@ from weevr.telemetry.tree import (  # noqa: E402
     TelemetryNode,
     ThreadNode,
     WeaveNode,
+    node_measurements,
 )
 
 __all__ = [
@@ -111,9 +123,17 @@ __all__ = [
     # Collector
     "SpanCollector",
     "SpanBuilder",
-    # Events and logging
-    "LogEvent",
-    "create_log_event",
+    # Records and logging
+    "TelemetryRecord",
+    "EventName",
+    "EventSpec",
+    "EVENTS",
+    "SeverityNumber",
+    "Stability",
+    "RecordProblem",
+    "validate_record",
+    "to_json_line",
+    "from_json_line",
     "LogLevel",
     "StructuredJsonFormatter",
     "configure_logging",
@@ -136,6 +156,10 @@ __all__ = [
     "ThreadNode",
     "StepRecord",
     "ParamOrigin",
+    # Measurements
+    "Measurement",
+    "InstrumentKind",
+    "node_measurements",
     # Run summary
     "RunSummary",
     "ThreadRollup",

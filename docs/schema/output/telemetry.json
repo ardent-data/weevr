@@ -485,6 +485,16 @@
       "title": "HookStatus",
       "type": "string"
     },
+    "InstrumentKind": {
+      "description": "The OTel instrument a measurement is recorded with.",
+      "enum": [
+        "counter",
+        "gauge",
+        "histogram"
+      ],
+      "title": "InstrumentKind",
+      "type": "string"
+    },
     "InstrumentationScope": {
       "description": "The instrumentation that produced the telemetry (OTel InstrumentationScope).\n\nAttributes:\n    name: Scope name; ``weevr`` for the engine.\n    version: Engine version, or ``None`` when unknown.\n    attributes: Scope attributes; reserved, empty for now.\n    dropped_attributes_count: Attributes dropped; reserved, always 0.",
       "properties": {
@@ -657,6 +667,14 @@
           "title": "Diagnostics",
           "type": "array"
         },
+        "measurements": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Measurement"
+          },
+          "title": "Measurements",
+          "type": "array"
+        },
         "kind": {
           "const": "loom",
           "default": "loom",
@@ -737,6 +755,62 @@
         "span"
       ],
       "title": "LoomNode",
+      "type": "object"
+    },
+    "Measurement": {
+      "description": "One recorded value of a ``weevr.*`` metric.\n\nAttributes:\n    name: Metric name under ``weevr.`` (``weevr.rows.read``).\n    value: The measured value.\n    unit: UCUM unit: ``ms`` for durations, ``{row}`` for row counts.\n    kind: The instrument kind: counter, gauge or histogram.\n    labels: Bounded dimensions of the value (node kind and name, action\n        kind, lookup name); never config-derived free text.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Value"
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/InstrumentKind"
+        },
+        "labels": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Labels",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "unit",
+        "kind"
+      ],
+      "title": "Measurement",
       "type": "object"
     },
     "NodeDiagnostic": {
@@ -1070,6 +1144,14 @@
             "$ref": "#/$defs/NodeDiagnostic"
           },
           "title": "Diagnostics",
+          "type": "array"
+        },
+        "measurements": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Measurement"
+          },
+          "title": "Measurements",
           "type": "array"
         },
         "kind": {
@@ -1497,6 +1579,14 @@
             "$ref": "#/$defs/NodeDiagnostic"
           },
           "title": "Diagnostics",
+          "type": "array"
+        },
+        "measurements": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Measurement"
+          },
+          "title": "Measurements",
           "type": "array"
         },
         "kind": {

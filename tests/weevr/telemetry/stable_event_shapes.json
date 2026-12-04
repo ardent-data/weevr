@@ -1,0 +1,316 @@
+{
+  "major": 2,
+  "record_fields": [
+    "timestamp",
+    "observed_timestamp",
+    "severity_number",
+    "severity_text",
+    "body",
+    "attributes",
+    "trace_id",
+    "span_id",
+    "trace_flags",
+    "event_name",
+    "dropped_attributes_count"
+  ],
+  "events": {
+    "run_started": {
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.config.kind": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.config.name": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.mode": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.correlation_id": {
+          "type": "string",
+          "required": false
+        },
+        "weevr.source_kind": {
+          "type": "string",
+          "required": false
+        }
+      }
+    },
+    "node_started": {
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.kind": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.name": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true
+        }
+      }
+    },
+    "node_completed": {
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.kind": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.name": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.status": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.duration_ms": {
+          "type": "number",
+          "required": false
+        },
+        "weevr.rows.read": {
+          "type": "integer",
+          "required": false
+        },
+        "weevr.rows.written": {
+          "type": "integer",
+          "required": false
+        },
+        "weevr.rows.quarantined": {
+          "type": "integer",
+          "required": false
+        },
+        "weevr.measurements": {
+          "type": "array",
+          "required": true
+        }
+      }
+    },
+    "run_completed": {
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.config.kind": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.config.name": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.mode": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.status": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.duration_ms": {
+          "type": "number",
+          "required": false
+        },
+        "weevr.threads.succeeded": {
+          "type": "integer",
+          "required": true
+        },
+        "weevr.threads.failed": {
+          "type": "integer",
+          "required": true
+        },
+        "weevr.threads.skipped": {
+          "type": "integer",
+          "required": true
+        }
+      }
+    },
+    "action_started": {
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.action.kind": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.action.name": {
+          "type": "string",
+          "required": true
+        }
+      }
+    },
+    "action_completed": {
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.action.kind": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.action.name": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.status": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.duration_ms": {
+          "type": "number",
+          "required": false
+        },
+        "weevr.measurements": {
+          "type": "array",
+          "required": true
+        }
+      }
+    },
+    "step_planned": {
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.step.index": {
+          "type": "integer",
+          "required": true
+        },
+        "weevr.step.type": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.step.scope": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.step.label": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.step.settings": {
+          "type": "object",
+          "required": true
+        }
+      }
+    },
+    "step_stats": {
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.step.index": {
+          "type": "integer",
+          "required": true
+        },
+        "weevr.step.type": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.step.scope": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.step.rows_in": {
+          "type": "integer",
+          "required": false
+        },
+        "weevr.step.rows_out": {
+          "type": "integer",
+          "required": false
+        }
+      }
+    },
+    "diagnostic": {
+      "body": "string",
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.diagnostic.code": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.diagnostic.name": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.diagnostic.category": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": false
+        }
+      }
+    },
+    "log": {
+      "body": "string",
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true
+        },
+        "weevr.log.logger": {
+          "type": "string",
+          "required": false
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": false
+        }
+      }
+    }
+  }
+}

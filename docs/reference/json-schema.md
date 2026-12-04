@@ -31,8 +31,18 @@ any language can validate a stored run. The summary schema carries the
 summary's `version`; fields marked experimental in it may change in a
 minor release.
 
+[`record.json`][record] describes one telemetry record, the shape of a
+log line, lifecycle event or diagnostic as text sinks write it. Its
+`events` key lists every `event_name` with its stability marker and the
+attributes it carries (type, whether required, and the attribute's own
+marker). A `stable` event's shape changes only in a major release; an
+`experimental` event or attribute may change in a minor release; a
+`deprecated` event names the version that removes it. Every record also
+carries its marker in the `weevr.stability` attribute.
+
 [run-summary]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/run-summary.json
 [telemetry]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/telemetry.json
+[record]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/record.json
 
 ## Usage with LLMs
 

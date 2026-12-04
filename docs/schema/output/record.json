@@ -1,0 +1,650 @@
+{
+  "$defs": {
+    "EventName": {
+      "description": "The fixed vocabulary of record events.",
+      "enum": [
+        "run_started",
+        "node_started",
+        "node_completed",
+        "run_completed",
+        "action_started",
+        "action_completed",
+        "step_planned",
+        "step_stats",
+        "diagnostic",
+        "log"
+      ],
+      "title": "EventName",
+      "type": "string"
+    },
+    "SeverityNumber": {
+      "description": "OTel severity numbers: the first of each range of four.",
+      "enum": [
+        1,
+        5,
+        9,
+        13,
+        17,
+        21
+      ],
+      "title": "SeverityNumber",
+      "type": "integer"
+    }
+  },
+  "description": "One telemetry record: a lifecycle event, a log line or a diagnostic.\n\nField for field an OTel ``LogRecord``. Build one with :meth:`create` or\n:meth:`from_diagnostic`; constructing directly also works, and stamps\n``weevr.stability`` from the event.\n\nAttributes:\n    timestamp: When the event happened (UTC).\n    observed_timestamp: When weevr recorded it; the same as\n        ``timestamp`` for weevr's own records.\n    severity_number: OTel severity number.\n    severity_text: Severity name; defaults to ``severity_number``'s name.\n    body: The human message of a log line or diagnostic; ``None`` for\n        lifecycle events. Any JSON value is accepted (OTel ``AnyValue``).\n    attributes: ``weevr.*`` attributes, including ``weevr.stability``\n        and, on completed events, ``weevr.status``. JSON values.\n    trace_id: 32-character hex id of the run's trace, when known.\n    span_id: 16-character hex id of the active span, when known.\n    trace_flags: OTel TraceFlags; 1 (sampled) when the record carries a\n        trace context, else 0.\n    event_name: The event, from the fixed vocabulary.\n    dropped_attributes_count: Attributes dropped by caps; reserved, 0.",
+  "properties": {
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "observed_timestamp": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Observed Timestamp"
+    },
+    "severity_number": {
+      "$ref": "#/$defs/SeverityNumber",
+      "default": 9
+    },
+    "severity_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Severity Text"
+    },
+    "body": {
+      "default": null,
+      "title": "Body"
+    },
+    "attributes": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "Attributes",
+      "type": "object"
+    },
+    "trace_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Trace Id"
+    },
+    "span_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Span Id"
+    },
+    "trace_flags": {
+      "default": 0,
+      "title": "Trace Flags",
+      "type": "integer"
+    },
+    "event_name": {
+      "$ref": "#/$defs/EventName"
+    },
+    "dropped_attributes_count": {
+      "default": 0,
+      "title": "Dropped Attributes Count",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "timestamp",
+    "event_name"
+  ],
+  "title": "TelemetryRecord",
+  "type": "object",
+  "events": {
+    "run_started": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A run opens.",
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.config.kind": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Kind of config run: loom, weave or thread."
+        },
+        "weevr.config.name": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Name of the config run."
+        },
+        "weevr.mode": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Run mode: execute, validate, plan or preview."
+        },
+        "weevr.correlation_id": {
+          "type": "string",
+          "required": false,
+          "stability": "stable",
+          "description": "The caller's correlation id."
+        },
+        "weevr.source_kind": {
+          "type": "string",
+          "required": false,
+          "stability": "stable",
+          "description": "Where the project was loaded from."
+        }
+      }
+    },
+    "node_started": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A loom, weave or thread starts.",
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.node.kind": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Node kind: loom, weave or thread."
+        },
+        "weevr.node.name": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Config name of the node."
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Path of the loom, weave and thread."
+        }
+      }
+    },
+    "node_completed": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A loom, weave or thread ends.",
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.node.kind": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Node kind: loom, weave or thread."
+        },
+        "weevr.node.name": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Config name of the node."
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Path of the loom, weave and thread."
+        },
+        "weevr.status": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Outcome: success, failure or partial."
+        },
+        "weevr.duration_ms": {
+          "type": "number",
+          "required": false,
+          "stability": "stable",
+          "description": "Elapsed milliseconds."
+        },
+        "weevr.rows.read": {
+          "type": "integer",
+          "required": false,
+          "stability": "stable",
+          "description": "Rows the thread read."
+        },
+        "weevr.rows.written": {
+          "type": "integer",
+          "required": false,
+          "stability": "stable",
+          "description": "Rows the thread wrote, when known."
+        },
+        "weevr.rows.quarantined": {
+          "type": "integer",
+          "required": false,
+          "stability": "stable",
+          "description": "Rows the thread quarantined."
+        },
+        "weevr.measurements": {
+          "type": "array",
+          "required": true,
+          "stability": "stable",
+          "description": "Measurement objects (name, value, unit, kind, labels)."
+        }
+      }
+    },
+    "run_completed": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A run closes, whatever its outcome.",
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.config.kind": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Kind of config run: loom, weave or thread."
+        },
+        "weevr.config.name": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Name of the config run."
+        },
+        "weevr.mode": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Run mode: execute, validate, plan or preview."
+        },
+        "weevr.status": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Outcome: success, failure or partial."
+        },
+        "weevr.duration_ms": {
+          "type": "number",
+          "required": false,
+          "stability": "stable",
+          "description": "Elapsed milliseconds."
+        },
+        "weevr.threads.succeeded": {
+          "type": "integer",
+          "required": true,
+          "stability": "stable",
+          "description": "Threads that succeeded."
+        },
+        "weevr.threads.failed": {
+          "type": "integer",
+          "required": true,
+          "stability": "stable",
+          "description": "Threads that failed."
+        },
+        "weevr.threads.skipped": {
+          "type": "integer",
+          "required": true,
+          "stability": "stable",
+          "description": "Threads that were skipped."
+        }
+      }
+    },
+    "action_started": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A Spark action of a node starts.",
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Path of the loom, weave and thread."
+        },
+        "weevr.action.kind": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Action kind: read, lookup, cte, hook, ..."
+        },
+        "weevr.action.name": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The action's span name."
+        }
+      }
+    },
+    "action_completed": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A Spark action of a node ends.",
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Path of the loom, weave and thread."
+        },
+        "weevr.action.kind": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Action kind: read, lookup, cte, hook, ..."
+        },
+        "weevr.action.name": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The action's span name."
+        },
+        "weevr.status": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Outcome: success, failure or partial."
+        },
+        "weevr.duration_ms": {
+          "type": "number",
+          "required": false,
+          "stability": "stable",
+          "description": "Elapsed milliseconds."
+        },
+        "weevr.measurements": {
+          "type": "array",
+          "required": true,
+          "stability": "stable",
+          "description": "Measurement objects (name, value, unit, kind, labels)."
+        }
+      }
+    },
+    "step_planned": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A pipeline step joins the plan. Timestamps cluster at plan time; not timings.",
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Path of the loom, weave and thread."
+        },
+        "weevr.step.index": {
+          "type": "integer",
+          "required": true,
+          "stability": "stable",
+          "description": "Zero-based position in the pipeline."
+        },
+        "weevr.step.type": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Step type key as written in config."
+        },
+        "weevr.step.scope": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "'main' or the CTE name."
+        },
+        "weevr.step.label": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Short human label of the step."
+        },
+        "weevr.step.settings": {
+          "type": "object",
+          "required": true,
+          "stability": "stable",
+          "description": "The step's resolved settings."
+        }
+      }
+    },
+    "step_stats": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "Rows that flowed through a step, read after the thread's write.",
+      "body": null,
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Path of the loom, weave and thread."
+        },
+        "weevr.step.index": {
+          "type": "integer",
+          "required": true,
+          "stability": "stable",
+          "description": "Zero-based position in the pipeline."
+        },
+        "weevr.step.type": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Step type key as written in config."
+        },
+        "weevr.step.scope": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "'main' or the CTE name."
+        },
+        "weevr.step.rows_in": {
+          "type": "integer",
+          "required": false,
+          "stability": "stable",
+          "description": "Rows into the step, when counted."
+        },
+        "weevr.step.rows_out": {
+          "type": "integer",
+          "required": false,
+          "stability": "stable",
+          "description": "Rows out of the step, when counted."
+        },
+        "weevr.step.extras": {
+          "type": "object",
+          "required": false,
+          "stability": "experimental",
+          "description": "Step-specific statistics keyed by name."
+        }
+      }
+    },
+    "diagnostic": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A coded problem; the body is its message, which may be reworded.",
+      "body": "string",
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.diagnostic.code": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Stable diagnostic code."
+        },
+        "weevr.diagnostic.name": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "Kebab-case name of the code."
+        },
+        "weevr.diagnostic.category": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "config, data or platform."
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": false,
+          "stability": "stable",
+          "description": "Path of the node the problem belongs to."
+        },
+        "weevr.diagnostic.file": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.file."
+        },
+        "weevr.diagnostic.pointer": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.pointer."
+        },
+        "weevr.diagnostic.line": {
+          "type": "integer",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.line."
+        },
+        "weevr.diagnostic.column": {
+          "type": "integer",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.column."
+        },
+        "weevr.diagnostic.resolved_path": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.resolved_path."
+        },
+        "weevr.diagnostic.location_fallback": {
+          "type": "boolean",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.location_fallback."
+        },
+        "weevr.diagnostic.step_index": {
+          "type": "integer",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.step_index."
+        },
+        "weevr.diagnostic.step_type": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.step_type."
+        },
+        "weevr.diagnostic.expected": {
+          "type": "array",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.expected."
+        },
+        "weevr.diagnostic.hint": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.hint."
+        },
+        "weevr.diagnostic.docs_url": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.docs_url."
+        }
+      }
+    },
+    "log": {
+      "stability": "stable",
+      "removal_version": null,
+      "description": "A log line; the body is its message.",
+      "body": "string",
+      "attributes": {
+        "weevr.stability": {
+          "type": "string",
+          "required": true,
+          "stability": "stable",
+          "description": "The event's stability marker."
+        },
+        "weevr.log.logger": {
+          "type": "string",
+          "required": false,
+          "stability": "stable",
+          "description": "Name of the Python logger."
+        },
+        "weevr.node.path": {
+          "type": "string",
+          "required": false,
+          "stability": "stable",
+          "description": "Path of the node the line belongs to."
+        }
+      }
+    }
+  }
+}
