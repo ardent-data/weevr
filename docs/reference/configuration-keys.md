@@ -165,7 +165,7 @@ The top-level configuration unit for a single data pipeline.
 | `defaults` | `dict[str, Any]` | `None` | Inherited defaults |
 | `failure` | `FailureConfig` | `None` | Failure handling policy |
 | `execution` | `ExecutionConfig` | `None` | Declared but not applied at thread scope (warned) |
-| `telemetry` | `TelemetryConfig` | `None` | Telemetry settings, applied when the thread is the config you run. Inside a weave, its sinks are not added and its other keys warn `C494` |
+| `telemetry` | `TelemetryConfig` | `None` | Telemetry settings, applied when the thread is the config you run. Inside a weave, its sinks are not added and they and its other keys warn `C494` |
 | `cache` | `bool` | `None` | Cache DataFrame before writing |
 | `exports` | `list[Export]` | `None` | Secondary output destinations |
 | `lookups` | `dict[str, Lookup]` | `None` | Thread-level lookup definitions |
@@ -475,8 +475,8 @@ fields win). Thread-scoped declarations are not applied. See the
 
 The `telemetry:` block of a project, loom, weave or thread. `sinks`
 merge by name across tiers (a nearer tier's sink of the same name
-replaces the outer one); every other key takes the nearest tier that
-sets it. See [The telemetry block](../guides/observability.md#the-telemetry-block).
+replaces the outer one) and apply from the config you run only; every
+other key takes the nearest tier that sets it. See [The telemetry block](../guides/observability.md#the-telemetry-block).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -662,7 +662,7 @@ A collection of threads with shared lookups, hooks, and defaults.
 | `params` | `dict[str, ParamSpec]` | `None` | Parameter declarations |
 | `strict_params` | `bool` | `None` | Make `P120` and `P113` errors for references in this config and below (nearest setting wins, unset inherits). `P121` follows only the loaded config's setting. See [Params](../guides/params.md#strict-params). |
 | `execution` | `ExecutionConfig` | `None` | Runtime settings; field-level merge with the loom block |
-| `telemetry` | `TelemetryConfig` | `None` | Telemetry settings. Under a loom, `level` and `spans` apply to the weave, its sinks are not added, and the run-wide keys warn `C494` |
+| `telemetry` | `TelemetryConfig` | `None` | Telemetry settings. Under a loom, `level` and `spans` apply to the weave; its sinks are not added, and they and the run-wide keys warn `C494` |
 | `naming` | `NamingConfig` | `None` | Naming normalization cascaded to threads |
 | `column_sets` | `dict[str, ColumnSet]` | `None` | Named column sets for bulk rename |
 | `audit_templates` | `dict[str, AuditTemplate]` | `None` | Named audit column templates cascaded to threads |

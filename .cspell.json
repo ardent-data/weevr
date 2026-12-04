@@ -7,6 +7,7 @@
     "kusto",
     "sparkdriver",
     "tostring",
+    "getschema",
     "abfss",
     "sparkjob",
     "AEDATTM",

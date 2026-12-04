@@ -277,9 +277,13 @@ doesn't declare the name, it fails with [`R201`](diagnostics.md#r201).
   applies only when the caller of `resolve_run_store` passes `fet_item=True`;
   `Context.run_store` uses the lakehouse layout above.
 - A lakehouse without schemas takes the prefix form: `weevr_<name>_<table>`
-  (or `<schema>_<table>` when shared). This applies when the caller of
-  `resolve_run_store` passes `schema_enabled=False`; `Context.run_store`
-  assumes a schema-enabled lakehouse.
+  (or `<schema>_<table>` when shared), so each table is registered rather
+  than a folder under a schema the lakehouse can't have. `Context.run_store`
+  checks the store's lakehouse once: a `Tables/dbo` folder (every lakehouse
+  with schemas has one) means the schema form, a `Tables/` folder without
+  it the prefix form. When it can't tell, and for a local Run Store, it
+  uses the schema form. Callers of `resolve_run_store` pass
+  `schema_enabled=False` for the prefix form.
 - Names derive from the project `name`. Renaming a project starts a new
   schema.
 - Two projects with the same `name` in one lakehouse share a `per_project`

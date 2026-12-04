@@ -34,7 +34,7 @@ Threads can be used as **parameterized templates** via `as` and `params` on
 | `defaults` | `dict[string, any]` | no | `null` | Default values inherited by nested structures |
 | `failure` | `FailureConfig` | no | `null` | Per-thread failure handling policy |
 | `execution` | `ExecutionConfig` | no | `null` | Declared but **not applied** at thread scope (a run-start warning names the unapplied fields). Declare execution settings on the loom or weave top level instead. |
-| `telemetry` | `TelemetryConfig` | no | `null` | Telemetry settings: sinks, level, spans, redaction. Applied when the thread is the config you run; inside a weave its sinks are not added and its other keys warn [`C494`](../diagnostics.md#c494). See [The telemetry block](../../guides/observability.md#the-telemetry-block). |
+| `telemetry` | `TelemetryConfig` | no | `null` | Telemetry settings: sinks, level, spans, redaction. Applied when the thread is the config you run; inside a weave its sinks are not added, and they and its other keys warn [`C494`](../diagnostics.md#c494). See [The telemetry block](../../guides/observability.md#the-telemetry-block). |
 | `cache` | `bool` | no | `null` | Whether to cache the final DataFrame before writing |
 | `exports` | `list[Export]` | no | `null` | Secondary output destinations. See [Exports guide](../../guides/exports.md). |
 | `lookups` | `dict[string, Lookup]` | no | `null` | Thread-level lookup definitions. Merged with weave-level lookups (thread wins on name collision). |
