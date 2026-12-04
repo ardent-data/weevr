@@ -145,6 +145,11 @@ class TelemetryConfig(FrozenBase):
         user_identity: Whether the running user is recorded.
         redact: Whether secrets are masked in telemetry output. ``false`` is
             an explicit opt-out and warns (``E123``) once per run.
+        defaults: Whether the run keeps the default sinks of its invocation
+            (in a notebook ``cell``, ``log4j`` and ``run_store``; otherwise
+            ``stdout`` and ``run_store``) beside the declared ones. A
+            declared sink of a default's name replaces that default either
+            way.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -188,6 +193,13 @@ class TelemetryConfig(FrozenBase):
         description=(
             "Whether secret values are masked in telemetry output. false turns masking "
             "off and warns once per run."
+        ),
+    )
+    defaults: bool = Field(
+        default=True,
+        description=(
+            "Whether the run keeps the default sinks of its invocation beside the declared "
+            "ones. A declared sink with a default's name replaces that default either way."
         ),
     )
 

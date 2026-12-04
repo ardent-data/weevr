@@ -61,6 +61,7 @@ class TestModel:
         assert config.spark_conf is None
         assert config.user_identity is True
         assert config.redact is True
+        assert config.defaults is True
 
     def test_every_built_in_type_is_accepted(self) -> None:
         bodies: dict[str, dict[str, Any]] = {
@@ -160,6 +161,15 @@ class TestResolveEffective:
             TelemetryConfig(redact=False), TelemetryConfig(spans=True)
         )
         assert effective.redact is False
+
+    def test_defaults_is_a_value_the_nearest_tier_sets(self) -> None:
+        effective = resolve_effective_telemetry(
+            TelemetryConfig(defaults=False), TelemetryConfig(level=LogLevel.DEBUG)
+        )
+        assert effective.defaults is False
+        assert resolve_effective_telemetry(
+            TelemetryConfig(defaults=False), TelemetryConfig(defaults=True)
+        ).defaults
 
     def test_spark_conf_is_a_value_the_nearest_tier_replaces(self) -> None:
         effective = resolve_effective_telemetry(
@@ -346,7 +356,7 @@ class TestSettingsThatDoNotApply:
         assert (diag.node, diag.resolved_path) == ("t", "/telemetry")
         assert diag.expected == ("level", "redact", "spans")
 
-    @pytest.mark.parametrize("key", ["user_identity", "spark_conf"])
+    @pytest.mark.parametrize("key", ["user_identity", "spark_conf", "defaults"])
     def test_each_thread_value_setting_counts(self, tmp_path: Path, key: str) -> None:
         value: Any = ["a.b"] if key == "spark_conf" else False
         loom = _tree(tmp_path, thread={key: value})
@@ -362,6 +372,11 @@ class TestSettingsThatDoNotApply:
         assert (diag.node, diag.resolved_path) == ("w", "/telemetry")
         assert diag.expected == ("redact", "spark_conf", "user_identity")
 
+    def test_a_weave_turning_defaults_off_under_a_loom_warns(self, tmp_path: Path) -> None:
+        loom = _tree(tmp_path, weave={"defaults": False})
+        [diag] = with_code(load_at(loom).diagnostics, "C494")
+        assert diag.expected == ("defaults",)
+
     def test_weave_level_and_spans_under_a_loom_apply(self, tmp_path: Path) -> None:
         loom = _tree(tmp_path, weave={"level": "debug", "spans": False})
         assert with_code(load_at(loom).diagnostics, "C494") == []
@@ -376,7 +391,13 @@ class TestSettingsThatDoNotApply:
 
     @pytest.mark.parametrize("root", ["l.loom", "w.weave", "t.thread"])
     def test_everything_at_the_root_applies(self, tmp_path: Path, root: str) -> None:
-        settings = {"level": "debug", "spans": False, "redact": False, "user_identity": False}
+        settings = {
+            "level": "debug",
+            "spans": False,
+            "redact": False,
+            "user_identity": False,
+            "defaults": False,
+        }
         kind = root.split(".")[1]
         _tree(tmp_path, project=settings, **{kind: {**settings, "spark_conf": ["a"]}})
         assert with_code(load_at(tmp_path / root).diagnostics, "C494") == []

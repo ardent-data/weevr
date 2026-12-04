@@ -189,6 +189,21 @@ class TestStatusLine:
         assert out.splitlines()[-1] == line
         assert err.splitlines()[-1] == line
 
+    def test_the_status_line_follows_the_runs_own_stdout_lines(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The stdout sink writes while the run runs; the status line is still the last line."""
+        run = _StubContext.run
+
+        def _streaming(self: _StubContext, ref: str, **kwargs: Any) -> _Result:
+            print('{"event_name": "run_completed"}')
+            return run(self, ref, **kwargs)
+
+        monkeypatch.setattr(_StubContext, "run", _streaming)
+        cli.main(["run", "a.loom", "--project", "p"])
+        lines = capsys.readouterr().out.splitlines()
+        assert lines == ['{"event_name": "run_completed"}', "weevr: success loom:nightly in 1.2s"]
+
     def test_success_writes_nothing_to_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
         cli.main(["run", "a.loom", "--project", "p"])
         assert capsys.readouterr().err == ""

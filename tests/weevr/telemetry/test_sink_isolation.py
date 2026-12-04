@@ -381,6 +381,18 @@ class TestIsolation:
         (failure,) = dispatch.take_failures(node="w")
         assert (failure.code, failure.node, failure.expected) == ("E120", "w", ("RuntimeError",))
 
+    def test_a_sink_that_could_not_be_built_is_one_e120(self) -> None:
+        good = RecordingSink("good")
+        dispatch = _dispatcher(good)
+        dispatch.open(_info())
+        dispatch.sink_build_failed("history", OSError("no such mount"))
+        dispatch.run_started(_info())
+        assert dispatch.sink_errors == 1
+        assert good.events() == ["run_started"]
+        (failure,) = dispatch.take_failures(node="w")
+        assert (failure.code, failure.node, failure.expected) == ("E120", "w", ("OSError",))
+        assert dispatch.take_failures() == []
+
     def test_two_failing_sinks_are_two_errors(self) -> None:
         dispatch = _dispatcher(
             RecordingSink("x", fail_in=("emit",)), RecordingSink("y", fail_in=("open",))
@@ -653,6 +665,13 @@ class TestRunLifecycle:
         assert sink.events() == []
         (info,) = sink.opened
         assert (info.config_kind, info.config_name, info.correlation_id) == ("thread", "t", "job-1")
+
+    def test_a_run_awaits_its_sinks_until_they_join(self) -> None:
+        run = _open(RecordingSink())
+        assert run is not None
+        assert run.dispatch.awaits_sinks
+        run.dispatch.add_sinks([])
+        assert not run.dispatch.awaits_sinks
 
     def test_run_started_is_emitted_once(self) -> None:
         sink = RecordingSink()
