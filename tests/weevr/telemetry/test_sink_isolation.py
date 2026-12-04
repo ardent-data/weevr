@@ -646,13 +646,25 @@ def _open(*sinks: RecordingSink, location: str = "t.thread") -> Any:
 
 
 class TestRunLifecycle:
-    def test_open_emits_run_started(self) -> None:
+    def test_open_opens_the_sinks_and_waits_for_the_config_to_start(self) -> None:
         sink = RecordingSink()
         run = _open(sink)
         assert run is not None
-        assert sink.events() == ["run_started"]
+        assert sink.events() == []
         (info,) = sink.opened
         assert (info.config_kind, info.config_name, info.correlation_id) == ("thread", "t", "job-1")
+
+    def test_run_started_is_emitted_once(self) -> None:
+        sink = RecordingSink()
+        run = _open(sink)
+        run.dispatch.run_started(run.info)
+        run.close(_result())
+        assert sink.events() == ["run_started", "run_completed"]
+
+    def test_close_starts_a_run_that_never_started(self) -> None:
+        sink = RecordingSink()
+        _open(sink).close(None, _RunBroke())
+        assert sink.events()[0] == "run_started"
 
     def test_no_run_for_a_file_that_is_no_config(self) -> None:
         sink = RecordingSink()

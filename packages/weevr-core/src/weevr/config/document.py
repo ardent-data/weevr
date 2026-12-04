@@ -267,12 +267,13 @@ class ResolvedDocument:
             outermost. Sinks merge by name, the nearest winning; every other
             key takes the nearest scope that sets it. Computed at load. Not
             every key applies at every node: a run applies ``level`` and
-            ``spans`` per weave, and ``redact``, ``user_identity`` and
-            ``spark_conf`` from its root config only (a setting below that
-            warns ``C494``). ``sinks`` is resolved at every node on purpose:
-            the effective sink set is per executed scope, so a weave's or
-            thread's sinks are what its scope delivers to once sinks are
-            instantiated from these declarations; no warning applies.
+            ``spans`` per weave, and ``redact``, ``user_identity``,
+            ``spark_conf`` and ``spark_conf_dump`` from its root config only
+            (a setting below that warns ``C494``). ``sinks`` is resolved at
+            every node on purpose: the effective sink set is per executed
+            scope, so a weave's or thread's sinks are what its scope
+            delivers to once sinks are instantiated from these declarations;
+            no warning applies.
         provenance: Where this config's values came from: per param, its
             value source and winning declaration; per registry entry and
             ``defaults:`` key it sees, the declaring tier and file

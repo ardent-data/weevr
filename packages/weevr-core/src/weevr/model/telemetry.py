@@ -140,6 +140,8 @@ class TelemetryConfig(FrozenBase):
             to the sinks; spans are not kept in the result.
         spark_conf: Spark settings recorded with the run, beyond the
             curated set.
+        spark_conf_dump: Whether every Spark setting is recorded with the
+            run, redacted. ``debug`` records them too.
         user_identity: Whether the running user is recorded.
         redact: Whether secrets are masked in telemetry output. ``false`` is
             an explicit opt-out and warns (``E123``) once per run.
@@ -169,6 +171,13 @@ class TelemetryConfig(FrozenBase):
     spark_conf: list[str] | None = Field(
         default=None,
         description="Spark settings recorded with each run, in addition to the curated set.",
+    )
+    spark_conf_dump: bool = Field(
+        default=False,
+        description=(
+            "Whether every Spark setting is recorded with each run, redacted. The debug "
+            "level records them too."
+        ),
     )
     user_identity: bool = Field(
         default=True,

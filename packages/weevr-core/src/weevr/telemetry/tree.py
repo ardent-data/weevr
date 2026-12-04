@@ -18,6 +18,7 @@ from pydantic import Field, PlainSerializer, PlainValidator, WithJsonSchema
 from weevr.config.param_provenance import ParamProvenance, ParamSource, ParamTier
 from weevr.diagnostics.record import Diagnostic
 from weevr.model.base import FrozenBase
+from weevr.telemetry.environment import RunEnvironment
 from weevr.telemetry.measurement import InstrumentKind, Measurement
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import (
@@ -569,13 +570,16 @@ class RunTelemetry(FrozenBase):
             not recorded.
         correlation_id: The id the caller passed to ``Context.run`` to join
             this run to the one that started it; ``None`` when none was given.
-        resource: The OTel Resource of the run. Reserved: no attributes are
-            populated yet.
+        resource: The OTel Resource of the run: the project, the engine
+            and config versions and the bounded facts of ``environment``
+            (:meth:`RunEnvironment.bounded_attributes`).
         scope: The OTel InstrumentationScope — ``weevr`` and the engine
             version; ``None`` when the run was not built by the engine.
         diagnostics: Run-level diagnostics that belong to no single node,
             such as a thread filter that matched nothing in one of a loom's
             weaves (E115).
+        environment: Where the run ran, on what and as whom; ``None`` when
+            the run was not built by the engine. Experimental.
     """
 
     trace_id: str
@@ -585,6 +589,9 @@ class RunTelemetry(FrozenBase):
     resource: Resource = Resource()
     scope: InstrumentationScope | None = None
     diagnostics: list[NodeDiagnostic] = []
+    environment: RunEnvironment | None = Field(
+        default=None, json_schema_extra={"x-weevr-stability": "experimental"}
+    )
 
     def to_spans(self) -> list[ExecutionSpan]:
         """Flatten the whole tree into spans in tree order (see :meth:`_Node.to_spans`)."""

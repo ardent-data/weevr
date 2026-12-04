@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import time
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from weevr.telemetry.redaction import (
     Redactor,
     SecretRegistry,
     is_sensitive_name,
+    mask_embedded_secrets,
     redaction_for_run,
 )
 
@@ -235,3 +237,97 @@ class TestRedactionForRun:
         registry = SecretRegistry([SECRET])
         redactor, _ = redaction_for_run(secrets=registry)
         assert redactor.secrets is registry
+
+
+# ---------------------------------------------------------------------------
+# Secrets embedded in a value
+# ---------------------------------------------------------------------------
+
+
+class TestMaskEmbeddedSecrets:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("-Dpassword=hunter2", f"-Dpassword={REDACTED}"),
+            (
+                "-Xmx4g -Dapp.clientSecret=s3 -Duser.timezone=UTC",
+                f"-Xmx4g -Dapp.clientSecret={REDACTED} -Duser.timezone=UTC",
+            ),
+            (
+                "--conf spark.api.token=abc --conf a.b=c",
+                f"--conf spark.api.token={REDACTED} --conf a.b=c",
+            ),
+            ("https://u:pw@host/path", f"https://u:{REDACTED}@host/path"),
+            (
+                "Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=root;"
+                "SharedAccessKey=abc",
+                "Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=root;"
+                f"SharedAccessKey={REDACTED}",
+            ),
+            (
+                "BlobEndpoint=https://a.blob;SharedAccessSignature=sv=1&sig=xyz;x=1",
+                f"BlobEndpoint=https://a.blob;SharedAccessSignature={REDACTED};x=1",
+            ),
+            (
+                "DefaultEndpointsProtocol=https;AccountName=a;accountkey=k==;EndpointSuffix=net",
+                f"DefaultEndpointsProtocol=https;AccountName=a;accountkey={REDACTED};"
+                "EndpointSuffix=net",
+            ),
+            ("Server=s;User Id=u;Password=p;", f"Server=s;User Id=u;Password={REDACTED};"),
+            ("Server=s;PWD=p", f"Server=s;PWD={REDACTED}"),
+            (
+                "https://a.blob/c?sv=2020&sig=abc%3D&se=1",
+                f"https://a.blob/c?sv=2020&sig={REDACTED}&se=1",
+            ),
+            (
+                "jdbc:mysql://h/db?user=u&password=pw&ssl=1",
+                f"jdbc:mysql://h/db?user=u&password={REDACTED}&ssl=1",
+            ),
+            ("?password=pw", f"?password={REDACTED}"),
+            ("a=1 password=plain", f"a=1 password={REDACTED}"),
+            ("-Dpassword='hun ter2' -Dx=1", f"-Dpassword={REDACTED} -Dx=1"),
+            ('-Dpassword="hun;ter2" -Dx=1', f"-Dpassword={REDACTED} -Dx=1"),
+            ("Server=s;Password = 'x;y';Db=d", f"Server=s;Password = {REDACTED};Db=d"),
+            ('Server=s;Pwd="a b;c";Db=d', f"Server=s;Pwd={REDACTED};Db=d"),
+        ],
+    )
+    def test_masks_the_secret_part(self, text: str, expected: str) -> None:
+        assert mask_embedded_secrets(text) == expected
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "200",
+            "true",
+            "-Xmx4g -Duser.timezone=UTC -Dlog4j.configuration=file:log4j.properties",
+            "--conf spark.sql.shuffle.partitions=8",
+            "https://host.example/path?x=1",
+            "abfss://ws@onelake.dfs.fabric.microsoft.com/lh/Tables",
+            "AccountName=a;EndpointSuffix=core.windows.net",
+            "design=signature",
+            "Passwords=1",
+            "a=1;Password_policy=on",
+            "Keyword=1",
+            "Endpoint=sb://ns/;SharedAccessKeyName=root",
+        ],
+    )
+    def test_ordinary_values_are_untouched(self, text: str) -> None:
+        assert mask_embedded_secrets(text) == text
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            " " * 140_000,
+            "-D" * 70_000,
+            "a." * 70_000 + "://",
+            "Password=" * 15_000,
+            "-Dpassword='" * 10_000,
+            ";" * 140_000,
+            "https://" + "u" * 140_000 + ":",
+        ],
+        ids=["spaces", "options", "schemes", "segments", "quotes", "semicolons", "userinfo"],
+    )
+    def test_long_adversarial_input_is_quick(self, text: str) -> None:
+        started = time.perf_counter()
+        mask_embedded_secrets(text)
+        assert time.perf_counter() - started < 1.0

@@ -48,6 +48,13 @@ del _extend_namespace_path
 
 from weevr.model.execution import LogLevel  # noqa: E402
 from weevr.telemetry.collector import SpanBuilder, SpanCollector  # noqa: E402
+from weevr.telemetry.environment import (  # noqa: E402
+    ExecutorSizing,
+    FabricRunContext,
+    RunEnvironment,
+    RunUser,
+    SparkRuntime,
+)
 from weevr.telemetry.measurement import InstrumentKind, Measurement  # noqa: E402
 from weevr.telemetry.payloads import (  # noqa: E402
     GateResult,
@@ -170,4 +177,10 @@ __all__ = [
     "SummaryDiagnostic",
     "DiagnosticCounts",
     "ModeReason",
+    # Run environment
+    "RunEnvironment",
+    "SparkRuntime",
+    "FabricRunContext",
+    "ExecutorSizing",
+    "RunUser",
 ]

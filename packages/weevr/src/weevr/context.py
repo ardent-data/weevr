@@ -39,6 +39,7 @@ from weevr.config.validation import (
 from weevr.delta import probe_delta_table_exists
 from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.diagnostics.positions import json_pointer
+from weevr.engine.environment import RunEnvironmentRecorder
 from weevr.engine.executor import RunObservation, execute_thread, resolve_with_block
 from weevr.engine.lookups import resolve_lookup_frames
 from weevr.engine.planner import (
@@ -79,12 +80,13 @@ from weevr.result import (
 from weevr.telemetry.attributes import apply_document_rules
 from weevr.telemetry.context import Attribution, attribution_scope, install_attribution_filter
 from weevr.telemetry.dispatch import SinkDispatcher
+from weevr.telemetry.environment import RunEnvironment
 from weevr.telemetry.provenance import with_provenance
 from weevr.telemetry.redaction import Redactor, redaction_for_run
 from weevr.telemetry.run_lifecycle import TelemetryRun, open_run
-from weevr.telemetry.sink import TelemetrySink, sink_threshold
+from weevr.telemetry.sink import TelemetrySink, identity_attributes, sink_threshold
 from weevr.telemetry.sinks import build_declared_sinks
-from weevr.telemetry.span import InstrumentationScope, generate_trace_id
+from weevr.telemetry.span import InstrumentationScope, Resource, generate_trace_id
 from weevr.telemetry.summary import RunSummary
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
 
@@ -493,10 +495,18 @@ class Context:
         # a run with no telemetry run sets no run scope, so records logged before its first
         # node would otherwise go unstamped.
         install_attribution_filter()
+        environment = RunEnvironmentRecorder(self._spark)
         telemetry_run = self._open_run(path, resolved_mode, correlation_id)
         if telemetry_run is None:
             return self._run_mode(
-                path, resolved_mode, tags, threads, sample_rows, orphan_warps, correlation_id
+                path,
+                resolved_mode,
+                tags,
+                threads,
+                sample_rows,
+                orphan_warps,
+                correlation_id,
+                environment=environment,
             )
         result: RunResult | None = None
         error: Exception | None = None
@@ -512,13 +522,14 @@ class Context:
                     orphan_warps,
                     correlation_id,
                     dispatch=telemetry_run.dispatch,
+                    environment=environment,
                 )
             return result
         except Exception as exc:
             error = exc
             raise
         finally:
-            telemetry_run.close(result, error)
+            telemetry_run.close(result, error, environment.finish())
 
     def _run_mode(
         self,
@@ -530,13 +541,14 @@ class Context:
         orphan_warps: bool | None,
         correlation_id: str | None,
         *,
+        environment: RunEnvironmentRecorder,
         dispatch: SinkDispatcher | None = None,
     ) -> RunResult:
         """Run a config in a checked mode; the body of :meth:`run`."""
         start_ns = time.monotonic_ns()
         if resolved_mode is ExecutionMode.VALIDATE:
             result = self._with_project(
-                self._validate(path, orphan_warps, dispatch), correlation_id
+                self._validate(path, orphan_warps, environment, dispatch), correlation_id
             )
             result.param_manifest = self._param_manifest(path)
             result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
@@ -556,6 +568,7 @@ class Context:
         self._apply_effective_log_level(loaded)
         dispatch = self._join_declared_sinks(loaded, dispatch)
         redaction_off = self._use_redaction(loaded, dispatch)
+        self._start_run(loaded, environment, dispatch)
         if dispatch is not None:
             dispatch.set_document(loaded.document)
 
@@ -567,6 +580,7 @@ class Context:
                     thread_names=threads,
                     correlation_id=correlation_id,
                     dispatch=dispatch,
+                    environment=environment,
                 )
             elif resolved_mode is ExecutionMode.PLAN:
                 result = self._run_plan(loaded, tags=tags, thread_names=threads)
@@ -589,12 +603,12 @@ class Context:
                 run_diagnostics=failure_diagnostics(exc),
             )
             _add_run_warnings(failed, redaction_off)
-            return self._with_project(failed, correlation_id, loaded)
+            return self._with_project(failed, correlation_id, loaded, environment)
 
         _add_run_warnings(result, redaction_off)
 
         result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
-        return self._with_project(result, correlation_id, loaded)
+        return self._with_project(result, correlation_id, loaded, environment)
 
     def _orphan_warps(self, orphan_warps: bool | None) -> tuple[list[Diagnostic], list[Diagnostic]]:
         """The validate run's unused-warp check.
@@ -637,14 +651,18 @@ class Context:
         loaded: LoadedConfig,
         correlation_id: str | None,
         run_diagnostics: list[Diagnostic],
+        environment: RunEnvironmentRecorder,
     ) -> RunResult:
         """Wrap an engine result as the execute run's result.
 
         Run-level diagnostics go on the tree's root. A run whose effective
         ``telemetry.spans`` is off has no tree, so they go on the result.
+        The run's environment is finished here, as the engine is done.
         """
         root = engine_result.telemetry if loaded.document.telemetry.spans else None
-        telemetry = self._run_telemetry(root, correlation_id, run_diagnostics, loaded.document)
+        telemetry = self._run_telemetry(
+            root, correlation_id, run_diagnostics, loaded, environment.finish()
+        )
         return RunResult(
             status=engine_result.status,  # type: ignore[arg-type]
             mode=ExecutionMode.EXECUTE,
@@ -661,14 +679,16 @@ class Context:
         root: LoomNode | WeaveNode | ThreadNode | None,
         correlation_id: str | None,
         diagnostics: list[Diagnostic],
-        document: ResolvedDocument,
+        loaded: LoadedConfig,
+        environment: RunEnvironment,
     ) -> RunTelemetry | None:
         """Wrap the outermost telemetry node of an execute run as its ``RunTelemetry``.
 
         The load's provenance is recorded on the tree here: the root's param
         provenance and every node's registry tiers
-        (:func:`weevr.telemetry.provenance.with_provenance`). The tree is
-        then redacted and capped
+        (:func:`weevr.telemetry.provenance.with_provenance`). So is the run's
+        environment, typed and as the OTel ``Resource`` with the project, the
+        engine and the config version. The tree is then redacted and capped
         (:func:`weevr.telemetry.attributes.apply_document_rules`), so every
         serialized form of it holds no known secret.
 
@@ -676,7 +696,8 @@ class Context:
             root: The outermost node, or ``None`` when the run recorded none.
             correlation_id: The id the caller passed to ``Context.run``.
             diagnostics: Run-level diagnostics, held on the tree's root.
-            document: The resolved document of the config that ran.
+            loaded: The config that ran.
+            environment: The run's environment as it ended.
 
         Returns:
             The run's telemetry, or ``None`` for a run that recorded none
@@ -684,13 +705,23 @@ class Context:
         """
         if root is None:
             return None
+        document = loaded.document
+        project = self._project
+        resource = identity_attributes(
+            project_id=str(project.id) if project is not None else None,
+            project_name=project.name if project is not None else None,
+            engine_version=_engine_version(),
+            config_version=loaded.model.config_version,
+        )
         telemetry = RunTelemetry(
             trace_id=root.span.trace_id,
             root=with_provenance(root, document),
             source_kind=self._project_root.kind,
             correlation_id=correlation_id,
+            resource=Resource(attributes={**resource, **environment.bounded_attributes()}),
             scope=InstrumentationScope(name="weevr", version=_engine_version()),
             diagnostics=diagnostics,
+            environment=environment,
         )
         return apply_document_rules(telemetry, redactor=self._redactor(document))
 
@@ -730,6 +761,29 @@ class Context:
         if dispatch is not None:
             dispatch.set_redactor(redactor)
         return warnings_
+
+    def _start_run(
+        self,
+        loaded: LoadedConfig,
+        environment: RunEnvironmentRecorder,
+        dispatch: SinkDispatcher | None,
+    ) -> None:
+        """Read the run's environment under its config's telemetry settings; emit ``run_started``.
+
+        Called once per run, after the load, its sinks and its redaction are
+        known: ``run_started`` reaches every sink, ruled by the config's
+        redaction, and carries what the config lets it record — the user
+        only when ``telemetry.user_identity`` is on, every Spark setting only
+        at ``debug`` or with ``telemetry.spark_conf_dump``.
+        """
+        settings = loaded.document.telemetry
+        started = environment.start(settings, debug=self.log_level is LogLevel.DEBUG)
+        if dispatch is not None and dispatch.run is not None:
+            version = loaded.model.config_version
+            run = dispatch.run.model_copy(
+                update={"config_version": version if isinstance(version, str) else None}
+            )
+            dispatch.run_started(run, started)
 
     # ------------------------------------------------------------------
     # Telemetry sinks
@@ -828,14 +882,20 @@ class Context:
         return dispatch if dispatch.active else None
 
     def _run_attributes(
-        self, correlation_id: str | None = None
+        self, correlation_id: str | None = None, environment: RunEnvironment | None = None
     ) -> dict[str, str | int | float | bool]:
-        """Attributes describing this run, set on its root span."""
+        """Attributes describing this run, set on its root span.
+
+        With the run's environment, its bounded facts too
+        (:meth:`RunEnvironment.bounded_attributes`).
+        """
         attributes: dict[str, str | int | float | bool] = {
             "weevr.source_kind": self._project_root.kind
         }
         if correlation_id is not None:
             attributes["weevr.correlation_id"] = correlation_id
+        if environment is not None:
+            attributes.update(environment.bounded_attributes())
         return attributes
 
     def _with_project(
@@ -843,21 +903,27 @@ class Context:
         result: RunResult,
         correlation_id: str | None = None,
         loaded: LoadedConfig | None = None,
+        environment: RunEnvironmentRecorder | None = None,
     ) -> RunResult:
         """Record the project root and identity the run used on its result.
 
         An execute run also gets its :attr:`RunResult.run_summary`, derived
-        from its tree, or from the result alone when it recorded none.
+        from its tree, or from the result alone when it recorded none, with
+        the run's environment as it ended.
         """
         result.project = self._project
         result.project_root = str(self._project_root)
         result.source_kind = self._project_root.kind
         result.correlation_id = correlation_id
         if result.mode is ExecutionMode.EXECUTE and loaded is not None:
-            result.run_summary = self._run_summary(result, loaded)
+            result.run_summary = self._run_summary(
+                result, loaded, environment.finish() if environment is not None else None
+            )
         return result
 
-    def _run_summary(self, result: RunResult, loaded: LoadedConfig) -> RunSummary:
+    def _run_summary(
+        self, result: RunResult, loaded: LoadedConfig, environment: RunEnvironment | None = None
+    ) -> RunSummary:
         """The summary of an execute run's result, redacted and capped."""
         project = result.project
         summary = RunSummary.from_telemetry(
@@ -873,6 +939,7 @@ class Context:
             correlation_id=result.correlation_id,
             duration_ms=result.duration_ms,
             diagnostics=result.run_level_diagnostics,
+            environment=environment,
         )
         return apply_document_rules(summary, redactor=self._redactor(loaded.document))
 
@@ -915,13 +982,16 @@ class Context:
         thread_names: list[str] | None = None,
         correlation_id: str | None = None,
         dispatch: SinkDispatcher | None = None,
+        environment: RunEnvironmentRecorder,
     ) -> RunResult:
         """Execute a resolved config and wrap the result.
 
         With a sink dispatcher, every collector of the run carries it and
-        the run's trace id is the dispatcher's.
+        the run's trace id is the dispatcher's. The run's root spans carry
+        its environment's bounded facts.
         """
         trace_id = dispatch.trace_id if dispatch is not None else None
+        run_attributes = self._run_attributes(correlation_id, environment.start())
         if loaded.config_type == "thread":
             model = loaded.model
             if not isinstance(model, Thread):
@@ -931,7 +1001,7 @@ class Context:
             thread_collector = (
                 SpanCollector(
                     trace_id or generate_trace_id(),
-                    self._run_attributes(correlation_id),
+                    run_attributes,
                     dispatch=dispatch,
                 )
                 if _collects(loaded, dispatch)
@@ -974,7 +1044,7 @@ class Context:
                 raise ExecutionError(
                     f"Unexpected thread execution status: '{engine_result.status}'"
                 )
-            result = self._execute_result(engine_result, loaded, correlation_id, [])
+            result = self._execute_result(engine_result, loaded, correlation_id, [], environment)
             result.thread_models = MappingProxyType({loaded.config_name: model})
             return result
 
@@ -1021,7 +1091,7 @@ class Context:
             weave_collector = (
                 SpanCollector(
                     trace_id or generate_trace_id(),
-                    self._run_attributes(correlation_id),
+                    run_attributes,
                     dispatch=dispatch,
                 )
                 if _collects(loaded, dispatch)
@@ -1056,7 +1126,9 @@ class Context:
                 raise ExecutionError(f"Unexpected weave execution status: '{engine_result.status}'")
             if not loaded.document.telemetry.spans:
                 engine_result = engine_result.model_copy(update={"telemetry": None})
-            result = self._execute_result(engine_result, loaded, correlation_id, filter_misses)
+            result = self._execute_result(
+                engine_result, loaded, correlation_id, filter_misses, environment
+            )
             result.thread_models = MappingProxyType(dict(weave_threads))
             return result
 
@@ -1101,12 +1173,14 @@ class Context:
             filtered_threads,
             params=self._params,
             document=loaded.document,
-            run_attributes=self._run_attributes(correlation_id),
+            run_attributes=run_attributes,
             registry=self._registry(loaded.document.effective.connections),
             observation=RunObservation(step_rows=self._step_rows),
             dispatch=dispatch,
         )
-        result = self._execute_result(engine_result, loaded, correlation_id, filter_misses)
+        result = self._execute_result(
+            engine_result, loaded, correlation_id, filter_misses, environment
+        )
         merged_threads: dict[str, Any] = {}
         for thread_map in filtered_threads.values():
             merged_threads.update(thread_map)
@@ -1155,7 +1229,11 @@ class Context:
     # ------------------------------------------------------------------
 
     def _validate(
-        self, path: str | Path, orphan_warps: bool | None, dispatch: SinkDispatcher | None = None
+        self,
+        path: str | Path,
+        orphan_warps: bool | None,
+        environment: RunEnvironmentRecorder,
+        dispatch: SinkDispatcher | None = None,
     ) -> RunResult:
         """Validate mode: report every config, plan and source problem; raise for none.
 
@@ -1183,6 +1261,7 @@ class Context:
         self._apply_effective_log_level(loaded)
         dispatch = self._join_declared_sinks(loaded, dispatch)
         redaction_off = self._use_redaction(loaded, dispatch)
+        self._start_run(loaded, environment, dispatch)
         try:
             result = self._run_validate(loaded, errors, unused_warps, warp_check_skipped)
         except (ExecutionError, DataValidationError) as exc:

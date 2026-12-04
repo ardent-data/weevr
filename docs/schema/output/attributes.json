@@ -47,6 +47,11 @@
       "type": "string",
       "description": "Name of the config run."
     },
+    "weevr.config.version": {
+      "tier": 1,
+      "type": "string",
+      "description": "The executed document's config_version."
+    },
     "weevr.correlation_id": {
       "tier": 1,
       "type": "string",
@@ -66,6 +71,11 @@
       "tier": 1,
       "type": "integer",
       "description": "Steps in the CTE's pipeline."
+    },
+    "weevr.delta.version": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Delta Lake version."
     },
     "weevr.diagnostic.category": {
       "tier": 1,
@@ -147,6 +157,11 @@
       "type": "number",
       "description": "Elapsed milliseconds."
     },
+    "weevr.engine.version": {
+      "tier": 1,
+      "type": "string",
+      "description": "The engine version that runs."
+    },
     "weevr.event.level": {
       "tier": 1,
       "type": "string",
@@ -181,6 +196,56 @@
       "tier": 1,
       "type": "string",
       "description": "Export format."
+    },
+    "weevr.fabric.activity_id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Fabric activity id."
+    },
+    "weevr.fabric.is_for_interactive": {
+      "tier": 1,
+      "type": "boolean",
+      "description": "Whether the session is interactive."
+    },
+    "weevr.fabric.is_for_pipeline": {
+      "tier": 1,
+      "type": "boolean",
+      "description": "Whether a pipeline started it."
+    },
+    "weevr.fabric.item.id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The notebook or Spark Job Definition that runs."
+    },
+    "weevr.fabric.item.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "That item's name."
+    },
+    "weevr.fabric.parent_run_id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Fabric parent run's id."
+    },
+    "weevr.fabric.root_run_id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Fabric root run's id."
+    },
+    "weevr.fabric.run_id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Fabric item run's id."
+    },
+    "weevr.fabric.workspace.id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Fabric workspace id."
+    },
+    "weevr.fabric.workspace.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Fabric workspace name."
     },
     "weevr.hook.phase": {
       "tier": 1,
@@ -292,6 +357,21 @@
       "type": "integer",
       "description": "Threads the run plans to run, when known."
     },
+    "weevr.project.id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The project's id."
+    },
+    "weevr.project.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "The project's name."
+    },
+    "weevr.python.version": {
+      "tier": 1,
+      "type": "string",
+      "description": "The driver's Python version."
+    },
     "weevr.registry.<block>.<name>.tier": {
       "tier": 1,
       "type": "string",
@@ -326,6 +406,51 @@
       "tier": 1,
       "type": "string",
       "description": "Where the project was loaded from."
+    },
+    "weevr.spark.ansi_enabled": {
+      "tier": 1,
+      "type": "boolean",
+      "description": "spark.sql.ansi.enabled: at run start on run_started, at run end on run_completed."
+    },
+    "weevr.spark.app_id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Spark application id."
+    },
+    "weevr.spark.conf": {
+      "tier": 2,
+      "type": "object",
+      "description": "The curated Spark settings and those telemetry.spark_conf adds: name to value or null."
+    },
+    "weevr.spark.conf_dump": {
+      "tier": 2,
+      "type": "object",
+      "description": "Every Spark setting, redacted; at debug or with telemetry.spark_conf_dump only."
+    },
+    "weevr.spark.image": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Fabric runtime image."
+    },
+    "weevr.spark.native_enabled": {
+      "tier": 1,
+      "type": "boolean",
+      "description": "Whether the native execution engine is on."
+    },
+    "weevr.spark.resource_profile": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Fabric resource profile."
+    },
+    "weevr.spark.sizing": {
+      "tier": 2,
+      "type": "object",
+      "description": "Driver and executor sizing, by field name."
+    },
+    "weevr.spark.version": {
+      "tier": 1,
+      "type": "string",
+      "description": "The Spark version."
     },
     "weevr.stability": {
       "tier": 1,
@@ -396,6 +521,16 @@
       "tier": 1,
       "type": "integer",
       "description": "Threads that succeeded."
+    },
+    "weevr.user.id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The running user's or service principal's id."
+    },
+    "weevr.user.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "Its display name."
     },
     "weevr.validation.rule_count": {
       "tier": 1,

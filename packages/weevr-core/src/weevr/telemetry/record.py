@@ -239,6 +239,75 @@ _ROWS = (
 )
 
 
+_ANSI = _a(
+    "weevr.spark.ansi_enabled",
+    "boolean",
+    "spark.sql.ansi.enabled: at run start on run_started, at run end on run_completed.",
+    stability=Stability.EXPERIMENTAL,
+)
+
+
+def _environment(
+    name: str, type_: AttributeType, description: str, tier: AttributeTier = AttributeTier.BOUNDED
+) -> AttributeSpec:
+    """An experimental run-identity or run-environment attribute of ``run_started``."""
+    return _a(name, type_, description, stability=Stability.EXPERIMENTAL, tier=tier)
+
+
+_RUN_IDENTITY = (
+    _environment("weevr.project.id", "string", "The project's id."),
+    _environment("weevr.project.name", "string", "The project's name."),
+    _environment("weevr.engine.version", "string", "The engine version that runs."),
+    _environment("weevr.config.version", "string", "The executed document's config_version."),
+)
+_ENVIRONMENT = (
+    _environment("weevr.spark.app_id", "string", "The Spark application id."),
+    _environment("weevr.spark.version", "string", "The Spark version."),
+    _environment("weevr.delta.version", "string", "The Delta Lake version."),
+    _environment("weevr.python.version", "string", "The driver's Python version."),
+    _environment("weevr.spark.image", "string", "The Fabric runtime image."),
+    _environment(
+        "weevr.spark.native_enabled", "boolean", "Whether the native execution engine is on."
+    ),
+    _environment("weevr.spark.resource_profile", "string", "The Fabric resource profile."),
+    _ANSI,
+    _environment("weevr.fabric.workspace.id", "string", "The Fabric workspace id."),
+    _environment("weevr.fabric.workspace.name", "string", "The Fabric workspace name."),
+    _environment(
+        "weevr.fabric.item.id", "string", "The notebook or Spark Job Definition that runs."
+    ),
+    _environment("weevr.fabric.item.name", "string", "That item's name."),
+    _environment(
+        "weevr.fabric.is_for_interactive", "boolean", "Whether the session is interactive."
+    ),
+    _environment("weevr.fabric.is_for_pipeline", "boolean", "Whether a pipeline started it."),
+    _environment("weevr.fabric.activity_id", "string", "The Fabric activity id."),
+    _environment("weevr.fabric.run_id", "string", "The Fabric item run's id."),
+    _environment("weevr.fabric.parent_run_id", "string", "The Fabric parent run's id."),
+    _environment("weevr.fabric.root_run_id", "string", "The Fabric root run's id."),
+    _environment("weevr.user.id", "string", "The running user's or service principal's id."),
+    _environment("weevr.user.name", "string", "Its display name."),
+    _environment(
+        "weevr.spark.sizing",
+        "object",
+        "Driver and executor sizing, by field name.",
+        tier=AttributeTier.UNBOUNDED,
+    ),
+    _environment(
+        "weevr.spark.conf",
+        "object",
+        "The curated Spark settings and those telemetry.spark_conf adds: name to value or null.",
+        tier=AttributeTier.UNBOUNDED,
+    ),
+    _environment(
+        "weevr.spark.conf_dump",
+        "object",
+        "Every Spark setting, redacted; at debug or with telemetry.spark_conf_dump only.",
+        tier=AttributeTier.UNBOUNDED,
+    ),
+)
+
+
 def _diagnostic_extra(field: str, type_: AttributeType, tier: AttributeTier) -> AttributeSpec:
     """An experimental diagnostic attribute copied from ``Diagnostic.<field>``."""
     return _a(
@@ -294,6 +363,8 @@ EVENTS: Mapping[EventName, EventSpec] = MappingProxyType(
                 *_RUN,
                 _a("weevr.correlation_id", "string", "The caller's correlation id."),
                 _a("weevr.source_kind", "string", "Where the project was loaded from."),
+                *_RUN_IDENTITY,
+                *_ENVIRONMENT,
             ),
             _event(
                 EventName.NODE_STARTED,
@@ -328,6 +399,7 @@ EVENTS: Mapping[EventName, EventSpec] = MappingProxyType(
                 _a("weevr.threads.succeeded", "integer", "Threads that succeeded.", required=True),
                 _a("weevr.threads.failed", "integer", "Threads that failed.", required=True),
                 _a("weevr.threads.skipped", "integer", "Threads that were skipped.", required=True),
+                _ANSI,
             ),
             _event(EventName.ACTION_STARTED, "A Spark action of a node starts.", *_ACTION),
             _event(

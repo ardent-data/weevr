@@ -245,6 +245,122 @@
       "title": "ExecutionSpan",
       "type": "object"
     },
+    "ExecutorSizing": {
+      "additionalProperties": false,
+      "description": "Driver and executor sizing, as the Spark settings hold them (``\"56g\"``, ``\"8\"``).\n\nAttributes:\n    driver_cores: ``spark.driver.cores``.\n    driver_memory: ``spark.driver.memory``.\n    executor_instances: ``spark.executor.instances``.\n    executor_cores: ``spark.executor.cores``.\n    executor_memory: ``spark.executor.memory``.\n    dynamic_allocation_enabled: ``spark.dynamicAllocation.enabled``.\n    dynamic_allocation_min_executors: ``spark.dynamicAllocation.minExecutors``.\n    dynamic_allocation_max_executors: ``spark.dynamicAllocation.maxExecutors``.\n    task_cpus: ``spark.task.cpus``.",
+      "properties": {
+        "driver_cores": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Driver Cores"
+        },
+        "driver_memory": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Driver Memory"
+        },
+        "executor_instances": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Executor Instances"
+        },
+        "executor_cores": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Executor Cores"
+        },
+        "executor_memory": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Executor Memory"
+        },
+        "dynamic_allocation_enabled": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dynamic Allocation Enabled"
+        },
+        "dynamic_allocation_min_executors": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dynamic Allocation Min Executors"
+        },
+        "dynamic_allocation_max_executors": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dynamic Allocation Max Executors"
+        },
+        "task_cpus": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Cpus"
+        }
+      },
+      "title": "ExecutorSizing",
+      "type": "object"
+    },
     "ExportResult": {
       "description": "Result of a single export write.\n\nAttributes:\n    name: Export name from the configuration.\n    type: Format type (delta, parquet, csv, json, orc).\n    target: Resolved path or alias that was written to.\n    rows_written: Number of rows written to the export target.\n    duration_ms: Wall-clock write time in milliseconds.\n    status: Outcome \u2014 success, warned (error + on_failure=warn),\n        or aborted (error + on_failure=abort).\n    error: Error message if the write failed.",
       "properties": {
@@ -299,6 +415,134 @@
         "status"
       ],
       "title": "ExportResult",
+      "type": "object"
+    },
+    "FabricRunContext": {
+      "additionalProperties": false,
+      "description": "The Fabric run context (``notebookutils.runtime.context``). Recorded, never acted on.\n\nAttributes:\n    workspace_id: The workspace the item runs in.\n    workspace_name: That workspace's name.\n    item_id: The notebook or Spark Job Definition that runs.\n    item_name: That item's name; ``None`` in a Spark Job Definition.\n    is_for_interactive: Whether the session is interactive.\n    is_for_pipeline: Whether a pipeline started the run.\n    activity_id: The Fabric activity id.\n    current_run_id: The item run's id; ``None`` for a manual run.\n    parent_run_id: The id of the run that started it.\n    root_run_id: The id of the outermost run of the chain.",
+      "properties": {
+        "workspace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workspace Id"
+        },
+        "workspace_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workspace Name"
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item Id"
+        },
+        "item_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item Name"
+        },
+        "is_for_interactive": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Is For Interactive"
+        },
+        "is_for_pipeline": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Is For Pipeline"
+        },
+        "activity_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Activity Id"
+        },
+        "current_run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Run Id"
+        },
+        "parent_run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Run Id"
+        },
+        "root_run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Root Run Id"
+        }
+      },
+      "title": "FabricRunContext",
       "type": "object"
     },
     "GateResult": {
@@ -916,7 +1160,7 @@
       "type": "object"
     },
     "Resource": {
-      "description": "The entity that produced the telemetry (OTel Resource).\n\nReserved: weevr does not populate ``attributes`` yet.\n\nAttributes:\n    attributes: Resource attributes.\n    dropped_attributes_count: Attributes dropped; reserved, always 0.",
+      "description": "The entity that produced the telemetry (OTel Resource).\n\nweevr populates it on a run's tree with the run's identity and\nenvironment (:attr:`weevr.telemetry.tree.RunTelemetry.resource`).\n\nAttributes:\n    attributes: Resource attributes.\n    dropped_attributes_count: Attributes dropped; reserved, always 0.",
       "properties": {
         "attributes": {
           "additionalProperties": {
@@ -946,6 +1190,130 @@
         }
       },
       "title": "Resource",
+      "type": "object"
+    },
+    "RunEnvironment": {
+      "additionalProperties": false,
+      "description": "Where a run ran, on what, and as whom.\n\nAttributes:\n    spark: The Spark application and runtime.\n    fabric: The Fabric run context; every field ``None`` outside Fabric.\n    sizing: Driver and executor sizing.\n    spark_conf: By setting name, its value or ``None`` when unset: the\n        curated settings, then those ``telemetry.spark_conf`` adds.\n    spark_conf_dump: Every Spark setting, redacted; ``None`` unless the\n        run is at ``debug`` or ``telemetry.spark_conf_dump`` is on.\n    user: The running user; ``None`` outside Fabric or when\n        ``telemetry.user_identity`` is off.",
+      "properties": {
+        "spark": {
+          "$ref": "#/$defs/SparkRuntime",
+          "default": {
+            "application_id": null,
+            "spark_version": null,
+            "delta_version": null,
+            "python_version": null,
+            "image": null,
+            "native_enabled": null,
+            "resource_profile": null,
+            "ansi_enabled_at_start": null,
+            "ansi_enabled_at_end": null
+          }
+        },
+        "fabric": {
+          "$ref": "#/$defs/FabricRunContext",
+          "default": {
+            "workspace_id": null,
+            "workspace_name": null,
+            "item_id": null,
+            "item_name": null,
+            "is_for_interactive": null,
+            "is_for_pipeline": null,
+            "activity_id": null,
+            "current_run_id": null,
+            "parent_run_id": null,
+            "root_run_id": null
+          }
+        },
+        "sizing": {
+          "$ref": "#/$defs/ExecutorSizing",
+          "default": {
+            "driver_cores": null,
+            "driver_memory": null,
+            "executor_instances": null,
+            "executor_cores": null,
+            "executor_memory": null,
+            "dynamic_allocation_enabled": null,
+            "dynamic_allocation_min_executors": null,
+            "dynamic_allocation_max_executors": null,
+            "task_cpus": null
+          }
+        },
+        "spark_conf": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Spark Conf",
+          "type": "object"
+        },
+        "spark_conf_dump": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spark Conf Dump"
+        },
+        "user": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunUser"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "RunEnvironment",
+      "type": "object"
+    },
+    "RunUser": {
+      "additionalProperties": false,
+      "description": "The user or service principal the run runs as, from the Fabric run context.\n\nAttributes:\n    id: Its object id.\n    name: Its display name.",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        }
+      },
+      "title": "RunUser",
       "type": "object"
     },
     "SpanEvent": {
@@ -1055,6 +1423,122 @@
       ],
       "title": "SpanStatus",
       "type": "string"
+    },
+    "SparkRuntime": {
+      "additionalProperties": false,
+      "description": "The Spark application and the runtime it runs on.\n\nAttributes:\n    application_id: The Spark application id (``spark.app.id``).\n    spark_version: The Spark version.\n    delta_version: The installed Delta Lake (``delta-spark``) version.\n    python_version: The Python version of the driver.\n    image: The Fabric runtime image (``spark.synapse.vhd.name``).\n    native_enabled: Whether the native execution engine is on\n        (``spark.native.enabled``).\n    resource_profile: The Fabric resource profile\n        (``spark.fabric.resourceProfile``).\n    ansi_enabled_at_start: ``spark.sql.ansi.enabled`` when the run\n        started.\n    ansi_enabled_at_end: ``spark.sql.ansi.enabled`` when the run ended.",
+      "properties": {
+        "application_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Application Id"
+        },
+        "spark_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spark Version"
+        },
+        "delta_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta Version"
+        },
+        "python_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Python Version"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image"
+        },
+        "native_enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Native Enabled"
+        },
+        "resource_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resource Profile"
+        },
+        "ansi_enabled_at_start": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ansi Enabled At Start"
+        },
+        "ansi_enabled_at_end": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ansi Enabled At End"
+        }
+      },
+      "title": "SparkRuntime",
+      "type": "object"
     },
     "StepRecord": {
       "description": "One pipeline step of a thread: what was planned and what flowed through it.\n\nSteps are lazy, so a step has no span and no timing. Its row counts are\ncollected only when per-step counting is on (an engine switch for now,\ndriven by the telemetry settings later); they then come from Spark\nobserved metrics fulfilled by the thread's write, at no extra Spark job.\n\n``index``, ``type``, ``label``, ``scope``, ``rows_in`` and ``rows_out``\nare the stable core. ``extras`` is experimental: its keys and value\nshapes may change in a minor release.\n\nAttributes:\n    index: Zero-based position of the step in its pipeline, the same base\n        as ``Diagnostic.step_index``.\n    type: Step type key as written in config (``filter``, ``case_when``).\n    label: Short human label read from the settings (a resolve's name,\n        a derive's columns, a filter's expression), capped at 80\n        characters.\n    scope: The pipeline the step belongs to: ``\"main\"`` for the thread's\n        ``steps``, the CTE name for a ``with:`` sub-pipeline.\n    settings: The step's resolved settings as JSON-safe values\n        (``model_dump(mode=\"json\", by_alias=True, exclude_none=True)`` of\n        its params). Config-derived and unbounded: never a span\n        attribute.\n    rows_in: Rows that entered the step; ``None`` when per-step counting\n        is off or the count could not be read.\n    rows_out: Rows that left the step; ``None`` when per-step counting\n        is off or the count could not be read.\n    extras: Step-specific statistics (resolve match counts, map unmapped\n        counts), keyed by the stat's name. Experimental.",
@@ -1702,7 +2186,7 @@
       "type": "object"
     }
   },
-  "description": "The telemetry of one execute run.\n\nAttributes:\n    trace_id: 32-character hex id of the run's trace; every span in the\n        tree belongs to it.\n    root: The node of the config that ran \u2014 a loom, weave or thread.\n    source_kind: The kind of source the project was loaded from\n        (``\"local\"``, ``\"remote\"`` or ``\"in_memory\"``); ``None`` when\n        not recorded.\n    correlation_id: The id the caller passed to ``Context.run`` to join\n        this run to the one that started it; ``None`` when none was given.\n    resource: The OTel Resource of the run. Reserved: no attributes are\n        populated yet.\n    scope: The OTel InstrumentationScope \u2014 ``weevr`` and the engine\n        version; ``None`` when the run was not built by the engine.\n    diagnostics: Run-level diagnostics that belong to no single node,\n        such as a thread filter that matched nothing in one of a loom's\n        weaves (E115).",
+  "description": "The telemetry of one execute run.\n\nAttributes:\n    trace_id: 32-character hex id of the run's trace; every span in the\n        tree belongs to it.\n    root: The node of the config that ran \u2014 a loom, weave or thread.\n    source_kind: The kind of source the project was loaded from\n        (``\"local\"``, ``\"remote\"`` or ``\"in_memory\"``); ``None`` when\n        not recorded.\n    correlation_id: The id the caller passed to ``Context.run`` to join\n        this run to the one that started it; ``None`` when none was given.\n    resource: The OTel Resource of the run: the project, the engine\n        and config versions and the bounded facts of ``environment``\n        (:meth:`RunEnvironment.bounded_attributes`).\n    scope: The OTel InstrumentationScope \u2014 ``weevr`` and the engine\n        version; ``None`` when the run was not built by the engine.\n    diagnostics: Run-level diagnostics that belong to no single node,\n        such as a thread filter that matched nothing in one of a loom's\n        weaves (E115).\n    environment: Where the run ran, on what and as whom; ``None`` when\n        the run was not built by the engine. Experimental.",
   "properties": {
     "trace_id": {
       "title": "Trace Id",
@@ -1779,6 +2263,18 @@
       },
       "title": "Diagnostics",
       "type": "array"
+    },
+    "environment": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunEnvironment"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "x-weevr-stability": "experimental"
     }
   },
   "required": [

@@ -2,7 +2,10 @@
 
 ``Context.run`` opens a :class:`TelemetryRun` before it does anything else
 (:func:`open_run`) and closes it in a ``finally`` (:meth:`TelemetryRun.close`).
-Closing streams the run's own diagnostics, reports every sink that raised as
+``run_started`` waits for the run's config to load, so it carries the
+environment read under the config's telemetry settings
+(:meth:`SinkDispatcher.run_started`); a run that closes before then emits it
+on closing. Closing streams the run's own diagnostics, reports every sink that raised as
 ``E120`` (on the result and the summary), emits ``run_completed`` and calls
 every sink's ``close`` with the run's summary.
 
@@ -32,6 +35,7 @@ if TYPE_CHECKING:
     from weevr.config.sources import ConfigSource
     from weevr.model.project import Project
     from weevr.result import RunResult
+    from weevr.telemetry.environment import RunEnvironment
     from weevr.telemetry.redaction import Redactor
 
 logger = logging.getLogger(__name__)
@@ -75,8 +79,16 @@ class TelemetryRun:
         """The run's redactor, applied to the summaries it builds: its dispatcher's."""
         return self.dispatch.redactor
 
-    def close(self, result: RunResult | None, error: BaseException | None = None) -> None:
+    def close(
+        self,
+        result: RunResult | None,
+        error: BaseException | None = None,
+        environment: RunEnvironment | None = None,
+    ) -> None:
         """Stream the run's outcome, then close every sink. Never raises.
+
+        ``run_started`` is emitted first when it was not yet (a run that
+        ended before its config loaded).
 
         Each sink that raised is reported once as ``E120``: streamed, put on
         the result and on the summary the sinks receive, however much of
@@ -87,13 +99,16 @@ class TelemetryRun:
         Args:
             result: The run's result; ``None`` when the run raised.
             error: The exception the run raised, if it did.
+            environment: The run's environment as it ended; recorded on a
+                summary built here.
         """
         dispatch = self.dispatch
         if not dispatch.active:
             return
+        dispatch.run_started(self.info, environment)
         streamed: RunSummary | None = None
         try:
-            streamed = self._outcome(result, error)
+            streamed = self._outcome(result, error, environment)
         except Exception as exc:
             _failed("streaming the run's outcome", exc)
         summary = streamed if streamed is not None else self._fallback_summary(result)
@@ -125,12 +140,21 @@ class TelemetryRun:
                 _failed("recording sink failures", exc)
         return taken
 
-    def _outcome(self, result: RunResult | None, error: BaseException | None) -> RunSummary:
+    def _outcome(
+        self,
+        result: RunResult | None,
+        error: BaseException | None,
+        environment: RunEnvironment | None,
+    ) -> RunSummary:
         """Stream the run's own diagnostics; return the summary for ``close``."""
         dispatch = self.dispatch
         if result is not None:
             summary = sink_summary(
-                result, self.info, redactor=self.redactor, engine_version=self.engine_version
+                result,
+                self.info,
+                redactor=self.redactor,
+                engine_version=self.engine_version,
+                environment=environment,
             )
             tree_diagnostics = result.telemetry.diagnostics if result.telemetry else []
             dispatch.diagnostics([*result.diagnostics, *tree_diagnostics])
@@ -142,6 +166,7 @@ class TelemetryRun:
             project=self.project,
             redactor=self.redactor,
             engine_version=self.engine_version,
+            environment=environment,
         )
         dispatch.diagnostics(failed)
         return summary
@@ -190,7 +215,7 @@ def open_run(
     redactor: Redactor,
     engine_version: str | None = None,
 ) -> TelemetryRun | None:
-    """Open a run on ``sinks`` and emit ``run_started``.
+    """Open a run on ``sinks``; ``run_started`` follows once the config loads.
 
     The run is named ``name`` (the file's stem) and its kind is read from
     the file (:func:`run_kind`). The run opens even without sinks: the
@@ -228,6 +253,8 @@ def open_run(
             config_kind=kind,  # type: ignore[arg-type]
             config_name=name,
             project_id=str(project.id) if project is not None else None,
+            project_name=project.name if project is not None else None,
+            engine_version=engine_version,
             started_at=datetime.now(UTC),
         )
         dispatch = SinkDispatcher(sinks, redactor=redactor, trace_id=trace_id, late_sinks=True)
@@ -239,7 +266,6 @@ def open_run(
         )
         return None
     dispatch.open(info)
-    dispatch.run_started(info)
     return TelemetryRun(dispatch, info, project, engine_version)
 
 
@@ -269,6 +295,7 @@ def sink_summary(
     *,
     redactor: Redactor,
     engine_version: str | None = None,
+    environment: RunEnvironment | None = None,
 ) -> RunSummary:
     """The summary the sinks receive: an execute run's own, else one built for the mode.
 
@@ -278,6 +305,7 @@ def sink_summary(
             summary takes.
         redactor: The run's redactor.
         engine_version: The engine version.
+        environment: The run's environment.
 
     Returns:
         ``result.run_summary`` when set; else the summary of ``result``,
@@ -300,6 +328,7 @@ def sink_summary(
         duration_ms=result.duration_ms,
         diagnostics=result.diagnostics,
         mode=result.mode.value,  # type: ignore[arg-type]
+        environment=environment,
     )
     return apply_document_rules(summary, redactor=redactor)
 
@@ -311,6 +340,7 @@ def failed_run_summary(
     project: Project | None,
     redactor: Redactor,
     engine_version: str | None = None,
+    environment: RunEnvironment | None = None,
 ) -> RunSummary:
     """The summary of a run that raised, from its identity and its error.
 
@@ -320,6 +350,7 @@ def failed_run_summary(
         project: The project; ``None`` without one.
         redactor: The run's redactor.
         engine_version: The engine version.
+        environment: The run's environment.
 
     Returns:
         A failure summary, redacted and capped.
@@ -337,5 +368,6 @@ def failed_run_summary(
         duration_ms=(datetime.now(UTC) - info.started_at).total_seconds() * 1000,
         diagnostics=failed,
         mode=info.mode,
+        environment=environment,
     )
     return apply_document_rules(summary, redactor=redactor)
