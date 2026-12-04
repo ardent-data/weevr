@@ -34,7 +34,7 @@ from weevr.telemetry.environment import (
     RunUser,
     SparkRuntime,
 )
-from weevr.telemetry.redaction import Redactor, mask_embedded_secrets
+from weevr.telemetry.redaction import Redactor
 
 logger = logging.getLogger(__name__)
 
@@ -216,8 +216,10 @@ def _all_settings(spark: Any) -> dict[str, str]:
 
     The SparkContext's settings, overlaid by the session's runtime ones. A
     value under a sensitive name is masked whole; every other value has the
-    credentials written inside it masked (:func:`mask_embedded_secrets`),
-    such as a ``-Dpassword=`` JVM option or a connection string's key.
+    credentials written inside it masked
+    (:func:`~weevr.telemetry.redaction.mask_embedded_secrets`, which
+    :meth:`~weevr.telemetry.redaction.Redactor.redact` applies), such as a
+    ``-Dpassword=`` JVM option or a connection string's key.
     """
     found: dict[str, str] = {}
     pairs = _attempt(lambda: list(spark.sparkContext.getConf().getAll()), "the Spark conf") or []
@@ -229,8 +231,7 @@ def _all_settings(spark: Any) -> dict[str, str]:
             key, value = _text(pair[0]), _text(pair[1])
             if key is not None and value is not None:
                 found[key] = value
-    redacted = _ALWAYS_REDACT.redact(dict(sorted(found.items())))
-    return {key: mask_embedded_secrets(value) for key, value in redacted.items()}
+    return _ALWAYS_REDACT.redact(dict(sorted(found.items())))
 
 
 def read_environment(

@@ -23,8 +23,11 @@ Row-level data values never appear (counts only), with one named exception:
 a thread's watermark values (``watermark_previous_value``,
 ``watermark_new_value``) are run state, not row data. They are kept in
 ``telemetry.json`` as tier-2 values (the run summary does not carry them),
-and never reach a span or link attribute or a metric label. Secrets are redacted
-(:mod:`weevr.telemetry.redaction`).
+and never reach a span or link attribute or a metric label. Error text is
+kept verbatim apart from secret masking, so an error raised by Spark may quote
+a data value. Secrets are redacted in every string
+(:mod:`weevr.telemetry.redaction`): by key name, by known value, and where a
+credential is written inside the text.
 
 Caps: a string is cut to :data:`MAX_STRING_BYTES` UTF-8 bytes and a list or
 mapping to :data:`MAX_COLLECTION_ITEMS` entries. What was cut is replaced by
