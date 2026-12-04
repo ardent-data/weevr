@@ -3,7 +3,7 @@
 
 # Federated namespace: weevr.telemetry splits across two wheels —
 # contract types (results, span, tree, record) live in weevr-core
-# while runtime helpers (collector, logging) and this package's
+# while runtime helpers (collector, dispatch) and this package's
 # __init__.py stay engine-side. The eager imports below pull in
 # weevr-core's contributions, so __path__ must include the core's
 # telemetry/ directory before they execute. See weevr/__init__.py for
@@ -46,12 +46,8 @@ def _extend_namespace_path() -> None:
 _extend_namespace_path()
 del _extend_namespace_path
 
+from weevr.model.execution import LogLevel  # noqa: E402
 from weevr.telemetry.collector import SpanBuilder, SpanCollector  # noqa: E402
-from weevr.telemetry.logging import (  # noqa: E402
-    LogLevel,
-    StructuredJsonFormatter,
-    configure_logging,
-)
 from weevr.telemetry.measurement import InstrumentKind, Measurement  # noqa: E402
 from weevr.telemetry.payloads import (  # noqa: E402
     GateResult,
@@ -78,6 +74,7 @@ from weevr.telemetry.results import (  # noqa: E402
 )
 from weevr.telemetry.serialize import from_json_line, to_json_line  # noqa: E402
 from weevr.telemetry.sink import RunContextInfo, TelemetrySink  # noqa: E402
+from weevr.telemetry.sinks import CellSink, StdoutSink  # noqa: E402
 from weevr.telemetry.span import (  # noqa: E402
     ExecutionSpan,
     InstrumentationScope,
@@ -136,8 +133,6 @@ __all__ = [
     "to_json_line",
     "from_json_line",
     "LogLevel",
-    "StructuredJsonFormatter",
-    "configure_logging",
     # Hook, lookup and gate payloads
     "GateResult",
     "HookResult",
@@ -164,6 +159,8 @@ __all__ = [
     # Sinks
     "TelemetrySink",
     "RunContextInfo",
+    "CellSink",
+    "StdoutSink",
     # Run summary
     "RunSummary",
     "ThreadRollup",

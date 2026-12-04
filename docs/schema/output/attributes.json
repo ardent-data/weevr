@@ -117,6 +117,11 @@
       "type": "string",
       "description": "Kebab-case name of the code."
     },
+    "weevr.diagnostic.node": {
+      "tier": 1,
+      "type": "string",
+      "description": "Diagnostic.node."
+    },
     "weevr.diagnostic.pointer": {
       "tier": 2,
       "type": "string",

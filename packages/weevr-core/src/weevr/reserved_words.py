@@ -10,9 +10,13 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from weevr.library_logging import attach_null_handler
+
 if TYPE_CHECKING:
     from weevr.model.column_set import ReservedWordConfig
 
+# This module logs but imports nothing that brings in weevr.diagnostics.
+attach_null_handler()
 _log = logging.getLogger(__name__)
 
 __all__ = [

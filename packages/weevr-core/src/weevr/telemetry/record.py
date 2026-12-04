@@ -253,6 +253,7 @@ def _diagnostic_extra(field: str, type_: AttributeType, tier: AttributeTier) -> 
 _BOUNDED = AttributeTier.BOUNDED
 
 _DIAGNOSTIC_EXTRAS: tuple[tuple[str, AttributeType, AttributeTier], ...] = (
+    ("node", "string", _BOUNDED),
     ("file", "string", _UNBOUNDED),
     ("pointer", "string", _UNBOUNDED),
     ("line", "integer", _BOUNDED),
@@ -578,9 +579,11 @@ class TelemetryRecord(FrozenBase):
         """Project a diagnostic onto a ``diagnostic`` record.
 
         Code, name and category become stable attributes, the node becomes
-        ``weevr.node.path``, the location and hint fields that are set become
-        experimental ``weevr.diagnostic.*`` attributes, the severity maps to
-        the OTel severity, and the message is the body.
+        ``weevr.node.path`` (the emitter replaces it with the tree path of the
+        node it streams the diagnostic for) and is kept as
+        ``weevr.diagnostic.node``, the location and hint fields that are set
+        become experimental ``weevr.diagnostic.*`` attributes, the severity
+        maps to the OTel severity, and the message is the body.
 
         Args:
             diagnostic: The diagnostic.
