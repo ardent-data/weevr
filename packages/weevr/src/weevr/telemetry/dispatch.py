@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any, Concatenate, Literal, Protocol
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import failure_reason
 from weevr.telemetry.attributes import apply_record_rules
+from weevr.telemetry.context import current_attribution
 from weevr.telemetry.measurement import Measurement
 from weevr.telemetry.provenance import registry_tier_attributes
 from weevr.telemetry.record import (
@@ -695,9 +696,18 @@ class SinkDispatcher:
         return self._action_owner.get(parent_span_id)
 
     def _action_identity(self, entry: _NodeEntry | None, name: str) -> dict[str, Any]:
-        """The attributes naming one action of a node."""
+        """The attributes naming one action of a node.
+
+        An action under no reported node (its node streams on no dispatcher)
+        takes the node path of the running code's attribution.
+        """
+        if entry is not None:
+            path = entry.path
+        else:
+            where = current_attribution()
+            path = (where.node_path if where is not None else None) or ""
         return {
-            "weevr.node.path": entry.path if entry is not None else "",
+            "weevr.node.path": path,
             "weevr.action.kind": name.partition(":")[0],
             "weevr.action.name": name,
         }

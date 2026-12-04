@@ -95,6 +95,12 @@ from weevr.operations.writers import (
 )
 from weevr.state import WatermarkState, WatermarkStore, resolve_store
 from weevr.telemetry.collector import SpanBuilder, SpanCollector, action_span
+from weevr.telemetry.context import (
+    Attribution,
+    current_attribution,
+    restores_attribution,
+    set_attribution,
+)
 from weevr.telemetry.results import ExportResult
 from weevr.telemetry.span import (
     ExecutionSpan,
@@ -173,6 +179,7 @@ class _ThreadResources:
     lookup_meta: dict[str, LookupMeta] | None
 
 
+@restores_attribution
 def execute_thread(
     spark: SparkSession,
     thread: Thread,
@@ -193,6 +200,7 @@ def execute_thread(
     uk_memo: UniqueKeyMemo | None = None,
     scope: ScopeRegistries | None = None,
     observation: RunObservation | None = None,
+    attribution: Attribution | None = None,
 ) -> ThreadResult:
     """Execute a single thread from sources through transforms to a Delta target.
 
@@ -215,6 +223,12 @@ def execute_thread(
     ``weevr <loom>/<weave>/<thread>`` (an empty segment for a run outside a
     loom or weave, e.g. ``weevr //orders``), so Spark jobs show the thread
     that started them. The previous value is restored afterwards.
+
+    Attribution: the thread's run, loom, weave and node path
+    (:mod:`weevr.telemetry.context`) is set when its span opens, so every
+    weevr log record of the thread says where it came from, and is reset
+    when the thread returns or raises: a pool worker reused for the next
+    thread starts empty.
 
     Execution order:
     1. Initialize thread-level resources (variables, lookups, column_sets).
@@ -289,6 +303,9 @@ def execute_thread(
         observation: Per-step counting, the run's observation reader and
             the thread span's links (:class:`RunObservation`); ``None``
             observes with the defaults.
+        attribution: The enclosing weave's attribution, handed over by a
+            weave that runs the thread on a pool worker (workers do not
+            inherit it). ``None`` uses the calling thread's.
 
     Returns:
         :class:`ThreadResult` with status, row count, write mode, target path,
@@ -317,8 +334,17 @@ def execute_thread(
             span_builder.set_attribute("weevr.thread.template_ref", thread.template_ref)
         for link in observation.links:
             span_builder.add_link(link.span_id, dict(link.attributes))
-        if dispatch is not None:
-            dispatch.node_started("thread", thread.name, span_builder.span_id, parent_span_id)
+    parent = attribution if attribution is not None else current_attribution()
+    set_attribution(
+        (parent or Attribution()).for_node(
+            "thread",
+            thread.name,
+            span_id=span_builder.span_id if span_builder is not None else None,
+            trace_id=collector.trace_id if collector is not None else None,
+        )
+    )
+    if dispatch is not None and span_builder is not None:
+        dispatch.node_started("thread", thread.name, span_builder.span_id, parent_span_id)
 
     load_mode = thread.load.mode if thread.load else "full"
 

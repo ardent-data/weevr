@@ -77,6 +77,7 @@ from weevr.result import (
     with_derived_load_warnings,
 )
 from weevr.telemetry.attributes import apply_document_rules
+from weevr.telemetry.context import Attribution, attribution_scope, install_attribution_filter
 from weevr.telemetry.dispatch import SinkDispatcher
 from weevr.telemetry.provenance import with_provenance
 from weevr.telemetry.redaction import Redactor, redaction_for_run
@@ -488,6 +489,10 @@ class Context:
                 f"'correlation_id' must be a string, got {type(correlation_id).__name__}"
             )
 
+        # Install before the run opens: run_started is mirrored before any scope is set, and
+        # a run with no telemetry run sets no run scope, so records logged before its first
+        # node would otherwise go unstamped.
+        install_attribution_filter()
         telemetry_run = self._open_run(path, resolved_mode, correlation_id)
         if telemetry_run is None:
             return self._run_mode(
@@ -495,17 +500,19 @@ class Context:
             )
         result: RunResult | None = None
         error: Exception | None = None
+        info = telemetry_run.info
         try:
-            result = self._run_mode(
-                path,
-                resolved_mode,
-                tags,
-                threads,
-                sample_rows,
-                orphan_warps,
-                correlation_id,
-                dispatch=telemetry_run.dispatch,
-            )
+            with attribution_scope(Attribution(run_id=info.run_id, trace_id=info.trace_id)):
+                result = self._run_mode(
+                    path,
+                    resolved_mode,
+                    tags,
+                    threads,
+                    sample_rows,
+                    orphan_warps,
+                    correlation_id,
+                    dispatch=telemetry_run.dispatch,
+                )
             return result
         except Exception as exc:
             error = exc

@@ -659,6 +659,23 @@ attribution as attributes of the `LogRecord`: `event_name`, `trace_id`,
 `span_id`, `run_id`, `node_path`, `attributes` (the record's `weevr.*`
 attributes) and `telemetry_record` (the `TelemetryRecord` itself).
 
+Every record of a `weevr` logger also says where in the run it was logged,
+with these `LogRecord` attributes (`None` when not known, for example
+outside a run): `run_id`, `trace_id`, `span_id` (the active node or action
+span), `node_path` (such as `daily/sales/orders`), `loom_name`,
+`weave_name`, `thread_name`, and inside a pipeline step `step_index` and
+`step_type`. They hold for threads running in parallel, so a formatter can
+show them directly:
+
+```python
+handler.setFormatter(logging.Formatter("%(node_path)s [step %(step_index)s] %(message)s"))
+```
+
+Steps are planned lazily, so a step's attribution covers what weevr logs
+while it plans the step; work Spark carries out later is attributed to the
+action that runs it (usually the write). Records from Spark's own JVM
+logs and from executors carry none of these attributes.
+
 ## Custom telemetry sinks
 
 For more advanced telemetry export -- writing execution metrics to a Delta
