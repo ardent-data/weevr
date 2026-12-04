@@ -5,7 +5,9 @@ rules apply, outermost tier first:
 
 - ``sinks`` is a named registry: every tier's sinks are seen below it, and a
   sink declared again under the same name at a nearer tier replaces the
-  outer one whole.
+  outer one whole. A run builds its sinks from its root config's effective
+  ``sinks`` only; sinks a weave or thread below the root declares are not
+  used and warn ``C494``.
 - Every other key is a value: the nearest tier that sets it wins
   (:func:`resolve_effective_telemetry`).
 
@@ -48,7 +50,7 @@ class CellSinkDeclaration(_SinkDeclarationBase):
 
 
 class StdoutSinkDeclaration(_SinkDeclarationBase):
-    """One JSON line per record on standard output."""
+    """A short plain opening line, then one JSON line per record, on standard output."""
 
     type: Literal["stdout"] = Field(description="Sink type.")
 
@@ -138,7 +140,8 @@ class TelemetryConfig(FrozenBase):
 
     Attributes:
         sinks: Named sink declarations; merged by name across tiers, the
-            nearest winning.
+            nearest winning. A run uses its root config's; below the root
+            they warn ``C494``.
         level: The console (notebook cell) log level.
         spans: Whether execution spans are kept in the run's result. Off,
             span collection still runs to report node and action boundaries
@@ -163,7 +166,8 @@ class TelemetryConfig(FrozenBase):
         default=None,
         description=(
             "Named telemetry sinks. A sink of the same name declared lower down replaces "
-            "this one; every other name is inherited."
+            "this one; every other name is inherited. A run uses the sinks of the config "
+            "it runs; sinks on a weave or thread below it are not used (C494)."
         ),
     )
     level: LogLevel = Field(

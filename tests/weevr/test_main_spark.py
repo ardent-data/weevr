@@ -92,7 +92,8 @@ class TestDefaultSinks:
         root = _project(tmp_path, path)
         code = cli.main(["run", "nightly.loom", "--project", str(root), "--correlation-id", "j-1"])
         assert code == (0 if status == "success" else 1)
-        *records, last = capsys.readouterr().out.splitlines()
+        opening, *records, last = capsys.readouterr().out.splitlines()
+        assert opening.startswith("weevr: run ")
         assert last.startswith(f"weevr: {status} loom:nightly")
         events = [json.loads(line)["event_name"] for line in records]
         assert (events[0], events[-1]) == ("run_started", "run_completed")

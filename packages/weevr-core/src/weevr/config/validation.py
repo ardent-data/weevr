@@ -958,7 +958,10 @@ def telemetry_scope_diagnostics(
     weave's own over it) and ``redact``, ``user_identity``, ``spark_conf``,
     ``spark_conf_dump`` and ``defaults`` once, from its root config. So a thread inside a
     weave setting any of them, and a weave inside a loom setting a run-wide one, has no
-    effect. ``telemetry.sinks`` is not checked: the sink set is per executed scope.
+    effect. ``telemetry.sinks`` likewise applies from the run's root config only: a
+    weave inside a loom, or a thread inside a weave or loom, declaring sinks draws its
+    own warning naming them (``resolved_path`` ``/telemetry/sinks``, the sink names in
+    ``expected``).
 
     Args:
         weaves: A loom's weave dicts *before* the cascade; empty for a weave
@@ -967,7 +970,8 @@ def telemetry_scope_diagnostics(
             cascade; empty for a thread root.
 
     Returns:
-        One warning per weave or thread that declares such a setting.
+        Per weave or thread, one warning for the settings it declares that do
+        not apply and one for the sinks it declares.
     """
     found: list[Diagnostic] = []
     for kind, scopes, ignored in (
@@ -991,6 +995,26 @@ def telemetry_scope_diagnostics(
                     resolved_path="/telemetry",
                     expected=keys,
                     hint="Move the settings to the telemetry block of the config you run.",
+                )
+            )
+    for kind, scopes in (("weave", weaves), ("thread", threads)):
+        for i, scope in enumerate(scopes):
+            telemetry = scope.get("telemetry")
+            sinks = telemetry.get("sinks") if isinstance(telemetry, dict) else None
+            if not isinstance(sinks, dict) or not sinks:
+                continue
+            names = sorted(sinks)
+            name = scope.get("name") or f"#{i}"
+            found.append(
+                diagnostic(
+                    "C494",
+                    f"{kind} '{name}' declares telemetry sinks {', '.join(names)}, which are "
+                    f"not used — a run builds its sinks from the config it runs only.",
+                    node=scope.get("name") or None,
+                    resolved_path="/telemetry/sinks",
+                    expected=names,
+                    hint="Declare the sinks in the telemetry block of the config you run "
+                    "or of the project.",
                 )
             )
     return found
