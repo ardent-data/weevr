@@ -62,8 +62,13 @@ class _Exiting:
         raise SystemExit(1)
 
 
-def _workers() -> int:
-    return sum(1 for t in threading.enumerate() if t.name == WORKER_NAME and t.is_alive())
+def _workers() -> set[threading.Thread]:
+    """Live worker threads, by identity.
+
+    A worker released by an earlier test may still be exiting; comparing sets
+    rather than counts keeps it from cancelling out a new worker.
+    """
+    return {t for t in threading.enumerate() if t.name == WORKER_NAME and t.is_alive()}
 
 
 @pytest.fixture
@@ -84,7 +89,7 @@ class TestObservationReader:
         with ObservationReader(timeout=5) as reader:
             for i in range(5):
                 assert reader.read(_Ready({"n": i}), f"r{i}") == {"n": i}  # type: ignore[arg-type]
-            assert _workers() - before <= 1
+            assert len(_workers() - before) <= 1
 
     def test_close_stops_the_worker(self) -> None:
         reader = ObservationReader(timeout=5)
@@ -107,7 +112,7 @@ class TestObservationReader:
             reader.read(_Ready({"n": 2}), "after_close")  # type: ignore[arg-type]
         assert read_observation(_Ready({"n": 3}), reader, "via_helper") is None  # type: ignore[arg-type]
         assert reader.timed_out == ["after_close", "via_helper"]
-        assert _workers() == before
+        assert not _workers() - before
         assert reader._shared._worker is worker  # never replaced
 
     def test_scope_of_a_closed_reader_is_refused(self) -> None:
@@ -117,7 +122,7 @@ class TestObservationReader:
         before = _workers()
         with pytest.raises(ObservationTimeout):
             scoped.read(_Ready({"n": 1}), "late")  # type: ignore[arg-type]
-        assert _workers() == before
+        assert not _workers() - before
 
     def test_scope_does_not_own_the_worker(self) -> None:
         reader = ObservationReader(timeout=5)
@@ -148,7 +153,7 @@ class TestObservationReader:
             with pytest.raises(ObservationTimeout):
                 reader.read(_Never(release), f"step{i}")  # type: ignore[arg-type]
         reader.close()
-        assert _workers() - before <= 1
+        assert len(_workers() - before) <= 1
         assert reader.timed_out == [f"step{i}" for i in range(6)]
 
     def test_reads_after_a_timeout_do_not_block(self, release: threading.Event) -> None:
@@ -206,7 +211,7 @@ class TestSharedAcrossThreads:
 
         with ThreadPoolExecutor(max_workers=callers) as pool:
             outcomes = list(pool.map(_caller, range(callers)))
-        parked = _workers() - before
+        parked = len(_workers() - before)
         reader.close()
 
         assert parked == 1
