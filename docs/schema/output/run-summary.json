@@ -288,6 +288,35 @@
       "title": "ModeReason",
       "type": "string"
     },
+    "RunArtifact": {
+      "additionalProperties": false,
+      "description": "One artifact a run wrote: a run file or a Run Store table row.\n\nAttributes:\n    kind: ``file`` for a run file, ``table`` for a Delta table the run\n        appended a row to.\n    name: The file's name (``run-summary.json``, ``telemetry.json``) or\n        the table's (``execution_history``).\n    uri: Where it is: the file's path or URI, or the table's path.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "file",
+            "table"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "uri": {
+          "title": "Uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "uri"
+      ],
+      "title": "RunArtifact",
+      "type": "object"
+    },
     "RunEnvironment": {
       "additionalProperties": false,
       "description": "Where a run ran, on what, and as whom.\n\nAttributes:\n    spark: The Spark application and runtime.\n    fabric: The Fabric run context; every field ``None`` outside Fabric.\n    sizing: Driver and executor sizing.\n    spark_conf: By setting name, its value or ``None`` when unset: the\n        curated settings, then those ``telemetry.spark_conf`` adds.\n    spark_conf_dump: Every Spark setting, redacted; ``None`` unless the\n        run is at ``debug`` or ``telemetry.spark_conf_dump`` is on.\n    user: The running user; ``None`` outside Fabric or when\n        ``telemetry.user_identity`` is off.",
@@ -954,7 +983,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "A compact, versioned description of one execute run.\n\nAttributes:\n    version: The artifact version, ``\"1\"``.\n    run_id: The run's trace id; ``None`` when the run recorded no tree.\n    correlation_id: The id the caller passed to ``Context.run``.\n    project_id: The project's id (its ``weevr.yaml``); ``None`` without\n        one.\n    project_name: The project's name; ``None`` without one.\n    config_name: The executed config's name (the ref that ran).\n    config_kind: The executed config's kind.\n    source_kind: Where the project was loaded from (``local``,\n        ``remote``, ``in_memory``).\n    engine_version: The engine version that ran; ``None`` when unknown.\n    config_version: The executed document's ``config_version``.\n    mode: The run mode. ``RunResult.run_summary`` is set for execute\n        runs only; a telemetry sink's ``close`` receives the summary of\n        a run in any mode (``validate``, ``plan``, ``preview``), with no\n        tree behind it.\n    status: ``success``, ``failure`` or ``partial``.\n    started_at: When the root span started; ``None`` without a tree.\n    ended_at: When the root span ended; ``None`` without a tree.\n    duration_ms: Duration of the run in milliseconds.\n    error: The error that failed the run \u2014 the first error raised, at\n        the node that raised it; ``None`` when nothing failed.\n    weaves: Every weave of the run, in run order; empty for a thread run.\n    threads: Every thread of the run, in run order.\n    totals: Totals across the threads.\n    diagnostics: Every diagnostic of the run with its node path:\n        run-level ones first, then the tree's depth-first.\n    diagnostic_counts: The diagnostics counted by severity.\n    sink_errors: Telemetry sinks that raised during the run, each\n        counted once however often it raised; each is reported as\n        ``E120`` on the run's root.\n    artifacts: Where the run's artifacts were written, by artifact name.\n        Reserved: always empty until run artifacts are written.\n    environment: Where the run ran, on what and as whom; ``None`` when\n        not recorded. Experimental.",
+  "description": "A compact, versioned description of one execute run.\n\nAttributes:\n    version: The artifact version, ``\"1\"``.\n    run_id: The run's trace id; ``None`` when the run recorded no tree.\n    correlation_id: The id the caller passed to ``Context.run``.\n    project_id: The project's id (its ``weevr.yaml``); ``None`` without\n        one.\n    project_name: The project's name; ``None`` without one.\n    config_name: The executed config's name (the ref that ran).\n    config_kind: The executed config's kind.\n    source_kind: Where the project was loaded from (``local``,\n        ``remote``, ``in_memory``).\n    engine_version: The engine version that ran; ``None`` when unknown.\n    config_version: The executed document's ``config_version``.\n    mode: The run mode. ``RunResult.run_summary`` is set for execute\n        runs only; a telemetry sink's ``close`` receives the summary of\n        a run in any mode (``validate``, ``plan``, ``preview``), with no\n        tree behind it.\n    status: ``success``, ``failure`` or ``partial``.\n    started_at: When the root span started; ``None`` without a tree.\n    ended_at: When the root span ended; ``None`` without a tree.\n    duration_ms: Duration of the run in milliseconds.\n    error: The error that failed the run \u2014 the first error raised, at\n        the node that raised it; ``None`` when nothing failed.\n    weaves: Every weave of the run, in run order; empty for a thread run.\n    threads: Every thread of the run, in run order.\n    totals: Totals across the threads.\n    diagnostics: Every diagnostic of the run with its node path:\n        run-level ones first, then the tree's depth-first.\n    diagnostic_counts: The diagnostics counted by severity.\n    sink_errors: Telemetry sinks that raised during the run, each\n        counted once however often it raised; each is reported as\n        ``E120`` on the run's root.\n    artifacts: The run files and Run Store tables the run's sinks\n        write (:class:`RunArtifact`), in sink order; empty when no sink\n        writes any. Listed before the sinks write them: a sink that\n        fails is reported as ``E120``.\n    environment: Where the run ran, on what and as whom; ``None`` when\n        not recorded. Experimental.",
   "properties": {
     "version": {
       "const": "1",
@@ -1164,12 +1193,12 @@
       "type": "integer"
     },
     "artifacts": {
-      "additionalProperties": {
-        "type": "string"
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RunArtifact"
       },
-      "default": {},
       "title": "Artifacts",
-      "type": "object"
+      "type": "array"
     },
     "environment": {
       "anyOf": [

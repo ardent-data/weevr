@@ -5,9 +5,11 @@
 ``run_started`` waits for the run's config to load, so it carries the
 environment read under the config's telemetry settings
 (:meth:`SinkDispatcher.run_started`); a run that closes before then emits it
-on closing. Closing streams the run's own diagnostics, reports every sink that raised as
-``E120`` (on the result and the summary), emits ``run_completed`` and calls
-every sink's ``close`` with the run's summary.
+on closing. Closing streams the run's own diagnostics, lists the artifacts the sinks
+write on the summary (``RunSummary.artifacts``, also on the result's), reports
+every sink that raised as ``E120`` (on the result and the summary), emits
+``run_completed`` and calls every sink's ``close`` with the run's summary —
+an artifact sink receiving the run's redacted tree first.
 
 Telemetry never changes a run's outcome: opening returns ``None`` instead of
 raising, and closing logs its own failures and still closes every sink, so
@@ -112,11 +114,28 @@ class TelemetryRun:
         except Exception as exc:
             _failed("streaming the run's outcome", exc)
         summary = streamed if streamed is not None else self._fallback_summary(result)
+        summary = self._with_artifacts(result, summary)
         reported = self._report_sink_failures(result, summary.config_name)
         summary = _with_failures(summary, reported, dispatch.sink_errors)
         dispatch.run_completed(summary)
-        dispatch.close(summary)
+        dispatch.close(summary, result.telemetry if result is not None else None)
         self._report_sink_failures(result, summary.config_name, stream=False)
+
+    def _with_artifacts(self, result: RunResult | None, summary: RunSummary) -> RunSummary:
+        """``summary`` naming what the artifact sinks write; the result's summary too.
+
+        Never raises: a failure is logged and leaves both summaries as they were.
+        """
+        try:
+            artifacts = self.dispatch.artifacts()
+            if not artifacts:
+                return summary
+            if result is not None and result.run_summary is not None:
+                result.run_summary = result.run_summary.model_copy(update={"artifacts": artifacts})
+            return summary.model_copy(update={"artifacts": artifacts})
+        except Exception as exc:
+            _failed("listing the run's artifacts", exc)
+            return summary
 
     def _report_sink_failures(
         self, result: RunResult | None, node: str, *, stream: bool = True

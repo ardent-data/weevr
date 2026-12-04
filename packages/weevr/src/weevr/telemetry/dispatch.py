@@ -64,13 +64,19 @@ from weevr.telemetry.record import (
     diagnostic_severity,
     validate_record,
 )
-from weevr.telemetry.sink import RunContextInfo, TelemetrySink, sink_threshold
+from weevr.telemetry.sink import (
+    RunArtifactSink,
+    RunContextInfo,
+    TelemetrySink,
+    sink_threshold,
+)
 from weevr.telemetry.sinks.cell import render_line
 from weevr.telemetry.span import ExecutionSpan, SpanStatus
-from weevr.telemetry.summary import RunSummary
+from weevr.telemetry.summary import RunArtifact, RunSummary
 from weevr.telemetry.tree import (
     LoomNode,
     ParamOrigin,
+    RunTelemetry,
     StepRecord,
     ThreadNode,
     WeaveNode,
@@ -353,14 +359,17 @@ class SinkDispatcher:
     # Sink calls, each isolated
     # ------------------------------------------------------------------
 
-    def _call(self, index: int, sink: TelemetrySink, phase: str, call: Any, arg: Any) -> None:
-        """Run one sink call; an error is logged (once per sink), counted and swallowed."""
+    def _call(self, index: int, sink: TelemetrySink, phase: str, call: Any, arg: Any) -> Any:
+        """Run one sink call and return its result; an error is logged, counted, gives ``None``.
+
+        A sink's error is logged at ERROR once per sink, then at DEBUG.
+        """
         try:
-            call(arg)
+            return call(arg)
         except Exception as exc:
             if index in self._failures:
                 logger.debug("Telemetry sink %r failed again in %s", sink.name, phase)
-                return
+                return None
             self._failures[index] = (sink.name, type(exc).__name__)
             logger.error(
                 "Telemetry sink %r failed in %s; the run goes on: %s",
@@ -369,6 +378,7 @@ class SinkDispatcher:
                 failure_reason(exc),
                 exc_info=exc,
             )
+            return None
 
     def open(self, run: RunContextInfo) -> None:
         """Call every sink's ``open`` with the run's identity."""
@@ -377,10 +387,36 @@ class SinkDispatcher:
             for index, (sink, _) in enumerate(self._sinks):
                 self._call(index, sink, "open", sink.open, run)
 
-    def close(self, summary: RunSummary) -> None:
-        """Call every sink's ``close`` with the run's summary."""
+    def artifacts(self) -> list[RunArtifact]:
+        """What the run's artifact sinks (:class:`RunArtifactSink`) write, in sink order.
+
+        An artifact two sinks name is listed once; a sink whose ``artifacts``
+        raises is counted as failed and lists none.
+        """
+        found: list[RunArtifact] = []
         with self._lock:
             for index, (sink, _) in enumerate(self._sinks):
+                if not isinstance(sink, RunArtifactSink):
+                    continue
+                listed = self._call(index, sink, "artifacts", lambda s: list(s.artifacts()), sink)
+                found.extend(a for a in listed or [] if a not in found)
+        return found
+
+    def close(self, summary: RunSummary, telemetry: RunTelemetry | None = None) -> None:
+        """Call every sink's ``close`` with the run's summary.
+
+        An artifact sink (:class:`RunArtifactSink`) first receives the run's
+        tree (``receive_telemetry``), in a call isolated on its own: the sink
+        is closed even when that raises.
+
+        Args:
+            summary: The run's summary.
+            telemetry: The run's redacted tree; ``None`` without one.
+        """
+        with self._lock:
+            for index, (sink, _) in enumerate(self._sinks):
+                if isinstance(sink, RunArtifactSink):
+                    self._call(index, sink, "receive_telemetry", sink.receive_telemetry, telemetry)
                 self._call(index, sink, "close", sink.close, summary)
 
     @_guarded

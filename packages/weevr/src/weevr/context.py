@@ -68,6 +68,7 @@ from weevr.model.lookup import Lookup
 from weevr.model.loom import Loom
 from weevr.model.project import Project, RunStore
 from weevr.model.source import Source
+from weevr.model.telemetry import SinkDeclaration
 from weevr.model.thread import Thread
 from weevr.model.weave import ConditionSpec, Weave
 from weevr.result import (
@@ -85,7 +86,9 @@ from weevr.telemetry.provenance import with_provenance
 from weevr.telemetry.redaction import Redactor, redaction_for_run
 from weevr.telemetry.run_lifecycle import TelemetryRun, open_run
 from weevr.telemetry.sink import TelemetrySink, identity_attributes, sink_threshold
-from weevr.telemetry.sinks import build_declared_sinks
+from weevr.telemetry.sinks import FileSink, SinkBuilder, build_declared_sinks, declared_path
+from weevr.telemetry.sinks.remote_files import run_files_target
+from weevr.telemetry.sinks.run_store import RunStoreSink, foreign_project_ids
 from weevr.telemetry.span import InstrumentationScope, Resource, generate_trace_id
 from weevr.telemetry.summary import RunSummary
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
@@ -566,8 +569,8 @@ class Context:
         # Single application point for the effective YAML log level —
         # before mode dispatch, so all four modes behave identically.
         self._apply_effective_log_level(loaded)
-        dispatch = self._join_declared_sinks(loaded, dispatch)
-        redaction_off = self._use_redaction(loaded, dispatch)
+        dispatch, files_skipped = self._join_declared_sinks(loaded, dispatch)
+        run_warnings = [*self._use_redaction(loaded, dispatch), *files_skipped]
         self._start_run(loaded, environment, dispatch)
         if dispatch is not None:
             dispatch.set_document(loaded.document)
@@ -602,10 +605,10 @@ class Context:
                 # diagnostics are run-level ones on the result.
                 run_diagnostics=failure_diagnostics(exc),
             )
-            _add_run_warnings(failed, redaction_off)
+            _add_run_warnings(failed, run_warnings)
             return self._with_project(failed, correlation_id, loaded, environment)
 
-        _add_run_warnings(result, redaction_off)
+        _add_run_warnings(result, run_warnings)
 
         result.duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
         return self._with_project(result, correlation_id, loaded, environment)
@@ -827,7 +830,7 @@ class Context:
 
     def _join_declared_sinks(
         self, loaded: LoadedConfig, dispatch: SinkDispatcher | None
-    ) -> SinkDispatcher | None:
+    ) -> tuple[SinkDispatcher | None, list[Diagnostic]]:
         """Add the sinks the loaded config declares to the run, after this Context's sinks.
 
         The sinks are the effective ``telemetry.sinks`` of the config that
@@ -842,16 +845,20 @@ class Context:
         or thread inside the run declares for itself are not added: the run
         delivers to one sink set, its root config's. A declared type with no
         sink yet is skipped, with one warning naming every skipped sink.
-        Building them never fails the run.
+        ``run_store`` sinks and ``file`` sinks without a ``path`` write to the
+        project's Run Store (:meth:`_run_store_sinks`). Building them never
+        fails the run.
 
         Returns:
-            The run's dispatcher for the engine to report to; ``None``
+            The run's dispatcher for the engine to report to (``None``
             without one, or when the run has no sink and no enabled mirror
-            logger (:attr:`SinkDispatcher.active`).
+            logger, :attr:`SinkDispatcher.active`), and ``[E122]`` when an
+            execute run's files are skipped for want of a Run Store.
         """
         if dispatch is None:
-            return None
+            return None, []
         declared: list[TelemetrySink] = []
+        files_skipped: list[Diagnostic] = []
         try:
             document = loaded.document
             telemetry = document.telemetry
@@ -860,11 +867,15 @@ class Context:
                 if document.kind == "loom"
                 else {}
             )
+            declarations, store, files_skipped = self._run_store_sinks(
+                telemetry.sinks, dispatch.run.mode if dispatch.run is not None else None
+            )
             declared, skipped = build_declared_sinks(
-                telemetry.sinks,
+                declarations,
                 console_level=telemetry.level,
                 console_override=self._level_override,
                 weave_levels=weave_levels,
+                builders=self._engine_sink_builders(store),
             )
             if skipped:
                 logger.warning(
@@ -879,7 +890,76 @@ class Context:
                 exc_info=exc,
             )
         dispatch.add_sinks(declared)
-        return dispatch if dispatch.active else None
+        return (dispatch if dispatch.active else None), files_skipped
+
+    def _run_store_sinks(
+        self, declarations: Mapping[str, SinkDeclaration] | None, mode: str | None
+    ) -> tuple[dict[str, SinkDeclaration], RunStoreLocation | None, list[Diagnostic]]:
+        """The declarations to build, without the Run Store sinks a run without a store can't.
+
+        A ``run_store`` sink, or a ``file`` sink without a ``path``, writes
+        to the project's Run Store. Without one (an in-memory project, or a
+        ``run_store.connection`` that fails to resolve) such sinks are left
+        out; an execute run reports it once as ``E122``.
+
+        Args:
+            declarations: The effective ``telemetry.sinks``.
+            mode: The run's mode.
+
+        Returns:
+            The declarations to build, the Run Store when one of them needs
+            it, and ``[E122]`` when an execute run left some out.
+        """
+        found = dict(declarations or {})
+        needs_store = [name for name, d in found.items() if _writes_to_run_store(d)]
+        if not needs_store:
+            return found, None, []
+        reason = "the project has no Run Store (it is held in memory)"
+        try:
+            store = self.run_store
+        except Exception as exc:
+            store, reason = None, f"its Run Store could not be resolved ({failure_reason(exc)})"
+        if store is not None:
+            return found, store, []
+        for name in needs_store:
+            del found[name]
+        if mode != ExecutionMode.EXECUTE.value:
+            return found, None, []
+        names = ", ".join(repr(name) for name in needs_store)
+        skipped = diagnostic(
+            "E122",
+            f"Run files were not written by telemetry sinks {names}: {reason}",
+            hint="Give the file sink a path, or pass Context(run_store=RunStore(connection=...)).",
+            origin=__name__,
+        )
+        return found, None, [skipped]
+
+    def _engine_sink_builders(self, store: RunStoreLocation | None) -> dict[str, SinkBuilder]:
+        """The builders of the sinks the engine builds itself: ``file`` and ``run_store``.
+
+        A ``file`` sink writes under its ``path``, else the Run Store's run
+        files; an ``abfss://``, relative or ``/lakehouse/…`` path is written
+        through Hadoop (:func:`~weevr.telemetry.sinks.remote_files.run_files_target`).
+
+        Args:
+            store: The project's Run Store; ``None`` when no sink left to
+                build needs it (:meth:`_run_store_sinks`).
+        """
+        spark = self._spark
+
+        def _file(name: str, declaration: SinkDeclaration) -> TelemetrySink:
+            """A file sink at its path, else under the Run Store's run files."""
+            path = declared_path(declaration) or _required(store).run_files
+            folder, writer = run_files_target(spark, path)
+            level = declaration.level or LogLevel.STANDARD
+            return FileSink(folder, name=name, level=level, writer=writer)
+
+        def _run_store(name: str, declaration: SinkDeclaration) -> TelemetrySink:
+            """A run_store sink over the project's Run Store."""
+            level = declaration.level or LogLevel.STANDARD
+            return RunStoreSink(spark, _required(store), name=name, level=level)
+
+        return {"file": _file, "run_store": _run_store}
 
     def _run_attributes(
         self, correlation_id: str | None = None, environment: RunEnvironment | None = None
@@ -1259,8 +1339,8 @@ class Context:
         except ConfigError as exc:
             errors.extend(diagnostics_of([exc]))
         self._apply_effective_log_level(loaded)
-        dispatch = self._join_declared_sinks(loaded, dispatch)
-        redaction_off = self._use_redaction(loaded, dispatch)
+        dispatch, files_skipped = self._join_declared_sinks(loaded, dispatch)
+        run_warnings = [*self._use_redaction(loaded, dispatch), *files_skipped]
         self._start_run(loaded, environment, dispatch)
         try:
             result = self._run_validate(loaded, errors, unused_warps, warp_check_skipped)
@@ -1273,7 +1353,7 @@ class Context:
                 diagnostics=[*errors, *loaded.diagnostics, *unused_warps],
                 run_diagnostics=[*failure_diagnostics(exc), *warp_check_skipped],
             )
-        _add_run_warnings(result, redaction_off)
+        _add_run_warnings(result, run_warnings)
         return result
 
     def _param_manifest(self, path: str | Path) -> ParamManifest | None:
@@ -1322,6 +1402,7 @@ class Context:
         validation_errors.extend(
             d.message for d in source_errors if d.severity is not Severity.INFO
         )
+        diagnostics.extend(self._run_store_diagnostics())
 
         failed = any(d.is_error for d in diagnostics)
         return RunResult(
@@ -1337,6 +1418,37 @@ class Context:
                 loaded.document.connection_bindings, self._session_seed()
             ),
         )
+
+    def _run_store_diagnostics(self) -> list[Diagnostic]:
+        """Warn (``S201``) when the project's own Run Store schema holds another project's runs.
+
+        Only a ``per_project`` store is checked: a ``shared`` one holds many
+        projects by design. A store that can't be resolved or read is left
+        to the run that writes it.
+
+        Returns:
+            ``[S201]`` naming up to five foreign project ids, else nothing.
+        """
+        try:
+            store = self.run_store
+            if store is None or store.layout != "per_project":
+                return []
+            foreign = foreign_project_ids(self._spark, store)
+        except Exception as exc:
+            logger.warning("Run Store history could not be checked: %s", failure_reason(exc))
+            return []
+        if not foreign:
+            return []
+        return [
+            diagnostic(
+                "S201",
+                f"The Run Store schema '{store.schema}' of project '{store.project_name}' "
+                f"already holds execution history of other projects: {', '.join(foreign)}",
+                expected=foreign,
+                hint="Give this project its own run_store.schema, or use layout: shared.",
+                origin=__name__,
+            )
+        ]
 
     def _source_existence_diagnostics(self, threads: dict[str, Thread]) -> list[Diagnostic]:
         """Check that all sources referenced by threads exist, as coded diagnostics.
@@ -1953,6 +2065,24 @@ def _add_run_warnings(result: RunResult, found: Sequence[Diagnostic]) -> None:
         )
     else:
         result.add_run_diagnostics(*found)
+
+
+def _writes_to_run_store(declaration: SinkDeclaration) -> bool:
+    """Whether a declared sink writes to the Run Store: ``run_store``, or ``file`` with no path."""
+    if declaration.type == "run_store":
+        return True
+    return declaration.type == "file" and declared_path(declaration) is None
+
+
+def _required(store: RunStoreLocation | None) -> RunStoreLocation:
+    """``store``, which a sink being built needs.
+
+    Raises:
+        RuntimeError: There is none (the sink should have been left out).
+    """
+    if store is None:
+        raise RuntimeError("No Run Store was resolved for this run")
+    return store
 
 
 def _collects(loaded: LoadedConfig, dispatch: SinkDispatcher | None) -> bool:
