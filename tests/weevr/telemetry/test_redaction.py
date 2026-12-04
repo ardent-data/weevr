@@ -219,6 +219,40 @@ class TestRedactor:
         assert redactor.redact(None) is None
         assert redactor.redact(True) is True
 
+    def test_credentials_written_inside_a_string_are_masked(self) -> None:
+        redactor = Redactor(secrets=SecretRegistry())
+        out = redactor.redact(
+            {"url": "jdbc:mysql://h/db?user=u&password=pw1", "n": ["https://u:pw2@h"]}
+        )
+        assert out == {
+            "url": f"jdbc:mysql://h/db?user=u&password={REDACTED}",
+            "n": [f"https://u:{REDACTED}@h"],
+        }
+        assert redactor.mask("Server=s;Pwd=pw3") == f"Server=s;Pwd={REDACTED}"
+
+    def test_a_known_secret_is_masked_before_the_value_pass(self) -> None:
+        redactor = Redactor(secrets=SecretRegistry([SECRET]))
+        assert redactor.mask(f"Password={SECRET};x=1") == f"Password={REDACTED};x=1"
+
+    def test_disabled_redactor_keeps_written_credentials(self) -> None:
+        redactor = Redactor(enabled=False, secrets=SecretRegistry())
+        assert redactor.mask("Password=pw") == "Password=pw"
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Server=s;Password='a b';Db=d -Dpassword=x https://u:p@h?sig=abc&Pwd=\"q",
+            'Password="unterminated a;b',
+            f"code = '{SECRET}'",
+            "password='it''s' x",
+            "filter: \"token = 'a''b' and apikey=k\"",
+        ],
+    )
+    def test_masking_twice_changes_nothing_more(self, text: str) -> None:
+        redactor = Redactor(secrets=SecretRegistry([SECRET]))
+        once = redactor.mask(text)
+        assert redactor.mask(once) == once
+
 
 class TestRedactionForRun:
     def test_on_by_default_with_no_diagnostic(self) -> None:
@@ -289,6 +323,30 @@ class TestMaskEmbeddedSecrets:
             ('-Dpassword="hun;ter2" -Dx=1', f"-Dpassword={REDACTED} -Dx=1"),
             ("Server=s;Password = 'x;y';Db=d", f"Server=s;Password = {REDACTED};Db=d"),
             ('Server=s;Pwd="a b;c";Db=d', f"Server=s;Pwd={REDACTED};Db=d"),
+            ('Password="unterminated a;b', f"Password={REDACTED};b"),
+            ("Password='unterminated a b", f"Password={REDACTED}"),
+            ("x?Password='open a&b=1", f"x?Password={REDACTED}&b=1"),
+            ('-Dpassword="open a b', f"-Dpassword={REDACTED}"),
+            ("-Dpassword='open a;b", f"-Dpassword={REDACTED};b"),
+            ('AccountKey="open k;EndpointSuffix=net', f"AccountKey={REDACTED};EndpointSuffix=net"),
+            ("SharedAccessKey='open k k", f"SharedAccessKey={REDACTED}"),
+            ('-Dx="open -Dpassword=pw', f'-Dx="open -Dpassword={REDACTED}'),
+            ("password='it''s' x", f"password={REDACTED} x"),
+            ('Pwd="say ""hi""";Db=d', f"Pwd={REDACTED};Db=d"),
+            ("password = 'x'", f"password = {REDACTED}"),
+            ("a = 1 AND password = 'x'", f"a = 1 AND password = {REDACTED}"),
+            ("filter: \"password = 'x'\"", f'filter: "password = {REDACTED}"'),
+            ("connect(user='u',password='x')", f"connect(user='u',password={REDACTED})"),
+            ("connect(password='x')", f"connect(password={REDACTED})"),
+            ("'password=x'", f"'password={REDACTED}"),
+            ("a=1 passwd=x", f"a=1 passwd={REDACTED}"),
+            ("a=1 secret=x;b=2", f"a=1 secret={REDACTED};b=2"),
+            ("https://h/p?token=abc&x=1", f"https://h/p?token={REDACTED}&x=1"),
+            ("a=1 api_key='k k'", f"a=1 api_key={REDACTED}"),
+            ("a=1 ApiKey = k", f"a=1 ApiKey = {REDACTED}"),
+            ("a=1 client_secret=x;b=2", f"a=1 client_secret={REDACTED};b=2"),
+            ("a=1 my_token=x", f"a=1 my_token={REDACTED}"),
+            ("spark.ssl.password=pw", f"spark.ssl.password={REDACTED}"),
         ],
     )
     def test_masks_the_secret_part(self, text: str, expected: str) -> None:
@@ -307,6 +365,11 @@ class TestMaskEmbeddedSecrets:
             "design=signature",
             "Passwords=1",
             "a=1;Password_policy=on",
+            "tokens=3",
+            "secretary=x",
+            "token_count=2",
+            "a=1 mypassword=x",
+            "max_tokens = 5, secrets_scope=s",
             "Keyword=1",
             "Endpoint=sb://ns/;SharedAccessKeyName=root",
         ],
@@ -324,8 +387,34 @@ class TestMaskEmbeddedSecrets:
             "-Dpassword='" * 10_000,
             ";" * 140_000,
             "https://" + "u" * 140_000 + ":",
+            'Password="' * 15_000,
+            "Pwd='" + "a " * 70_000,
+            'AccountKey="' + "k" * 140_000,
+            '-Dx="' * 30_000,
+            "-Dx='" + " -Dy=" * 25_000,
+            "Password='" + "''" * 70_000,
+            "Password='a'' " * 10_000,
+            '(token="' + '""' * 70_000,
+            "(" * 70_000 + "secret=",
         ],
-        ids=["spaces", "options", "schemes", "segments", "quotes", "semicolons", "userinfo"],
+        ids=[
+            "spaces",
+            "options",
+            "schemes",
+            "segments",
+            "quotes",
+            "semicolons",
+            "userinfo",
+            "unterminated-segments",
+            "unterminated-password",
+            "unterminated-key",
+            "unterminated-options",
+            "unterminated-option-rescan",
+            "doubled-quotes",
+            "doubled-quote-segments",
+            "doubled-double-quotes",
+            "parentheses",
+        ],
     )
     def test_long_adversarial_input_is_quick(self, text: str) -> None:
         started = time.perf_counter()

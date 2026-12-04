@@ -20,6 +20,11 @@ mask a value with :data:`REDACTED`:
    masked wherever it occurs in a string — whole, or inside a longer one such
    as a step expression or an error message. Sources that know a value is
    secret register it; :data:`KNOWN_SECRETS` is the process-wide registry.
+   Then credentials written inside a string are masked by their shape
+   (:func:`mask_embedded_secrets`): a ``password=`` pair, a URL's password,
+   a connection string's key. A :class:`Redactor` applies both to every
+   string it touches, so every record, ``telemetry.json`` and the run
+   summary get them.
 
 Turning redaction off takes an explicit switch
 (:func:`redaction_for_run` with ``redact=False``), which raises the E123
@@ -133,8 +138,15 @@ def is_sensitive_name(name: str) -> bool:
     return any(_is_sensitive_word(word) for word in _words(name))
 
 
-_QUOTED = r""""[^"]*"|'[^']*'"""
-"""A single- or double-quoted value, delimiters inside it included."""
+_QUOTED = r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|["'][^;&]*"""
+"""A single- or double-quoted value, delimiters inside it included.
+
+A doubled quote inside the value is an escaped quote, as in SQL
+(``'it''s'``), and does not end it.
+
+A quote that never closes runs to the next ``;`` or ``&``, or to the end of
+the text, so a value whose closing quote is missing is still masked whole.
+"""
 
 _OPTION = re.compile(
     r"(?P<lead>(?:-D|--conf[ =])(?P<name>[^\s=]{1,256})=)(?P<value>" + _QUOTED + r"|\S*)"
@@ -152,10 +164,28 @@ _KEY_SEGMENT = re.compile(
 )
 """A key or signature segment of a ``;``-separated connection string."""
 
-_PASSWORD = re.compile(
-    r"(?i)(?P<lead>(?:^|(?<=[;?&\s]))(?:Password|Pwd)\s*=\s*)(?P<value>" + _QUOTED + r"|[^;&\s]*)"
+CREDENTIAL_WORDS: tuple[str, ...] = (
+    "password",
+    "pwd",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
 )
-"""A ``password=`` or ``pwd=`` pair: a connection-string segment, a query parameter or a word."""
+"""Words that, written as ``<word>=<value>`` in free text, mark the value as a credential."""
+
+_CREDENTIAL_PAIR = re.compile(
+    r"(?i)(?P<lead>(?:^|(?<=[;?&\s\"'(,_.]))(?:"
+    + "|".join(CREDENTIAL_WORDS)
+    + r")\s*=\s*)(?P<value>"
+    + _QUOTED
+    + r"|[^;&\s]*)"
+)
+"""A ``<credential word>=<value>`` pair: a connection-string segment, a query
+parameter, an argument, a word, or a comparison inside an expression. The word
+may end a dotted or underscored name (``client_secret=``, ``spark.ssl.password=``);
+a longer word (``tokens=``, ``token_count=``) is not a match."""
 
 _SAS_SIGNATURE = re.compile(r"(?i)(?P<lead>[?&]sig=)(?P<value>[^&;\s]*)")
 """The ``sig`` query parameter of a shared access signature."""
@@ -167,8 +197,15 @@ def _masked(match: re.Match[str]) -> str:
 
 
 def _masked_option(match: re.Match[str]) -> str:
-    """An option token with its value masked when its name is sensitive."""
-    return _masked(match) if is_sensitive_name(match["name"]) else match[0]
+    """An option token with its value masked when its name is sensitive.
+
+    The value of an option whose name is not sensitive is scanned again, so
+    a quoted value cannot hide a sensitive option written inside it. Nesting
+    is bounded: a quoted value holds no quote of its own kind.
+    """
+    if is_sensitive_name(match["name"]):
+        return _masked(match)
+    return match["lead"] + _OPTION.sub(_masked_option, match["value"])
 
 
 def mask_embedded_secrets(text: str) -> str:
@@ -182,13 +219,23 @@ def mask_embedded_secrets(text: str) -> str:
     - the password of ``scheme://user:password@host``;
     - the ``SharedAccessKey``, ``SharedAccessSignature`` and ``AccountKey``
       segments of a ``;``-separated connection string;
-    - a ``Password=`` or ``Pwd=`` pair after a ``;``, ``?``, ``&`` or
-      whitespace, or at the start: a connection-string segment, a query
-      parameter (``jdbc:…?user=u&password=…``) or a ``key=value`` word;
+    - a ``<word>=<value>`` pair whose word is one of
+      :data:`CREDENTIAL_WORDS` (``password``, ``pwd``, ``passwd``,
+      ``secret``, ``token``, ``api_key``, ``apikey``), at the start or
+      after a ``;``, ``?``, ``&``, whitespace, a quote, ``(`` or ``,``:
+      a connection-string segment, a query parameter
+      (``jdbc:…?user=u&password=…``), a function argument, a
+      ``key=value`` word or a comparison in an expression
+      (``password = 'x'``). The word must stand whole: ``tokens=3`` and
+      ``mypassword=x`` are left alone;
     - the ``sig`` query parameter of a shared access signature.
 
     An option's or segment's value may be single- or double-quoted, with
-    spaces and ``;`` inside; the quotes are masked with it.
+    spaces and ``;`` inside, and a doubled quote inside it is an escaped
+    quote; the quotes are masked with it. A quote that never closes masks
+    up to the next ``;`` or ``&``, or to the end.
+
+    Masking is idempotent: a masked text masks to itself.
 
     Every pattern's repetition is bounded or stops at a delimiter, so
     masking stays linear in the length of ``text``.
@@ -200,10 +247,12 @@ def mask_embedded_secrets(text: str) -> str:
         ``text`` with each secret part replaced by :data:`REDACTED`; the
         rest unchanged.
     """
+    if "=" not in text and "@" not in text:
+        return text  # every shape needs one of them
     text = _OPTION.sub(_masked_option, text)
     text = _USERINFO.sub(_masked, text)
     text = _KEY_SEGMENT.sub(_masked, text)
-    text = _PASSWORD.sub(_masked, text)
+    text = _CREDENTIAL_PAIR.sub(_masked, text)
     return _SAS_SIGNATURE.sub(_masked, text)
 
 
@@ -327,7 +376,11 @@ class Redactor:
         return self._secrets
 
     def mask(self, text: str) -> str:
-        """Mask the known secrets inside one string.
+        """Mask the known secrets, then the credentials written inside one string.
+
+        Known secrets go first (:meth:`SecretRegistry.mask`), then the value
+        pass (:func:`mask_embedded_secrets`): every string a redactor
+        touches gets both.
 
         Args:
             text: Any string.
@@ -335,14 +388,16 @@ class Redactor:
         Returns:
             The masked string, or ``text`` when redaction is off.
         """
-        return self._secrets.mask(text) if self._enabled else text
+        if not self._enabled:
+            return text
+        return mask_embedded_secrets(self._secrets.mask(text))
 
     def redact(self, value: Any) -> Any:
         """Redact a JSON-like value: strings, numbers, mappings and sequences.
 
         Mapping values under a sensitive key are replaced whole (``None``
-        stays ``None``); keys and every other string have their known
-        secrets masked. Tuples come back as lists.
+        stays ``None``); keys and every other string are masked
+        (:meth:`mask`). Tuples come back as lists.
 
         Args:
             value: The value.
@@ -354,7 +409,7 @@ class Redactor:
         if not self._enabled:
             return value
         if isinstance(value, str):
-            return self._secrets.mask(value)
+            return self.mask(value)
         if isinstance(value, Mapping):
             return {
                 self.mask(str(key)): self.redact_named(str(key), item)

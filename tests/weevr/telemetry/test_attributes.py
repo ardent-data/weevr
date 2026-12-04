@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections.abc
 import json
+import time
 import types
 import typing
 from datetime import UTC, datetime
@@ -533,3 +534,108 @@ class TestCapStringBoundary:
         out = cap_string(text)
         assert out != text
         assert len(out.encode("utf-8")) <= MAX_STRING_BYTES
+
+
+# ---------------------------------------------------------------------------
+# Credentials written inside emitted text
+# ---------------------------------------------------------------------------
+
+EMBEDDED = "Pw-embedded-4417"
+"""A credential no registry knows: only the value pass can mask it."""
+
+JDBC_URL = f"jdbc:sqlserver://h:1433;database=d;user=u;password={EMBEDDED};encrypt=true"
+CONNECTION_ERROR = (
+    "cannot open 'DefaultEndpointsProtocol=https;AccountName=a;"
+    f"AccountKey={EMBEDDED};EndpointSuffix=core.windows.net'"
+)
+USERINFO_TEXT = f"fetch failed: https://u:{EMBEDDED}@h/path"
+
+
+def _embedded_tree() -> RunTelemetry:
+    step = StepRecord.planned(0, _filter_step("a = 1"))
+    settings = step.settings | {"url": JDBC_URL}
+    span = ExecutionSpan(
+        trace_id=TRACE,
+        span_id="1" * 16,
+        name="thread:t",
+        start_time=T0,
+        end_time=T1,
+        events=[
+            SpanEvent(name="error", timestamp=T0, attributes={"weevr.event.message": USERINFO_TEXT})
+        ],
+        status_message=CONNECTION_ERROR,
+    )
+    thread = ThreadNode(
+        span=span,
+        steps=[step.model_copy(update={"settings": settings})],
+        error=CONNECTION_ERROR,
+        diagnostics=[_diagnostic(USERINFO_TEXT)],
+        status="failure",
+    )
+    weave = WeaveNode(
+        span=ExecutionSpan(trace_id=TRACE, span_id="2" * 16, name="weave:w", start_time=T0),
+        threads={"t": thread},
+        status="failure",
+    )
+    return RunTelemetry(trace_id=TRACE, root=weave)
+
+
+class TestEmbeddedSecretsInEmittedText:
+    def test_a_step_setting_and_a_body_are_masked_in_the_json_line(self) -> None:
+        step = _step_record(f"url = '{JDBC_URL}'", {"url": JDBC_URL})
+        log = TelemetryRecord.create(
+            EventName.LOG, {"weevr.log.logger": "weevr"}, body=CONNECTION_ERROR
+        )
+        for built in (step, log):
+            line = to_json_line(apply_record_rules(built, redactor=_redactor()))
+            assert EMBEDDED not in line
+            assert REDACTED in line
+
+    def test_a_diagnostic_record_is_masked(self) -> None:
+        record = TelemetryRecord.from_diagnostic(_diagnostic(USERINFO_TEXT))
+        line = to_json_line(apply_record_rules(record, redactor=_redactor()))
+        assert EMBEDDED not in line
+
+    def test_no_credential_reaches_telemetry_json(self) -> None:
+        tree = _embedded_tree()
+        assert EMBEDDED in tree.model_dump_json()
+        out = apply_document_rules(tree, redactor=_redactor())
+        assert EMBEDDED not in out.model_dump_json()
+        thread = out.root.threads["t"]  # type: ignore[union-attr]
+        assert thread.steps[0].settings["url"].startswith("jdbc:sqlserver://h:1433;")
+        assert thread.span.events[0].attributes["weevr.event.message"].startswith("fetch failed")
+
+    def test_no_credential_reaches_the_run_summary(self) -> None:
+        summary = RunSummary.from_telemetry(_embedded_tree(), config_name="w", config_kind="weave")
+        assert EMBEDDED in summary.model_dump_json()
+        out = apply_document_rules(summary, redactor=_redactor())
+        assert EMBEDDED not in out.model_dump_json()
+
+    def test_ordinary_text_is_unchanged(self) -> None:
+        text = "cannot resolve column 'amount' in a = 1; see https://host.example/docs?x=1"
+        record = TelemetryRecord.create(EventName.LOG, {"weevr.log.logger": "weevr"}, body=text)
+        assert apply_record_rules(record, redactor=_redactor()).body == text
+
+    def test_redaction_off_keeps_the_credential(self) -> None:
+        out = apply_document_rules(_embedded_tree(), redactor=_redactor(enabled=False))
+        assert EMBEDDED in out.model_dump_json()
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            "Password=" * 15_000,
+            "Pwd='" * 25_000,
+            "https://" + "u" * 140_000 + ":",
+            '-Dx="' + " -Dy=" * 25_000,
+        ],
+        ids=["segments", "unterminated-quotes", "userinfo", "options"],
+    )
+    def test_a_long_adversarial_error_is_quick(self, error: str) -> None:
+        tree = _embedded_tree()
+        thread = tree.root.threads["t"]  # type: ignore[union-attr]
+        root = tree.root.model_copy(
+            update={"threads": {"t": thread.model_copy(update={"error": error})}}
+        )
+        started = time.perf_counter()
+        apply_document_rules(tree.model_copy(update={"root": root}), redactor=_redactor())
+        assert time.perf_counter() - started < 1.0
