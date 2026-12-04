@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -412,14 +413,7 @@ class TestRunResult:
         )
         with pytest.raises(AttributeError):
             result.warnings = ["x"]  # type: ignore[misc]
-        with pytest.raises(TypeError):
-            RunResult(
-                status="success",
-                mode=ExecutionMode.EXECUTE,
-                config_type="thread",
-                config_name="t",
-                warnings=["x"],  # type: ignore[call-arg]
-            )
+        assert "warnings" not in inspect.signature(RunResult).parameters
 
     def test_summary_lists_error_diagnostics_outside_validate(self) -> None:
         result = RunResult(
