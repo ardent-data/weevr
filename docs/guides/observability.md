@@ -558,8 +558,10 @@ for thread in summary.threads:
         print(thread.path, thread.error.code, thread.error.message)
 ```
 
-`sink_errors` and `artifacts` are reserved: always `0` and empty until
-later 2.0 prereleases add telemetry sinks and run artifacts.
+`sink_errors` counts the telemetry sinks passed to `Context(sinks=[...])`
+that raised during the run; each is also reported as `E120` on the run's
+root, and the run's status is unchanged. `artifacts` is reserved: empty
+until a later 2.0 prerelease adds run artifacts.
 
 The summary carries `version: "1"`. Its JSON Schema is published as
 [`run-summary.json`](../reference/json-schema.md), and the full tree has one
