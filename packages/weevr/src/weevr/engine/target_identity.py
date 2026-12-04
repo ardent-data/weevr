@@ -25,12 +25,15 @@ never an error.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterator
 
 from pyspark.sql import SparkSession
 
 from weevr.config.connection_registry import ConnectionRegistry
+from weevr.config.document import ResolvedDocument
 from weevr.config.paths import resolve_fuse_path
 from weevr.delta import is_table_alias
+from weevr.model.thread import Thread
 
 logger = logging.getLogger(__name__)
 
@@ -90,3 +93,52 @@ def resolve_target_identity(
         # tables whose aliases differ only by case would otherwise merge)
         return _normalize_path(location, spark) if location else f"alias:{ref.lower()}"
     return _normalize_path(ref, spark)
+
+
+def _threads(document: ResolvedDocument) -> Iterator[Thread]:
+    """Every thread of a resolved document, depth first."""
+    if isinstance(document.model, Thread):
+        yield document.model
+    for child in document.children.values():
+        yield from _threads(child)
+
+
+def run_target_identities(
+    spark: SparkSession,
+    document: ResolvedDocument,
+    registry_of: Callable[[Thread], ConnectionRegistry],
+) -> set[str]:
+    """The identities of every thread target and enabled export in a run's document.
+
+    A target or export given by metastore alias is also keyed by its
+    case-folded name, so a table named in a different case still matches.
+
+    Args:
+        spark: The Spark session.
+        document: The run's resolved document.
+        registry_of: A thread's connection registry.
+
+    Returns:
+        One identity (:func:`resolve_target_identity`) per destination that
+        resolves, plus a case-folded key per alias.
+    """
+    identities: set[str] = set()
+    for thread in _threads(document):
+        registry = registry_of(thread)
+        for dest in (thread.target, *(thread.exports or ())):
+            if getattr(dest, "enabled", True) is False:
+                continue
+            identity = resolve_target_identity(
+                spark,
+                alias=dest.alias,
+                path=dest.path,
+                connection=dest.connection,
+                table=dest.table,
+                schema_override=dest.schema_override,
+                registry=registry,
+            )
+            if identity is not None:
+                identities.add(identity)
+            if dest.alias and not dest.connection:
+                identities.add(f"alias:{dest.alias.lower()}")
+    return identities

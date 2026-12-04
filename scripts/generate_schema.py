@@ -3,7 +3,7 @@
 
 Exports Thread, Weave, Loom, Warp and Project schemas to docs/schema/ as individual
 JSON files plus a combined weevr.json bundle, and the output-artifact schemas (the
-run summary, the run telemetry tree, the execution history row and the telemetry
+run summary, the run telemetry tree, the execution history row, the delta sink row and the telemetry
 record with its event catalog, as serialized) and the published attribute list (attributes.json) to
 docs/schema/output/.
 
@@ -35,6 +35,7 @@ OUTPUT_MODELS = {
     "run-summary": "weevr.telemetry.summary:RunSummary",
     "telemetry": "weevr.telemetry.tree:RunTelemetry",
     "execution-history": "weevr.telemetry.history:ExecutionHistoryRow",
+    "delta-sink": "weevr.telemetry.delta_row:DeltaSinkRow",
 }
 
 
