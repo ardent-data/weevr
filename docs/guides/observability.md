@@ -17,6 +17,28 @@ output reaches you through its telemetry sinks instead:
   It shows at most 500 lines per run, then a final line counting the
   rest; the run's final status line always shows.
 - The `stdout` sink writes each record as one line of JSON.
+- The `run_store` sink writes each execute run to the project's
+  [Run Store](../reference/project-layout.md): its `run-summary.json`
+  and `telemetry.json` in the run's own folder,
+  `<run files>/<utc-ts>_<run_id>/` (for example
+  `20261204T153012Z_<run_id>`), and one row in the `execution_history`
+  table. A failed run is written too.
+- The `file` sink writes the same two files under its `path`, or under
+  the Run Store's run files when it names none. A `path` may be local,
+  an `abfss://` URI or relative to the default lakehouse (`Files/...`);
+  a `/lakehouse/default/...` path is written by its `abfss://` form, so
+  it works in a Spark Job Definition too.
+
+Both write execute runs only, and each file whole or not at all. Without
+a Run Store (a project held in memory), a `run_store` sink or a `file`
+sink without a `path` is skipped with one `E122` warning. A sink that
+can't write is reported as `E120` and the run's status stands.
+Retention of run files and history rows is left to you. The history
+row's columns are published as
+[`execution-history.json`](../reference/json-schema.md); every row
+carries the project's `id`, and columns are only ever added. Validate
+warns with `S201` when a per-project Run Store schema already holds
+another project's history.
 
 Declare sinks by name under `telemetry.sinks` in `weevr.yaml`, a loom,
 weave or thread, or pass sink objects to `Context(sinks=[...])`:
@@ -558,8 +580,9 @@ for thread in summary.threads:
 
 `sink_errors` counts the telemetry sinks passed to `Context(sinks=[...])`
 that raised during the run; each is also reported as `E120` on the run's
-root, and the run's status is unchanged. `artifacts` is reserved: empty
-until a later 2.0 prerelease adds run artifacts.
+root, and the run's status is unchanged. `artifacts` lists what the
+`file` and `run_store` sinks write for the run: each entry's `kind`
+(`file` or `table`), `name` and `uri`.
 
 The summary carries `version: "1"`. Its JSON Schema is published as
 [`run-summary.json`](../reference/json-schema.md), and the full tree has one
