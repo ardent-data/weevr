@@ -31,8 +31,9 @@ co-locate at install time but ship from different wheels:
   column sets, resources, result, variables); core contributes
   `planner.py` and `formatting.py`.
 * `weevr.telemetry` — engine ships `__init__.py` plus the runtime
-  helpers (`collector.py`, `logging.py`); core contributes the contract
-  types (`results.py`, `span.py`, `trace.py`, `events.py`).
+  helpers (`collector.py`, `dispatch.py`, `run_lifecycle.py`); core
+  contributes the contract types (`record.py`, `results.py`, `span.py`,
+  `tree.py`, ...) and the built-in sinks (`sinks/`).
 
 `weevr.config` is also federated, but the other way around: weevr-core
 ships `__init__.py` and every pure helper, while engine contributes the
@@ -304,6 +305,29 @@ def resolve_thread(name: str, config: dict[str, Any]) -> Thread:
 
 * **Ruff D-series rules** check docstring format and content at lint time.
 * **interrogate** measures docstring coverage across the package. The CI threshold is 90%.
+
+## Logging and log levels
+
+weevr is a library and configures no logging. The `weevr` logger gets a
+`NullHandler` at import and nothing else: never add a handler, call
+`setLevel`, or touch the root logger. Users see a run's output through
+its telemetry sinks, so anything a user should see is a telemetry record
+(a lifecycle event or a coded diagnostic), not a log call.
+
+Each module logs through `logging.getLogger(__name__)`, so every logger
+sits under `weevr` and an application can filter weevr's output by
+logger name.
+
+What belongs at each level:
+
+* **INFO** — nothing new. Run, node and action progress already reaches
+  users as lifecycle records, mirrored to the `weevr.telemetry.records`
+  logger. Do not add INFO log calls that repeat them.
+* **WARNING and ERROR** — a problem the run survives but that no
+  diagnostic reports, such as a telemetry failure that must never fail
+  the run. A problem a user should act on is a diagnostic instead.
+* **DEBUG** — internal detail for whoever is debugging weevr itself:
+  cache decisions, plan choices, repeated failures already logged once.
 
 ## Adding examples
 

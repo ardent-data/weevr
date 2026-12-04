@@ -81,13 +81,16 @@ class TelemetryRun:
         Each sink that raised is reported once as ``E120``: streamed, put on
         the result and on the summary the sinks receive, however much of
         building that summary failed. A sink failing in ``close`` itself
-        reaches the result afterwards.
+        reaches the result afterwards. A run with no sink and no enabled
+        mirror logger (:attr:`SinkDispatcher.active`) has nothing to close.
 
         Args:
             result: The run's result; ``None`` when the run raised.
             error: The exception the run raised, if it did.
         """
         dispatch = self.dispatch
+        if not dispatch.active:
+            return
         streamed: RunSummary | None = None
         try:
             streamed = self._outcome(result, error)
@@ -190,10 +193,13 @@ def open_run(
     """Open a run on ``sinks`` and emit ``run_started``.
 
     The run is named ``name`` (the file's stem) and its kind is read from
-    the file (:func:`run_kind`).
+    the file (:func:`run_kind`). The run opens even without sinks: the
+    sinks its config declares join once it loads
+    (:meth:`SinkDispatcher.add_sinks`), and the records are mirrored to
+    logging.
 
     Args:
-        sinks: The Context's sinks.
+        sinks: The Context's sinks; delivered to before the declared ones.
         location: The config file the run loads.
         name: The run's config name.
         mode: The run mode.
@@ -204,11 +210,9 @@ def open_run(
         engine_version: The engine version.
 
     Returns:
-        The open run; ``None`` without sinks, when the file holds no
-        thread, weave or loom, or when opening failed (logged).
+        The open run; ``None`` when the file holds no thread, weave or
+        loom, or when opening failed (logged).
     """
-    if not sinks:
-        return None
     try:
         kind = run_kind(location)
         if kind is None:
@@ -226,7 +230,7 @@ def open_run(
             project_id=str(project.id) if project is not None else None,
             started_at=datetime.now(UTC),
         )
-        dispatch = SinkDispatcher(sinks, redactor=redactor, trace_id=trace_id)
+        dispatch = SinkDispatcher(sinks, redactor=redactor, trace_id=trace_id, late_sinks=True)
     except Exception as exc:
         logger.error(
             "Telemetry run could not open; the run goes on without sinks: %s",

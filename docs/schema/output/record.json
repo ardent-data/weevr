@@ -582,6 +582,12 @@
           "stability": "stable",
           "description": "Path of the node the problem belongs to."
         },
+        "weevr.diagnostic.node": {
+          "type": "string",
+          "required": false,
+          "stability": "experimental",
+          "description": "Diagnostic.node."
+        },
         "weevr.diagnostic.file": {
           "type": "string",
           "required": false,

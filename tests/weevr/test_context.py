@@ -2007,6 +2007,15 @@ class _Sink:
         """Ignore the summary."""
 
 
+@pytest.fixture
+def _mirror_off():
+    """Turn the records mirror logger off: with no sink, the run then has no consumer."""
+    records = logging.getLogger("weevr.telemetry.records")
+    records.setLevel(logging.CRITICAL + 1)
+    yield
+    records.setLevel(logging.NOTSET)
+
+
 class TestStandaloneTraceGating:
     def _weave_result(self):
         from weevr.engine.result import WeaveResult
@@ -2031,6 +2040,7 @@ class TestStandaloneTraceGating:
         )
 
     @patch("weevr.context.execute_weave")
+    @pytest.mark.usefixtures("_mirror_off")
     def test_standalone_weave_spans_false_creates_no_collector(
         self, mock_weave, tmp_path: Path
     ) -> None:
@@ -2070,6 +2080,7 @@ class TestStandaloneTraceGating:
         assert mock_thread.call_args.kwargs["collector"] is not None
 
     @patch("weevr.context.execute_thread")
+    @pytest.mark.usefixtures("_mirror_off")
     def test_standalone_thread_spans_false_creates_no_collector(
         self, mock_thread, tmp_path: Path
     ) -> None:
@@ -2083,6 +2094,22 @@ class TestStandaloneTraceGating:
         assert result.status == "success"
         assert result.telemetry is None
         assert mock_thread.call_args.kwargs["collector"] is None
+
+    @patch("weevr.context.execute_thread")
+    def test_spans_false_still_reports_to_the_logging_mirror(
+        self, mock_thread, tmp_path: Path
+    ) -> None:
+        """With spans off and no sink, the mirror logger at its default level still listens."""
+        project = _stub_execution_project(tmp_path, thread_extra="telemetry:\n  spans: false\n")
+        mock_thread.return_value = self._thread_result()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+
+        result = ctx.run("threads/stub.thread")
+
+        assert result.telemetry is None
+        collector = mock_thread.call_args.kwargs["collector"]
+        assert collector is not None
+        assert collector.dispatch is not None
 
     @patch("weevr.context.execute_weave")
     def test_spans_false_with_sinks_still_streams(self, mock_weave, tmp_path: Path) -> None:

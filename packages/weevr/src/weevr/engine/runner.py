@@ -33,7 +33,7 @@ from weevr.engine.variables import VariableContext
 from weevr.errors import failure_diagnostics, failure_reason
 from weevr.errors.exceptions import HookError
 from weevr.model.column_set import ColumnSet
-from weevr.model.execution import ExecutionConfig, LogLevel, resolve_effective_execution
+from weevr.model.execution import ExecutionConfig, resolve_effective_execution
 from weevr.model.hooks import HookStep
 from weevr.model.lookup import Lookup
 from weevr.model.loom import Loom
@@ -45,7 +45,6 @@ from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.operations.pipeline._observations import ObservationReader
 from weevr.telemetry.collector import SpanCollector
 from weevr.telemetry.dispatch import SinkDispatcher
-from weevr.telemetry.logging import configure_logging
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import ColumnSetResult
 from weevr.telemetry.span import SpanLink, SpanStatus, generate_trace_id
@@ -967,7 +966,6 @@ def execute_loom(
     weaves: dict[str, Weave],
     threads: dict[str, dict[str, Thread]],
     params: dict[str, Any] | None = None,
-    log_level: LogLevel | None = None,
     document: ResolvedDocument | None = None,
     run_attributes: Mapping[str, str | int | float | bool] | None = None,
     registry: ConnectionRegistry | None = None,
@@ -987,11 +985,6 @@ def execute_loom(
         weaves: Mapping of weave name to :class:`~weevr.model.weave.Weave` config.
         threads: Nested mapping of ``weave_name → thread_name → Thread`` config.
         params: Parameters for condition evaluation at weave and thread levels.
-        log_level: The run's baseline log level. When set, a weave whose
-            effective ``telemetry.level`` differs is applied at that weave's
-            start and restored afterward (weaves execute sequentially, so
-            this is race-free). When None, YAML log levels are suppressed —
-            the caller gave an explicit runtime override.
         document: The loom's resolved config tree, the source of each weave's
             and thread's effective lookups, column sets, variables and
             telemetry settings. Built from ``loom``, ``weaves`` and
@@ -1199,49 +1192,38 @@ def execute_loom(
             weave_spans = loom_spans and weave_telemetry.spans
             weave_collector = _scope_collector(weave_spans, collector, dispatch)
 
-            # Per-weave log-level override, restored in the finally so the
-            # baseline survives weave failures. Suppressed entirely when the
-            # caller passed no baseline (explicit runtime override in force).
-            weave_level = weave_telemetry.level
-            override_level = log_level is not None and weave_level != log_level
-            if override_level:
-                configure_logging(weave_level)
-            try:
-                result = execute_weave(
-                    spark,
-                    plan,
-                    weave_threads,
-                    collector=weave_collector,
-                    parent_span_id=loom_span_id,
-                    thread_conditions=thread_conditions if thread_conditions else None,
-                    params=params,
-                    weave_span_label=weave.qualified_key or weave_name,
-                    pre_steps=list(weave.pre_steps) if weave.pre_steps else None,
-                    post_steps=list(weave.post_steps) if weave.post_steps else None,
-                    lookups=weave_lookups,
-                    variables=merged_variables,
-                    loom_name=loom.name,
-                    weave_name=weave_name,
-                    column_set_defs=merged_column_set_defs,
-                    pre_lookup_meta=build_lookup_meta(loom_lookup_results) or None,
-                    pre_resolved_column_sets={
-                        k: v for k, v in loom_resolved_cs.items() if k not in (weave_cs or {})
-                    }
-                    or None,
-                    pre_column_set_results=[
-                        r for r in loom_cs_results if r.name not in (weave_cs or {})
-                    ]
-                    or None,
-                    pre_cached_lookups=loom_cached_lookup_dfs or None,
-                    effective_lookups=weave_scope.lookups,
-                    thread_scopes=thread_scopes,
-                    registry=weave_registry,
-                    execution=effective_execution,
-                    observation=replace(observation, reader=run_reader),
-                )
-            finally:
-                if override_level and log_level is not None:
-                    configure_logging(log_level)
+            result = execute_weave(
+                spark,
+                plan,
+                weave_threads,
+                collector=weave_collector,
+                parent_span_id=loom_span_id,
+                thread_conditions=thread_conditions if thread_conditions else None,
+                params=params,
+                weave_span_label=weave.qualified_key or weave_name,
+                pre_steps=list(weave.pre_steps) if weave.pre_steps else None,
+                post_steps=list(weave.post_steps) if weave.post_steps else None,
+                lookups=weave_lookups,
+                variables=merged_variables,
+                loom_name=loom.name,
+                weave_name=weave_name,
+                column_set_defs=merged_column_set_defs,
+                pre_lookup_meta=build_lookup_meta(loom_lookup_results) or None,
+                pre_resolved_column_sets={
+                    k: v for k, v in loom_resolved_cs.items() if k not in (weave_cs or {})
+                }
+                or None,
+                pre_column_set_results=[
+                    r for r in loom_cs_results if r.name not in (weave_cs or {})
+                ]
+                or None,
+                pre_cached_lookups=loom_cached_lookup_dfs or None,
+                effective_lookups=weave_scope.lookups,
+                thread_scopes=thread_scopes,
+                registry=weave_registry,
+                execution=effective_execution,
+                observation=replace(observation, reader=run_reader),
+            )
             if not weave_spans:
                 # Spans off: the weave's node is absent from the telemetry tree.
                 result = result.model_copy(update={"telemetry": None})

@@ -78,11 +78,11 @@ from weevr.result import (
 )
 from weevr.telemetry.attributes import apply_document_rules
 from weevr.telemetry.dispatch import SinkDispatcher
-from weevr.telemetry.logging import configure_logging
 from weevr.telemetry.provenance import with_provenance
 from weevr.telemetry.redaction import Redactor, redaction_for_run
 from weevr.telemetry.run_lifecycle import TelemetryRun, open_run
 from weevr.telemetry.sink import TelemetrySink, sink_threshold
+from weevr.telemetry.sinks import build_declared_sinks
 from weevr.telemetry.span import InstrumentationScope, generate_trace_id
 from weevr.telemetry.summary import RunSummary
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
@@ -159,7 +159,9 @@ class Context:
             identified as a thread, weave or loom opens none. A scope whose
             ``telemetry.spans`` is off still streams its node and action
             records; only its spans are not collected. These sinks are
-            added to the ones the config declares in ``telemetry.sinks``.
+            added to the ones the config declares in ``telemetry.sinks``,
+            and receive each record before them. weevr configures no
+            logging handler: without sinks a run prints nothing.
     """
 
     def __init__(
@@ -218,7 +220,6 @@ class Context:
         self._seed_arguments = (workspace, lakehouse)
         self._seed: SessionSeed | None = None
         self._seed_read = False
-        configure_logging(self._log_level)
 
     def _resolve_project_path(
         self,
@@ -318,11 +319,14 @@ class Context:
 
     @property
     def log_level(self) -> LogLevel:
-        """The console (notebook cell) log level of this Context's runs.
+        """The console (notebook cell) log level of the config this Context resolved last.
 
         The first of ``Context(log_level=...)``, the ``WEEVR_LOG_LEVEL``
         environment variable, the last loaded config's effective
-        ``telemetry.level``, and ``standard``.
+        ``telemetry.level``, and ``standard``. It reports, and configures
+        nothing: each run's ``cell`` sink takes its level from that run's
+        config when the run opens it, so runs of different configs on one
+        Context never share a level.
         """
         return self._log_level
 
@@ -412,18 +416,18 @@ class Context:
         return loaded
 
     def _apply_effective_log_level(self, loaded: LoadedConfig) -> None:
-        """Apply the loaded config's effective ``telemetry.level``.
+        """Record the loaded config's effective ``telemetry.level`` as :attr:`log_level`.
 
-        No-op when ``Context(log_level=...)`` or ``WEEVR_LOG_LEVEL`` is in
-        force. The level is the loaded config's own ``telemetry:`` block over
-        the project's, for a thread, weave or loom alike.
+        Nothing else reads it: a run's cell sink takes its level from that
+        run's own config (:meth:`_join_declared_sinks`). No-op when
+        ``Context(log_level=...)`` or ``WEEVR_LOG_LEVEL`` is in force. The
+        level is the loaded config's own ``telemetry:`` block over the
+        project's, for a thread, weave or loom alike.
         """
         if self._level_override is not None:
             return
         effective = loaded.document.telemetry.level
-        if effective != self._log_level:
-            self._log_level = effective
-            configure_logging(effective)
+        self._log_level = effective
 
     def run(
         self,
@@ -543,6 +547,7 @@ class Context:
         # Single application point for the effective YAML log level —
         # before mode dispatch, so all four modes behave identically.
         self._apply_effective_log_level(loaded)
+        dispatch = self._join_declared_sinks(loaded, dispatch)
         redaction_off = self._use_redaction(loaded, dispatch)
         if dispatch is not None:
             dispatch.set_document(loaded.document)
@@ -733,11 +738,9 @@ class Context:
         which reports it as it would without sinks.
 
         Returns:
-            The open run; ``None`` without sinks, when the file names no
-            thread, weave or loom, or when setting up failed.
+            The open run; ``None`` when the file names no thread, weave or
+            loom, or when setting up failed.
         """
-        if not self._sinks:
-            return None
         # A bad path is the run's own error, not a telemetry failure: let it raise as it
         # would without sinks.
         location = self._resolve_config_path(path)
@@ -760,6 +763,62 @@ class Context:
                 exc_info=exc,
             )
             return None
+
+    def _join_declared_sinks(
+        self, loaded: LoadedConfig, dispatch: SinkDispatcher | None
+    ) -> SinkDispatcher | None:
+        """Add the sinks the loaded config declares to the run, after this Context's sinks.
+
+        The sinks are the effective ``telemetry.sinks`` of the config that
+        runs (its own over its parents' and the project's), built fresh for
+        this run (:func:`~weevr.telemetry.sinks.build_declared_sinks`). A
+        ``cell`` sink's level is this run's console level: the override
+        (``Context(log_level=...)`` or ``WEEVR_LOG_LEVEL``), else its own
+        ``level``, else the config's ``telemetry.level``; in that last case,
+        in a loom run, each weave's records show at the weave's own
+        effective ``telemetry.level``. The levels are this run's, read from
+        its resolved document: nothing is shared across runs. Sinks a weave
+        or thread inside the run declares for itself are not added: the run
+        delivers to one sink set, its root config's. A declared type with no
+        sink yet is skipped, with one warning naming every skipped sink.
+        Building them never fails the run.
+
+        Returns:
+            The run's dispatcher for the engine to report to; ``None``
+            without one, or when the run has no sink and no enabled mirror
+            logger (:attr:`SinkDispatcher.active`).
+        """
+        if dispatch is None:
+            return None
+        declared: list[TelemetrySink] = []
+        try:
+            document = loaded.document
+            telemetry = document.telemetry
+            weave_levels = (
+                {name: child.telemetry.level for name, child in document.children.items()}
+                if document.kind == "loom"
+                else {}
+            )
+            declared, skipped = build_declared_sinks(
+                telemetry.sinks,
+                console_level=telemetry.level,
+                console_override=self._level_override,
+                weave_levels=weave_levels,
+            )
+            if skipped:
+                logger.warning(
+                    "Telemetry sinks %s are skipped: their types have no sink in this "
+                    "version; the run goes on without them",
+                    ", ".join(repr(name) for name in skipped),
+                )
+        except Exception as exc:
+            logger.error(
+                "Declared telemetry sinks could not be built; the run goes on without them: %s",
+                failure_reason(exc),
+                exc_info=exc,
+            )
+        dispatch.add_sinks(declared)
+        return dispatch if dispatch.active else None
 
     def _run_attributes(
         self, correlation_id: str | None = None
@@ -1026,9 +1085,6 @@ class Context:
                 run_diagnostics=filter_misses,
             )
 
-        # Baseline for per-weave log-level overrides; None suppresses YAML
-        # levels entirely (explicit Context argument in force).
-        baseline_level = None if self._level_override is not None else self._log_level
         if dispatch is not None:
             dispatch.set_progress_total(sum(len(t) for t in filtered_threads.values()))
         engine_result = execute_loom(
@@ -1037,7 +1093,6 @@ class Context:
             filtered_weaves,
             filtered_threads,
             params=self._params,
-            log_level=baseline_level,
             document=loaded.document,
             run_attributes=self._run_attributes(correlation_id),
             registry=self._registry(loaded.document.effective.connections),
@@ -1119,6 +1174,7 @@ class Context:
         except ConfigError as exc:
             errors.extend(diagnostics_of([exc]))
         self._apply_effective_log_level(loaded)
+        dispatch = self._join_declared_sinks(loaded, dispatch)
         redaction_off = self._use_redaction(loaded, dispatch)
         try:
             result = self._run_validate(loaded, errors, unused_warps, warp_check_skipped)

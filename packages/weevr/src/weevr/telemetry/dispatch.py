@@ -27,6 +27,18 @@ admits are not built at all (:meth:`SinkDispatcher.wants`).
 
 A scope whose ``telemetry.spans`` is off still reports its nodes and actions:
 it runs on a collector of its own whose spans no tree keeps.
+
+Every record delivered is also mirrored to the stdlib logger
+:data:`RECORDS_LOGGER` at the Python level of its severity, with the record's
+attribution on the ``LogRecord`` (:func:`mirror_extra`). weevr attaches only a
+``NullHandler`` to its loggers, so the mirror prints nothing unless the
+application attaches a handler; a logger enabled for a record's level makes
+the dispatcher build it even when no sink wants it.
+
+Sinks a config declares join after the config loads (:meth:`SinkDispatcher.add_sinks`).
+A dispatcher built with ``late_sinks=True`` builds every record until then and
+replays those records to the sinks that join, so they see the run from
+``run_started``.
 """
 
 from __future__ import annotations
@@ -51,6 +63,7 @@ from weevr.telemetry.record import (
     validate_record,
 )
 from weevr.telemetry.sink import RunContextInfo, TelemetrySink, sink_threshold
+from weevr.telemetry.sinks.cell import render_line
 from weevr.telemetry.span import ExecutionSpan, SpanStatus
 from weevr.telemetry.summary import RunSummary
 from weevr.telemetry.tree import (
@@ -68,6 +81,53 @@ if TYPE_CHECKING:
     from weevr.telemetry.redaction import Redactor
 
 logger = logging.getLogger(__name__)
+
+RECORDS_LOGGER = "weevr.telemetry.records"
+"""The stdlib logger every delivered record is mirrored to."""
+
+_records_logger = logging.getLogger(RECORDS_LOGGER)
+
+
+def python_level(severity: SeverityNumber | int) -> int:
+    """The stdlib logging level of an OTel severity number.
+
+    TRACE and DEBUG map to ``DEBUG``; INFO, WARN, ERROR and FATAL to
+    ``INFO``, ``WARNING``, ``ERROR`` and ``CRITICAL``.
+    """
+    if severity >= SeverityNumber.FATAL:
+        return logging.CRITICAL
+    if severity >= SeverityNumber.ERROR:
+        return logging.ERROR
+    if severity >= SeverityNumber.WARN:
+        return logging.WARNING
+    if severity >= SeverityNumber.INFO:
+        return logging.INFO
+    return logging.DEBUG
+
+
+def mirror_extra(record: TelemetryRecord, run_id: str | None) -> dict[str, Any]:
+    """The attributes a mirrored ``LogRecord`` carries for a telemetry record.
+
+    Args:
+        record: The record, as the sinks receive it.
+        run_id: The run's id; the record's trace id when ``None``.
+
+    Returns:
+        ``event_name``, ``trace_id``, ``span_id``, ``run_id``, ``node_path``
+        (``None`` when the record names no node), ``attributes`` (the
+        record's ``weevr.*`` attributes) and ``telemetry_record`` (the record
+        itself).
+    """
+    return {
+        "event_name": record.event_name.value,
+        "trace_id": record.trace_id,
+        "span_id": record.span_id,
+        "run_id": run_id or record.trace_id,
+        "node_path": record.attributes.get("weevr.node.path"),
+        "attributes": dict(record.attributes),
+        "telemetry_record": record,
+    }
+
 
 type NodeKind = Literal["loom", "weave", "thread"]
 type _Node = LoomNode | WeaveNode | ThreadNode
@@ -142,14 +202,24 @@ class SinkDispatcher:
         sinks: The run's sinks, in delivery order.
         redactor: The run's redactor, applied to every record.
         trace_id: The run's trace id, carried by every record.
+        late_sinks: Whether more sinks join later (:meth:`add_sinks`); until
+            they do, every record is built and kept for them.
     """
 
     def __init__(
-        self, sinks: Sequence[TelemetrySink], *, redactor: Redactor, trace_id: str
+        self,
+        sinks: Sequence[TelemetrySink],
+        *,
+        redactor: Redactor,
+        trace_id: str,
+        late_sinks: bool = False,
     ) -> None:
         """Bind the sinks and their thresholds to one run."""
         self._sinks = [(sink, sink_threshold(sink.level)) for sink in sinks]
-        self._floor = min((t for _, t in self._sinks), default=SeverityNumber.FATAL)
+        self._floor = self._lowest_threshold()
+        # Records built before the late sinks join, replayed to them; None once they did.
+        self._before_late: list[TelemetryRecord] | None = [] if late_sinks else None
+        self._run: RunContextInfo | None = None
         self._redactor = redactor
         self._trace_id = trace_id
         self._lock = threading.RLock()
@@ -189,9 +259,64 @@ class SinkDispatcher:
         with self._lock:
             return len(self._failures)
 
+    def _lowest_threshold(self) -> SeverityNumber:
+        """The lowest threshold of the sinks; FATAL without sinks."""
+        return min((t for _, t in self._sinks), default=SeverityNumber.FATAL)
+
+    @property
+    def has_sinks(self) -> bool:
+        """Whether the run has any sink."""
+        return bool(self._sinks)
+
+    @property
+    def active(self) -> bool:
+        """Whether the run has a sink, or the mirror logger is enabled for its warnings.
+
+        WARNING is the lowest level the mirror logs at under Python's default
+        root level, so with no sink and no logging configured the warnings and
+        errors still reach whatever handler the application has on the root
+        logger. Only a dispatcher whose mirror logger was turned off below
+        WARNING (and that has no sink) is inactive: it has nowhere to send
+        records, and the run skips reporting to it.
+        """
+        return self.has_sinks or _records_logger.isEnabledFor(logging.WARNING)
+
     def wants(self, severity: SeverityNumber) -> bool:
-        """Whether any sink's level admits a record of ``severity``."""
-        return severity >= self._floor
+        """Whether a sink, the mirror logger or a sink yet to join wants a ``severity`` record."""
+        return (
+            severity >= self._floor
+            or self._before_late is not None
+            or _records_logger.isEnabledFor(python_level(severity))
+        )
+
+    def add_sinks(self, sinks: Sequence[TelemetrySink]) -> None:
+        """Add sinks to the run: open them and replay the records built so far.
+
+        Ends the wait for late sinks: afterwards records are built only for
+        the sinks, and the mirror, that want them. Call it once, after the
+        config loads, even with no sinks. Each sink is checked as at
+        construction: a sink whose ``level`` is invalid is logged and left out.
+
+        Args:
+            sinks: The sinks, delivered to after the run's existing ones.
+        """
+        with self._lock:
+            replay = self._before_late or []
+            self._before_late = None
+            for sink in sinks:
+                try:
+                    threshold = sink_threshold(sink.level)
+                except Exception as exc:
+                    self._telemetry_failed("add_sinks", exc)
+                    continue
+                index = len(self._sinks)
+                self._sinks.append((sink, threshold))
+                if self._run is not None:
+                    self._call(index, sink, "open", sink.open, self._run)
+                for record in replay:
+                    if record.severity_number >= threshold:
+                        self._call(index, sink, "emit", sink.emit, record)
+            self._floor = self._lowest_threshold()
 
     def set_document(self, document: ResolvedDocument) -> None:
         """Record the run's resolved document; nodes carry its provenance on ``node_started``."""
@@ -240,6 +365,7 @@ class SinkDispatcher:
     def open(self, run: RunContextInfo) -> None:
         """Call every sink's ``open`` with the run's identity."""
         with self._lock:
+            self._run = run
             for index, (sink, _) in enumerate(self._sinks):
                 self._call(index, sink, "open", sink.open, run)
 
@@ -260,6 +386,21 @@ class SinkDispatcher:
             for index, (sink, threshold) in enumerate(self._sinks):
                 if ruled.severity_number >= threshold:
                     self._call(index, sink, "emit", sink.emit, ruled)
+            if self._before_late is not None:
+                self._before_late.append(ruled)
+        # Outside the lock: application handlers may be slow or log back into
+        # weevr. Each thread emits its records in order, so its records reach
+        # the mirror in order too; records of parallel threads may interleave
+        # differently in the mirror than in the sinks.
+        self._mirror_to_logging(ruled)
+
+    def _mirror_to_logging(self, record: TelemetryRecord) -> None:
+        """Log ``record`` to :data:`RECORDS_LOGGER` when that logger is enabled for its level."""
+        level = python_level(record.severity_number)
+        if not _records_logger.isEnabledFor(level):
+            return
+        run_id = self._run.run_id if self._run is not None else None
+        _records_logger.log(level, "%s", render_line(record), extra=mirror_extra(record, run_id))
 
     def _check_shape(self, record: TelemetryRecord) -> None:
         """Log a record's departures from its event's shape: WARNING once per kind, then DEBUG."""
@@ -364,11 +505,15 @@ class SinkDispatcher:
         Each diagnostic is streamed once, however many places hold it (a
         thread's error is on its node and in the run's result). A failure
         building one diagnostic's record is logged and the rest still go.
+        The diagnostics themselves are not changed.
 
         Args:
             found: The diagnostics.
             span_id: The span they were raised under.
-            path: Node path set on a diagnostic that names no node.
+            path: Tree path of the node they belong to, set as each record's
+                ``weevr.node.path``; the diagnostic's own ``node`` stays in
+                ``weevr.diagnostic.node``. ``None`` keeps the diagnostic's
+                node as the path.
         """
         for diag in found:
             self._diagnostic(diag, span_id=span_id, path=path)
@@ -383,7 +528,9 @@ class SinkDispatcher:
         if not self.wants(diagnostic_severity(diag)):
             return
         record = TelemetryRecord.from_diagnostic(diag, trace_id=self._trace_id, span_id=span_id)
-        if path is not None and "weevr.node.path" not in record.attributes:
+        # The node's tree path wins over the diagnostic's own node (a thread's is its file,
+        # e.g. threads/orders.thread), which stays as weevr.diagnostic.node.
+        if path is not None:
             record = record.model_copy(
                 update={"attributes": {**record.attributes, "weevr.node.path": path}}
             )
