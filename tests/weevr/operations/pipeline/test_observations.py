@@ -54,6 +54,14 @@ class _Broken:
         raise RuntimeError("toPyRow failed")
 
 
+class _Exiting:
+    """An observation whose read ends the worker thread with ``SystemExit``."""
+
+    @property
+    def get(self) -> dict[str, Any]:
+        raise SystemExit(1)
+
+
 def _workers() -> int:
     return sum(1 for t in threading.enumerate() if t.name == WORKER_NAME and t.is_alive())
 
@@ -123,6 +131,15 @@ class TestObservationReader:
     def test_read_error_propagates(self) -> None:
         with ObservationReader(timeout=5) as reader, pytest.raises(RuntimeError, match="toPyRow"):
             reader.read(_Broken(), "rows")  # type: ignore[arg-type]
+
+    def test_worker_exit_releases_the_caller(self) -> None:
+        # A long timeout: the caller must be released by the worker, not by waiting it out.
+        reader = ObservationReader(timeout=30)
+        started = time.monotonic()
+        with pytest.raises(ObservationTimeout):
+            reader.read(_Exiting(), "rows")  # type: ignore[arg-type]
+        assert time.monotonic() - started < 5
+        reader.close()
 
     def test_timeouts_leave_at_most_one_parked_worker(self, release: threading.Event) -> None:
         before = _workers()

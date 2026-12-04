@@ -81,11 +81,16 @@ class _SharedWorker:
             error: BaseException | None = None
             try:
                 value = dict(job.observation.get)
-            except BaseException as exc:
+            except Exception as exc:
                 error = exc
-            with self._cond:
-                job.value, job.error, job.done = value, error, True
-                self._cond.notify_all()
+            finally:
+                if value is None and error is None:
+                    # Something beyond Exception (SystemExit) is ending the worker:
+                    # release the waiting caller as a skipped read before it goes.
+                    error = ObservationTimeout("observation read skipped: worker stopped")
+                with self._cond:
+                    job.value, job.error, job.done = value, error, True
+                    self._cond.notify_all()
 
     def read(self, observation: Any) -> dict[str, Any]:
         """Read one observation; see :meth:`ObservationReader.read`."""
