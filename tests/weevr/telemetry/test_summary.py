@@ -95,7 +95,7 @@ class TestIdentity:
         assert summary.duration_ms == 100
         assert summary.error is None
         assert summary.sink_errors == 0
-        assert summary.artifacts == {}
+        assert summary.artifacts == []
 
     def test_tree_values_win_over_keywords(self) -> None:
         summary = _summary(_loom(), source_kind="remote", engine_version="0.0.1", status="failure")

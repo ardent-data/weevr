@@ -2,9 +2,13 @@
 
 A config declares sinks by name under ``telemetry.sinks``
 (:mod:`weevr.model.telemetry`); :func:`build_declared_sinks` turns those
-declarations into sink objects. ``cell`` (:class:`CellSink`) and ``stdout``
-(:class:`StdoutSink`) are built today; a declared type with no sink class yet
-is skipped and its name returned, for the caller to warn about once.
+declarations into sink objects. ``cell`` (:class:`CellSink`), ``stdout``
+(:class:`StdoutSink`) and ``file`` with a ``path`` (:class:`FileSink`) are
+built here; a declaration that can't be built here (a type with no sink class
+here, or a ``file`` sink without a ``path``) is skipped and its name returned,
+for the caller to warn about once. The engine passes ``builders`` for the
+sinks it builds itself: ``run_store``, and ``file`` sinks writing to the Run
+Store or to OneLake.
 """
 
 from __future__ import annotations
@@ -13,12 +17,25 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from weevr.model.execution import LogLevel
-from weevr.model.telemetry import SinkDeclaration
+from weevr.model.telemetry import FileSinkDeclaration, SinkDeclaration
 from weevr.telemetry.sink import TelemetrySink
 from weevr.telemetry.sinks.cell import CellSink
+from weevr.telemetry.sinks.file import FileSink
 from weevr.telemetry.sinks.stdout import StdoutSink
 
-__all__ = ["CellSink", "StdoutSink", "build_declared_sinks"]
+__all__ = [
+    "CellSink",
+    "FileSink",
+    "SinkBuilder",
+    "StdoutSink",
+    "build_declared_sinks",
+    "declared_path",
+]
+
+
+def declared_path(declaration: SinkDeclaration) -> str | None:
+    """The folder a declared ``file`` sink names; ``None`` for any other sink or without one."""
+    return declaration.path if isinstance(declaration, FileSinkDeclaration) else None
 
 
 @dataclass(frozen=True)
@@ -30,7 +47,10 @@ class _ConsoleLevels:
     weaves: Mapping[str, LogLevel]
 
 
-type _Builder = Callable[[str, SinkDeclaration, _ConsoleLevels], TelemetrySink]
+type _Builder = Callable[[str, SinkDeclaration, _ConsoleLevels], TelemetrySink | None]
+
+type SinkBuilder = Callable[[str, SinkDeclaration], TelemetrySink]
+"""Builds the sink of one declaration, from its name and its declaration."""
 
 
 def _cell(name: str, declaration: SinkDeclaration, console: _ConsoleLevels) -> TelemetrySink:
@@ -51,7 +71,15 @@ def _stdout(name: str, declaration: SinkDeclaration, console: _ConsoleLevels) ->
     return StdoutSink(name=name, level=declaration.level or LogLevel.STANDARD)
 
 
-_BUILDERS: Mapping[str, _Builder] = {"cell": _cell, "stdout": _stdout}
+def _file(name: str, declaration: SinkDeclaration, console: _ConsoleLevels) -> TelemetrySink | None:
+    """A file sink writing under its local ``path``; ``None`` (skipped) without one."""
+    path = declared_path(declaration)
+    if path is None:
+        return None
+    return FileSink(path, name=name, level=declaration.level or LogLevel.STANDARD)
+
+
+_BUILDERS: Mapping[str, _Builder] = {"cell": _cell, "stdout": _stdout, "file": _file}
 """The declared sink types that have a sink class, by type."""
 
 
@@ -61,6 +89,7 @@ def build_declared_sinks(
     console_level: LogLevel,
     console_override: LogLevel | None = None,
     weave_levels: Mapping[str, LogLevel] | None = None,
+    builders: Mapping[str, SinkBuilder] | None = None,
 ) -> tuple[list[TelemetrySink], list[str]]:
     """Build the sinks a config declares, in declaration order.
 
@@ -79,18 +108,55 @@ def build_declared_sinks(
             when neither is set.
         weave_levels: In a loom run, each weave's effective
             ``telemetry.level``, by weave name.
+        builders: Builders by sink type that take the place of the ones
+            here, or add types this package has no sink class for.
 
     Returns:
         The sinks built, and the names of the declarations skipped because
-        their type has no sink class yet.
+        they can't be built here.
     """
     console = _ConsoleLevels(console_level, console_override, dict(weave_levels or {}))
     sinks: list[TelemetrySink] = []
     skipped: list[str] = []
+    extra = dict(builders or {})
     for name, declaration in (declarations or {}).items():
-        builder = _BUILDERS.get(declaration.type)
-        if builder is None:
+        sink: TelemetrySink | None = None
+        if declaration.type in extra:
+            sink = extra[declaration.type](name, declaration)
+        elif declaration.type in _BUILDERS:
+            sink = _BUILDERS[declaration.type](name, declaration, console)
+        if sink is None:
             skipped.append(name)
             continue
-        sinks.append(builder(name, declaration, console))
+        sinks.append(sink)
     return sinks, skipped
+
+
+# Federated namespace: weevr.telemetry.sinks splits across two wheels — the
+# Spark-free sinks here in weevr-core (which ships this __init__.py) and the
+# Spark-bound ones (run_store, remote_files) contributed by the weevr engine
+# wheel. In editable workspace installs each wheel's src/ is a separate
+# sys.path entry, so __path__ is extended to pull the engine's contributions
+# into the import-time view. In a real install both wheels' files merge into
+# one site-packages/weevr/telemetry/sinks/ directory and the loop is a no-op.
+# Unlike the other federated packages it doesn't warn when no sibling is
+# found: a core-only install has no engine sinks, and needs none.
+def _extend_namespace_path() -> None:
+    """Append sibling weevr.telemetry.sinks/ directories on sys.path to ``__path__``."""
+    import os.path as osp
+    import sys
+
+    components = __name__.split(".")
+    for entry in sys.path:
+        own_root = (
+            bool(entry) and osp.basename(entry) == "src" and osp.isdir(osp.join(entry, "weevr"))
+        )
+        if not own_root:
+            continue
+        candidate = osp.join(entry, *components)
+        if osp.isdir(candidate) and candidate not in __path__:
+            __path__.append(candidate)
+
+
+_extend_namespace_path()
+del _extend_namespace_path

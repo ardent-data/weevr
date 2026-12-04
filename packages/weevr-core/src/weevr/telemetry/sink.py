@@ -21,6 +21,12 @@ A sink that raises never fails the run: the error is logged once per sink,
 counted in ``RunSummary.sink_errors`` and reported as ``E120`` on the run's
 root; the sink keeps receiving records.
 
+A sink that writes run artifacts (run files, Run Store rows) can also
+implement :class:`RunArtifactSink`: before ``close`` the engine reads its
+``artifacts()`` into ``RunSummary.artifacts`` and hands it the run's finished
+telemetry tree, redacted, through ``receive_telemetry``. Sinks that implement
+only :class:`TelemetrySink` are called exactly as before.
+
 Levels use weevr's log-level vocabulary, each standing for an OTel severity
 threshold (:data:`SINK_LEVEL_SEVERITY`). Lifecycle records and
 ``step_stats`` are INFO (``standard``), ``step_planned`` is DEBUG
@@ -29,7 +35,7 @@ threshold (:data:`SINK_LEVEL_SEVERITY`). Lifecycle records and
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
@@ -37,7 +43,8 @@ from typing import Protocol, runtime_checkable
 from weevr.model.base import FrozenBase
 from weevr.model.execution import LogLevel
 from weevr.telemetry.record import SeverityNumber, TelemetryRecord
-from weevr.telemetry.summary import ConfigKind, RunSummary, SummaryMode
+from weevr.telemetry.summary import ConfigKind, RunArtifact, RunSummary, SummaryMode
+from weevr.telemetry.tree import RunTelemetry
 
 SINK_LEVEL_SEVERITY: Mapping[LogLevel, SeverityNumber] = MappingProxyType(
     {
@@ -174,4 +181,24 @@ class TelemetrySink(Protocol):
 
     def close(self, summary: RunSummary) -> None:
         """Called once, after the run's last record, whatever the run's outcome."""
+        ...
+
+
+@runtime_checkable
+class RunArtifactSink(TelemetrySink, Protocol):
+    """A sink that writes run artifacts, and needs the run's full telemetry tree to do so.
+
+    The engine calls, for such a sink, after ``open`` and the run's records:
+    ``artifacts()`` (listed on ``RunSummary.artifacts``, so the summary
+    names what the sinks write), then ``receive_telemetry(telemetry)``, then
+    ``close(summary)``. A failure in any of them is isolated as in every
+    other phase (``E120``).
+    """
+
+    def artifacts(self) -> Sequence[RunArtifact]:
+        """What the sink writes for the open run; empty when it writes nothing."""
+        ...
+
+    def receive_telemetry(self, telemetry: RunTelemetry | None) -> None:
+        """Called once before ``close`` with the run's redacted tree; ``None`` without one."""
         ...

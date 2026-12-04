@@ -602,6 +602,12 @@ A successful write's row count could not be attributed, so it is reported as unk
 
 A telemetry sink raised; the run went on, and the sink kept receiving records.
 
+### E122
+
+`run-files-skipped` · warning · stable
+
+Run files were not written: the project has no Run Store and the sink names no path.
+
 ### E123
 
 `redaction-disabled` · warning · stable
@@ -812,6 +818,14 @@ A source does not exist at its resolved location.
 `source-probe-failed` · error · stable
 
 A source's existence could not be checked, because probing its location failed.
+
+## S2xx — Delta storage
+
+### S201
+
+`run-store-foreign-project` · warning · stable
+
+The project's own Run Store schema already holds another project's execution history.
 
 ## Removed and renamed keys
 

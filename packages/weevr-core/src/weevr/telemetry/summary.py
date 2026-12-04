@@ -228,6 +228,22 @@ class DiagnosticCounts(_SummaryModel):
     info: int = 0
 
 
+class RunArtifact(_SummaryModel):
+    """One artifact a run wrote: a run file or a Run Store table row.
+
+    Attributes:
+        kind: ``file`` for a run file, ``table`` for a Delta table the run
+            appended a row to.
+        name: The file's name (``run-summary.json``, ``telemetry.json``) or
+            the table's (``execution_history``).
+        uri: Where it is: the file's path or URI, or the table's path.
+    """
+
+    kind: Literal["file", "table"]
+    name: str
+    uri: str
+
+
 class RunSummary(_SummaryModel):
     """A compact, versioned description of one execute run.
 
@@ -263,8 +279,10 @@ class RunSummary(_SummaryModel):
         sink_errors: Telemetry sinks that raised during the run, each
             counted once however often it raised; each is reported as
             ``E120`` on the run's root.
-        artifacts: Where the run's artifacts were written, by artifact name.
-            Reserved: always empty until run artifacts are written.
+        artifacts: The run files and Run Store tables the run's sinks
+            write (:class:`RunArtifact`), in sink order; empty when no sink
+            writes any. Listed before the sinks write them: a sink that
+            fails is reported as ``E120``.
         environment: Where the run ran, on what and as whom; ``None`` when
             not recorded. Experimental.
     """
@@ -291,7 +309,7 @@ class RunSummary(_SummaryModel):
     diagnostics: list[SummaryDiagnostic] = []
     diagnostic_counts: DiagnosticCounts = DiagnosticCounts()
     sink_errors: int = 0
-    artifacts: dict[str, str] = {}
+    artifacts: list[RunArtifact] = []
     environment: RunEnvironment | None = Field(default=None, json_schema_extra=_EXPERIMENTAL)
 
     @classmethod

@@ -586,7 +586,9 @@ class TestDeclaredSinksInARun:
     def test_an_unavailable_sink_type_is_skipped_with_one_warning(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        telemetry = {"sinks": {"driver": {"type": "log4j"}, "store": {"type": "run_store"}}}
+        telemetry = {
+            "sinks": {"driver": {"type": "log4j"}, "store": {"type": "delta", "table": "t"}}
+        }
         ctx = _context(_project(tmp_path, telemetry))
         with caplog.at_level(logging.WARNING, logger="weevr"):
             result = ctx.run("w.weave", mode="plan")

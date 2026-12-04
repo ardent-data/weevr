@@ -912,6 +912,16 @@
       "docs_anchor": "e120"
     },
     {
+      "code": "E122",
+      "name": "run-files-skipped",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Run files were not written: the project has no Run Store and the sink names no path.",
+      "docs_anchor": "e122"
+    },
+    {
       "code": "E123",
       "name": "redaction-disabled",
       "category": "platform",
@@ -1230,6 +1240,16 @@
       "removed_in": null,
       "summary": "A source's existence could not be checked, because probing its location failed.",
       "docs_anchor": "s102"
+    },
+    {
+      "code": "S201",
+      "name": "run-store-foreign-project",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The project's own Run Store schema already holds another project's execution history.",
+      "docs_anchor": "s201"
     }
   ],
   "retired": [],

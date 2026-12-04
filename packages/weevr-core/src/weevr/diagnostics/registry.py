@@ -610,6 +610,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "source-probe-failed",
         "A source's existence could not be checked, because probing its location failed.",
     ),
+    # S2xx — Delta storage
+    _platform_warning(
+        "S201",
+        "run-store-foreign-project",
+        "The project's own Run Store schema already holds another project's execution history.",
+    ),
     # E1xx — execution
     _platform(
         "E101",
@@ -661,11 +667,16 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "rows-written-unknown",
         "A successful write's row count could not be attributed, so it is reported as unknown.",
     ),
-    # E120–E123 belong to the telemetry sinks and output; E121–E122 are reserved.
+    # E120–E123 belong to the telemetry sinks and output; E121 is reserved.
     _platform_warning(
         "E120",
         "sink-failed",
         "A telemetry sink raised; the run went on, and the sink kept receiving records.",
+    ),
+    _platform_warning(
+        "E122",
+        "run-files-skipped",
+        "Run files were not written: the project has no Run Store and the sink names no path.",
     ),
     _platform_warning(
         "E123",
