@@ -431,9 +431,9 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "C494",
         "telemetry-setting-ignored",
         "A thread or weave below the run's root declares a telemetry setting that only a "
-        "wider scope applies: a thread's level, spans, redact, user_identity, spark_conf or "
-        "spark_conf_dump, or a weave's redact, user_identity, spark_conf or spark_conf_dump "
-        "under a loom.",
+        "wider scope applies: a thread's level, spans, redact, user_identity, spark_conf, "
+        "spark_conf_dump or defaults, or a weave's redact, user_identity, spark_conf, "
+        "spark_conf_dump or defaults under a loom.",
     ),
     # P101–P149 — variables and parameters (config/resolver.py)
     _config(
@@ -667,11 +667,17 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "rows-written-unknown",
         "A successful write's row count could not be attributed, so it is reported as unknown.",
     ),
-    # E120–E123 belong to the telemetry sinks and output; E121 is reserved.
+    # E120–E123 belong to the telemetry sinks and output.
     _platform_warning(
         "E120",
         "sink-failed",
         "A telemetry sink raised; the run went on, and the sink kept receiving records.",
+    ),
+    _platform_warning(
+        "E121",
+        "sink-fallback",
+        "The log4j sink found no driver JVM (as under Spark Connect) and wrote to standard "
+        "output instead.",
     ),
     _platform_warning(
         "E122",

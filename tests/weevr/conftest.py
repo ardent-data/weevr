@@ -8,12 +8,27 @@ from pathlib import Path
 import pytest
 from pyspark.sql import SparkSession
 
+from weevr.telemetry import defaults as default_sinks
+
 # PySpark workers must run the test runner's interpreter. Overwrite, not
 # setdefault: a shell that exports PYSPARK_PYTHON for one environment (the
 # devcontainer does) would otherwise start workers on the wrong Python when
 # the tests run from another, such as the Runtime 2.0 stack.
 os.environ["PYSPARK_PYTHON"] = sys.executable
 os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+
+
+@pytest.fixture(autouse=True)
+def _no_default_sinks(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run without the invocation's default sinks, unless the test is marked ``default_sinks``.
+
+    Outside a notebook every run would otherwise print JSON lines to stdout
+    and write run files and a history row to the project's Run Store, which
+    most tests neither expect nor want to pay for. Tests of the defaults
+    themselves opt back in with ``@pytest.mark.default_sinks``.
+    """
+    if request.node.get_closest_marker("default_sinks") is None:
+        monkeypatch.setattr(default_sinks, "default_sink_names", tuple)
 
 
 @pytest.fixture(scope="session")

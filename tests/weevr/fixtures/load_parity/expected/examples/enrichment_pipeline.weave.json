@@ -77,6 +77,7 @@
     "qualified_key": "enrichment_pipeline.weave",
     "strict_params": null,
     "telemetry": {
+      "defaults": true,
       "level": "verbose",
       "redact": true,
       "sinks": null,

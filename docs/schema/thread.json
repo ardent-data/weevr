@@ -4451,7 +4451,7 @@
     },
     "TelemetryConfig": {
       "additionalProperties": false,
-      "description": "The ``telemetry:`` block of a project, loom, weave or thread.\n\nAttributes:\n    sinks: Named sink declarations; merged by name across tiers, the\n        nearest winning.\n    level: The console (notebook cell) log level.\n    spans: Whether execution spans are kept in the run's result. Off,\n        span collection still runs to report node and action boundaries\n        to the sinks; spans are not kept in the result.\n    spark_conf: Spark settings recorded with the run, beyond the\n        curated set.\n    spark_conf_dump: Whether every Spark setting is recorded with the\n        run, redacted. ``debug`` records them too.\n    user_identity: Whether the running user is recorded.\n    redact: Whether secrets are masked in telemetry output. ``false`` is\n        an explicit opt-out and warns (``E123``) once per run.",
+      "description": "The ``telemetry:`` block of a project, loom, weave or thread.\n\nAttributes:\n    sinks: Named sink declarations; merged by name across tiers, the\n        nearest winning.\n    level: The console (notebook cell) log level.\n    spans: Whether execution spans are kept in the run's result. Off,\n        span collection still runs to report node and action boundaries\n        to the sinks; spans are not kept in the result.\n    spark_conf: Spark settings recorded with the run, beyond the\n        curated set.\n    spark_conf_dump: Whether every Spark setting is recorded with the\n        run, redacted. ``debug`` records them too.\n    user_identity: Whether the running user is recorded.\n    redact: Whether secrets are masked in telemetry output. ``false`` is\n        an explicit opt-out and warns (``E123``) once per run.\n    defaults: Whether the run keeps the default sinks of its invocation\n        (in a notebook ``cell``, ``log4j`` and ``run_store``; otherwise\n        ``stdout`` and ``run_store``) beside the declared ones. A\n        declared sink of a default's name replaces that default either\n        way.",
       "properties": {
         "sinks": {
           "anyOf": [
@@ -4531,6 +4531,12 @@
           "default": true,
           "description": "Whether secret values are masked in telemetry output. false turns masking off and warns once per run.",
           "title": "Redact",
+          "type": "boolean"
+        },
+        "defaults": {
+          "default": true,
+          "description": "Whether the run keeps the default sinks of its invocation beside the declared ones. A declared sink with a default's name replaces that default either way.",
+          "title": "Defaults",
           "type": "boolean"
         }
       },

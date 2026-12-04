@@ -232,7 +232,8 @@ class SinkDispatcher:
         self._redactor = redactor
         self._trace_id = trace_id
         self._lock = threading.RLock()
-        # By sink position: the sink's name and the class of its first error.
+        # By sink position (negative for a sink that failed to build): its name and the
+        # class of its first error.
         self._failures: dict[int, tuple[str, str]] = {}
         self._reported: set[int] = set()
         self._nodes: dict[str, _NodeEntry] = {}
@@ -302,6 +303,24 @@ class SinkDispatcher:
             or self._before_late is not None
             or _records_logger.isEnabledFor(python_level(severity))
         )
+
+    def sink_build_failed(self, name: str, error: Exception) -> None:
+        """Count a sink that could not be built for this run; it is reported as ``E120``.
+
+        Building is the sink's first step, so its failure counts as a sink
+        error like one in ``open``, ``emit`` or ``close``.
+
+        Args:
+            name: The sink's name.
+            error: What building it raised.
+        """
+        with self._lock:
+            self._failures[-1 - len(self._failures)] = (name, type(error).__name__)
+
+    @property
+    def awaits_sinks(self) -> bool:
+        """Whether sinks are still to join the run (:meth:`add_sinks` not called yet)."""
+        return self._before_late is not None
 
     def add_sinks(self, sinks: Sequence[TelemetrySink]) -> None:
         """Add sinks to the run: open them and replay the records built so far.

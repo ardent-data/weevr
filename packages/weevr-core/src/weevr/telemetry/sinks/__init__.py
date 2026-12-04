@@ -6,22 +6,27 @@ declarations into sink objects. ``cell`` (:class:`CellSink`), ``stdout``
 (:class:`StdoutSink`) and ``file`` with a ``path`` (:class:`FileSink`) are
 built here; a declaration that can't be built here (a type with no sink class
 here, or a ``file`` sink without a ``path``) is skipped and its name returned,
-for the caller to warn about once. The engine passes ``builders`` for the
-sinks it builds itself: ``run_store``, and ``file`` sinks writing to the Run
-Store or to OneLake.
+for the caller to warn about once. A builder that raises costs only its own
+sink: the failure is logged and passed to the caller's ``on_error``. The
+engine passes ``builders`` for the sinks it builds itself: ``run_store``,
+``log4j``, and ``file`` sinks writing to the Run Store or to OneLake.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from weevr.errors import failure_reason
 from weevr.model.execution import LogLevel
 from weevr.model.telemetry import FileSinkDeclaration, SinkDeclaration
 from weevr.telemetry.sink import TelemetrySink
 from weevr.telemetry.sinks.cell import CellSink
 from weevr.telemetry.sinks.file import FileSink
 from weevr.telemetry.sinks.stdout import StdoutSink
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "CellSink",
@@ -90,6 +95,7 @@ def build_declared_sinks(
     console_override: LogLevel | None = None,
     weave_levels: Mapping[str, LogLevel] | None = None,
     builders: Mapping[str, SinkBuilder] | None = None,
+    on_error: Callable[[str, Exception], None] | None = None,
 ) -> tuple[list[TelemetrySink], list[str]]:
     """Build the sinks a config declares, in declaration order.
 
@@ -110,10 +116,12 @@ def build_declared_sinks(
             ``telemetry.level``, by weave name.
         builders: Builders by sink type that take the place of the ones
             here, or add types this package has no sink class for.
+        on_error: Called with a sink's name and the exception when building
+            it raised; the sink is left out and the others are built.
 
     Returns:
         The sinks built, and the names of the declarations skipped because
-        they can't be built here.
+        they can't be built here. A sink whose builder raised is in neither.
     """
     console = _ConsoleLevels(console_level, console_override, dict(weave_levels or {}))
     sinks: list[TelemetrySink] = []
@@ -121,10 +129,24 @@ def build_declared_sinks(
     extra = dict(builders or {})
     for name, declaration in (declarations or {}).items():
         sink: TelemetrySink | None = None
-        if declaration.type in extra:
-            sink = extra[declaration.type](name, declaration)
-        elif declaration.type in _BUILDERS:
-            sink = _BUILDERS[declaration.type](name, declaration, console)
+        try:
+            if declaration.type in extra:
+                sink = extra[declaration.type](name, declaration)
+            elif declaration.type in _BUILDERS:
+                sink = _BUILDERS[declaration.type](name, declaration, console)
+        except Exception as exc:
+            logger.error(
+                "Telemetry sink %r could not be built; the run goes on without it: %s",
+                name,
+                failure_reason(exc),
+                exc_info=exc,
+            )
+            if on_error is not None:
+                try:
+                    on_error(name, exc)
+                except Exception:  # a failing report must not cost the other sinks
+                    logger.exception("Reporting the failure of telemetry sink %r failed", name)
+            continue
         if sink is None:
             skipped.append(name)
             continue

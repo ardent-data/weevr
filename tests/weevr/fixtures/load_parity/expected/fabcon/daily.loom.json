@@ -57,6 +57,7 @@
     "qualified_key": "daily.loom",
     "strict_params": null,
     "telemetry": {
+      "defaults": true,
       "level": "standard",
       "redact": true,
       "sinks": null,

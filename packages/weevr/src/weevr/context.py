@@ -68,7 +68,7 @@ from weevr.model.lookup import Lookup
 from weevr.model.loom import Loom
 from weevr.model.project import Project, RunStore
 from weevr.model.source import Source
-from weevr.model.telemetry import SinkDeclaration
+from weevr.model.telemetry import SinkDeclaration, TelemetryConfig, resolve_effective_telemetry
 from weevr.model.thread import Thread
 from weevr.model.weave import ConditionSpec, Weave
 from weevr.result import (
@@ -78,6 +78,7 @@ from weevr.result import (
     RunResult,
     with_derived_load_warnings,
 )
+from weevr.telemetry import defaults as default_sinks
 from weevr.telemetry.attributes import apply_document_rules
 from weevr.telemetry.context import Attribution, attribution_scope, install_attribution_filter
 from weevr.telemetry.dispatch import SinkDispatcher
@@ -87,6 +88,7 @@ from weevr.telemetry.redaction import Redactor, redaction_for_run
 from weevr.telemetry.run_lifecycle import TelemetryRun, open_run
 from weevr.telemetry.sink import TelemetrySink, identity_attributes, sink_threshold
 from weevr.telemetry.sinks import FileSink, SinkBuilder, build_declared_sinks, declared_path
+from weevr.telemetry.sinks.log4j import Log4jSink, sink_fallback
 from weevr.telemetry.sinks.remote_files import run_files_target
 from weevr.telemetry.sinks.run_store import RunStoreSink, foreign_project_ids
 from weevr.telemetry.span import InstrumentationScope, Resource, generate_trace_id
@@ -165,9 +167,14 @@ class Context:
             identified as a thread, weave or loom opens none. A scope whose
             ``telemetry.spans`` is off still streams its node and action
             records; only its spans are not collected. These sinks are
-            added to the ones the config declares in ``telemetry.sinks``,
-            and receive each record before them. weevr configures no
-            logging handler: without sinks a run prints nothing.
+            added to the ones the config declares in ``telemetry.sinks``
+            and to the invocation's default sinks
+            (:mod:`weevr.telemetry.defaults`: in a notebook ``cell``,
+            ``log4j`` and ``run_store``, otherwise ``stdout`` and
+            ``run_store``), and receive each record before them. A sink
+            named like a default replaces that default; the config's
+            ``telemetry.defaults: false`` turns the defaults off. weevr
+            configures no logging handler: its output goes through sinks.
     """
 
     def __init__(
@@ -532,6 +539,7 @@ class Context:
             error = exc
             raise
         finally:
+            self._join_unloaded_sinks(telemetry_run.dispatch, result)
             telemetry_run.close(result, error, environment.finish())
 
     def _run_mode(
@@ -569,8 +577,8 @@ class Context:
         # Single application point for the effective YAML log level —
         # before mode dispatch, so all four modes behave identically.
         self._apply_effective_log_level(loaded)
-        dispatch, files_skipped = self._join_declared_sinks(loaded, dispatch)
-        run_warnings = [*self._use_redaction(loaded, dispatch), *files_skipped]
+        dispatch, sink_warnings = self._join_declared_sinks(loaded, dispatch)
+        run_warnings = [*self._use_redaction(loaded, dispatch), *sink_warnings]
         self._start_run(loaded, environment, dispatch)
         if dispatch is not None:
             dispatch.set_document(loaded.document)
@@ -831,11 +839,15 @@ class Context:
     def _join_declared_sinks(
         self, loaded: LoadedConfig, dispatch: SinkDispatcher | None
     ) -> tuple[SinkDispatcher | None, list[Diagnostic]]:
-        """Add the sinks the loaded config declares to the run, after this Context's sinks.
+        """Add the default sinks and the ones the loaded config declares to the run.
 
-        The sinks are the effective ``telemetry.sinks`` of the config that
-        runs (its own over its parents' and the project's), built fresh for
-        this run (:func:`~weevr.telemetry.sinks.build_declared_sinks`). A
+        They join after this Context's sinks. The declared sinks are the
+        effective ``telemetry.sinks`` of the config that runs (its own over
+        its parents' and the project's); beside them stay this invocation's
+        default sinks (:mod:`weevr.telemetry.defaults`), unless a declared
+        sink or one of this Context's has a default's name, which replaces
+        it, or ``telemetry.defaults`` is off. All are built fresh for this
+        run (:func:`~weevr.telemetry.sinks.build_declared_sinks`). A
         ``cell`` sink's level is this run's console level: the override
         (``Context(log_level=...)`` or ``WEEVR_LOG_LEVEL``), else its own
         ``level``, else the config's ``telemetry.level``; in that last case,
@@ -847,35 +859,106 @@ class Context:
         sink yet is skipped, with one warning naming every skipped sink.
         ``run_store`` sinks and ``file`` sinks without a ``path`` write to the
         project's Run Store (:meth:`_run_store_sinks`). Building them never
-        fails the run.
+        fails the run: a sink that fails to build is left out and reported
+        as ``E120``, and the others are built. Settings that can't be read
+        give the project's own (:meth:`_project_telemetry`).
 
         Returns:
             The run's dispatcher for the engine to report to (``None``
             without one, or when the run has no sink and no enabled mirror
-            logger, :attr:`SinkDispatcher.active`), and ``[E122]`` when an
-            execute run's files are skipped for want of a Run Store.
+            logger, :attr:`SinkDispatcher.active`), and the run's sink
+            warnings: ``E122`` when an execute run's declared run files are
+            skipped for want of a Run Store, ``E121`` when a ``log4j`` sink
+            writes to standard output.
         """
         if dispatch is None:
             return None, []
-        declared: list[TelemetrySink] = []
-        files_skipped: list[Diagnostic] = []
         try:
-            document = loaded.document
-            telemetry = document.telemetry
-            weave_levels = (
-                {name: child.telemetry.level for name, child in document.children.items()}
-                if document.kind == "loom"
-                else {}
+            telemetry, weave_levels = self._telemetry_settings(loaded)
+        except Exception as exc:
+            logger.error(
+                "The config's telemetry settings could not be read; the run reports to the "
+                "project's sinks and the default ones: %s",
+                failure_reason(exc),
+                exc_info=exc,
             )
-            declarations, store, files_skipped = self._run_store_sinks(
-                telemetry.sinks, dispatch.run.mode if dispatch.run is not None else None
+            telemetry, weave_levels = self._project_telemetry(), {}
+        warnings_ = self._join_sinks(dispatch, telemetry, weave_levels)
+        return (dispatch if dispatch.active else None), warnings_
+
+    @staticmethod
+    def _telemetry_settings(
+        loaded: LoadedConfig,
+    ) -> tuple[TelemetryConfig, dict[str, LogLevel]]:
+        """The loaded config's effective telemetry, and in a loom each weave's level."""
+        document = loaded.document
+        weave_levels = (
+            {name: child.telemetry.level for name, child in document.children.items()}
+            if document.kind == "loom"
+            else {}
+        )
+        return document.telemetry, weave_levels
+
+    def _project_telemetry(self) -> TelemetryConfig:
+        """The project's own effective telemetry: what a run whose config didn't load uses."""
+        return resolve_effective_telemetry(self._project.telemetry)
+
+    def _join_unloaded_sinks(self, dispatch: SinkDispatcher, result: RunResult | None) -> None:
+        """Add the default sinks to a run that ended before its config's sinks joined.
+
+        A run whose config failed to load never reads its ``telemetry``
+        block, so it reports under the project's own (``weevr.yaml``): the
+        project's sinks and this invocation's default sinks, unless the
+        project turns them off or names a sink like one. Its failure still
+        reaches them, and a Run Store that resolves from the project still
+        gets its run files and history row. Warnings go on ``result``, when
+        the run returned one. Never raises.
+        """
+        try:
+            if not dispatch.awaits_sinks:
+                return
+            warnings_ = self._join_sinks(dispatch, self._project_telemetry(), {})
+            if result is not None:
+                _add_run_warnings(result, warnings_)
+        except Exception as exc:
+            logger.error(
+                "Default telemetry sinks could not join; the run goes on without them: %s",
+                failure_reason(exc),
+                exc_info=exc,
             )
-            declared, skipped = build_declared_sinks(
+
+    def _join_sinks(
+        self,
+        dispatch: SinkDispatcher,
+        telemetry: TelemetryConfig,
+        weave_levels: Mapping[str, LogLevel],
+    ) -> list[Diagnostic]:
+        """Build the run's default and declared sinks under ``telemetry`` and add them.
+
+        Returns:
+            ``E122`` and ``E121`` warnings (:meth:`_join_declared_sinks`).
+        """
+        built: list[TelemetrySink] = []
+        warnings_: list[Diagnostic] = []
+        try:
+            declarations, from_defaults = default_sinks.with_defaults(
+                telemetry.sinks,
+                default_sinks.default_sink_names(),
+                enabled=telemetry.defaults,
+                taken=[sink.name for sink in self._sinks],
+            )
+            declarations, store, warnings_ = self._run_store_sinks(
+                declarations,
+                dispatch.run.mode if dispatch.run is not None else None,
+                defaults=from_defaults,
+            )
+            built, skipped = build_declared_sinks(
                 declarations,
                 console_level=telemetry.level,
                 console_override=self._level_override,
                 weave_levels=weave_levels,
                 builders=self._engine_sink_builders(store),
+                on_error=dispatch.sink_build_failed,
             )
             if skipped:
                 logger.warning(
@@ -883,32 +966,44 @@ class Context:
                     "version; the run goes on without them",
                     ", ".join(repr(name) for name in skipped),
                 )
+            fell_back = [s.name for s in built if isinstance(s, Log4jSink) and s.falls_back]
+            if fell_back:
+                warnings_.append(sink_fallback(fell_back))
         except Exception as exc:
             logger.error(
                 "Declared telemetry sinks could not be built; the run goes on without them: %s",
                 failure_reason(exc),
                 exc_info=exc,
             )
-        dispatch.add_sinks(declared)
-        return (dispatch if dispatch.active else None), files_skipped
+        dispatch.add_sinks(built)
+        return warnings_
 
     def _run_store_sinks(
-        self, declarations: Mapping[str, SinkDeclaration] | None, mode: str | None
+        self,
+        declarations: Mapping[str, SinkDeclaration] | None,
+        mode: str | None,
+        *,
+        defaults: frozenset[str] = frozenset(),
     ) -> tuple[dict[str, SinkDeclaration], RunStoreLocation | None, list[Diagnostic]]:
         """The declarations to build, without the Run Store sinks a run without a store can't.
 
         A ``run_store`` sink, or a ``file`` sink without a ``path``, writes
         to the project's Run Store. Without one (an in-memory project, or a
         ``run_store.connection`` that fails to resolve) such sinks are left
-        out; an execute run reports it once as ``E122``.
+        out; an execute run reports it once as ``E122`` when a declared sink
+        was left out. A default sink left out is not reported: ``E122`` is
+        for run files a config asked for, and every in-memory run would
+        otherwise warn. A store that fails to resolve is still logged.
 
         Args:
-            declarations: The effective ``telemetry.sinks``.
+            declarations: The sinks to build: the declared ones and the
+                defaults.
             mode: The run's mode.
+            defaults: The names among ``declarations`` that are default sinks.
 
         Returns:
             The declarations to build, the Run Store when one of them needs
-            it, and ``[E122]`` when an execute run left some out.
+            it, and ``[E122]`` when an execute run left declared ones out.
         """
         found = dict(declarations or {})
         needs_store = [name for name, d in found.items() if _writes_to_run_store(d)]
@@ -919,13 +1014,15 @@ class Context:
             store = self.run_store
         except Exception as exc:
             store, reason = None, f"its Run Store could not be resolved ({failure_reason(exc)})"
+            logger.warning("Telemetry sinks skip the Run Store: %s", reason)
         if store is not None:
             return found, store, []
         for name in needs_store:
             del found[name]
-        if mode != ExecutionMode.EXECUTE.value:
+        declared = [name for name in needs_store if name not in defaults]
+        if mode != ExecutionMode.EXECUTE.value or not declared:
             return found, None, []
-        names = ", ".join(repr(name) for name in needs_store)
+        names = ", ".join(repr(name) for name in declared)
         skipped = diagnostic(
             "E122",
             f"Run files were not written by telemetry sinks {names}: {reason}",
@@ -935,7 +1032,7 @@ class Context:
         return found, None, [skipped]
 
     def _engine_sink_builders(self, store: RunStoreLocation | None) -> dict[str, SinkBuilder]:
-        """The builders of the sinks the engine builds itself: ``file`` and ``run_store``.
+        """The builders of the sinks the engine builds itself: ``file``, ``run_store``, ``log4j``.
 
         A ``file`` sink writes under its ``path``, else the Run Store's run
         files; an ``abfss://``, relative or ``/lakehouse/…`` path is written
@@ -959,7 +1056,11 @@ class Context:
             level = declaration.level or LogLevel.STANDARD
             return RunStoreSink(spark, _required(store), name=name, level=level)
 
-        return {"file": _file, "run_store": _run_store}
+        def _log4j(name: str, declaration: SinkDeclaration) -> TelemetrySink:
+            """A log4j sink on the session's driver JVM."""
+            return Log4jSink(spark, name=name, level=declaration.level or LogLevel.STANDARD)
+
+        return {"file": _file, "run_store": _run_store, "log4j": _log4j}
 
     def _run_attributes(
         self, correlation_id: str | None = None, environment: RunEnvironment | None = None
@@ -1339,8 +1440,8 @@ class Context:
         except ConfigError as exc:
             errors.extend(diagnostics_of([exc]))
         self._apply_effective_log_level(loaded)
-        dispatch, files_skipped = self._join_declared_sinks(loaded, dispatch)
-        run_warnings = [*self._use_redaction(loaded, dispatch), *files_skipped]
+        dispatch, sink_warnings = self._join_declared_sinks(loaded, dispatch)
+        run_warnings = [*self._use_redaction(loaded, dispatch), *sink_warnings]
         self._start_run(loaded, environment, dispatch)
         try:
             result = self._run_validate(loaded, errors, unused_warps, warp_check_skipped)

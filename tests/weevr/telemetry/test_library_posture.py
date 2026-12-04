@@ -124,6 +124,7 @@ class TestNoLoggingConfiguration:
         assert isinstance(weevr_logger.handlers[0], logging.NullHandler)
 
     def test_no_sinks_means_no_output(self, tmp_path: Path, capfd: pytest.CaptureFixture) -> None:
+        """Without sinks (the default sinks are off here) weevr prints nothing itself."""
         ctx = _context(_project(tmp_path))
         ctx.run("w.weave", mode="plan")
         ctx.run("threads/missing.thread", mode="validate")
@@ -453,6 +454,65 @@ class TestDeclaredSinks:
         assert [s.name for s in sinks] == ["nb"]
         assert skipped == ["driver"]
 
+    def test_a_builder_that_raises_leaves_the_others(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config = TelemetryConfig.model_validate(
+            {
+                "sinks": {
+                    "nb": {"type": "cell"},
+                    "history": {"type": "run_store"},
+                    "json": {"type": "stdout"},
+                }
+            }
+        )
+        failed: list[tuple[str, str]] = []
+
+        def _broken(name: str, declaration: Any) -> Any:
+            raise OSError("no such mount")
+
+        with caplog.at_level(logging.ERROR, logger="weevr.telemetry.sinks"):
+            sinks, skipped = build_declared_sinks(
+                config.sinks,
+                console_level=LogLevel.STANDARD,
+                builders={"run_store": _broken},
+                on_error=lambda name, exc: failed.append((name, type(exc).__name__)),
+            )
+        assert [s.name for s in sinks] == ["nb", "json"]
+        assert skipped == []
+        assert failed == [("history", "OSError")]
+        assert [r.levelno for r in caplog.records] == [logging.ERROR]
+
+    def test_a_raising_error_handler_still_leaves_the_others(self) -> None:
+        config = TelemetryConfig.model_validate(
+            {"sinks": {"history": {"type": "run_store"}, "json": {"type": "stdout"}}}
+        )
+
+        def _broken(name: str, declaration: Any) -> Any:
+            raise OSError("no such mount")
+
+        def _handler(name: str, exc: Exception) -> None:
+            raise RuntimeError("handler failed")
+
+        sinks, _ = build_declared_sinks(
+            config.sinks,
+            console_level=LogLevel.STANDARD,
+            builders={"run_store": _broken},
+            on_error=_handler,
+        )
+        assert [s.name for s in sinks] == ["json"]
+
+    def test_a_raising_builder_without_a_handler_is_only_logged(self) -> None:
+        config = TelemetryConfig.model_validate({"sinks": {"history": {"type": "run_store"}}})
+
+        def _broken(name: str, declaration: Any) -> Any:
+            raise OSError("no such mount")
+
+        sinks, skipped = build_declared_sinks(
+            config.sinks, console_level=LogLevel.STANDARD, builders={"run_store": _broken}
+        )
+        assert (sinks, skipped) == ([], [])
+
     def test_none_builds_nothing(self) -> None:
         assert build_declared_sinks(None, console_level=LogLevel.STANDARD) == ([], [])
 
@@ -587,7 +647,10 @@ class TestDeclaredSinksInARun:
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         telemetry = {
-            "sinks": {"driver": {"type": "log4j"}, "store": {"type": "delta", "table": "t"}}
+            "sinks": {
+                "store": {"type": "delta", "table": "t"},
+                "more": {"type": "delta", "table": "u"},
+            }
         }
         ctx = _context(_project(tmp_path, telemetry))
         with caplog.at_level(logging.WARNING, logger="weevr"):
@@ -597,5 +660,5 @@ class TestDeclaredSinksInARun:
             r for r in caplog.records if r.name == "weevr.context" and r.levelno == logging.WARNING
         ]
         assert len(warned) == 1
-        assert "driver" in warned[0].getMessage()
         assert "store" in warned[0].getMessage()
+        assert "more" in warned[0].getMessage()

@@ -708,7 +708,7 @@
       "severity": "warning",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A thread or weave below the run's root declares a telemetry setting that only a wider scope applies: a thread's level, spans, redact, user_identity, spark_conf or spark_conf_dump, or a weave's redact, user_identity, spark_conf or spark_conf_dump under a loom.",
+      "summary": "A thread or weave below the run's root declares a telemetry setting that only a wider scope applies: a thread's level, spans, redact, user_identity, spark_conf, spark_conf_dump or defaults, or a weave's redact, user_identity, spark_conf, spark_conf_dump or defaults under a loom.",
       "docs_anchor": "c494"
     },
     {
@@ -910,6 +910,16 @@
       "removed_in": null,
       "summary": "A telemetry sink raised; the run went on, and the sink kept receiving records.",
       "docs_anchor": "e120"
+    },
+    {
+      "code": "E121",
+      "name": "sink-fallback",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The log4j sink found no driver JVM (as under Spark Connect) and wrote to standard output instead.",
+      "docs_anchor": "e121"
     },
     {
       "code": "E122",

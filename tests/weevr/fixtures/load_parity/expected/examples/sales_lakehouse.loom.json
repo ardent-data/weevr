@@ -49,6 +49,7 @@
     "qualified_key": "sales_lakehouse.loom",
     "strict_params": null,
     "telemetry": {
+      "defaults": true,
       "level": "standard",
       "redact": true,
       "sinks": null,

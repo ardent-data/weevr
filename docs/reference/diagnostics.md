@@ -475,8 +475,8 @@ in memory).
 `telemetry-setting-ignored` · warning · stable
 
 A thread or weave below the run's root declares a telemetry setting that only a wider scope applies:
-a thread's level, spans, redact, user_identity, spark_conf or spark_conf_dump, or a weave's redact,
-user_identity, spark_conf or spark_conf_dump under a loom.
+a thread's level, spans, redact, user_identity, spark_conf, spark_conf_dump or defaults, or a
+weave's redact, user_identity, spark_conf, spark_conf_dump or defaults under a loom.
 
 ## D1xx — Plan and dependencies
 
@@ -601,6 +601,12 @@ A successful write's row count could not be attributed, so it is reported as unk
 `sink-failed` · warning · stable
 
 A telemetry sink raised; the run went on, and the sink kept receiving records.
+
+### E121
+
+`sink-fallback` · warning · stable
+
+The log4j sink found no driver JVM (as under Spark Connect) and wrote to standard output instead.
 
 ### E122
 
