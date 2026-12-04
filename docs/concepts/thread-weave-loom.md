@@ -163,8 +163,8 @@ weaves:
 defaults:
   write:
     mode: merge
-execution:
-  log_level: standard
+telemetry:
+  level: standard
 params:
   run_date:
     name: run_date
@@ -211,7 +211,9 @@ weave, and thread) and loom and weave `variables`.
     The top-level `execution:` block is the exception: declared on the
     loom or weave only, merged field-level between the two, and never
     applied at thread scope. See
-    [Execution Settings](../guides/execution-settings.md).
+    [Execution Settings](../guides/execution-settings.md). The
+    `telemetry:` block cascades too, with its sinks merged by name; see
+    [The telemetry block](../guides/observability.md#the-telemetry-block).
 
 ### Example
 
@@ -221,7 +223,7 @@ direction: down
 loom: Loom — nightly {
   style.fill: "#E3F2FD"
 
-  loom_defaults: "write.mode = overwrite\nlog_level = standard" {
+  loom_defaults: "write.mode = overwrite\ntelemetry.level = standard" {
     style.fill: "#BBDEFB"
   }
 

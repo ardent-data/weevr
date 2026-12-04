@@ -246,6 +246,11 @@ templates, lookups, column sets, and `defaults:` cascade as written here.
 | `column_sets` | As `lookups` | `effective.column_sets` |
 | `variables` | As `lookups`, from loom downward; the project tier rejects `variables:` | `effective.variables` |
 | `params` | Not cascaded as a registry: each scope's declarations bind by name, a nearer declaration shadowing an outer one (see [Params](params.md)) | the `${param.x}` namespace |
+| `telemetry.sinks` | Merge by name, the project outermost: a nearer tier's sink of the same name replaces the outer one whole | `telemetry` on each document node |
+
+The rest of the `telemetry:` block cascades by key: each key takes the
+nearest tier that sets it (see
+[The telemetry block](observability.md#the-telemetry-block)).
 
 Two behaviors follow from the table:
 

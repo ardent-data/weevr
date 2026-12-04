@@ -239,6 +239,23 @@ executor memory, or other Spark properties, configure them through:
 - **Spark session configuration** in notebook `%%configure` cells
 - **Spark Job Definition** configuration for production jobs
 
+### Logs and telemetry
+
+weevr configures no logging and never changes a log4j level. In a
+notebook, a run reports to the cell (`cell` sink), the Spark driver log
+(`log4j` sink) and the Run Store (`run_store` sink); in a Spark Job
+Definition, to standard output (`stdout` sink), which lands in the
+driver's stdout log, and the Run Store. Python output from a notebook
+never reaches the driver logs, so route records to Log Analytics, Event
+Hubs or Azure Storage through the `log4j` sink and a Diagnostic Emitter
+on the Environment.
+
+Two log settings belong to the Environment's Spark properties, not to
+weevr: the driver's log4j level for the `weevr` logger, which must be
+lowered for a `log4j` sink at `verbose` or `debug` to write its lines,
+and the level of Spark's own loggers, to quiet their `INFO` output. See
+[Telemetry on Fabric](observability.md#telemetry-on-fabric).
+
 ## Development vs production
 
 ```d2
@@ -317,11 +334,7 @@ where the `spark` variable is pre-initialized by the runtime:
 ```python
 from weevr import Context
 
-ctx = Context(
-    spark,
-    "my-project.weevr",
-    log_level="standard",
-)
+ctx = Context(spark, "my-project.weevr")
 result = ctx.run("nightly.loom")
 
 assert result.status == "success", result.summary()

@@ -157,15 +157,17 @@ print(result.status)  # "success", "failure", or "partial"
 print(result.summary())
 ```
 
-If that does not pinpoint the issue, increase the log level:
+If that does not pinpoint the issue, raise the log level in the config you
+run, or with the `WEEVR_LOG_LEVEL` environment variable, and rerun:
 
-```python
-ctx = Context(spark, "my-project.weevr", log_level="verbose")
-result = ctx.run("nightly.loom")
+```yaml
+# nightly.loom
+telemetry:
+  level: verbose
 ```
 
-At `verbose` level, weevr logs every step of execution -- source reads,
-transform steps, validation outcomes, and write operations. The failure
+At `verbose` level, the notebook cell also shows each node's actions --
+source reads, CTEs, validation and writes -- and its pipeline steps. The failure
 message for each failed thread is in its `ThreadResult.error` (under
 `result.detail`). Its telemetry node has `status == "failure"`, the error text
 in `error` and the coded error in `diagnostics`, and the error is also listed

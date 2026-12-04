@@ -688,8 +688,6 @@ weaves:
 defaults:
   write:
     mode: overwrite
-  execution:
-    log_level: standard
 
 params:
   lakehouse_path:
@@ -704,7 +702,7 @@ params:
     default: "2025-01-01"
     description: "Date to use for incremental load boundaries"
 
-execution:
-  log_level: standard
-  trace: true
+telemetry:
+  level: standard
+  spans: true
 ```
