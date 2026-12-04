@@ -653,7 +653,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "rows-written-unknown",
         "A successful write's row count could not be attributed, so it is reported as unknown.",
     ),
-    # E120–E123 are reserved for the telemetry sinks and run files.
+    # E120–E122 are reserved for the telemetry sinks and run files.
+    _platform_warning(
+        "E123",
+        "redaction-disabled",
+        "Telemetry redaction was turned off; secret values may appear in telemetry output.",
+    ),
     _platform_warning(
         "E124",
         "advisory-check-failed",

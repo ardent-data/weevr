@@ -75,8 +75,10 @@ from weevr.result import (
     RunResult,
     with_derived_load_warnings,
 )
+from weevr.telemetry.attributes import apply_document_rules
 from weevr.telemetry.logging import configure_logging
 from weevr.telemetry.provenance import with_provenance
+from weevr.telemetry.redaction import Redactor
 from weevr.telemetry.span import InstrumentationScope
 from weevr.telemetry.summary import RunSummary
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
@@ -578,7 +580,10 @@ class Context:
 
         The load's provenance is recorded on the tree here: the root's param
         provenance and every node's registry tiers
-        (:func:`weevr.telemetry.provenance.with_provenance`).
+        (:func:`weevr.telemetry.provenance.with_provenance`). The tree is
+        then redacted and capped
+        (:func:`weevr.telemetry.attributes.apply_document_rules`), so every
+        serialized form of it holds no known secret.
 
         Args:
             root: The outermost node, or ``None`` when the run recorded none.
@@ -592,7 +597,7 @@ class Context:
         """
         if root is None:
             return None
-        return RunTelemetry(
+        telemetry = RunTelemetry(
             trace_id=root.span.trace_id,
             root=with_provenance(root, document),
             source_kind=self._project_root.kind,
@@ -600,6 +605,11 @@ class Context:
             scope=InstrumentationScope(name="weevr", version=_engine_version()),
             diagnostics=diagnostics,
         )
+        return apply_document_rules(telemetry, redactor=self._redactor())
+
+    def _redactor(self) -> Redactor:
+        """The redactor of this run's telemetry output; redaction is on by default."""
+        return Redactor()
 
     def _run_attributes(
         self, correlation_id: str | None = None
@@ -632,9 +642,9 @@ class Context:
         return result
 
     def _run_summary(self, result: RunResult, loaded: LoadedConfig) -> RunSummary:
-        """The summary of an execute run's result."""
+        """The summary of an execute run's result, redacted and capped."""
         project = result.project
-        return RunSummary.from_telemetry(
+        summary = RunSummary.from_telemetry(
             result.telemetry,
             config_name=result.config_name,
             config_kind=loaded.config_type,  # type: ignore[arg-type]
@@ -648,6 +658,7 @@ class Context:
             duration_ms=result.duration_ms,
             diagnostics=result.run_level_diagnostics,
         )
+        return apply_document_rules(summary, redactor=self._redactor())
 
     def _check_standalone_column_sets(self, loaded: LoadedConfig, path: str | Path) -> None:
         """Fail a thread run on its own whose rename steps name sets it can't see.

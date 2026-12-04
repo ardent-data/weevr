@@ -35,7 +35,7 @@
           "start_time": "2026-12-03T22:41:42.663151Z",
           "end_time": "2026-12-03T22:41:45.879982Z",
           "attributes": {
-            "execution.group_thread_counts": "1,1"
+            "weevr.execution.group_thread_counts": "1,1"
           },
           "events": [],
           "kind": "INTERNAL",
@@ -58,17 +58,17 @@
             "start_time": "2026-12-03T22:41:42.663165Z",
             "end_time": "2026-12-03T22:41:42.663197Z",
             "attributes": {
-              "hook.phase": "pre",
-              "hook.step_type": "log_message",
-              "hook.step_index": 0
+              "weevr.hook.phase": "pre",
+              "weevr.hook.step_type": "log_message",
+              "weevr.hook.step_index": 0
             },
             "events": [
               {
                 "name": "log",
                 "timestamp": "2026-12-03T22:41:42.663187Z",
                 "attributes": {
-                  "message": "starting",
-                  "level": "info"
+                  "weevr.event.message": "starting",
+                  "weevr.event.level": "info"
                 }
               }
             ],
@@ -91,11 +91,11 @@
             "start_time": "2026-12-03T22:41:42.663220Z",
             "end_time": "2026-12-03T22:41:43.116565Z",
             "attributes": {
-              "lookup.name": "labels",
-              "lookup.strategy": "cache",
-              "lookup.row_count": 2,
-              "lookup.filter_applied": false,
-              "lookup.unique_key_checked": false
+              "weevr.lookup.name": "labels",
+              "weevr.lookup.strategy": "cache",
+              "weevr.lookup.row_count": 2,
+              "weevr.lookup.filter_applied": false,
+              "weevr.lookup.unique_key_checked": false
             },
             "events": [],
             "kind": "INTERNAL",
@@ -117,16 +117,16 @@
             "start_time": "2026-12-03T22:41:45.757623Z",
             "end_time": "2026-12-03T22:41:45.876777Z",
             "attributes": {
-              "hook.phase": "post",
-              "hook.step_type": "quality_gate",
-              "hook.step_index": 0
+              "weevr.hook.phase": "post",
+              "weevr.hook.step_type": "quality_gate",
+              "weevr.hook.step_index": 0
             },
             "events": [
               {
                 "name": "warning",
                 "timestamp": "2026-12-03T22:41:45.876737Z",
                 "attributes": {
-                  "message": "[TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog.\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 28;\n'Aggregate [count(1) AS cnt#8793L]\n+- 'UnresolvedRelation [/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_b], [], false\n"
+                  "weevr.event.message": "[TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog.\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 28;\n'Aggregate [count(1) AS cnt#8793L]\n+- 'UnresolvedRelation [/tmp/pytest-of-vscode/pytest-2510/characterization0/l_tgt_b], [], false\n"
                 }
               }
             ],
@@ -199,9 +199,9 @@
                 "start_time": "2026-12-03T22:41:43.133533Z",
                 "end_time": "2026-12-03T22:41:43.437245Z",
                 "attributes": {
-                  "from": "main",
-                  "step_count": 1,
-                  "row_count": 0
+                  "weevr.cte.from": "main",
+                  "weevr.cte.step_count": 1,
+                  "weevr.cte.row_count": 0
                 },
                 "events": [],
                 "kind": "INTERNAL",

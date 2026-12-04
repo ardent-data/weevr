@@ -19,6 +19,10 @@ The record constructor checks only the event name and its marker.
 record it builds, so a record that drifts from :data:`EVENTS` is caught
 where it is made.
 
+Each attribute also declares its tier (:class:`AttributeTier`): whether
+it is bounded enough for span attributes and metric labels. The published
+list of every attribute is :data:`weevr.telemetry.attributes.ATTRIBUTES`.
+
 The run-level OTel ``Resource`` and ``InstrumentationScope`` are not on the
 record: they sit once on :class:`~weevr.telemetry.tree.RunTelemetry`.
 """
@@ -77,12 +81,31 @@ class EventName(StrEnum):
 AttributeType = Literal["string", "integer", "number", "boolean", "object", "array"]
 
 
+class AttributeTier(IntEnum):
+    """Where an attribute may go, by how bounded its values are.
+
+    Attributes:
+        BOUNDED: Tier 1 — bounded values only (config-defined names, step
+            index and type, enums, run and trace ids, counts). Allowed
+            everywhere: span attributes, metric labels, records and
+            ``telemetry.json``.
+        UNBOUNDED: Tier 2 — unbounded config-derived values (resolved
+            settings, expressions, paths, error text). Records, span events
+            and ``telemetry.json`` only; never a span attribute or a metric
+            label.
+    """
+
+    BOUNDED = 1
+    UNBOUNDED = 2
+
+
 class AttributeSpec(FrozenBase):
     """One attribute an event may carry.
 
     Attributes:
         name: The ``weevr.*`` attribute name.
         type: JSON type of the value.
+        tier: Where the attribute may go (:class:`AttributeTier`).
         required: Whether every record of the event carries it.
         stability: Its own stability; an experimental attribute may change
             in a minor even inside a stable event.
@@ -91,6 +114,7 @@ class AttributeSpec(FrozenBase):
 
     name: str
     type: AttributeType
+    tier: AttributeTier = AttributeTier.BOUNDED
     required: bool = False
     stability: Stability = Stability.STABLE
     description: str = ""
@@ -144,11 +168,20 @@ def _a(
     *,
     required: bool = False,
     stability: Stability = Stability.STABLE,
+    tier: AttributeTier = AttributeTier.BOUNDED,
 ) -> AttributeSpec:
     """Shorthand for an attribute spec."""
     return AttributeSpec(
-        name=name, type=type_, required=required, stability=stability, description=description
+        name=name,
+        type=type_,
+        tier=tier,
+        required=required,
+        stability=stability,
+        description=description,
     )
+
+
+_UNBOUNDED = AttributeTier.UNBOUNDED
 
 
 _EXPERIMENTAL = Stability.EXPERIMENTAL
@@ -161,6 +194,7 @@ _MEASUREMENTS = _a(
     "array",
     "Measurement objects (name, value, unit, kind, labels).",
     required=True,
+    tier=_UNBOUNDED,
 )
 _RUN = (
     _a("weevr.config.kind", "string", "Kind of config run: loom, weave or thread.", required=True),
@@ -191,23 +225,31 @@ _ROWS = (
 )
 
 
-def _diagnostic_extra(field: str, type_: AttributeType) -> AttributeSpec:
+def _diagnostic_extra(field: str, type_: AttributeType, tier: AttributeTier) -> AttributeSpec:
     """An experimental diagnostic attribute copied from ``Diagnostic.<field>``."""
-    return _a(f"weevr.diagnostic.{field}", type_, f"Diagnostic.{field}.", stability=_EXPERIMENTAL)
+    return _a(
+        f"weevr.diagnostic.{field}",
+        type_,
+        f"Diagnostic.{field}.",
+        stability=_EXPERIMENTAL,
+        tier=tier,
+    )
 
 
-_DIAGNOSTIC_EXTRAS: tuple[tuple[str, AttributeType], ...] = (
-    ("file", "string"),
-    ("pointer", "string"),
-    ("line", "integer"),
-    ("column", "integer"),
-    ("resolved_path", "string"),
-    ("location_fallback", "boolean"),
-    ("step_index", "integer"),
-    ("step_type", "string"),
-    ("expected", "array"),
-    ("hint", "string"),
-    ("docs_url", "string"),
+_BOUNDED = AttributeTier.BOUNDED
+
+_DIAGNOSTIC_EXTRAS: tuple[tuple[str, AttributeType, AttributeTier], ...] = (
+    ("file", "string", _UNBOUNDED),
+    ("pointer", "string", _UNBOUNDED),
+    ("line", "integer", _BOUNDED),
+    ("column", "integer", _BOUNDED),
+    ("resolved_path", "string", _UNBOUNDED),
+    ("location_fallback", "boolean", _BOUNDED),
+    ("step_index", "integer", _BOUNDED),
+    ("step_type", "string", _BOUNDED),
+    ("expected", "array", _UNBOUNDED),
+    ("hint", "string", _UNBOUNDED),
+    ("docs_url", "string", _BOUNDED),
 )
 
 
@@ -271,8 +313,20 @@ EVENTS: Mapping[EventName, EventSpec] = MappingProxyType(
                 EventName.STEP_PLANNED,
                 "A pipeline step joins the plan. Timestamps cluster at plan time; not timings.",
                 *_STEP,
-                _a("weevr.step.label", "string", "Short human label of the step.", required=True),
-                _a("weevr.step.settings", "object", "The step's resolved settings.", required=True),
+                _a(
+                    "weevr.step.label",
+                    "string",
+                    "Short human label of the step.",
+                    required=True,
+                    tier=_UNBOUNDED,
+                ),
+                _a(
+                    "weevr.step.settings",
+                    "object",
+                    "The step's resolved settings.",
+                    required=True,
+                    tier=_UNBOUNDED,
+                ),
             ),
             _event(
                 EventName.STEP_STATS,
@@ -285,6 +339,7 @@ EVENTS: Mapping[EventName, EventSpec] = MappingProxyType(
                     "object",
                     "Step-specific statistics keyed by name.",
                     stability=_EXPERIMENTAL,
+                    tier=_UNBOUNDED,
                 ),
             ),
             _event(
@@ -301,7 +356,10 @@ EVENTS: Mapping[EventName, EventSpec] = MappingProxyType(
                     required=True,
                 ),
                 _a("weevr.node.path", "string", "Path of the node the problem belongs to."),
-                *(_diagnostic_extra(field, type_) for field, type_ in _DIAGNOSTIC_EXTRAS),
+                *(
+                    _diagnostic_extra(field, type_, tier)
+                    for field, type_, tier in _DIAGNOSTIC_EXTRAS
+                ),
                 body="string",
             ),
             _event(
@@ -393,7 +451,9 @@ class TelemetryRecord(FrozenBase):
         trace_flags: OTel TraceFlags; 1 (sampled) when the record carries a
             trace context, else 0.
         event_name: The event, from the fixed vocabulary.
-        dropped_attributes_count: Attributes dropped by caps; reserved, 0.
+        dropped_attributes_count: Attributes the emitter's attribute rule
+            dropped (:func:`weevr.telemetry.attributes.apply_record_rules`):
+            unpublished names; 0 for a record built directly.
     """
 
     timestamp: datetime
@@ -505,7 +565,7 @@ class TelemetryRecord(FrozenBase):
         }
         if diagnostic.node is not None:
             attributes["weevr.node.path"] = diagnostic.node
-        for field, _ in _DIAGNOSTIC_EXTRAS:
+        for field, _, _ in _DIAGNOSTIC_EXTRAS:
             value = getattr(diagnostic, field)
             if field == "location_fallback" and not value:
                 continue
@@ -536,7 +596,7 @@ _JSON_TYPES: Mapping[str, tuple[type, ...]] = MappingProxyType(
 )
 
 
-def _is_type(value: Any, type_: AttributeType) -> bool:
+def is_attribute_type(value: Any, type_: AttributeType) -> bool:
     """Whether ``value`` is a JSON value of ``type_`` (a bool is never a number)."""
     if isinstance(value, bool) and type_ != "boolean":
         return False
@@ -589,7 +649,7 @@ def validate_record(record: TelemetryRecord) -> list[RecordProblem]:
                 )
             continue
         value = record.attributes[attribute.name]
-        if not _is_type(value, attribute.type):
+        if not is_attribute_type(value, attribute.type):
             problems.append(
                 RecordProblem(
                     field=attribute.name,
@@ -605,7 +665,7 @@ def validate_record(record: TelemetryRecord) -> list[RecordProblem]:
         problems.append(
             RecordProblem(field="body", kind="missing", message=f"{event} requires a body")
         )
-    elif spec.body is not None and not _is_type(record.body, spec.body):
+    elif spec.body is not None and not is_attribute_type(record.body, spec.body):
         problems.append(
             RecordProblem(
                 field="body", kind="wrong_type", message=f"{event} body must be {spec.body}"

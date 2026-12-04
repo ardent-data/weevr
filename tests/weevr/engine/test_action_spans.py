@@ -26,56 +26,12 @@ import pytest
 
 from documents import write_document, write_project
 from spark_helpers import create_delta_table
-from telemetry_goldens import GOLDENS, NODE_SPAN_PREFIXES, span_structure
+from telemetry_attributes import attribute_problems
+from telemetry_goldens import GOLDENS, span_structure
 
 pytestmark = pytest.mark.spark
 
 REGEN = os.environ.get("WEEVR_REGEN_GOLDENS") == "1"
-
-# Tier-1 attribute keys an action span may carry: config-defined names, enums
-# and counts. Never paths, expressions, parameter values or error text.
-ACTION_ATTRIBUTE_KEYS = frozenset(
-    {
-        # read:<alias>
-        "weevr.source.alias",
-        "weevr.source.type",
-        "weevr.lookup.name",
-        "weevr.load.mode",
-        # validation
-        "weevr.validation.rule_count",
-        "weevr.rows.quarantined",
-        # write
-        "weevr.write.mode",
-        "weevr.write.route",
-        "weevr.rows.written",
-        # export:<name>
-        "weevr.export.name",
-        "weevr.export.type",
-        "weevr.export.status",
-        # cte:<name>
-        "from",
-        "row_count",
-        "step_count",
-        # hook:<phase>:...
-        "hook.phase",
-        "hook.step_type",
-        "hook.step_index",
-        "hook.step_name",
-        # lookup:materialize:<name>
-        "lookup.name",
-        "lookup.strategy",
-        "lookup.row_count",
-        "lookup.key_columns",
-        "lookup.value_columns",
-        "lookup.filter_applied",
-        "lookup.unique_key_checked",
-        # column_set:resolve:<name>
-        "column_set.name",
-        "column_set.source_type",
-        "column_set.mappings_loaded",
-        "column_set.skipped",
-    }
-)
 
 
 def _check_golden(path: Path, actual: Any) -> None:
@@ -85,10 +41,6 @@ def _check_golden(path: Path, actual: Any) -> None:
         pytest.skip(f"golden regenerated: {path.name}")
     assert path.exists(), f"missing golden {path}; run with WEEVR_REGEN_GOLDENS=1"
     assert text == path.read_text(encoding="utf-8")
-
-
-def _action_spans(spans: list[Any]) -> list[Any]:
-    return [s for s in spans if not s.name.startswith(NODE_SPAN_PREFIXES)]
 
 
 def _children(spans: list[Any], parent_name: str) -> set[str]:
@@ -301,10 +253,9 @@ def test_no_step_spans(collectors: dict[str, Any], root: str) -> None:
 
 
 @pytest.mark.parametrize("root", ["thread", "weave", "loom"])
-def test_action_span_attributes_are_tier_one(collectors: dict[str, Any], root: str) -> None:
-    for span in _action_spans(collectors[root].get_spans()):
-        extra = set(span.attributes) - ACTION_ATTRIBUTE_KEYS
-        assert not extra, f"{span.name} carries {sorted(extra)}"
+def test_span_attributes_are_published_and_tier_one(collectors: dict[str, Any], root: str) -> None:
+    """Every span, link and span-event attribute is in the published list; spans are tier 1."""
+    assert attribute_problems(spans=collectors[root].get_spans()) == []
 
 
 def test_action_span_attribute_values(collectors: dict[str, Any]) -> None:

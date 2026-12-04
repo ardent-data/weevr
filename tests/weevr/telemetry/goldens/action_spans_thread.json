@@ -1,10 +1,10 @@
 [
   {
     "attribute_keys": [
-      "column_set.mappings_loaded",
-      "column_set.name",
-      "column_set.skipped",
-      "column_set.source_type"
+      "weevr.column_set.mappings_loaded",
+      "weevr.column_set.name",
+      "weevr.column_set.skipped",
+      "weevr.column_set.source_type"
     ],
     "events": [],
     "links": [],
@@ -14,9 +14,9 @@
   },
   {
     "attribute_keys": [
-      "from",
-      "row_count",
-      "step_count"
+      "weevr.cte.from",
+      "weevr.cte.row_count",
+      "weevr.cte.step_count"
     ],
     "events": [],
     "links": [],
@@ -38,9 +38,9 @@
   },
   {
     "attribute_keys": [
-      "hook.phase",
-      "hook.step_index",
-      "hook.step_type"
+      "weevr.hook.phase",
+      "weevr.hook.step_index",
+      "weevr.hook.step_type"
     ],
     "events": [],
     "links": [],
@@ -50,16 +50,16 @@
   },
   {
     "attribute_keys": [
-      "hook.phase",
-      "hook.step_index",
-      "hook.step_name",
-      "hook.step_type"
+      "weevr.hook.phase",
+      "weevr.hook.step_index",
+      "weevr.hook.step_name",
+      "weevr.hook.step_type"
     ],
     "events": [
       {
         "attribute_keys": [
-          "level",
-          "message"
+          "weevr.event.level",
+          "weevr.event.message"
         ],
         "name": "log"
       }
@@ -71,11 +71,11 @@
   },
   {
     "attribute_keys": [
-      "lookup.filter_applied",
-      "lookup.name",
-      "lookup.row_count",
-      "lookup.strategy",
-      "lookup.unique_key_checked"
+      "weevr.lookup.filter_applied",
+      "weevr.lookup.name",
+      "weevr.lookup.row_count",
+      "weevr.lookup.strategy",
+      "weevr.lookup.unique_key_checked"
     ],
     "events": [],
     "links": [],

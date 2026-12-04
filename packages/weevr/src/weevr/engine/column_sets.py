@@ -69,7 +69,7 @@ def resolve_column_set(
     span = None
     if collector:
         span = collector.start_span(f"column_set:resolve:{name}", parent_span_id=parent_span_id)
-        span.set_attribute("column_set.name", name)
+        span.set_attribute("weevr.column_set.name", name)
 
     try:
         result = _resolve(spark, name, column_set, resolved_params, registry)
@@ -81,9 +81,9 @@ def resolve_column_set(
                 if column_set.param is not None
                 else (column_set.source.type if column_set.source is not None else "unknown")
             )
-            span.set_attribute("column_set.source_type", source_type)
-            span.set_attribute("column_set.mappings_loaded", mappings_loaded)
-            span.set_attribute("column_set.skipped", result is None)
+            span.set_attribute("weevr.column_set.source_type", source_type)
+            span.set_attribute("weevr.column_set.mappings_loaded", mappings_loaded)
+            span.set_attribute("weevr.column_set.skipped", result is None)
             collector.add_span(span.finish(SpanStatus.OK))  # type: ignore[union-attr]
 
         return result
@@ -91,7 +91,7 @@ def resolve_column_set(
     except Exception as exc:
         if span:
             reason = failure_reason(exc)
-            span.add_event("error", {"message": reason})
+            span.add_event("error", {"weevr.event.message": reason})
             collector.add_span(span.finish(SpanStatus.ERROR, reason))  # type: ignore[union-attr]
         raise
 

@@ -291,7 +291,7 @@ def execute_thread(
         span_label = thread.name if thread.template_ref else thread.qualified_key or thread.name
         span_builder = collector.start_span(f"thread:{span_label}", parent_span_id=parent_span_id)
         if thread.template_ref:
-            span_builder.set_attribute("thread.template_ref", thread.template_ref)
+            span_builder.set_attribute("weevr.thread.template_ref", thread.template_ref)
         for link in links or ():
             span_builder.add_link(link.span_id, dict(link.attributes))
 
@@ -1837,7 +1837,7 @@ def _write_exports(
             if export_span is not None:
                 export_span.set_attribute("weevr.export.status", result.status)
                 if result.status == "warned":
-                    export_span.add_event("warning", {"message": result.error or ""})
+                    export_span.add_event("warning", {"weevr.event.message": result.error or ""})
             if result.status == "aborted":
                 raise ExportError(
                     f"Export '{export.name}' failed: {result.error}",
@@ -1940,9 +1940,10 @@ def resolve_with_block(
     reference it by name.
 
     When a ``collector`` is provided, a child span is emitted per CTE with
-    ``row_count``, ``from``, and ``step_count`` attributes recorded on each.
-    The ``row_count`` is the CTE's cache action (collector-gated); a CTE that
-    fails finishes its span as ERROR with the error as its status message.
+    ``weevr.cte.row_count``, ``weevr.cte.from`` and ``weevr.cte.step_count``
+    attributes recorded on each. The row count is the CTE's cache action
+    (collector-gated); a CTE that fails finishes its span as ERROR with the
+    error as its status message.
 
     Args:
         thread: Thread configuration with a populated ``with_`` block.
@@ -1964,7 +1965,7 @@ def resolve_with_block(
             collector,
             f"cte:{cte_name}",
             parent_span_id,
-            {"from": cte.from_, "step_count": len(cte.steps)},
+            {"weevr.cte.from": cte.from_, "weevr.cte.step_count": len(cte.steps)},
         ) as cte_span:
             if cte.from_ not in enriched:
                 raise ExecutionError(
@@ -1993,7 +1994,7 @@ def resolve_with_block(
             if cte_span is not None:
                 # Collector-gated: the count exists only for the CTE span
                 # attribute — collector-less runs pay no CTE action at all
-                cte_span.set_attribute("row_count", cte_df.count())
+                cte_span.set_attribute("weevr.cte.row_count", cte_df.count())
 
     return enriched
 

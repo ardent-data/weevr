@@ -1,0 +1,396 @@
+{
+  "string_max_bytes": 4096,
+  "collection_max_items": 100,
+  "truncation_marker": "\u2026[truncated N]",
+  "tiers": {
+    "1": "Bounded values; allowed on spans, span links, metric labels, records, telemetry.json and the run summary.",
+    "2": "Unbounded config-derived values; never on span or link attributes or metric labels. Span-event attributes may be tier 2, capped and redacted like records; so may records, telemetry.json and the run summary."
+  },
+  "attributes": {
+    "weevr.action.kind": {
+      "tier": 1,
+      "type": "string",
+      "description": "Action kind: read, lookup, cte, hook, ..."
+    },
+    "weevr.action.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "The action's span name."
+    },
+    "weevr.column_set.mappings_loaded": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Mappings the column set loaded."
+    },
+    "weevr.column_set.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "Name of the column set."
+    },
+    "weevr.column_set.skipped": {
+      "tier": 1,
+      "type": "boolean",
+      "description": "Whether resolving the column set was skipped."
+    },
+    "weevr.column_set.source_type": {
+      "tier": 1,
+      "type": "string",
+      "description": "Where the column set was read from."
+    },
+    "weevr.config.kind": {
+      "tier": 1,
+      "type": "string",
+      "description": "Kind of config run: loom, weave or thread."
+    },
+    "weevr.config.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "Name of the config run."
+    },
+    "weevr.correlation_id": {
+      "tier": 1,
+      "type": "string",
+      "description": "The caller's correlation id."
+    },
+    "weevr.cte.from": {
+      "tier": 1,
+      "type": "string",
+      "description": "The source or CTE a with: CTE reads from."
+    },
+    "weevr.cte.row_count": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Rows the CTE produced."
+    },
+    "weevr.cte.step_count": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Steps in the CTE's pipeline."
+    },
+    "weevr.diagnostic.category": {
+      "tier": 1,
+      "type": "string",
+      "description": "config, data or platform."
+    },
+    "weevr.diagnostic.code": {
+      "tier": 1,
+      "type": "string",
+      "description": "Stable diagnostic code."
+    },
+    "weevr.diagnostic.column": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Diagnostic.column."
+    },
+    "weevr.diagnostic.docs_url": {
+      "tier": 1,
+      "type": "string",
+      "description": "Diagnostic.docs_url."
+    },
+    "weevr.diagnostic.expected": {
+      "tier": 2,
+      "type": "array",
+      "description": "Diagnostic.expected."
+    },
+    "weevr.diagnostic.file": {
+      "tier": 2,
+      "type": "string",
+      "description": "Diagnostic.file."
+    },
+    "weevr.diagnostic.hint": {
+      "tier": 2,
+      "type": "string",
+      "description": "Diagnostic.hint."
+    },
+    "weevr.diagnostic.line": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Diagnostic.line."
+    },
+    "weevr.diagnostic.location_fallback": {
+      "tier": 1,
+      "type": "boolean",
+      "description": "Diagnostic.location_fallback."
+    },
+    "weevr.diagnostic.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "Kebab-case name of the code."
+    },
+    "weevr.diagnostic.pointer": {
+      "tier": 2,
+      "type": "string",
+      "description": "Diagnostic.pointer."
+    },
+    "weevr.diagnostic.resolved_path": {
+      "tier": 2,
+      "type": "string",
+      "description": "Diagnostic.resolved_path."
+    },
+    "weevr.diagnostic.step_index": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Diagnostic.step_index."
+    },
+    "weevr.diagnostic.step_type": {
+      "tier": 1,
+      "type": "string",
+      "description": "Diagnostic.step_type."
+    },
+    "weevr.duration_ms": {
+      "tier": 1,
+      "type": "number",
+      "description": "Elapsed milliseconds."
+    },
+    "weevr.event.level": {
+      "tier": 1,
+      "type": "string",
+      "description": "Level of a hook log event."
+    },
+    "weevr.event.message": {
+      "tier": 2,
+      "type": "string",
+      "description": "Message of a span event: the error, warning or hook log text."
+    },
+    "weevr.execution.group_thread_counts": {
+      "tier": 1,
+      "type": "string",
+      "description": "Comma-joined thread count of each execution group, in order."
+    },
+    "weevr.execution.max_parallel_threads": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Thread parallelism cap of the weave."
+    },
+    "weevr.export.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "Name of the export."
+    },
+    "weevr.export.status": {
+      "tier": 1,
+      "type": "string",
+      "description": "Outcome of the export."
+    },
+    "weevr.export.type": {
+      "tier": 1,
+      "type": "string",
+      "description": "Export format."
+    },
+    "weevr.hook.phase": {
+      "tier": 1,
+      "type": "string",
+      "description": "Hook phase: pre or post."
+    },
+    "weevr.hook.step_index": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Zero-based position of the hook step."
+    },
+    "weevr.hook.step_name": {
+      "tier": 1,
+      "type": "string",
+      "description": "Name of the hook step."
+    },
+    "weevr.hook.step_type": {
+      "tier": 1,
+      "type": "string",
+      "description": "Hook step type."
+    },
+    "weevr.link.kind": {
+      "tier": 1,
+      "type": "string",
+      "description": "What a span link means: upstream or lookup."
+    },
+    "weevr.load.mode": {
+      "tier": 1,
+      "type": "string",
+      "description": "Load mode of the read: full, incremental_watermark, ..."
+    },
+    "weevr.log.logger": {
+      "tier": 1,
+      "type": "string",
+      "description": "Name of the Python logger."
+    },
+    "weevr.lookup.filter_applied": {
+      "tier": 1,
+      "type": "boolean",
+      "description": "Whether the lookup's filter ran."
+    },
+    "weevr.lookup.key_columns": {
+      "tier": 1,
+      "type": "string",
+      "description": "Comma-joined key columns of the lookup."
+    },
+    "weevr.lookup.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "Name of the lookup."
+    },
+    "weevr.lookup.row_count": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Rows the lookup materialized."
+    },
+    "weevr.lookup.strategy": {
+      "tier": 1,
+      "type": "string",
+      "description": "Materialization strategy of the lookup."
+    },
+    "weevr.lookup.unique_key_checked": {
+      "tier": 1,
+      "type": "boolean",
+      "description": "Whether key uniqueness was checked."
+    },
+    "weevr.lookup.value_columns": {
+      "tier": 1,
+      "type": "string",
+      "description": "Comma-joined value columns of the lookup."
+    },
+    "weevr.measurements": {
+      "tier": 2,
+      "type": "array",
+      "description": "Measurement objects (name, value, unit, kind, labels)."
+    },
+    "weevr.mode": {
+      "tier": 1,
+      "type": "string",
+      "description": "Run mode: execute, validate, plan or preview."
+    },
+    "weevr.node.kind": {
+      "tier": 1,
+      "type": "string",
+      "description": "Node kind: loom, weave or thread."
+    },
+    "weevr.node.name": {
+      "tier": 1,
+      "type": "string",
+      "description": "Config name of the node."
+    },
+    "weevr.node.path": {
+      "tier": 1,
+      "type": "string",
+      "description": "Path of the loom, weave and thread."
+    },
+    "weevr.registry.<block>.<name>.tier": {
+      "tier": 1,
+      "type": "string",
+      "description": "Declaring tier (project, loom, weave or thread) of a registry entry the node sees."
+    },
+    "weevr.rows.quarantined": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Rows the thread quarantined."
+    },
+    "weevr.rows.read": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Rows the thread read."
+    },
+    "weevr.rows.written": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Rows the thread wrote, when known."
+    },
+    "weevr.source.alias": {
+      "tier": 1,
+      "type": "string",
+      "description": "Alias of the source a read span reads."
+    },
+    "weevr.source.type": {
+      "tier": 1,
+      "type": "string",
+      "description": "Type of that source: delta, csv, ..."
+    },
+    "weevr.source_kind": {
+      "tier": 1,
+      "type": "string",
+      "description": "Where the project was loaded from."
+    },
+    "weevr.stability": {
+      "tier": 1,
+      "type": "string",
+      "description": "The event's stability marker."
+    },
+    "weevr.status": {
+      "tier": 1,
+      "type": "string",
+      "description": "Outcome: success, failure or partial."
+    },
+    "weevr.step.extras": {
+      "tier": 2,
+      "type": "object",
+      "description": "Step-specific statistics keyed by name."
+    },
+    "weevr.step.index": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Zero-based position in the pipeline."
+    },
+    "weevr.step.label": {
+      "tier": 2,
+      "type": "string",
+      "description": "Short human label of the step."
+    },
+    "weevr.step.rows_in": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Rows into the step, when counted."
+    },
+    "weevr.step.rows_out": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Rows out of the step, when counted."
+    },
+    "weevr.step.scope": {
+      "tier": 1,
+      "type": "string",
+      "description": "'main' or the CTE name."
+    },
+    "weevr.step.settings": {
+      "tier": 2,
+      "type": "object",
+      "description": "The step's resolved settings."
+    },
+    "weevr.step.type": {
+      "tier": 1,
+      "type": "string",
+      "description": "Step type key as written in config."
+    },
+    "weevr.thread.template_ref": {
+      "tier": 1,
+      "type": "string",
+      "description": "The template a thread was built from."
+    },
+    "weevr.threads.failed": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Threads that failed."
+    },
+    "weevr.threads.skipped": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Threads that were skipped."
+    },
+    "weevr.threads.succeeded": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Threads that succeeded."
+    },
+    "weevr.validation.rule_count": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Validation rules evaluated."
+    },
+    "weevr.write.mode": {
+      "tier": 1,
+      "type": "string",
+      "description": "Write mode: overwrite, append or merge."
+    },
+    "weevr.write.route": {
+      "tier": 1,
+      "type": "string",
+      "description": "How the write was carried out."
+    }
+  }
+}

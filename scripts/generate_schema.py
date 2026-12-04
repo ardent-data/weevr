@@ -4,7 +4,8 @@
 Exports Thread, Weave, Loom, Warp and Project schemas to docs/schema/ as individual
 JSON files plus a combined weevr.json bundle, and the output-artifact schemas (the
 run summary, the run telemetry tree and the telemetry record with its event catalog,
-as serialized) to docs/schema/output/.
+as serialized) and the published attribute list (attributes.json) to
+docs/schema/output/.
 
 Usage:
     python scripts/generate_schema.py          # Generate schema files
@@ -75,10 +76,18 @@ def generate_record() -> dict:
     return schema
 
 
+def generate_attributes() -> dict:
+    """The published attribute list: every attribute's tier and type, and the caps."""
+    from weevr.telemetry.attributes import attribute_catalog
+
+    return attribute_catalog()
+
+
 def generate_output() -> dict[str, dict]:
-    """Generate JSON Schema dicts for the output artifacts, as serialized."""
+    """Generate the output-artifact files: JSON Schemas as serialized, and the attribute list."""
     schemas = _schemas(OUTPUT_MODELS, "serialization")
     schemas["record"] = generate_record()
+    schemas["attributes"] = generate_attributes()
     return schemas
 
 
