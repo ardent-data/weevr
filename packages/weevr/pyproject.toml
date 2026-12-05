@@ -35,6 +35,9 @@ Changelog = "https://github.com/ardent-data/weevr/blob/main/CHANGELOG.md"
 otlp = [
     "opentelemetry-exporter-otlp-proto-http>=1.46,<2",
     "opentelemetry-sdk>=1.46,<2",
+    # Keep Fabric Runtime 2.0's bundled protobuf (5.29): uncapped, the exporter pulls
+    # in 7.x, which breaks the bundled mlflow-skinny and databricks-sdk.
+    "protobuf>=5.29,<6",
 ]
 
 [build-system]
@@ -63,4 +66,5 @@ dev = [
     "pyspark==4.1.1",
     "opentelemetry-sdk>=1.46,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.46,<2",
+    "protobuf>=5.29,<6",
 ]
