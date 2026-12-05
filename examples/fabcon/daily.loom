@@ -24,8 +24,6 @@ weaves:
 defaults:
   write:
     mode: overwrite
-  execution:
-    log_level: standard
   naming:
     columns: snake_case
 
@@ -43,6 +41,6 @@ params:
     default: "2026-01-01"
     description: "Logical run date for the pipeline"
 
-execution:
-  log_level: standard
-  trace: true
+telemetry:
+  level: standard
+  spans: true

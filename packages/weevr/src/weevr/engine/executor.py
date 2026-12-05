@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -95,6 +95,12 @@ from weevr.operations.writers import (
 )
 from weevr.state import WatermarkState, WatermarkStore, resolve_store
 from weevr.telemetry.collector import SpanBuilder, SpanCollector, action_span
+from weevr.telemetry.context import (
+    Attribution,
+    current_attribution,
+    restores_attribution,
+    set_attribution,
+)
 from weevr.telemetry.results import ExportResult
 from weevr.telemetry.span import (
     ExecutionSpan,
@@ -103,7 +109,7 @@ from weevr.telemetry.span import (
     generate_span_id,
     generate_trace_id,
 )
-from weevr.telemetry.tree import StepRecord, ThreadNode
+from weevr.telemetry.tree import StepRecord, ThreadNode, node_measurements
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +145,29 @@ class _ThreadCleanup:
                     logger.debug("Unpersisting a thread frame failed", exc_info=True)
 
 
+@dataclass(frozen=True)
+class RunObservation:
+    """How a thread's run is observed: what it measures and how it links and reads.
+
+    Attributes:
+        step_rows: Count the rows in and out of every pipeline step into
+            ``ThreadNode.steps``. Off by default: each count adds a
+            ``CollectMetrics`` node to the plan. The run sets it from
+            its config's ``telemetry.step_rows`` (or a verbose or debug level).
+        reader: The run's observation reader. The thread reads through its
+            own ``scope()`` of it, so a timed-out read parks at most one
+            worker per run and the thread's E113 names only its own reads.
+            ``None`` gives the thread a reader of its own.
+        links: Links the thread span carries to the spans it depends on or
+            read — upstream threads and lookup materializations. Ignored
+            without a collector.
+    """
+
+    step_rows: bool = False
+    reader: ObservationReader | None = None
+    links: tuple[SpanLink, ...] = ()
+
+
 @dataclass
 class _ThreadResources:
     """Weave-level resources merged with the thread's own (thread wins)."""
@@ -150,6 +179,7 @@ class _ThreadResources:
     lookup_meta: dict[str, LookupMeta] | None
 
 
+@restores_attribution
 def execute_thread(
     spark: SparkSession,
     thread: Thread,
@@ -169,24 +199,36 @@ def execute_thread(
     cache_registry: CacheManager | None = None,
     uk_memo: UniqueKeyMemo | None = None,
     scope: ScopeRegistries | None = None,
-    links: Sequence[SpanLink] | None = None,
-    step_rows: bool = False,
-    reader: ObservationReader | None = None,
+    observation: RunObservation | None = None,
+    attribution: Attribution | None = None,
 ) -> ThreadResult:
     """Execute a single thread from sources through transforms to a Delta target.
 
     Spans: with a ``collector``, the thread span gets a child span at each
     place Spark executes work — ``read:<alias>`` per source read,
     ``lookup:materialize:<name>``, ``column_set:resolve:<name>``,
-    ``cte:<name>``, ``hook:<phase>:...``, ``validation``, ``write`` and
-    ``export:<name>``. Pipeline steps get none: they are lazy, so their work
-    runs inside the action that consumes the frame (usually ``write``).
+    ``cte:<name>``, ``hook:<phase>:...``, ``validation``, ``write``,
+    ``check:fact_sentinel``, ``check:auto_warp``, ``watermark:persist``,
+    ``assert``, ``export:<name>`` and ``snapshot:row_count_delta``. Pipeline
+    steps get none: they are lazy, so their work runs inside the action that
+    consumes the frame (usually ``write``).
+
+    Records: when the collector carries the run's sink dispatcher, the
+    thread reports its ``node_started`` when its span opens, its planned
+    steps once the plan is built, and its node when it is built; the
+    collector reports the action spans.
 
     Job description: while the thread runs, the calling Python thread's
     ``spark.job.description`` local property reads
     ``weevr <loom>/<weave>/<thread>`` (an empty segment for a run outside a
     loom or weave, e.g. ``weevr //orders``), so Spark jobs show the thread
     that started them. The previous value is restored afterwards.
+
+    Attribution: the thread's run, loom, weave and node path
+    (:mod:`weevr.telemetry.context`) is set when its span opens, so every
+    weevr log record of the thread says where it came from, and is reset
+    when the thread returns or raises: a pool worker reused for the next
+    thread starts empty.
 
     Execution order:
     1. Initialize thread-level resources (variables, lookups, column_sets).
@@ -258,17 +300,12 @@ def execute_thread(
             A miss falls back to a direct read.
         uk_memo: Per-weave validate-exactly-once memo for non-materialized
             ``unique_key`` lookups.
-        links: Links the thread span carries to the spans it depends on or
-            read — upstream threads and lookup materializations. Ignored
-            without a collector.
-        step_rows: Count the rows in and out of every pipeline step into
-            ``ThreadNode.steps``. Off by default: each count adds a
-            ``CollectMetrics`` node to the plan. An engine switch for now;
-            the telemetry settings drive it later.
-        reader: The run's observation reader. The thread reads through its
-            own ``scope()`` of it, so a timed-out read
-            parks at most one worker per run and the thread's E113 names only
-            its own reads. ``None`` gives the thread a reader of its own.
+        observation: Per-step counting, the run's observation reader and
+            the thread span's links (:class:`RunObservation`); ``None``
+            observes with the defaults.
+        attribution: The enclosing weave's attribution, handed over by a
+            weave that runs the thread on a pool worker (workers do not
+            inherit it). ``None`` uses the calling thread's.
 
     Returns:
         :class:`ThreadResult` with status, row count, write mode, target path,
@@ -280,6 +317,9 @@ def execute_thread(
         ExportError: If an export with ``on_failure: abort`` fails.
     """
     registry = registry if registry is not None else ConnectionRegistry(thread.connections)
+    observation = observation if observation is not None else RunObservation()
+    reader = observation.reader
+    dispatch = collector.dispatch if collector is not None else None
     # Generate per-execution run context (shared across audit columns and exports)
     run_timestamp = datetime.now(UTC).isoformat()
     run_id = str(uuid.uuid4())
@@ -291,9 +331,20 @@ def execute_thread(
         span_label = thread.name if thread.template_ref else thread.qualified_key or thread.name
         span_builder = collector.start_span(f"thread:{span_label}", parent_span_id=parent_span_id)
         if thread.template_ref:
-            span_builder.set_attribute("thread.template_ref", thread.template_ref)
-        for link in links or ():
+            span_builder.set_attribute("weevr.thread.template_ref", thread.template_ref)
+        for link in observation.links:
             span_builder.add_link(link.span_id, dict(link.attributes))
+    parent = attribution if attribution is not None else current_attribution()
+    set_attribution(
+        (parent or Attribution()).for_node(
+            "thread",
+            thread.name,
+            span_id=span_builder.span_id if span_builder is not None else None,
+            trace_id=collector.trace_id if collector is not None else None,
+        )
+    )
+    if dispatch is not None and span_builder is not None:
+        dispatch.node_started("thread", thread.name, span_builder.span_id, parent_span_id)
 
     load_mode = thread.load.mode if thread.load else "full"
 
@@ -357,7 +408,9 @@ def execute_thread(
             raise
 
         # Baseline for row_count_delta post-steps, before the core pipeline runs.
-        post_row_counts = snapshot_row_counts(spark, thread.post_steps)
+        post_row_counts = snapshot_row_counts(
+            spark, thread.post_steps, collector=collector, parent_span_id=thread_span_id
+        )
 
         # --- Core execution pipeline ---
         try:
@@ -395,7 +448,7 @@ def execute_thread(
 
             # Step statistics attach as Observations (harvested after the
             # write); CTE sub-pipelines contribute under their own scopes.
-            obs_registry = ObservationRegistry(scope="main", step_rows=step_rows)
+            obs_registry = ObservationRegistry(scope="main", step_rows=observation.step_rows)
 
             # Merge-terminal paths (dimension, CDC, merge write mode) fix
             # observations with ZERO rows — the merge's internal execution
@@ -423,6 +476,8 @@ def execute_thread(
                 collector=collector,
                 span_builder=span_builder,
             )
+            if dispatch is not None and thread_span_id is not None:
+                dispatch.steps_planned(thread_span_id, obs_registry.planned_steps())
 
             # Steps 7-9b — validation and quarantine, naming, keys, SCD columns,
             # fact schema check
@@ -536,19 +591,33 @@ def execute_thread(
             # Steps 13b-13c — fact sentinel advisory, auto warp generation
             thread_diagnostics.extend(
                 _run_post_write_checks(
-                    spark, thread, written, target_path, resolved_warp, node=node_path
+                    spark,
+                    thread,
+                    written,
+                    target_path,
+                    resolved_warp,
+                    node=node_path,
+                    collector=collector,
+                    parent_span_id=thread_span_id,
                 )
             )
 
             # Step 14 — persist watermark state
             watermark_persisted = _persist_watermark(
-                spark, thread, load_mode, watermark_store, new_hwm
+                spark,
+                thread,
+                load_mode,
+                watermark_store,
+                new_hwm,
+                collector=collector,
+                parent_span_id=thread_span_id,
             )
 
             # Step 15 — run post-write assertions
             assertion_results: list[Any] = []
             if thread.assertions:
-                assertions = evaluate_assertions(spark, thread.assertions, target_path)
+                with action_span(collector, "assert", thread_span_id):
+                    assertions = evaluate_assertions(spark, thread.assertions, target_path)
                 assertion_results = assertions.results
                 # E111 on the thread's node, prefixed so the message names the thread.
                 thread_diagnostics.extend(_for_thread(thread, node_path, assertions.diagnostics))
@@ -1680,8 +1749,14 @@ def _run_post_write_checks(
     resolved_warp: WarpConfig | None,
     *,
     node: str,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> list[Diagnostic]:
     """Run the fact sentinel advisory and auto Warp generation after a write.
+
+    Each runs under its own action span, ``check:fact_sentinel`` and
+    ``check:auto_warp``; an advisory that fails finishes its span as ERROR
+    and is reported, never raised.
 
     Returns:
         The advisory diagnostics for the thread's node: ``E114`` per FK
@@ -1695,8 +1770,9 @@ def _run_post_write_checks(
     fact_config = thread.target.fact
     if fact_config is not None and target_path:
         try:
-            written_df = read_delta(spark, target_path)
-            found = check_fact_sentinels(written_df, fact_config)
+            with action_span(collector, "check:fact_sentinel", parent_span_id):
+                written_df = read_delta(spark, target_path)
+                found = check_fact_sentinels(written_df, fact_config)
         except Exception as exc:
             logger.warning(
                 "Post-write fact sentinel advisory failed for thread '%s'",
@@ -1709,14 +1785,15 @@ def _run_post_write_checks(
     if thread.target.warp_mode == "auto":
         destination = _auto_warp_destination(thread, target_path)
         if destination is not None:
-            auto_generate_warp(
-                written.df,
-                resolved_warp,
-                written.drift_report,
-                destination[1],
-                destination[0],
-                adaptive=thread.target.schema_drift == "adaptive",
-            )
+            with action_span(collector, "check:auto_warp", parent_span_id):
+                auto_generate_warp(
+                    written.df,
+                    resolved_warp,
+                    written.drift_report,
+                    destination[1],
+                    destination[0],
+                    adaptive=thread.target.schema_drift == "adaptive",
+                )
     return _for_thread(thread, node, found)
 
 
@@ -1743,8 +1820,13 @@ def _persist_watermark(
     load_mode: str,
     watermark_store: WatermarkStore | None,
     new_hwm: str | None,
+    *,
+    collector: SpanCollector | None = None,
+    parent_span_id: str | None = None,
 ) -> bool:
     """Persist the new high-water mark after a successful write.
+
+    The store write runs under a ``watermark:persist`` action span.
 
     Returns:
         Whether a Watermark state was written.
@@ -1770,7 +1852,8 @@ def _persist_watermark(
             last_value=new_hwm,
             last_updated=datetime.now(UTC),
         )
-        watermark_store.write(spark, new_state)
+        with action_span(collector, "watermark:persist", parent_span_id):
+            watermark_store.write(spark, new_state)
         logger.debug(
             "Thread '%s': persisted HWM %s=%s",
             thread.name,
@@ -1837,7 +1920,7 @@ def _write_exports(
             if export_span is not None:
                 export_span.set_attribute("weevr.export.status", result.status)
                 if result.status == "warned":
-                    export_span.add_event("warning", {"message": result.error or ""})
+                    export_span.add_event("warning", {"weevr.event.message": result.error or ""})
             if result.status == "aborted":
                 raise ExportError(
                     f"Export '{export.name}' failed: {result.error}",
@@ -1940,9 +2023,10 @@ def resolve_with_block(
     reference it by name.
 
     When a ``collector`` is provided, a child span is emitted per CTE with
-    ``row_count``, ``from``, and ``step_count`` attributes recorded on each.
-    The ``row_count`` is the CTE's cache action (collector-gated); a CTE that
-    fails finishes its span as ERROR with the error as its status message.
+    ``weevr.cte.row_count``, ``weevr.cte.from`` and ``weevr.cte.step_count``
+    attributes recorded on each. The row count is the CTE's cache action
+    (collector-gated); a CTE that fails finishes its span as ERROR with the
+    error as its status message.
 
     Args:
         thread: Thread configuration with a populated ``with_`` block.
@@ -1964,7 +2048,7 @@ def resolve_with_block(
             collector,
             f"cte:{cte_name}",
             parent_span_id,
-            {"from": cte.from_, "step_count": len(cte.steps)},
+            {"weevr.cte.from": cte.from_, "weevr.cte.step_count": len(cte.steps)},
         ) as cte_span:
             if cte.from_ not in enriched:
                 raise ExecutionError(
@@ -1993,7 +2077,7 @@ def resolve_with_block(
             if cte_span is not None:
                 # Collector-gated: the count exists only for the CTE span
                 # attribute — collector-less runs pay no CTE action at all
-                cte_span.set_attribute("row_count", cte_df.count())
+                cte_span.set_attribute("weevr.cte.row_count", cte_df.count())
 
     return enriched
 
@@ -2423,7 +2507,9 @@ def _build_telemetry(
     """Build the node of a thread that succeeded and finalize the span if a builder is active.
 
     The node's child spans are the collector's spans recorded under the
-    thread span (CTE spans, for example).
+    thread span (CTE spans, for example); its measurements are derived from
+    it (:func:`~weevr.telemetry.tree.node_measurements`). With the run's
+    sink dispatcher on the collector, the node is reported to it.
     """
     child_spans: list[ExecutionSpan] = []
     if span_builder is not None:
@@ -2441,7 +2527,7 @@ def _build_telemetry(
             end_time=datetime.now(UTC),
         )
 
-    return ThreadNode(
+    node = ThreadNode(
         span=span,
         child_spans=child_spans,
         validation_results=validation_results,
@@ -2477,6 +2563,10 @@ def _build_telemetry(
         target_path=target_path,
         output_schema=output_schema,
     )
+    node = node.model_copy(update={"measurements": node_measurements(node)})
+    if collector is not None and collector.dispatch is not None:
+        collector.dispatch.node_completed(node)
+    return node
 
 
 def _reject_invalid_incremental(thread: Thread) -> None:

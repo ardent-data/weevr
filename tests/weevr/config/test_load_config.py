@@ -1448,7 +1448,7 @@ class TestLoadConfigMatchesContext:
         import logging
 
         write_document(
-            tmp_path / "t.thread", _FILE_SOURCE_THREAD + "execution:\n  log_level: debug\n"
+            tmp_path / "t.thread", _FILE_SOURCE_THREAD + "execution:\n  capture_samples: true\n"
         )
         write_document(tmp_path / "w.weave", 'config_version: "2.0"\nthreads:\n  - ref: t.thread\n')
         with caplog.at_level(logging.WARNING, logger="weevr.config"):

@@ -37,6 +37,11 @@ home. Removed classes have no alias at their old import path.
 - Nodes gain outcome fields (`status`, and on a thread `error`,
   `write_mode`, `target_path` and `output_schema`) and `diagnostics`,
   the coded errors and warnings raised while the node ran.
+- Nodes gain `measurements`, a list of `Measurement` values (name under
+  `weevr.*`, value, unit, and instrument kind `counter`, `gauge` or
+  `histogram`). It defaults to empty, so stored runs still load;
+  `weevr.telemetry.tree.node_measurements(node)` derives a node's row
+  counts and its node, action and lookup durations from its fields.
 - `RunResult.run_summary` is a new, versioned `RunSummary`, with a
   published JSON Schema (see [JSON Schema](json-schema.md)).
 
@@ -75,7 +80,7 @@ keeps its name and meaning on `X`.
 | `ThreadTelemetry` | `rows_read` | `ThreadNode.rows_read` |
 | `ThreadTelemetry` | `rows_written` | `ThreadNode.rows_written` |
 | `ThreadTelemetry` | `span` | `ThreadNode.span` |
-| `ThreadTelemetry` | `step_stats` | `ThreadNode.steps` — `rows_in`/`rows_out` per step (stable; filled only when per-step counting is enabled by a telemetry setting); the remaining keys under each step's `extras` (experimental) |
+| `ThreadTelemetry` | `step_stats` | `ThreadNode.steps` — `rows_in`/`rows_out` per step (stable; filled only when per-step counting is on: `telemetry.step_rows`, or a `verbose` or `debug` level); the remaining keys under each step's `extras` (experimental) |
 | `ThreadTelemetry` | `validation_results` | `ThreadNode.validation_results` |
 | `ThreadTelemetry` | `warp_enforcement` | `ThreadNode.warp_enforcement` |
 | `ThreadTelemetry` | `warp_name` | `ThreadNode.warp_name` |
@@ -187,23 +192,51 @@ a date, for example).
 | `GateResult` | `passed` | `weevr.telemetry.payloads.GateResult.passed` |
 | `GateResult` | `threshold` | `weevr.telemetry.payloads.GateResult.threshold` |
 
-## Log events and warnings
+## Log records and warnings
 
-Typed diagnostics arrive with the tree. The log record is not part of
-this change: `LogEvent` keeps its fields for now, and a later 2.0
-prerelease reworks it.
+`LogEvent` and `create_log_event` (and the `weevr.telemetry.events`
+module) are removed, with no alias. Log lines, lifecycle events and
+diagnostics share one record type, `TelemetryRecord` in
+`weevr.telemetry.record`, which mirrors the OpenTelemetry `LogRecord`
+field for field. Every record names its event in `event_name` (`log`
+for a log line) and carries its event's stability marker in the
+`weevr.stability` attribute. `docs/schema/output/record.json` lists
+every event with its marker and attributes, and
+`weevr.telemetry.serialize.to_json_line` writes a record as one line of
+JSON with a fixed key order.
+
+`StructuredJsonFormatter` and `configure_logging` (and the
+`weevr.telemetry.logging` module) are removed, with no alias. weevr no
+longer configures logging: the `weevr` logger gets a `NullHandler` only,
+and a run's output goes to its sinks — the `cell` sink for progress in a
+notebook cell, the `stdout` sink for JSON lines, the `log4j` sink for
+JSON lines in the Spark driver log. Every delivered record
+is also logged to `weevr.telemetry.records`, so a handler your
+application attaches still receives it. `LogLevel` is still exported
+from `weevr.telemetry`.
+
+The log settings move too. `execution.log_level` and `execution.trace`
+become `telemetry.level` and `telemetry.spans` (they fail with `C112`;
+[migration rule 12](migration-rules.md#12-move-executionlog_level-and-executiontrace-under-telemetry)
+moves them). `Context(log_level=...)` still works but is deprecated, in
+favor of `telemetry.level` and the `WEEVR_LOG_LEVEL` environment
+variable. With nothing configured, a run reports to its
+[default sinks](../guides/observability.md#default-sinks): in a notebook
+`cell`, `log4j` and `run_store`, elsewhere `stdout` and `run_store`.
 
 | v1 class | v1 field | v2 home |
 |---|---|---|
-| `LogEvent` | `attributes` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `component` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `level` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `loom_name` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `message` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `span_id` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `thread_name` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `timestamp` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `trace_id` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
-| `LogEvent` | `weave_name` | Unchanged in this prerelease; a later 2.0 prerelease replaces `LogEvent` with a record shared by log lines and telemetry |
+| `weevr.telemetry` | `StructuredJsonFormatter` | Removed with `weevr.telemetry.logging`: the `stdout` sink (`weevr.telemetry.sinks.StdoutSink`) writes each record as one JSON line (`to_json_line`) |
+| `weevr.telemetry` | `configure_logging` | Removed with `weevr.telemetry.logging`: weevr configures no logging handler or level; declare sinks under `telemetry.sinks` or pass them to `Context(sinks=...)`, and attach your own handler to the `weevr` logger to receive records logged to `weevr.telemetry.records` |
+| `LogEvent` | `attributes` | Removed with `LogEvent`: `TelemetryRecord.attributes` (names under `weevr.*`; every record also carries `weevr.stability`) |
+| `LogEvent` | `component` | Removed with `LogEvent`: `TelemetryRecord.attributes["weevr.log.logger"]` (the Python logger name) |
+| `LogEvent` | `level` | Removed with `LogEvent`: `TelemetryRecord.severity_number` and `severity_text` (OTel severities: `WARNING` becomes `WARN`, number 13) |
+| `LogEvent` | `loom_name` | Removed with `LogEvent`: `TelemetryRecord.attributes["weevr.node.path"]` (the loom/weave/thread path) |
+| `LogEvent` | `message` | Removed with `LogEvent`: `TelemetryRecord.body` |
+| `LogEvent` | `span_id` | Removed with `LogEvent`: `TelemetryRecord.span_id` |
+| `LogEvent` | `thread_name` | Removed with `LogEvent`: `TelemetryRecord.attributes["weevr.node.path"]` (the loom/weave/thread path) |
+| `LogEvent` | `timestamp` | Removed with `LogEvent`: `TelemetryRecord.timestamp` (and `observed_timestamp`, the same instant for weevr's own records) |
+| `LogEvent` | `trace_id` | Removed with `LogEvent`: `TelemetryRecord.trace_id` |
+| `LogEvent` | `weave_name` | Removed with `LogEvent`: `TelemetryRecord.attributes["weevr.node.path"]` (the loom/weave/thread path) |
 | `ThreadResult` | `warnings` | Removed: `ThreadResult.telemetry.diagnostics` (the thread node) holds each warning as a coded diagnostic (`Q202` rule not applied, `E119` rows written unknown, `E113` observation read timed out); a failed thread's node holds the error that failed it |
 | `RunResult` | `warnings` | Kept as a read-only view, computed on each access (appending to the returned list has no effect): the messages of the run's warning-severity diagnostics (run-level ones, the tree's root, then each node). The constructor no longer takes `warnings=`; run-level diagnostics go to its new `run_diagnostics=` argument. Run-level warnings are coded (`E115` no threads matched, `E116` orphan-warp check skipped, `E117` preview skipped a thread). Errors leave the list: they are in `RunResult.diagnostics`, now also a computed view that can't be assigned (the load's diagnostics, the run-level ones, then every error in the tree, each listed once), including a failure that ends the run and a failed preview thread (`E118`) |

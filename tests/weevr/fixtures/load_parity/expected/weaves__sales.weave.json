@@ -32,6 +32,7 @@
     "pre_steps": null,
     "qualified_key": "weaves/sales.weave",
     "strict_params": null,
+    "telemetry": null,
     "threads": [
       {
         "as_": null,
@@ -146,6 +147,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/regional.thread",
         "validations": null,
         "variables": null,
@@ -239,6 +241,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/regional.thread",
         "validations": null,
         "variables": null,
@@ -263,10 +266,8 @@
         "connections": null,
         "defaults": null,
         "execution": {
-          "capture_samples": false,
-          "log_level": "minimal",
-          "max_parallel_threads": null,
-          "trace": true
+          "capture_samples": true,
+          "max_parallel_threads": null
         },
         "exports": null,
         "failure": null,
@@ -336,6 +337,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/stg_orders.thread",
         "validations": null,
         "variables": null,
@@ -411,7 +413,7 @@
     "source_ref": "<root>/weaves/sales.weave"
   },
   "warnings": [
-    "WARN: thread 'stg_orders' declares an execution block (log_level) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave."
+    "WARN: thread 'stg_orders' declares an execution block (capture_samples) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave."
   ],
   "weaves": {}
 }

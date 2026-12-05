@@ -34,7 +34,7 @@
   },
   {
     "attribute_keys": [
-      "execution.group_thread_counts"
+      "weevr.execution.group_thread_counts"
     ],
     "events": [],
     "links": [],

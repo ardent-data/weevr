@@ -68,12 +68,14 @@ with the weevr `Context`:
 ```python
 from weevr import Context
 
-ctx = Context(
-    spark,
-    "my-project.weevr",
-    log_level="standard",
-)
+ctx = Context(spark, "my-project.weevr")
 ```
+
+The run reports to the notebook's default sinks: progress lines in the
+cell, JSON lines in the Spark driver log, and its run files and
+`execution_history` row in the project's Run Store. To change the
+level of the cell's lines, set `telemetry.level` in the config; see
+[Default sinks](../guides/observability.md#default-sinks).
 
 !!! tip "Environment-specific parameters"
     Use the `params` argument to pass environment-specific values
@@ -187,5 +189,8 @@ After the first scheduled execution completes:
 1. Check the pipeline run history in Fabric for success/failure status.
 2. Open the notebook run output to see `result.summary()` and any warnings.
 3. Query the target Delta tables to confirm data landed as expected.
-4. If you have a [telemetry sink](implement-custom-telemetry-sink.md),
-   verify that telemetry rows were written for the run.
+4. Check the run's row in the Run Store's `execution_history` table and its
+   run files (`run-summary.json`, `telemetry.json`); see
+   [Where output goes](../guides/observability.md#where-output-goes). With
+   a Diagnostic Emitter on the Environment, the run's records are also in
+   Log Analytics ([query](../guides/observability.md#querying-log-analytics)).

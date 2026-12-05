@@ -27,7 +27,7 @@ from weevr.context import Context
 from weevr.diagnostics import REGISTRY, Severity
 from weevr.engine.executor import _reject_invalid_incremental
 from weevr.errors import ConfigError, ExecutionError
-from weevr.model.execution import ExecutionConfig
+from weevr.model.telemetry import TelemetryConfig
 from weevr.model.thread import Thread
 
 from .conftest import MakeProject
@@ -220,27 +220,27 @@ class TestReferenceCodes:
 class TestExecutionCodes:
     def test_scope_defaults_and_thread_blocks(self) -> None:
         diags = execution_scope_diagnostics(
-            [("loom 'l'", {"execution": {"log_level": "debug"}})],
-            [{"name": "t", "execution": {"trace": True}}],
+            [("loom 'l'", {"execution": {"capture_samples": True}})],
+            [{"name": "t", "execution": {"max_parallel_threads": 2}}],
         )
         assert _codes(diags) == ["C490", "C491"]
         assert all(d.severity is Severity.WARNING for d in diags)
         assert diags[1].node == "t"
 
     def test_strings_match_the_diagnostics(self) -> None:
-        scopes = [("loom 'l'", {"execution": {"log_level": "debug"}})]
+        scopes = [("loom 'l'", {"execution": {"capture_samples": True}})]
         (diag,) = execution_scope_diagnostics(scopes, [])
         assert collect_execution_scope_warnings(scopes, []) == [f"WARN: {diag.message}"]
 
     def test_trace_composition(self) -> None:
         (diag,) = trace_composition_diagnostics(
-            ExecutionConfig(trace=False), {"facts": ExecutionConfig(trace=True)}
+            TelemetryConfig(spans=False), {"facts": TelemetryConfig(spans=True)}
         )
         assert (diag.code, diag.severity, diag.node) == ("C492", Severity.WARNING, "facts")
 
 
 def test_check_codes_are_registered_with_expected_severity() -> None:
-    warnings = {"C483", "C484", "C490", "C491", "C492", "R121", "R123", "R125"}
+    warnings = {"C483", "C484", "C490", "C491", "C492", "C494", "R121", "R123", "R125"}
     for code in sorted(warnings):
         assert REGISTRY[code].severity is Severity.WARNING
     for code in (

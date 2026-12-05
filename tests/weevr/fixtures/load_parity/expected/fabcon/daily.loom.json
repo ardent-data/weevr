@@ -24,9 +24,6 @@
     "config_version": "2.0",
     "connections": null,
     "defaults": {
-      "execution": {
-        "log_level": "standard"
-      },
       "naming": {
         "columns": "snake_case"
       },
@@ -34,12 +31,7 @@
         "mode": "overwrite"
       }
     },
-    "execution": {
-      "capture_samples": false,
-      "log_level": "standard",
-      "max_parallel_threads": null,
-      "trace": true
-    },
+    "execution": null,
     "kind": "loom",
     "lookups": null,
     "name": "daily",
@@ -64,6 +56,17 @@
     "pre_steps": null,
     "qualified_key": "daily.loom",
     "strict_params": null,
+    "telemetry": {
+      "defaults": true,
+      "level": "standard",
+      "redact": true,
+      "sinks": null,
+      "spans": true,
+      "spark_conf": null,
+      "spark_conf_dump": false,
+      "step_rows": false,
+      "user_identity": true
+    },
     "variables": null,
     "weaves": [
       {
@@ -92,12 +95,7 @@
         "config_version": "2.0",
         "connections": null,
         "defaults": null,
-        "execution": {
-          "capture_samples": false,
-          "log_level": "standard",
-          "max_parallel_threads": null,
-          "trace": true
-        },
+        "execution": null,
         "exports": null,
         "failure": null,
         "keys": {
@@ -192,6 +190,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/dim_customer.thread",
         "validations": null,
         "variables": null,
@@ -217,12 +216,7 @@
         "config_version": "2.0",
         "connections": null,
         "defaults": null,
-        "execution": {
-          "capture_samples": false,
-          "log_level": "standard",
-          "max_parallel_threads": null,
-          "trace": true
-        },
+        "execution": null,
         "exports": null,
         "failure": null,
         "keys": {
@@ -306,6 +300,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/dim_product.thread",
         "validations": null,
         "variables": null,
@@ -331,12 +326,7 @@
         "config_version": "2.0",
         "connections": null,
         "defaults": null,
-        "execution": {
-          "capture_samples": false,
-          "log_level": "standard",
-          "max_parallel_threads": null,
-          "trace": true
-        },
+        "execution": null,
         "exports": null,
         "failure": null,
         "keys": null,
@@ -443,6 +433,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/stg_customers.thread",
         "validations": null,
         "variables": null,
@@ -466,12 +457,7 @@
         "config_version": "2.0",
         "connections": null,
         "defaults": null,
-        "execution": {
-          "capture_samples": false,
-          "log_level": "standard",
-          "max_parallel_threads": null,
-          "trace": true
-        },
+        "execution": null,
         "exports": null,
         "failure": null,
         "keys": null,
@@ -552,6 +538,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "dimensions/stg_products.thread",
         "validations": null,
         "variables": null,
@@ -577,12 +564,7 @@
         "config_version": "2.0",
         "connections": null,
         "defaults": null,
-        "execution": {
-          "capture_samples": false,
-          "log_level": "standard",
-          "max_parallel_threads": null,
-          "trace": true
-        },
+        "execution": null,
         "exports": null,
         "failure": null,
         "keys": null,
@@ -745,6 +727,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "facts/fact_orders.thread",
         "validations": null,
         "variables": null,
@@ -993,9 +976,7 @@
     "name": "daily",
     "source_ref": "<root>/daily.loom"
   },
-  "warnings": [
-    "WARN: loom 'daily' declares defaults.execution (log_level) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave."
-  ],
+  "warnings": [],
   "weaves": {
     "dimensions": {
       "audit_templates": null,
@@ -1013,6 +994,7 @@
       "pre_steps": null,
       "qualified_key": "dimensions.weave",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,
@@ -1126,6 +1108,7 @@
       "pre_steps": null,
       "qualified_key": "facts.weave",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,

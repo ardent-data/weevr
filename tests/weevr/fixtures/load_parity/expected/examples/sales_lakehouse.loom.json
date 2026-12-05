@@ -19,19 +19,11 @@
     "config_version": "2.0",
     "connections": null,
     "defaults": {
-      "execution": {
-        "log_level": "standard"
-      },
       "write": {
         "mode": "overwrite"
       }
     },
-    "execution": {
-      "capture_samples": false,
-      "log_level": "standard",
-      "max_parallel_threads": null,
-      "trace": true
-    },
+    "execution": null,
     "kind": "loom",
     "lookups": null,
     "name": "sales_lakehouse",
@@ -56,6 +48,17 @@
     "pre_steps": null,
     "qualified_key": "sales_lakehouse.loom",
     "strict_params": null,
+    "telemetry": {
+      "defaults": true,
+      "level": "standard",
+      "redact": true,
+      "sinks": null,
+      "spans": true,
+      "spark_conf": null,
+      "spark_conf_dump": false,
+      "step_rows": false,
+      "user_identity": true
+    },
     "variables": null,
     "weaves": [
       {
@@ -84,12 +87,7 @@
         "config_version": "2.0",
         "connections": null,
         "defaults": null,
-        "execution": {
-          "capture_samples": false,
-          "log_level": "standard",
-          "max_parallel_threads": null,
-          "trace": true
-        },
+        "execution": null,
         "exports": null,
         "failure": null,
         "keys": null,
@@ -145,6 +143,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": null,
         "validations": null,
         "variables": null,
@@ -170,12 +169,7 @@
         "config_version": "2.0",
         "connections": null,
         "defaults": null,
-        "execution": {
-          "capture_samples": false,
-          "log_level": "standard",
-          "max_parallel_threads": null,
-          "trace": true
-        },
+        "execution": null,
         "exports": null,
         "failure": null,
         "keys": null,
@@ -237,6 +231,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": null,
         "validations": null,
         "variables": null,
@@ -322,7 +317,6 @@
     "source_ref": "<root>/sales_lakehouse.loom"
   },
   "warnings": [
-    "WARN: loom 'sales_lakehouse' declares defaults.execution (log_level) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave.",
     "WARN: '/target/path' is the mount path '/lakehouse/default/curated/dim_customer': it writes to the session's mounted lakehouse at abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/curated/dim_customer, which weevr 1.x could not write; prefer table: or connection: + table:",
     "WARN: '/target/path' is the mount path '/lakehouse/default/curated/fact_orders': it writes to the session's mounted lakehouse at abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/curated/fact_orders, which weevr 1.x could not write; prefer table: or connection: + table:"
   ],
@@ -343,6 +337,7 @@
       "pre_steps": null,
       "qualified_key": "dimensions",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,
@@ -371,6 +366,7 @@
       "pre_steps": null,
       "qualified_key": "facts",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,

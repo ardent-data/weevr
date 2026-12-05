@@ -29,9 +29,9 @@ from weevr.diagnostics.positions import json_pointer, pointed
 from weevr.diagnostics.pydantic import from_validation_error
 from weevr.diagnostics.removed_keys import removed_key_diagnostics
 from weevr.errors import ConfigSchemaError
-from weevr.model.execution import resolve_effective_execution
 from weevr.model.params import ParamsConfig
 from weevr.model.project import Project
+from weevr.model.telemetry import TelemetryConfig
 from weevr.model.warp import WarpConfig
 
 if TYPE_CHECKING:
@@ -62,6 +62,7 @@ class ThreadConfig(BaseConfig):
     tags: list[str] | None = None
     exports: list[dict[str, Any]] | None = None
     execution: dict[str, Any] | None = None
+    telemetry: dict[str, Any] | None = None
     connections: dict[str, Any] | None = None
     audit_templates: dict[str, Any] | None = None
     lookups: dict[str, Any] | None = None
@@ -82,6 +83,7 @@ class WeaveConfig(BaseConfig):
     threads: list[str | dict[str, Any]]
     defaults: dict[str, Any] | None = None
     execution: dict[str, Any] | None = None
+    telemetry: dict[str, Any] | None = None
     lookups: dict[str, Any] | None = None
     column_sets: dict[str, Any] | None = None
     variables: dict[str, Any] | None = None
@@ -97,6 +99,7 @@ class LoomConfig(BaseConfig):
     weaves: list[str | dict[str, Any]]
     defaults: dict[str, Any] | None = None
     execution: dict[str, Any] | None = None
+    telemetry: dict[str, Any] | None = None
     column_sets: dict[str, Any] | None = None
     lookups: dict[str, Any] | None = None
     variables: dict[str, Any] | None = None
@@ -935,6 +938,97 @@ def execution_scope_diagnostics(
     return found
 
 
+THREAD_IGNORED_TELEMETRY = frozenset(
+    {
+        "level",
+        "spans",
+        "redact",
+        "user_identity",
+        "spark_conf",
+        "spark_conf_dump",
+        "defaults",
+        "step_rows",
+    }
+)
+"""The ``telemetry:`` keys a thread run inside a weave never applies: its weave's apply."""
+
+RUN_WIDE_TELEMETRY = frozenset(
+    {"redact", "user_identity", "spark_conf", "spark_conf_dump", "defaults", "step_rows"}
+)
+"""The ``telemetry:`` keys only the run's root config applies, once for the whole run."""
+
+
+def telemetry_scope_diagnostics(
+    weaves: Sequence[dict[str, Any]], threads: Sequence[dict[str, Any]]
+) -> list[Diagnostic]:
+    """Warn (``C494``) for telemetry settings declared below the scope that applies them.
+
+    A run applies ``level`` and ``spans`` per weave (the loom's, or the
+    weave's own over it) and ``redact``, ``user_identity``, ``spark_conf``,
+    ``spark_conf_dump``, ``defaults`` and ``step_rows`` once, from its root
+    config. So a thread inside a weave setting any of them, and a weave inside
+    a loom setting a run-wide one, has no effect. ``telemetry.sinks`` likewise
+    applies from the run's root config only: a weave inside a loom, or a thread
+    inside a weave or loom, declaring sinks draws its own warning naming them
+    (``resolved_path`` ``/telemetry/sinks``, the sink names in ``expected``).
+
+    Args:
+        weaves: A loom's weave dicts *before* the cascade; empty for a weave
+            or thread root.
+        threads: The thread dicts a weave or loom pulls in, *before* the
+            cascade; empty for a thread root.
+
+    Returns:
+        Per weave or thread, one warning for the settings it declares that do
+        not apply and one for the sinks it declares.
+    """
+    found: list[Diagnostic] = []
+    for kind, scopes, ignored in (
+        ("weave", weaves, RUN_WIDE_TELEMETRY),
+        ("thread", threads, THREAD_IGNORED_TELEMETRY),
+    ):
+        for i, scope in enumerate(scopes):
+            telemetry = scope.get("telemetry")
+            keys = sorted(ignored & set(telemetry)) if isinstance(telemetry, dict) else []
+            if not keys:
+                continue
+            name = scope.get("name") or f"#{i}"
+            where = "a thread inside a weave" if kind == "thread" else "a weave inside a loom"
+            found.append(
+                diagnostic(
+                    "C494",
+                    f"{kind} '{name}' sets telemetry {', '.join(keys)}, which {where} does "
+                    f"not apply — only the {'weave or loom' if kind == 'thread' else 'loom'} "
+                    f"running it does.",
+                    node=scope.get("name") or None,
+                    resolved_path="/telemetry",
+                    expected=keys,
+                    hint="Move the settings to the telemetry block of the config you run.",
+                )
+            )
+    for kind, scopes in (("weave", weaves), ("thread", threads)):
+        for i, scope in enumerate(scopes):
+            telemetry = scope.get("telemetry")
+            sinks = telemetry.get("sinks") if isinstance(telemetry, dict) else None
+            if not isinstance(sinks, dict) or not sinks:
+                continue
+            names = sorted(sinks)
+            name = scope.get("name") or f"#{i}"
+            found.append(
+                diagnostic(
+                    "C494",
+                    f"{kind} '{name}' declares telemetry sinks {', '.join(names)}, which are "
+                    f"not used — a run builds its sinks from the config it runs only.",
+                    node=scope.get("name") or None,
+                    resolved_path="/telemetry/sinks",
+                    expected=names,
+                    hint="Declare the sinks in the telemetry block of the config you run "
+                    "or of the project.",
+                )
+            )
+    return found
+
+
 def collect_execution_scope_warnings(
     defaults_by_scope: list[tuple[str, dict[str, Any] | None]],
     threads: list[dict[str, Any]],
@@ -954,35 +1048,37 @@ def collect_execution_scope_warnings(
 
 
 def trace_composition_diagnostics(
-    loom_execution: Any,
-    weave_executions: dict[str, Any],
+    loom_telemetry: TelemetryConfig | None,
+    weave_telemetry: Mapping[str, TelemetryConfig | None],
 ) -> list[Diagnostic]:
-    """Warn (``C492``) when a weave's explicit ``trace: true`` cannot re-enable tracing.
+    """Warn (``C492``) when a weave's explicit ``spans: true`` cannot turn span collection on.
 
-    The root span collector exists (or not) for the whole run: under a loom
-    whose effective ``trace`` is false there is nothing for a weave to
-    attach to, so an explicit ``trace: true`` on the weave is a no-op.
+    Whether spans are collected is decided once for the whole loom run:
+    under a loom whose effective ``telemetry.spans`` is false there is no
+    span tree for a weave to attach to, so an explicit ``spans: true`` on
+    the weave is a no-op.
 
     Args:
-        loom_execution: The loom's hydrated ``ExecutionConfig`` (or None).
-        weave_executions: Hydrated weave ``ExecutionConfig`` (or None) by
-            weave name.
+        loom_telemetry: The loom's effective telemetry settings (its own over
+            the project's), or None for the defaults.
+        weave_telemetry: Each weave's own hydrated ``telemetry:`` block (or
+            None), by weave name.
 
     Returns:
-        Warning diagnostics, one per weave with an ineffective ``trace: true``.
+        Warning diagnostics, one per weave with an ineffective ``spans: true``.
     """
-    if resolve_effective_execution(None, loom_execution).trace:
+    if loom_telemetry is None or loom_telemetry.spans:
         return []
 
     found: list[Diagnostic] = []
-    for weave_name, execution in weave_executions.items():
-        if execution is not None and "trace" in execution.model_fields_set and execution.trace:
+    for weave_name, telemetry in weave_telemetry.items():
+        if telemetry is not None and "spans" in telemetry.model_fields_set and telemetry.spans:
             found.append(
                 diagnostic(
                     "C492",
-                    f"weave '{weave_name}' sets trace: true, but the loom's "
-                    f"effective trace is false — tracing cannot be re-enabled "
-                    f"per-weave and no telemetry will be collected.",
+                    f"weave '{weave_name}' sets telemetry spans: true, but the loom's "
+                    f"effective spans setting is false — span collection cannot be "
+                    f"turned on per weave, and no spans will be collected.",
                     node=weave_name,
                 )
             )
@@ -990,18 +1086,18 @@ def trace_composition_diagnostics(
 
 
 def collect_trace_composition_warnings(
-    loom_execution: Any,
-    weave_executions: dict[str, Any],
+    loom_telemetry: TelemetryConfig | None,
+    weave_telemetry: Mapping[str, TelemetryConfig | None],
 ) -> list[str]:
-    """Warn when a weave's explicit ``trace: true`` cannot re-enable tracing.
+    """Warn when a weave's explicit ``spans: true`` cannot turn span collection on.
 
     Args:
-        loom_execution: The loom's hydrated ``ExecutionConfig`` (or None).
-        weave_executions: Hydrated weave ``ExecutionConfig`` (or None) by
+        loom_telemetry: The loom's effective telemetry settings, or None.
+        weave_telemetry: Each weave's own ``telemetry:`` block (or None), by
             weave name.
 
     Returns:
-        ``"WARN:"`` strings, one per weave with an ineffective ``trace: true``.
+        ``"WARN:"`` strings, one per weave with an ineffective ``spans: true``.
         See :func:`trace_composition_diagnostics`.
     """
-    return render_diagnostics(trace_composition_diagnostics(loom_execution, weave_executions))
+    return render_diagnostics(trace_composition_diagnostics(loom_telemetry, weave_telemetry))

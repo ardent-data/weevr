@@ -15,6 +15,10 @@ from weevr.diagnostics.registry import (
     track_usage,
 )
 from weevr.diagnostics.rules import rule_error
+from weevr.library_logging import attach_null_handler
+
+# The core's logging posture: nearly every core entry path imports this package.
+attach_null_handler()
 
 __all__ = [
     "DOCS_BASE_URL",

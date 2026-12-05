@@ -24,6 +24,7 @@
     "pre_steps": null,
     "qualified_key": "conv.weave",
     "strict_params": null,
+    "telemetry": null,
     "threads": [
       {
         "as_": null,
@@ -102,6 +103,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/conv.thread",
         "validations": null,
         "variables": null,

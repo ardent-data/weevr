@@ -688,7 +688,7 @@
       "severity": "warning",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A weave sets trace: true under a loom whose effective trace is false.",
+      "summary": "A weave sets telemetry spans: true under a loom whose effective spans setting is false.",
       "docs_anchor": "c492"
     },
     {
@@ -700,6 +700,16 @@
       "removed_in": null,
       "summary": "A thread sets warp_mode: auto in a project loaded from a source the engine can't write to (remote or in memory).",
       "docs_anchor": "c493"
+    },
+    {
+      "code": "C494",
+      "name": "telemetry-setting-ignored",
+      "category": "config",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread or weave below the run's root declares a telemetry setting that only a wider scope applies: a thread's level, spans, redact, user_identity, spark_conf, spark_conf_dump, defaults or step_rows, a weave's redact, user_identity, spark_conf, spark_conf_dump, defaults or step_rows under a loom, or sinks on either: a run builds its sinks from its root config only.",
+      "docs_anchor": "c494"
     },
     {
       "code": "D100",
@@ -890,6 +900,46 @@
       "removed_in": null,
       "summary": "A successful write's row count could not be attributed, so it is reported as unknown.",
       "docs_anchor": "e119"
+    },
+    {
+      "code": "E120",
+      "name": "sink-failed",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A telemetry sink raised; the run went on, and the sink kept receiving records.",
+      "docs_anchor": "e120"
+    },
+    {
+      "code": "E121",
+      "name": "sink-fallback",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The log4j sink found no driver JVM (as under Spark Connect) and wrote to standard output instead.",
+      "docs_anchor": "e121"
+    },
+    {
+      "code": "E122",
+      "name": "run-files-skipped",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Run files were not written: the project has no Run Store and the sink names no path.",
+      "docs_anchor": "e122"
+    },
+    {
+      "code": "E123",
+      "name": "redaction-disabled",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Telemetry redaction was turned off; secret values may appear in telemetry output.",
+      "docs_anchor": "e123"
     },
     {
       "code": "E124",
@@ -1200,6 +1250,16 @@
       "removed_in": null,
       "summary": "A source's existence could not be checked, because probing its location failed.",
       "docs_anchor": "s102"
+    },
+    {
+      "code": "S201",
+      "name": "run-store-foreign-project",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The project's own Run Store schema already holds another project's execution history.",
+      "docs_anchor": "s201"
     }
   ],
   "retired": [],
@@ -1264,6 +1324,62 @@
       "kind": "project",
       "path": "/defaults/audit_columns",
       "replacement": "/defaults/target/audit_columns",
+      "reason": null,
+      "removed_in": "2.0"
+    },
+    {
+      "kind": "thread",
+      "path": "/execution/log_level",
+      "replacement": "/telemetry/level",
+      "reason": null,
+      "removed_in": "2.0"
+    },
+    {
+      "kind": "thread",
+      "path": "/execution/trace",
+      "replacement": "/telemetry/spans",
+      "reason": null,
+      "removed_in": "2.0"
+    },
+    {
+      "kind": "weave",
+      "path": "/execution/log_level",
+      "replacement": "/telemetry/level",
+      "reason": null,
+      "removed_in": "2.0"
+    },
+    {
+      "kind": "weave",
+      "path": "/execution/trace",
+      "replacement": "/telemetry/spans",
+      "reason": null,
+      "removed_in": "2.0"
+    },
+    {
+      "kind": "loom",
+      "path": "/execution/log_level",
+      "replacement": "/telemetry/level",
+      "reason": null,
+      "removed_in": "2.0"
+    },
+    {
+      "kind": "loom",
+      "path": "/execution/trace",
+      "replacement": "/telemetry/spans",
+      "reason": null,
+      "removed_in": "2.0"
+    },
+    {
+      "kind": "project",
+      "path": "/execution/log_level",
+      "replacement": "/telemetry/level",
+      "reason": null,
+      "removed_in": "2.0"
+    },
+    {
+      "kind": "project",
+      "path": "/execution/trace",
+      "replacement": "/telemetry/spans",
       "reason": null,
       "removed_in": "2.0"
     }

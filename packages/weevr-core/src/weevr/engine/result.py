@@ -23,7 +23,9 @@ class ThreadResult(FrozenBase):
         telemetry: The thread's telemetry node: span, validation/assertion results,
             row counts and the diagnostics raised while the thread ran. A
             failed thread's node holds the error that failed it; ``None``
-            for a skipped thread, and for a failed one in a traceless run.
+            for a skipped thread, and for a failed one in a run with no
+            collector (spans off and no sinks). With spans off and sinks,
+            the run keeps a collector, so a failed thread has its node.
         skip_reason: The condition expression that caused the thread to be skipped.
         error: Error message when the thread failed, ``None`` on success or skip.
         output_schema: Column names and Spark data types captured from the output

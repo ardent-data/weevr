@@ -1,4 +1,6 @@
 # Returns are loaded on their own schedule.
 config_version: "1.0"
+execution:
+  log_level: debug
 threads:
   - ref: threads/facts/fact_returns.thread

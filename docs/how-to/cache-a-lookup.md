@@ -192,11 +192,18 @@ print(result.summary())  # cache targets are marked with an asterisk (e.g., dim_
 print(result.explain())  # "Cache targets" section lists each target and consumer count
 ```
 
-To observe cache lifecycle events at runtime, use `verbose` or `debug`
-log level:
+Cache lifecycle messages go to Python logging, not to the telemetry
+sinks. weevr configures no handler, so attach one to the `weevr` logger
+at `DEBUG` to see them:
 
 ```python
-ctx = Context(spark, "my-project.weevr", log_level="verbose")
+import logging
+
+handler = logging.StreamHandler()
+weevr_logger = logging.getLogger("weevr")
+weevr_logger.setLevel(logging.DEBUG)
+weevr_logger.addHandler(handler)
+
 result = ctx.run("orders.weave")
 ```
 

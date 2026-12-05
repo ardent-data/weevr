@@ -61,6 +61,12 @@ from weevr.operations.pipeline.transforms import (
     apply_select,
 )
 from weevr.operations.pipeline.value_mapping import apply_map
+from weevr.telemetry.context import (
+    Attribution,
+    current_attribution,
+    reset_attribution,
+    set_attribution,
+)
 
 __all__ = ["LookupMeta", "ObservationRegistry", "StepResult", "run_pipeline"]
 
@@ -99,6 +105,14 @@ _STEP_HANDLERS: dict[type, StepHandler] = {
     ConcatStep: lambda df, step, _src: apply_concat(df, step.concat),
     FormatStep: lambda df, step, _src: apply_format(df, step.format),
 }
+
+
+def _step_key(step: Any) -> str:
+    """A step's type key as written in config (``filter``, ``case_when``): its one field's name."""
+    fields = getattr(type(step), "model_fields", None)
+    if fields:
+        return next(iter(fields))
+    return type(step).__name__.removesuffix("Step").lower()
 
 
 def run_pipeline(
@@ -243,6 +257,10 @@ def run_pipeline(
     for i, step in enumerate(steps):
         if observations is not None:
             observations.begin_step(i, step)
+        # Log records name the step while it is planned (Spark runs it later, lazily).
+        step_token = set_attribution(
+            (current_attribution() or Attribution()).for_step(i, _step_key(step))
+        )
         try:
             if isinstance(step, RenameStep):
                 step_result = _dispatch_rename(result, step)
@@ -276,6 +294,8 @@ def run_pipeline(
                 step_index=i,
                 step_type=step_type,
             ) from exc
+        finally:
+            reset_attribution(step_token)
 
     # Strip internal flag columns added by steps (e.g. __map_unmapped).
     # These are used within the pipeline for downstream step coordination

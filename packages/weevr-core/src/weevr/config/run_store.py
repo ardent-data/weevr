@@ -40,7 +40,9 @@ Layout — the same relative names under every base:
   a Fabric item, which otherwise has no schema).
 - A lakehouse without schemas (``schema_enabled=False``) takes the prefix
   form: ``Tables/<schema>_<table>``. Fabric creates schema-enabled
-  lakehouses by default, so ``schema_enabled`` defaults to ``True``.
+  lakehouses by default, so ``schema_enabled`` defaults to ``True``; the
+  engine's ``Context`` checks the store's lakehouse (a ``Tables/dbo`` folder
+  means schemas) and passes ``False`` for one without.
 - Each run writes its files under ``<run_files>/<utc-ts>_<run_id>/``; the
   writer adds that folder.
 - Every row a writer adds carries the project's ``id``, exposed as

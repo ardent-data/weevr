@@ -1,16 +1,17 @@
 """Tests for execution-scope warning collection.
 
 Thread-scoped ``execution:`` blocks (authored or arrived via
-``defaults.execution``) are declared but not applied in v1.x; a weave's
-explicit ``trace: true`` under an effectively-traceless loom cannot
-re-enable tracing. Both must warn, once per distinct origin.
+``defaults.execution``) are declared but not applied; a weave's explicit
+``telemetry.spans: true`` under a loom whose effective spans are off cannot
+turn span collection on. Both must warn, once per distinct origin.
 """
 
 from weevr.config.validation import (
     collect_execution_scope_warnings,
     collect_trace_composition_warnings,
 )
-from weevr.model.execution import ExecutionConfig
+from weevr.model.execution import LogLevel
+from weevr.model.telemetry import TelemetryConfig
 
 
 class TestCollectExecutionScopeWarnings:
@@ -69,34 +70,33 @@ class TestCollectExecutionScopeWarnings:
 
 
 class TestCollectTraceCompositionWarnings:
-    def test_weave_trace_true_under_traceless_loom_warns(self) -> None:
+    def test_weave_spans_true_under_a_spanless_loom_warns(self) -> None:
         warnings = collect_trace_composition_warnings(
-            loom_execution=ExecutionConfig(trace=False),
-            weave_executions={"facts": ExecutionConfig(trace=True)},
+            loom_telemetry=TelemetryConfig(spans=False),
+            weave_telemetry={"facts": TelemetryConfig(spans=True)},
         )
         assert len(warnings) == 1
         assert "facts" in warnings[0]
-        assert "trace" in warnings[0]
 
-    def test_implicit_weave_trace_does_not_warn(self) -> None:
-        """A weave that never set trace is not warned — only explicit
-        trace: true is a no-op worth flagging."""
+    def test_implicit_weave_spans_does_not_warn(self) -> None:
+        """A weave that never set spans is not warned — only an explicit
+        spans: true is a no-op worth flagging."""
         warnings = collect_trace_composition_warnings(
-            loom_execution=ExecutionConfig(trace=False),
-            weave_executions={"facts": ExecutionConfig(log_level="verbose")},  # type: ignore[arg-type]
+            loom_telemetry=TelemetryConfig(spans=False),
+            weave_telemetry={"facts": TelemetryConfig(level=LogLevel.VERBOSE)},
         )
         assert warnings == []
 
-    def test_tracing_loom_produces_no_warnings(self) -> None:
+    def test_loom_with_spans_produces_no_warnings(self) -> None:
         warnings = collect_trace_composition_warnings(
-            loom_execution=None,
-            weave_executions={"facts": ExecutionConfig(trace=True)},
+            loom_telemetry=None,
+            weave_telemetry={"facts": TelemetryConfig(spans=True)},
         )
         assert warnings == []
 
     def test_weave_without_block_does_not_warn(self) -> None:
         warnings = collect_trace_composition_warnings(
-            loom_execution=ExecutionConfig(trace=False),
-            weave_executions={"facts": None},
+            loom_telemetry=TelemetryConfig(spans=False),
+            weave_telemetry={"facts": None},
         )
         assert warnings == []

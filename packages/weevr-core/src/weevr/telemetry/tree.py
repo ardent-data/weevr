@@ -18,6 +18,8 @@ from pydantic import Field, PlainSerializer, PlainValidator, WithJsonSchema
 from weevr.config.param_provenance import ParamProvenance, ParamSource, ParamTier
 from weevr.diagnostics.record import Diagnostic
 from weevr.model.base import FrozenBase
+from weevr.telemetry.environment import RunEnvironment
+from weevr.telemetry.measurement import InstrumentKind, Measurement
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import (
     AssertionResult,
@@ -118,9 +120,9 @@ class StepRecord(FrozenBase):
     """One pipeline step of a thread: what was planned and what flowed through it.
 
     Steps are lazy, so a step has no span and no timing. Its row counts are
-    collected only when per-step counting is on (an engine switch for now,
-    driven by the telemetry settings later); they then come from Spark
-    observed metrics fulfilled by the thread's write, at no extra Spark job.
+    collected only when per-step counting is on (``telemetry.step_rows``, or
+    a verbose or debug level); they then come from Spark observed metrics
+    fulfilled by the thread's write, at no extra Spark job.
 
     ``index``, ``type``, ``label``, ``scope``, ``rows_in`` and ``rows_out``
     are the stable core. ``extras`` is experimental: its keys and value
@@ -245,11 +247,15 @@ class _Node(FrozenBase):
         diagnostics: Coded problems raised while this node ran, such as an
             observation read that timed out (E113) on a thread or the error
             that failed it (E103).
+        measurements: Metric values recorded for this node (row counts,
+            node, action and lookup durations); empty when none were
+            recorded. :func:`node_measurements` derives them from the node.
     """
 
     span: ExecutionSpan
     child_spans: list[ExecutionSpan] = []
     diagnostics: list[NodeDiagnostic] = []
+    measurements: list[Measurement] = []
 
     @property
     def duration_ms(self) -> float | None:
@@ -457,6 +463,97 @@ class LoomNode(_Node):
         return list(self.weaves.values())
 
 
+def _span_name_parts(span_name: str) -> tuple[str, str]:
+    """Split a span name at its first colon: ``read:orders`` -> ``("read", "orders")``.
+
+    A name without a colon (``write``) is its own prefix and its own rest.
+    """
+    prefix, sep, rest = span_name.partition(":")
+    return prefix, rest if sep else span_name
+
+
+def _duration(name: str, value: float, labels: dict[str, str]) -> Measurement:
+    """A millisecond histogram measurement."""
+    return Measurement(
+        name=name, value=value, unit="ms", kind=InstrumentKind.HISTOGRAM, labels=dict(labels)
+    )
+
+
+def _rows(name: str, value: int, labels: dict[str, str]) -> Measurement:
+    """A row-count counter measurement."""
+    return Measurement(
+        name=name, value=value, unit="{row}", kind=InstrumentKind.COUNTER, labels=dict(labels)
+    )
+
+
+def action_measurements(node_kind: str, node_name: str, span: ExecutionSpan) -> list[Measurement]:
+    """The measurements of one action span of a node: its duration, once finished.
+
+    Args:
+        node_kind: Kind of the node the action ran under.
+        node_name: Config name of that node.
+        span: The action's span (``read:orders``, ``write``, ...).
+
+    Returns:
+        One ``weevr.action.duration`` histogram measurement labelled with
+        the node and the action; empty while the span is open.
+    """
+    if span.duration_ms is None:
+        return []
+    kind, _ = _span_name_parts(span.name)
+    labels = {
+        "weevr.node.kind": node_kind,
+        "weevr.node.name": node_name,
+        "weevr.action.kind": kind,
+        "weevr.action.name": span.name,
+    }
+    return [_duration("weevr.action.duration", span.duration_ms, labels)]
+
+
+def node_measurements(node: LoomNode | WeaveNode | ThreadNode) -> list[Measurement]:
+    """Derive a node's measurements from the fields it already carries.
+
+    Covers this node only, not its children: the node's duration, each
+    finished action span's duration (``weevr.action.duration``, one per
+    child span), a thread's rows read, written and quarantined, and a
+    weave's lookup materialize times. Open spans and an unknown
+    ``rows_written`` produce no measurement.
+
+    Args:
+        node: A loom, weave or thread node.
+
+    Returns:
+        The measurements, node duration first, then rows, lookups and
+        actions in span order.
+    """
+    labels = {"weevr.node.kind": node.kind, "weevr.node.name": _span_name_parts(node.span.name)[1]}
+    found: list[Measurement] = []
+    if node.span.duration_ms is not None:
+        found.append(_duration("weevr.node.duration", node.span.duration_ms, labels))
+    if isinstance(node, ThreadNode):
+        found.append(_rows("weevr.rows.read", node.rows_read, labels))
+        if node.rows_written is not None:
+            found.append(_rows("weevr.rows.written", node.rows_written, labels))
+        found.append(_rows("weevr.rows.quarantined", node.rows_quarantined, labels))
+    if isinstance(node, WeaveNode):
+        for lookup in node.lookup_results:
+            if lookup.materialized:
+                found.append(
+                    _duration(
+                        "weevr.lookup.materialize.duration",
+                        lookup.duration_ms,
+                        {
+                            **labels,
+                            "weevr.lookup.name": lookup.name,
+                            "weevr.lookup.strategy": lookup.strategy,
+                        },
+                    )
+                )
+    for span in node.child_spans:
+        found.extend(action_measurements(node.kind, labels["weevr.node.name"], span))
+    return found
+
+
 TelemetryNode = Annotated[LoomNode | WeaveNode | ThreadNode, Field(discriminator="kind")]
 """Any tree node, discriminated by its ``kind``."""
 
@@ -473,13 +570,16 @@ class RunTelemetry(FrozenBase):
             not recorded.
         correlation_id: The id the caller passed to ``Context.run`` to join
             this run to the one that started it; ``None`` when none was given.
-        resource: The OTel Resource of the run. Reserved: no attributes are
-            populated yet.
+        resource: The OTel Resource of the run: the project, the engine
+            and config versions and the bounded facts of ``environment``
+            (:meth:`RunEnvironment.bounded_attributes`).
         scope: The OTel InstrumentationScope — ``weevr`` and the engine
             version; ``None`` when the run was not built by the engine.
         diagnostics: Run-level diagnostics that belong to no single node,
             such as a thread filter that matched nothing in one of a loom's
             weaves (E115).
+        environment: Where the run ran, on what and as whom; ``None`` when
+            the run was not built by the engine. Experimental.
     """
 
     trace_id: str
@@ -489,6 +589,9 @@ class RunTelemetry(FrozenBase):
     resource: Resource = Resource()
     scope: InstrumentationScope | None = None
     diagnostics: list[NodeDiagnostic] = []
+    environment: RunEnvironment | None = Field(
+        default=None, json_schema_extra={"x-weevr-stability": "experimental"}
+    )
 
     def to_spans(self) -> list[ExecutionSpan]:
         """Flatten the whole tree into spans in tree order (see :meth:`_Node.to_spans`)."""

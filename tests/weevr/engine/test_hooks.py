@@ -394,8 +394,8 @@ class TestRunHookStepsTelemetry:
         assert len(spans) == 1
         assert len(spans[0].events) == 1
         assert spans[0].events[0].name == "log"
-        assert spans[0].events[0].attributes["message"] == "Pipeline done"
-        assert spans[0].events[0].attributes["level"] == "info"
+        assert spans[0].events[0].attributes["weevr.event.message"] == "Pipeline done"
+        assert spans[0].events[0].attributes["weevr.event.level"] == "info"
 
     def test_error_span_on_warn(self):
         """Warned step creates OK span with warning event."""

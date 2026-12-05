@@ -15,7 +15,7 @@ from pyspark.sql import Observation, SparkSession
 
 from spark_helpers import create_delta_table
 from weevr.engine import executor
-from weevr.engine.executor import execute_thread
+from weevr.engine.executor import RunObservation, execute_thread
 from weevr.engine.planner import build_plan
 from weevr.engine.runner import execute_weave
 from weevr.model.pipeline import DeriveStep, FilterStep, MapStep, Step
@@ -73,7 +73,11 @@ class TestThreadSteps:
     def test_steps_carry_plan_and_observed_rows(
         self, spark: SparkSession, ten_rows: str, tmp_delta_path: Any
     ) -> None:
-        result = execute_thread(spark, _thread(ten_rows, tmp_delta_path("out")), step_rows=True)
+        result = execute_thread(
+            spark,
+            _thread(ten_rows, tmp_delta_path("out")),
+            observation=RunObservation(step_rows=True),
+        )
 
         assert result.status == "success"
         steps = result.telemetry.steps  # type: ignore[union-attr]
@@ -97,7 +101,9 @@ class TestThreadSteps:
         # merge-terminal path fix them first, so steps still read true counts.
         write = WriteConfig(mode="merge", match_keys=["id"])
         result = execute_thread(
-            spark, _thread(ten_rows, tmp_delta_path("merged"), write=write), step_rows=True
+            spark,
+            _thread(ten_rows, tmp_delta_path("merged"), write=write),
+            observation=RunObservation(step_rows=True),
         )
 
         steps = result.telemetry.steps  # type: ignore[union-attr]
@@ -118,7 +124,9 @@ class TestThreadSteps:
 
         with job_counter() as with_steps:
             counted = execute_thread(
-                spark, _thread(ten_rows, tmp_delta_path("with")), step_rows=True
+                spark,
+                _thread(ten_rows, tmp_delta_path("with")),
+                observation=RunObservation(step_rows=True),
             )
         with job_counter() as without_steps:
             bare = execute_thread(spark, _thread(ten_rows, tmp_delta_path("without")))
@@ -177,7 +185,7 @@ class TestStepRowsOffByDefault:
         execute_thread(
             spark,
             _thread(ten_rows, tmp_delta_path("out"), steps=_MAP_STEPS),
-            step_rows=step_rows,
+            observation=RunObservation(step_rows=step_rows),
         )
 
         plan = captured[0]._jdf.queryExecution().optimizedPlan().toString()

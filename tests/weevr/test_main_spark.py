@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -57,3 +58,67 @@ def test_schema_error_exits_4(
     root = _project(tmp_path, source, broken=True)
     assert cli.main(["run", "nightly.loom", "--project", str(root)]) == 4
     assert "error: C" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# The default sinks of a headless run
+# ---------------------------------------------------------------------------
+
+
+def _summaries(root: Path) -> list[dict[str, object]]:
+    """The run summaries in the project's local Run Store."""
+    files = (root / ".weevr" / "run_store").rglob("run-summary.json")
+    return [json.loads(path.read_text()) for path in files]
+
+
+@pytest.fixture
+def _headless(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("weevr.telemetry.defaults.in_ipython_kernel", lambda: False)
+
+
+@pytest.mark.default_sinks
+@pytest.mark.usefixtures("_headless")
+class TestDefaultSinks:
+    @pytest.mark.parametrize("status", ["success", "failure"])
+    def test_json_lines_then_the_status_line_last(
+        self,
+        spark: SparkSession,
+        tmp_path: Path,
+        source: str,
+        status: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        path = source if status == "success" else str(tmp_path / "missing_source")
+        root = _project(tmp_path, path)
+        code = cli.main(["run", "nightly.loom", "--project", str(root), "--correlation-id", "j-1"])
+        assert code == (0 if status == "success" else 1)
+        opening, *records, last = capsys.readouterr().out.splitlines()
+        assert opening.startswith("weevr: run ")
+        assert last.startswith(f"weevr: {status} loom:nightly")
+        events = [json.loads(line)["event_name"] for line in records]
+        assert (events[0], events[-1]) == ("run_started", "run_completed")
+        [summary] = _summaries(root)
+        assert (summary["status"], summary["correlation_id"]) == (status, "j-1")
+
+    def test_a_config_error_still_writes_its_failure(
+        self,
+        spark: SparkSession,
+        tmp_path: Path,
+        source: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        root = _project(tmp_path, source, broken=True)
+        args = ["run", "nightly.loom", "--project", str(root), "--correlation-id", "j-2"]
+        assert cli.main(args) == 4
+        out, err = capsys.readouterr()
+        assert json.loads(out.splitlines()[-1])["event_name"] == "run_completed"
+        assert "error: C" in err
+        [summary] = _summaries(root)
+        assert (summary["status"], summary["source_kind"], summary["correlation_id"]) == (
+            "failure",
+            "local",
+            "j-2",
+        )
+        history = root / ".weevr" / "run_store" / "Tables" / "weevr_test" / "execution_history"
+        [row] = spark.read.format("delta").load(str(history)).collect()
+        assert (row["status"], row["correlation_id"]) == ("failure", "j-2")

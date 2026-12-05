@@ -15,6 +15,7 @@ from weevr.model.column_set import ColumnSet
 from weevr.model.connection import OneLakeConnection
 from weevr.model.lookup import Lookup
 from weevr.model.params import ParamSpec
+from weevr.model.telemetry import TelemetryConfig
 
 SCHEMA_SAFE_NAME = r"^[A-Za-z][A-Za-z0-9_]*$"
 """A name usable as a SQL schema name or part of one: a letter, then letters, digits or ``_``."""
@@ -137,6 +138,15 @@ class Project(FrozenBase):
         description=(
             "Named connection definitions every loom, weave and thread in the project sees; "
             "a connection of the same name declared lower down shadows the project's."
+        ),
+    )
+
+    telemetry: TelemetryConfig | None = Field(
+        default=None,
+        description=(
+            "Telemetry settings every loom, weave and thread in the project sees: named "
+            "sinks, log level, span collection and redaction. A sink of the same name "
+            "declared lower down shadows the project's; other keys set lower down win."
         ),
     )
 

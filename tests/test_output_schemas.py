@@ -142,7 +142,10 @@ def _validate(instance: Any, schema: dict[str, Any]) -> list[str]:
     return _errors(instance, schema, schema, "")
 
 
-@pytest.mark.parametrize("schema_file", ["run-summary.json", "telemetry.json"])
+@pytest.mark.parametrize(
+    "schema_file",
+    ["run-summary.json", "telemetry.json", "execution-history.json", "delta-sink.json"],
+)
 def test_published_schema_uses_only_checked_keywords(schema_file: str) -> None:
     schema = json.loads((OUTPUT / schema_file).read_text(encoding="utf-8"))
     assert _unsupported(schema) == []
@@ -210,7 +213,14 @@ def test_check_fails_on_output_schema_drift(
     gen = _generator()
     monkeypatch.setattr(gen, "OUTPUT_DIR", tmp_path)
     schemas = gen.generate_output()
-    assert set(schemas) == {"run-summary", "telemetry"}
+    assert set(schemas) == {
+        "run-summary",
+        "telemetry",
+        "execution-history",
+        "delta-sink",
+        "record",
+        "attributes",
+    }
     gen.write_output_schemas(schemas)
     assert gen.check_output_schemas(schemas)
     (tmp_path / "run-summary.json").write_text("{}\n", encoding="utf-8")

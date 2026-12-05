@@ -4,14 +4,10 @@
   "model": {
     "config_version": "2.0",
     "defaults": {
-      "execution": {
-        "log_level": "standard"
-      },
       "write": {
         "mode": "overwrite"
       }
     },
-    "execution": {},
     "name": "sales_lakehouse",
     "params": {
       "lakehouse_path": {
@@ -28,6 +24,7 @@
       }
     },
     "qualified_key": "sales_lakehouse.loom",
+    "telemetry": {},
     "weaves": [
       {
         "name": "dimensions"
@@ -44,7 +41,6 @@
     "dimensions": {
       "dim_customer": {
         "config_version": "2.0",
-        "execution": {},
         "name": "dim_customer",
         "qualified_key": "dim_customer",
         "sources": {
@@ -62,7 +58,6 @@
     "facts": {
       "fact_orders": {
         "config_version": "2.0",
-        "execution": {},
         "name": "fact_orders",
         "qualified_key": "fact_orders",
         "sources": {

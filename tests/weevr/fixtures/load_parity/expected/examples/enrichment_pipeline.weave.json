@@ -17,12 +17,7 @@
     "config_version": "2.0",
     "connections": null,
     "defaults": null,
-    "execution": {
-      "capture_samples": false,
-      "log_level": "verbose",
-      "max_parallel_threads": null,
-      "trace": true
-    },
+    "execution": null,
     "kind": "weave",
     "lookups": {
       "country_codes": {
@@ -81,6 +76,17 @@
     "pre_steps": null,
     "qualified_key": "enrichment_pipeline.weave",
     "strict_params": null,
+    "telemetry": {
+      "defaults": true,
+      "level": "verbose",
+      "redact": true,
+      "sinks": null,
+      "spans": true,
+      "spark_conf": null,
+      "spark_conf_dump": false,
+      "step_rows": false,
+      "user_identity": true
+    },
     "threads": [
       {
         "as_": null,
@@ -204,6 +210,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": null,
         "validations": null,
         "variables": null,
@@ -309,6 +316,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": null,
         "validations": null,
         "variables": null,

@@ -15,6 +15,17 @@ Code  Meaning
       diagnostics are printed to stderr with their codes.
 ====  =====================================================================
 
+Unless the config turns them off (``telemetry.defaults: false``), the run
+reports to the default sinks of a headless run (:mod:`weevr.telemetry.defaults`):
+a short plain opening line naming the run, then one JSON line per record, on
+standard output while it runs, and its run files and ``execution_history`` row
+in the project's Run Store when one resolves.
+The defaults don't wait on the config: a config that fails to load still
+streams its failure and, in the Run Store, leaves a failed run's files and
+row. The one-line status is printed after the run's
+sinks have closed, so it is always the last line on standard output (and, for
+a run that did not succeed, on standard error).
+
 A Spark job definition's main file can call :func:`main` directly::
 
     import sys
@@ -228,6 +239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"python -m weevr: run failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILURE
 
+    # Context.run has closed the run's sinks: nothing they write follows this line.
     status_line = _status_line(result)
     print(status_line)
     if result.status != "success":

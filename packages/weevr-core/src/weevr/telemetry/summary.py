@@ -22,6 +22,7 @@ from pydantic import ConfigDict, Field
 
 from weevr.diagnostics.record import Diagnostic
 from weevr.model.base import FrozenBase
+from weevr.telemetry.environment import RunEnvironment
 from weevr.telemetry.results import AssertionStatus
 from weevr.telemetry.span import SpanStatus
 from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
@@ -36,6 +37,7 @@ _EXPERIMENTAL: dict[str, Any] = {STABILITY_KEY: "experimental"}
 
 type RunStatus = Literal["success", "failure", "partial"]
 type ConfigKind = Literal["thread", "weave", "loom"]
+type SummaryMode = Literal["execute", "validate", "plan", "preview"]
 
 
 class ModeReason(StrEnum):
@@ -226,6 +228,22 @@ class DiagnosticCounts(_SummaryModel):
     info: int = 0
 
 
+class RunArtifact(_SummaryModel):
+    """One artifact a run wrote: a run file or a Run Store table row.
+
+    Attributes:
+        kind: ``file`` for a run file, ``table`` for a Delta table the run
+            appended a row to.
+        name: The file's name (``run-summary.json``, ``telemetry.json``) or
+            the table's (``execution_history``).
+        uri: Where it is: the file's path or URI, or the table's path.
+    """
+
+    kind: Literal["file", "table"]
+    name: str
+    uri: str
+
+
 class RunSummary(_SummaryModel):
     """A compact, versioned description of one execute run.
 
@@ -242,7 +260,10 @@ class RunSummary(_SummaryModel):
             ``remote``, ``in_memory``).
         engine_version: The engine version that ran; ``None`` when unknown.
         config_version: The executed document's ``config_version``.
-        mode: The execution mode; always ``execute``.
+        mode: The run mode. ``RunResult.run_summary`` is set for execute
+            runs only; a telemetry sink's ``close`` receives the summary of
+            a run in any mode (``validate``, ``plan``, ``preview``), with no
+            tree behind it.
         status: ``success``, ``failure`` or ``partial``.
         started_at: When the root span started; ``None`` without a tree.
         ended_at: When the root span ended; ``None`` without a tree.
@@ -255,10 +276,15 @@ class RunSummary(_SummaryModel):
         diagnostics: Every diagnostic of the run with its node path:
             run-level ones first, then the tree's depth-first.
         diagnostic_counts: The diagnostics counted by severity.
-        sink_errors: Telemetry sinks that failed during the run. Reserved:
-            always 0 until sinks ship.
-        artifacts: Where the run's artifacts were written, by artifact name.
-            Reserved: always empty until run artifacts are written.
+        sink_errors: Telemetry sinks that raised during the run, each
+            counted once however often it raised; each is reported as
+            ``E120`` on the run's root.
+        artifacts: The run files and Run Store tables the run's sinks
+            write (:class:`RunArtifact`), in sink order; empty when no sink
+            writes any. Listed before the sinks write them: a sink that
+            fails is reported as ``E120``.
+        environment: Where the run ran, on what and as whom; ``None`` when
+            not recorded. Experimental.
     """
 
     version: Literal["1"] = SUMMARY_VERSION
@@ -271,7 +297,7 @@ class RunSummary(_SummaryModel):
     source_kind: str | None = None
     engine_version: str | None = None
     config_version: str | None = None
-    mode: Literal["execute"] = "execute"
+    mode: SummaryMode = "execute"
     status: RunStatus
     started_at: datetime | None = None
     ended_at: datetime | None = None
@@ -283,7 +309,8 @@ class RunSummary(_SummaryModel):
     diagnostics: list[SummaryDiagnostic] = []
     diagnostic_counts: DiagnosticCounts = DiagnosticCounts()
     sink_errors: int = 0
-    artifacts: dict[str, str] = {}
+    artifacts: list[RunArtifact] = []
+    environment: RunEnvironment | None = Field(default=None, json_schema_extra=_EXPERIMENTAL)
 
     @classmethod
     def from_telemetry(
@@ -301,6 +328,8 @@ class RunSummary(_SummaryModel):
         correlation_id: str | None = None,
         duration_ms: float | None = None,
         diagnostics: Sequence[Diagnostic] = (),
+        mode: SummaryMode = "execute",
+        environment: RunEnvironment | None = None,
     ) -> RunSummary:
         """Derive the summary of a run from its telemetry tree. Pure; no Spark.
 
@@ -327,6 +356,8 @@ class RunSummary(_SummaryModel):
             diagnostics: Run-level diagnostics not held on the tree (the
                 error of a run that ended before its tree existed); listed
                 before the tree's.
+            mode: The run mode.
+            environment: Used when the tree does not record one.
 
         Returns:
             The summary.
@@ -337,6 +368,7 @@ class RunSummary(_SummaryModel):
         run_status, run_duration = status, duration_ms
         run_source_kind, run_correlation_id = source_kind, correlation_id
         run_engine_version = engine_version
+        run_environment = environment
         started_at = ended_at = None
         if tree is not None:
             root = tree.root
@@ -351,6 +383,7 @@ class RunSummary(_SummaryModel):
             run_correlation_id = tree.correlation_id or correlation_id
             if tree.scope is not None and tree.scope.version is not None:
                 run_engine_version = tree.scope.version
+            run_environment = tree.environment or environment
         summary_diagnostics = [_summary_diagnostic(path, d) for path, d in _unique(located)]
         return cls(
             run_id=tree.trace_id if tree is not None else None,
@@ -362,6 +395,7 @@ class RunSummary(_SummaryModel):
             source_kind=run_source_kind,
             engine_version=run_engine_version,
             config_version=config_version,
+            mode=mode,
             status=run_status,
             started_at=started_at,
             ended_at=ended_at,
@@ -377,6 +411,31 @@ class RunSummary(_SummaryModel):
                     for severity in ("error", "warning", "info")
                 }
             ),
+            environment=run_environment,
+        )
+
+    def with_sink_failures(self, failures: Sequence[Diagnostic], sink_errors: int) -> RunSummary:
+        """This summary with sink failures added: their diagnostics and the count.
+
+        Args:
+            failures: ``E120`` diagnostics not yet in the summary, each
+                listed at its own ``node``.
+            sink_errors: How many sinks failed during the run in all.
+
+        Returns:
+            A copy with ``failures`` appended to ``diagnostics``, counted in
+            ``diagnostic_counts``, and ``sink_errors`` set.
+        """
+        added = [_summary_diagnostic(d.node, d) for d in failures]
+        counts = self.diagnostic_counts.model_dump()
+        for entry in added:
+            counts[entry.severity] += 1
+        return self.model_copy(
+            update={
+                "diagnostics": [*self.diagnostics, *added],
+                "diagnostic_counts": DiagnosticCounts(**counts),
+                "sink_errors": sink_errors,
+            }
         )
 
 

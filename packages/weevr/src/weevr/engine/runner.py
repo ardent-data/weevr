@@ -6,6 +6,7 @@ import logging
 import time
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from typing import Any, Literal
 
 from pyspark.sql import SparkSession
@@ -16,7 +17,7 @@ from weevr.diagnostics import Diagnostic
 from weevr.engine.cache_manager import CacheManager
 from weevr.engine.column_sets import materialize_column_sets
 from weevr.engine.conditions import evaluate_condition
-from weevr.engine.executor import execute_thread
+from weevr.engine.executor import RunObservation, execute_thread
 from weevr.engine.hooks import run_hook_steps, snapshot_row_counts
 from weevr.engine.lookups import (
     UniqueKeyMemo,
@@ -32,21 +33,28 @@ from weevr.engine.variables import VariableContext
 from weevr.errors import failure_diagnostics, failure_reason
 from weevr.errors.exceptions import HookError
 from weevr.model.column_set import ColumnSet
-from weevr.model.execution import ExecutionConfig, LogLevel, resolve_effective_execution
+from weevr.model.execution import ExecutionConfig, resolve_effective_execution
 from weevr.model.hooks import HookStep
 from weevr.model.lookup import Lookup
 from weevr.model.loom import Loom
+from weevr.model.telemetry import resolve_effective_telemetry
 from weevr.model.thread import Thread
 from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, Weave
 from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.operations.pipeline._observations import ObservationReader
 from weevr.telemetry.collector import SpanCollector
-from weevr.telemetry.logging import configure_logging
+from weevr.telemetry.context import (
+    Attribution,
+    current_attribution,
+    restores_attribution,
+    set_attribution,
+)
+from weevr.telemetry.dispatch import SinkDispatcher
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import ColumnSetResult
 from weevr.telemetry.span import SpanLink, SpanStatus, generate_trace_id
-from weevr.telemetry.tree import LoomNode, ThreadNode, WeaveNode
+from weevr.telemetry.tree import LoomNode, ThreadNode, WeaveNode, node_measurements
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +172,7 @@ def _thread_links(
     return links
 
 
+@restores_attribution
 def execute_weave(
     spark: SparkSession,
     plan: ExecutionPlan,
@@ -188,8 +197,7 @@ def execute_weave(
     pre_column_set_results: list[ColumnSetResult] | None = None,
     effective_lookups: Mapping[str, Lookup] | None = None,
     thread_scopes: Mapping[str, ScopeRegistries] | None = None,
-    step_rows: bool = False,
-    reader: ObservationReader | None = None,
+    observation: RunObservation | None = None,
 ) -> WeaveResult:
     """Execute threads according to the execution plan.
 
@@ -197,6 +205,10 @@ def execute_weave(
     group to a :class:`~concurrent.futures.ThreadPoolExecutor` for concurrent
     execution. Respects ``on_failure`` config on each thread and manages the
     cache lifecycle via :class:`~weevr.engine.cache_manager.CacheManager`.
+
+    The weave's attribution (:mod:`weevr.telemetry.context`) is set when its
+    span opens, handed to each thread it submits, and reset when the weave
+    returns or raises.
 
     When hooks are provided, the lifecycle is:
     1. Initialize ``VariableContext`` from ``variables``.
@@ -259,18 +271,22 @@ def execute_weave(
         thread_scopes: Each thread's effective lookups and column sets from
             the resolved config tree, by thread name. A thread without one
             gets its registries cascaded from this weave's.
-        step_rows: Passed to each thread: count rows in and out of every
-            pipeline step. Off by default; the telemetry settings drive it later.
-        reader: The run's observation reader, shared by every thread so a
-            timed-out read parks at most one worker per run. ``None`` creates
-            one for this weave, closed when the weave ends.
+        observation: How the weave's threads are observed
+            (:class:`~weevr.engine.executor.RunObservation`): per-step
+            counting, passed to each thread, and the run's observation
+            reader, shared by every thread so a timed-out read parks at most
+            one worker per run. Without a reader, one is created for this
+            weave and closed when the weave ends. Links are set per thread.
 
     Returns:
         :class:`~weevr.engine.result.WeaveResult` with aggregate status and
         per-thread results.
     """
     start_ns = time.monotonic_ns()
+    observation = observation if observation is not None else RunObservation()
+    reader = observation.reader
     run_reader = reader if reader is not None else ObservationReader()
+    thread_observation = replace(observation, reader=run_reader)
     thread_states: dict[str, _ThreadState] = {name: "pending" for name in plan.threads}
     thread_results: list[ThreadResult] = []
     threads_skipped: list[str] = []
@@ -301,6 +317,19 @@ def execute_weave(
             f"weave:{span_name}", parent_span_id=parent_span_id
         )
         weave_span_id = weave_span_builder.span_id
+    # The weave's attribution, reset when the weave returns or raises; each
+    # thread gets it explicitly, since pool workers don't inherit it.
+    weave_attribution = (current_attribution() or Attribution()).for_node(
+        "weave",
+        weave_name or plan.weave_name,
+        span_id=weave_span_id,
+        trace_id=collector.trace_id if collector is not None else None,
+    )
+    set_attribution(weave_attribution)
+    if collector is not None and collector.dispatch is not None and weave_span_id is not None:
+        collector.dispatch.node_started(
+            "weave", weave_name or plan.weave_name, weave_span_id, parent_span_id
+        )
 
     logger.debug("Starting weave '%s' — %d threads", plan.weave_name, len(plan.threads))
 
@@ -379,7 +408,9 @@ def execute_weave(
 
         # Baseline for row_count_delta post-steps: counted after the pre-steps,
         # before any thread runs (so parallel threads share one snapshot).
-        post_row_counts = snapshot_row_counts(spark, post_steps)
+        post_row_counts = snapshot_row_counts(
+            spark, post_steps, collector=collector, parent_span_id=weave_span_id
+        )
 
         # Materialize lookups: when a lookup schedule is available, defer
         # internal lookups to the correct group boundary. Otherwise (backward
@@ -564,7 +595,7 @@ def execute_weave(
                 for name in to_run:
                     thread_states[name] = "running"
                     if collector is not None:
-                        tc = SpanCollector(collector.trace_id)
+                        tc = SpanCollector(collector.trace_id, dispatch=collector.dispatch)
                         thread_collectors[name] = tc
                         thread_links = _thread_links(
                             threads[name],
@@ -583,7 +614,6 @@ def execute_weave(
                                 threads[name],
                                 collector=tc,
                                 parent_span_id=weave_span_id,
-                                links=thread_links,
                                 cached_lookups=_thread_frames(),
                                 lookup_meta=build_lookup_meta(
                                     all_lookup_results, base=inherited_meta
@@ -604,8 +634,8 @@ def execute_weave(
                                     threads[name].connections
                                 ),
                                 scope=(thread_scopes or {}).get(name),
-                                step_rows=step_rows,
-                                reader=run_reader,
+                                observation=replace(thread_observation, links=tuple(thread_links)),
+                                attribution=weave_attribution,
                             )
                         ] = name
                     else:
@@ -634,8 +664,8 @@ def execute_weave(
                                     threads[name].connections
                                 ),
                                 scope=(thread_scopes or {}).get(name),
-                                step_rows=step_rows,
-                                reader=run_reader,
+                                observation=thread_observation,
+                                attribution=weave_attribution,
                             )
                         ] = name
 
@@ -766,13 +796,13 @@ def execute_weave(
         if weave_span_builder is not None and collector is not None:
             if max_parallel_threads is not None:
                 weave_span_builder.set_attribute(
-                    "execution.max_parallel_threads", max_parallel_threads
+                    "weevr.execution.max_parallel_threads", max_parallel_threads
                 )
             if group_thread_counts:
                 # Comma-joined string ("3,2") — span attributes only take
                 # scalars, so consumers must split before parsing.
                 weave_span_builder.set_attribute(
-                    "execution.group_thread_counts",
+                    "weevr.execution.group_thread_counts",
                     ",".join(str(c) for c in group_thread_counts),
                 )
             if _weave_raised:
@@ -790,6 +820,8 @@ def execute_weave(
                 status_message=_weave_error if _span_status == SpanStatus.ERROR else None,
             )
             collector.add_span(weave_span)
+            if _weave_raised and collector.dispatch is not None:
+                collector.dispatch.node_ended(weave_span)
 
     # Collect any pending threads that weren't processed (shouldn't happen, but be safe)
     for name, state in thread_states.items():
@@ -840,15 +872,16 @@ def failed_thread_node(
     """The node of a thread that raised: its ERROR span, the spans under it, its errors.
 
     Args:
-        collector: The thread's own collector; ``None`` in a traceless run.
+        collector: The thread's own collector; ``None`` in a collector-free run.
         parent_span_id: The span the thread span was opened under (its
             weave's, or ``None`` for a thread run on its own).
         diagnostics: The error diagnostics that failed the thread.
         error: The error text recorded on the node.
 
     Returns:
-        The node, or ``None`` when the run is traceless or the thread
-        raised before opening its span.
+        The node, with its measurements, or ``None`` when the run is
+        collector-free or the thread raised before opening its span. With the
+        run's sink dispatcher on the collector, the node is reported to it.
     """
     if collector is None:
         return None
@@ -862,13 +895,21 @@ def failed_thread_node(
     )
     if span is None:
         return None
-    return ThreadNode(
+    node = ThreadNode(
         span=span,
         child_spans=collector.descendants(span.span_id),
         diagnostics=diagnostics,
         status="failure",
         error=error,
     )
+    return _completed(node.model_copy(update={"measurements": node_measurements(node)}), collector)
+
+
+def _completed[N: LoomNode | WeaveNode | ThreadNode](node: N, collector: SpanCollector) -> N:
+    """Report a built node to the run's sink dispatcher, if the collector carries one."""
+    if collector.dispatch is not None:
+        collector.dispatch.node_completed(node)
+    return node
 
 
 def _build_weave_telemetry(
@@ -918,7 +959,7 @@ def _build_weave_telemetry(
         if tr.telemetry is not None:
             threads[tr.thread_name] = tr.telemetry
 
-    return WeaveNode(
+    node = WeaveNode(
         span=weave_span,
         child_spans=collector.descendants(
             weave_span.span_id, exclude={t.span.span_id for t in threads.values()}
@@ -938,20 +979,21 @@ def _build_weave_telemetry(
             if tr.status == "skipped" and tr.skip_reason is not None
         },
     )
+    return _completed(node.model_copy(update={"measurements": node_measurements(node)}), collector)
 
 
+@restores_attribution
 def execute_loom(
     spark: SparkSession,
     loom: Loom,
     weaves: dict[str, Weave],
     threads: dict[str, dict[str, Thread]],
     params: dict[str, Any] | None = None,
-    log_level: LogLevel | None = None,
     document: ResolvedDocument | None = None,
     run_attributes: Mapping[str, str | int | float | bool] | None = None,
     registry: ConnectionRegistry | None = None,
-    step_rows: bool = False,
-    reader: ObservationReader | None = None,
+    observation: RunObservation | None = None,
+    dispatch: SinkDispatcher | None = None,
 ) -> LoomResult:
     """Execute weaves sequentially in declared order.
 
@@ -960,38 +1002,45 @@ def execute_loom(
     via :func:`execute_weave`. Creates a root span collector for telemetry
     and passes it through the execution tree.
 
+    The loom's attribution (:mod:`weevr.telemetry.context`) is set when its
+    span opens and reset when the loom returns or raises.
+
     Args:
         spark: Active SparkSession.
         loom: Loom configuration declaring the ordered list of weave names.
         weaves: Mapping of weave name to :class:`~weevr.model.weave.Weave` config.
         threads: Nested mapping of ``weave_name → thread_name → Thread`` config.
         params: Parameters for condition evaluation at weave and thread levels.
-        log_level: The run's baseline log level. When set, a weave whose
-            effective level differs is applied at that weave's start and
-            restored afterward (weaves execute sequentially, so this is
-            race-free). When None, YAML log levels are suppressed — the
-            caller gave an explicit runtime override.
         document: The loom's resolved config tree, the source of each weave's
-            and thread's effective lookups, column sets and variables. Built
-            from ``loom``, ``weaves`` and ``threads`` when omitted.
+            and thread's effective lookups, column sets, variables and
+            telemetry settings. Built from ``loom``, ``weaves`` and
+            ``threads`` when omitted.
         run_attributes: Attributes describing the whole run, set on the
             loom span (for example ``weevr.source_kind``).
         registry: The loom's connection registry; only its session seed is
             read: every scope's connections come from ``document`` (the loom's
             effective ones for its lookups, column sets and hooks, each
             weave's and thread's below). ``None`` runs without a seed.
-        step_rows: Passed to each weave's threads: count rows in and out of
-            every pipeline step. Off by default; the telemetry settings drive
-            it later.
-        reader: The run's observation reader, shared by every weave's threads
-            so a timed-out read parks at most one worker per run. ``None``
-            creates one for this loom, closed when the loom ends.
+        observation: How every weave's threads are observed
+            (:class:`~weevr.engine.executor.RunObservation`): per-step
+            counting and the run's observation reader, shared by every
+            weave's threads so a timed-out read parks at most one worker per
+            run. Without a reader, one is created for this loom and closed
+            when the loom ends.
+        dispatch: The run's sink dispatcher. The loom's collector carries it
+            (and its trace id) to every weave and thread of the run, also
+            when spans are off: node and action records still stream, and
+            only the span tree is dropped (:func:`_scope_collector`).
+            ``None`` streams no records.
 
     Returns:
         :class:`~weevr.engine.result.LoomResult` with aggregate status and
-        per-weave results.
+        per-weave results; its ``telemetry`` is ``None`` when the loom's
+        effective ``telemetry.spans`` is off.
     """
     start_ns = time.monotonic_ns()
+    observation = observation if observation is not None else RunObservation()
+    reader = observation.reader
     run_reader = reader if reader is not None else ObservationReader()
     weave_results: list[WeaveResult] = []
     tree = (
@@ -1000,20 +1049,29 @@ def execute_loom(
         else ResolvedDocument.from_models(loom, "loom", loom.name, threads=threads, weaves=weaves)
     )
 
-    # Create root collector and loom span — unless the loom's effective
-    # trace is off, in which case the whole run executes collector-free
-    # and LoomResult.telemetry is None. A weave cannot re-enable tracing
-    # under a traceless loom (no root collector to attach to).
-    loom_trace = resolve_effective_execution(None, loom.execution).trace
+    # Create root collector and loom span. With the loom's effective spans
+    # off, the collector exists only to stream records (with a dispatcher;
+    # else the run is collector-free) and LoomResult.telemetry is None. A
+    # weave cannot turn spans on under a loom whose spans are off.
+    loom_spans = tree.telemetry.spans
     loom_span_label = loom.qualified_key or loom.name
-    collector: SpanCollector | None = None
+    collector = _scope_collector(loom_spans, None, dispatch, run_attributes)
     loom_span_builder = None
     loom_span_id = None
-    if loom_trace:
-        trace_id = generate_trace_id()
-        collector = SpanCollector(trace_id, run_attributes)
+    if collector is not None:
         loom_span_builder = collector.start_span(f"loom:{loom_span_label}")
         loom_span_id = loom_span_builder.span_id
+    # Reset when the loom returns or raises.
+    set_attribution(
+        (current_attribution() or Attribution()).for_node(
+            "loom",
+            loom.name,
+            span_id=loom_span_id,
+            trace_id=collector.trace_id if collector is not None else None,
+        )
+    )
+    if dispatch is not None and loom_span_id is not None:
+        dispatch.node_started("loom", loom.name, loom_span_id, None)
 
     logger.debug("Starting loom '%s' — %d weaves", loom.name, len(loom.weaves))
 
@@ -1048,7 +1106,9 @@ def execute_loom(
             )
 
         # Baseline for row_count_delta post-steps, before any weave runs.
-        loom_post_row_counts = snapshot_row_counts(spark, loom.post_steps)
+        loom_post_row_counts = snapshot_row_counts(
+            spark, loom.post_steps, collector=collector, parent_span_id=loom_span_id
+        )
 
         # Resolve loom-level column sets ONCE (shared across all weaves);
         # per-weave passes hand down the resolved mappings, excluding keys
@@ -1156,53 +1216,52 @@ def execute_loom(
             # Effective execution settings for this weave: field-level merge
             # of the loom and weave top-level execution blocks.
             effective_execution = resolve_effective_execution(loom.execution, weave.execution)
+            weave_telemetry = (
+                weave_doc.telemetry
+                if weave_doc is not None
+                else resolve_effective_telemetry(tree.telemetry, weave.telemetry)
+            )
+            # Spans are decided for the whole loom: a weave can turn them off,
+            # never on. A weave whose spans are off streams on a collector of
+            # its own, kept out of the loom's span tree.
+            weave_spans = loom_spans and weave_telemetry.spans
+            weave_collector = _scope_collector(weave_spans, collector, dispatch)
 
-            # Per-weave log-level override, restored in the finally so the
-            # baseline survives weave failures. Suppressed entirely when the
-            # caller passed no baseline (explicit runtime override in force).
-            weave_level = effective_execution.log_level
-            override_level = log_level is not None and weave_level != log_level
-            if override_level:
-                configure_logging(weave_level)
-            try:
-                result = execute_weave(
-                    spark,
-                    plan,
-                    weave_threads,
-                    # A weave with effective trace: false runs collector-free;
-                    # its nodes are absent from the telemetry tree.
-                    collector=collector if effective_execution.trace else None,
-                    parent_span_id=loom_span_id,
-                    thread_conditions=thread_conditions if thread_conditions else None,
-                    params=params,
-                    weave_span_label=weave.qualified_key or weave_name,
-                    pre_steps=list(weave.pre_steps) if weave.pre_steps else None,
-                    post_steps=list(weave.post_steps) if weave.post_steps else None,
-                    lookups=weave_lookups,
-                    variables=merged_variables,
-                    loom_name=loom.name,
-                    weave_name=weave_name,
-                    column_set_defs=merged_column_set_defs,
-                    pre_lookup_meta=build_lookup_meta(loom_lookup_results) or None,
-                    pre_resolved_column_sets={
-                        k: v for k, v in loom_resolved_cs.items() if k not in (weave_cs or {})
-                    }
-                    or None,
-                    pre_column_set_results=[
-                        r for r in loom_cs_results if r.name not in (weave_cs or {})
-                    ]
-                    or None,
-                    pre_cached_lookups=loom_cached_lookup_dfs or None,
-                    effective_lookups=weave_scope.lookups,
-                    thread_scopes=thread_scopes,
-                    registry=weave_registry,
-                    execution=effective_execution,
-                    step_rows=step_rows,
-                    reader=run_reader,
-                )
-            finally:
-                if override_level and log_level is not None:
-                    configure_logging(log_level)
+            result = execute_weave(
+                spark,
+                plan,
+                weave_threads,
+                collector=weave_collector,
+                parent_span_id=loom_span_id,
+                thread_conditions=thread_conditions if thread_conditions else None,
+                params=params,
+                weave_span_label=weave.qualified_key or weave_name,
+                pre_steps=list(weave.pre_steps) if weave.pre_steps else None,
+                post_steps=list(weave.post_steps) if weave.post_steps else None,
+                lookups=weave_lookups,
+                variables=merged_variables,
+                loom_name=loom.name,
+                weave_name=weave_name,
+                column_set_defs=merged_column_set_defs,
+                pre_lookup_meta=build_lookup_meta(loom_lookup_results) or None,
+                pre_resolved_column_sets={
+                    k: v for k, v in loom_resolved_cs.items() if k not in (weave_cs or {})
+                }
+                or None,
+                pre_column_set_results=[
+                    r for r in loom_cs_results if r.name not in (weave_cs or {})
+                ]
+                or None,
+                pre_cached_lookups=loom_cached_lookup_dfs or None,
+                effective_lookups=weave_scope.lookups,
+                thread_scopes=thread_scopes,
+                registry=weave_registry,
+                execution=effective_execution,
+                observation=replace(observation, reader=run_reader),
+            )
+            if not weave_spans:
+                # Spans off: the weave's node is absent from the telemetry tree.
+                result = result.model_copy(update={"telemetry": None})
             weave_results.append(result)
 
             if result.status == "failure":
@@ -1254,6 +1313,8 @@ def execute_loom(
                 status_message=_loom_error if _loom_span_status == SpanStatus.ERROR else None,
             )
             collector.add_span(loom_span)
+            if _loom_raised and dispatch is not None:
+                dispatch.node_ended(loom_span)
 
     duration_ms = (time.monotonic_ns() - start_ns) // 1_000_000
 
@@ -1266,7 +1327,8 @@ def execute_loom(
     else:
         loom_status = "failure"
 
-    # Build loom telemetry (None for a traceless run)
+    # Build loom telemetry (None when spans are off; the node is still built
+    # so a streaming run reports it to its sinks)
     loom_telemetry = None
     if collector is not None:
         loom_telemetry = _build_loom_telemetry(
@@ -1277,6 +1339,8 @@ def execute_loom(
             diagnostics=loom_diagnostics,
             status=loom_status,
         )
+        if not loom_spans:
+            loom_telemetry = None
 
     logger.debug(
         "Loom '%s' complete — status=%s, duration=%dms",
@@ -1292,6 +1356,40 @@ def execute_loom(
         duration_ms=duration_ms,
         telemetry=loom_telemetry,
     )
+
+
+def _scope_collector(
+    spans: bool,
+    parent: SpanCollector | None,
+    dispatch: SinkDispatcher | None,
+    run_attributes: Mapping[str, str | int | float | bool] | None = None,
+) -> SpanCollector | None:
+    """The collector a loom or weave runs with, from its effective ``telemetry.spans``.
+
+    With spans on, the scope collects on ``parent``, or on a new collector
+    when it is the run's root. With spans off and a sink dispatcher, it gets
+    a collector of its own: span collection still runs to report node and
+    action boundaries to the sinks, but the spans are not kept in the
+    result — they are never merged into an enclosing span tree, and the
+    caller drops the scope's node. With spans off and no dispatcher there is
+    nothing to report to, so the scope runs collector-free.
+
+    Args:
+        spans: The scope's effective ``telemetry.spans``.
+        parent: The enclosing scope's collector; ``None`` for the run's root.
+        dispatch: The run's sink dispatcher, if it streams records; a new
+            collector carries it and its trace id.
+        run_attributes: Attributes a new collector sets on its root spans.
+
+    Returns:
+        The collector, or ``None`` to run collector-free.
+    """
+    if spans and parent is not None:
+        return parent
+    if not spans and dispatch is None:
+        return None
+    trace_id = dispatch.trace_id if dispatch is not None else generate_trace_id()
+    return SpanCollector(trace_id, run_attributes, dispatch=dispatch)
 
 
 def _build_loom_telemetry(
@@ -1333,7 +1431,7 @@ def _build_loom_telemetry(
         if wr.telemetry is not None:
             weaves[wr.weave_name] = wr.telemetry
 
-    return LoomNode(
+    node = LoomNode(
         span=loom_span,
         child_spans=collector.descendants(
             loom_span.span_id, exclude={w.span.span_id for w in weaves.values()}
@@ -1349,3 +1447,4 @@ def _build_loom_telemetry(
             if wr.status == "skipped" and wr.skip_reason is not None
         },
     )
+    return _completed(node.model_copy(update={"measurements": node_measurements(node)}), collector)

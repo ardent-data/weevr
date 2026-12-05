@@ -3,9 +3,6 @@
   "config_type": "weave",
   "model": {
     "config_version": "2.0",
-    "execution": {
-      "log_level": "verbose"
-    },
     "lookups": {
       "country_codes": {
         "materialize": true,
@@ -24,6 +21,9 @@
     },
     "name": "enrichment_pipeline",
     "qualified_key": "enrichment_pipeline.weave",
+    "telemetry": {
+      "level": "verbose"
+    },
     "threads": [
       {
         "name": "enrich_customers"

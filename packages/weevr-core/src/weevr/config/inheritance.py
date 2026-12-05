@@ -71,6 +71,12 @@ _REGISTRY_BLOCKS = ("connections", "audit_templates", "lookups", "column_sets", 
 _DEFAULTS_BLOCK = "defaults"
 """The block whose top-level keys cascade whole-value, the nearest tier winning."""
 
+_SINKS_BLOCK = "sinks"
+"""The ``telemetry.sinks`` registry, recorded under this name."""
+
+_NESTED_BLOCKS: dict[str, tuple[str, ...]] = {_SINKS_BLOCK: ("telemetry", "sinks")}
+"""Registries declared below the top level, by recorded name: their path in a scope's dict."""
+
 
 def layer_declarations(
     outer: Mapping[str, Mapping[str, RegistryDeclaration]] | None,
@@ -90,7 +96,8 @@ def layer_declarations(
     :func:`apply_tiers`), and so does a ``defaults:`` key. A key the cascade
     merges across tiers (``target``, ``exports``) names the nearest tier
     that sets it. A thread's own ``defaults:`` is not a cascade tier, so a
-    thread adds no ``defaults`` declarations.
+    thread adds no ``defaults`` declarations. Telemetry sinks
+    (``telemetry.sinks``) are recorded as ``sinks``.
 
     Args:
         outer: The enclosing scope's declarations; ``None`` at the outermost.
@@ -103,16 +110,19 @@ def layer_declarations(
         The scope's declarations by block (each registry and ``defaults``,
         every one present), then by name.
     """
-    blocks = (*_REGISTRY_BLOCKS, _DEFAULTS_BLOCK)
+    blocks = (*_REGISTRY_BLOCKS, _DEFAULTS_BLOCK, *_NESTED_BLOCKS)
     layered = {block: dict((outer or {}).get(block, {})) for block in blocks}
     for block in blocks:
         if block == _DEFAULTS_BLOCK and tier == "thread":
             continue
-        declared = data.get(block)
+        path = _NESTED_BLOCKS.get(block, (block,))
+        declared: Any = data
+        for key in path:
+            declared = declared.get(key) if isinstance(declared, Mapping) else None
         if not isinstance(declared, Mapping):
             continue
         for name in declared:
-            layered[block][name] = RegistryDeclaration(tier, file, json_pointer((*at, block, name)))
+            layered[block][name] = RegistryDeclaration(tier, file, json_pointer((*at, *path, name)))
     return layered
 
 

@@ -18,6 +18,10 @@ REMOVED_MODULES = [
     "weevr.operations.reserved_words",
     # LoomTrace / WeaveTrace / ThreadTrace -> the tree nodes in weevr.telemetry.tree
     "weevr.telemetry.trace",
+    # LogEvent / create_log_event -> weevr.telemetry.record.TelemetryRecord
+    "weevr.telemetry.events",
+    # StructuredJsonFormatter / configure_logging -> telemetry sinks (weevr.telemetry.sinks)
+    "weevr.telemetry.logging",
 ]
 
 
@@ -85,6 +89,10 @@ TELEMETRY_REMOVED_NAMES = [
     "ThreadTrace",
     "WeaveTrace",
     "LoomTrace",
+    "LogEvent",
+    "create_log_event",
+    "StructuredJsonFormatter",
+    "configure_logging",
 ]
 
 

@@ -461,7 +461,7 @@ A thread declares an execution block, which is not applied at thread scope.
 
 `weave-trace-ineffective` · warning · stable
 
-A weave sets trace: true under a loom whose effective trace is false.
+A weave sets telemetry spans: true under a loom whose effective spans setting is false.
 
 ### C493
 
@@ -469,6 +469,15 @@ A weave sets trace: true under a loom whose effective trace is false.
 
 A thread sets warp_mode: auto in a project loaded from a source the engine can't write to (remote or
 in memory).
+
+### C494
+
+`telemetry-setting-ignored` · warning · stable
+
+A thread or weave below the run's root declares a telemetry setting that only a wider scope applies:
+a thread's level, spans, redact, user_identity, spark_conf, spark_conf_dump, defaults or step_rows,
+a weave's redact, user_identity, spark_conf, spark_conf_dump, defaults or step_rows under a loom, or
+sinks on either: a run builds its sinks from its root config only.
 
 ## D1xx — Plan and dependencies
 
@@ -587,6 +596,30 @@ Preview failed for a thread; the run's status is partial or failure.
 `rows-written-unknown` · warning · stable
 
 A successful write's row count could not be attributed, so it is reported as unknown.
+
+### E120
+
+`sink-failed` · warning · stable
+
+A telemetry sink raised; the run went on, and the sink kept receiving records.
+
+### E121
+
+`sink-fallback` · warning · stable
+
+The log4j sink found no driver JVM (as under Spark Connect) and wrote to standard output instead.
+
+### E122
+
+`run-files-skipped` · warning · stable
+
+Run files were not written: the project has no Run Store and the sink names no path.
+
+### E123
+
+`redaction-disabled` · warning · stable
+
+Telemetry redaction was turned off; secret values may appear in telemetry output.
 
 ### E124
 
@@ -793,6 +826,14 @@ A source does not exist at its resolved location.
 
 A source's existence could not be checked, because probing its location failed.
 
+## S2xx — Delta storage
+
+### S201
+
+`run-store-foreign-project` · warning · stable
+
+The project's own Run Store schema already holds another project's execution history.
+
 ## Removed and renamed keys
 
 A key listed here fails the load with `C111` (removed) or `C112` (renamed),
@@ -809,3 +850,11 @@ naming what to write instead. `*` matches any one key or list item.
 | weave | `/defaults/audit_columns` | `/defaults/target/audit_columns` | 2.0 |
 | loom | `/defaults/audit_columns` | `/defaults/target/audit_columns` | 2.0 |
 | project | `/defaults/audit_columns` | `/defaults/target/audit_columns` | 2.0 |
+| thread | `/execution/log_level` | `/telemetry/level` | 2.0 |
+| thread | `/execution/trace` | `/telemetry/spans` | 2.0 |
+| weave | `/execution/log_level` | `/telemetry/level` | 2.0 |
+| weave | `/execution/trace` | `/telemetry/spans` | 2.0 |
+| loom | `/execution/log_level` | `/telemetry/level` | 2.0 |
+| loom | `/execution/trace` | `/telemetry/spans` | 2.0 |
+| project | `/execution/log_level` | `/telemetry/level` | 2.0 |
+| project | `/execution/trace` | `/telemetry/spans` | 2.0 |

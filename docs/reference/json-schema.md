@@ -29,10 +29,46 @@ Run outputs have schemas too, under `output/`:
 describe the JSON as serialized (`model_dump_json()`), so a consumer in
 any language can validate a stored run. The summary schema carries the
 summary's `version`; fields marked experimental in it may change in a
-minor release.
+minor release. [`execution-history.json`][execution-history] describes
+one row of the Run Store's `execution_history` table: flat, every
+column nullable, and new columns only ever added.
+[`delta-sink.json`][delta-sink] describes one row of a `delta` telemetry
+sink's table, a record or a run's summary row, with the same rules.
+
+[`record.json`][record] describes one telemetry record, the shape of a
+log line, lifecycle event or diagnostic as text sinks write it. Its
+`events` key lists every `event_name` with its stability marker and the
+attributes it carries (type, whether required, and the attribute's own
+marker). A `stable` event's shape changes only in a major release; an
+`experimental` event or attribute may change in a minor release; a
+`deprecated` event names the version that removes it. Every record also
+carries its marker in the `weevr.stability` attribute.
+
+[`attributes.json`][attributes] lists every attribute weevr emits, all
+named under `weevr.*`, with its JSON type and tier. Tier 1 holds bounded
+values (config-defined names, enums, ids, counts) and may go anywhere,
+including span attributes and metric labels. Tier 2 holds unbounded
+config-derived values (resolved settings, expressions, error text) and is
+never on span or link attributes or metric labels. Span-event attributes
+may be tier 2, capped and redacted like records; so may records,
+`telemetry.json` and the run summary. Row-level data values never appear,
+with one exception: a thread's watermark values
+(`watermark_previous_value`, `watermark_new_value`) are run state, kept in
+`telemetry.json` as tier-2 values and never on a span or link attribute or
+a metric label. The run summary does not carry them. Error text is kept
+verbatim apart from secret masking, so an error raised by Spark may quote a
+data value from the row it failed on.
+A name holding `<...>` stands for a family of names. The file also gives
+the size caps: strings are cut at `string_max_bytes` UTF-8 bytes and
+lists and mappings at `collection_max_items` entries, with the cut part
+replaced by the `truncation_marker` (`…[truncated N]`).
 
 [run-summary]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/run-summary.json
 [telemetry]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/telemetry.json
+[execution-history]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/execution-history.json
+[record]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/record.json
+[attributes]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/attributes.json
+[delta-sink]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/delta-sink.json
 
 ## Usage with LLMs
 

@@ -320,8 +320,9 @@ class ObservationRegistry:
     Args:
         scope: Pipeline scope label — ``"main"`` for the primary pipeline,
             the CTE name for ``with:`` sub-pipelines.
-        step_rows: Whether to count rows in and out of every step. Engine
-            switch for now; a telemetry setting will drive it.
+        step_rows: Whether to count rows in and out of every step; the run
+            sets it from its config's ``telemetry.step_rows`` (or a verbose
+            or debug level).
     """
 
     def __init__(self, scope: str = "main", *, step_rows: bool = False) -> None:
@@ -436,6 +437,10 @@ class ObservationRegistry:
         self._current.rows_out = obs
         self._last_rows = obs
         return df
+
+    def planned_steps(self) -> list[StepRecord]:
+        """The steps that joined the plan, in plan order, without row counts or stats."""
+        return [planned.record for planned in self._steps]
 
     def __bool__(self) -> bool:
         """Whether any stat observation or step is registered."""

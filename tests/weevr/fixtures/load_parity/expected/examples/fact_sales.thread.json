@@ -255,6 +255,7 @@
       "warp_init": false,
       "warp_mode": null
     },
+    "telemetry": null,
     "template_ref": null,
     "validations": null,
     "variables": null,

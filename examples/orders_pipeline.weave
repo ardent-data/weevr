@@ -84,5 +84,5 @@ threads:
     target:
       alias: curated.fact_orders
 
-execution:
-  log_level: verbose
+telemetry:
+  level: verbose

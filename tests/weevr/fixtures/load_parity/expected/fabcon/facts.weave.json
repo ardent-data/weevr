@@ -81,6 +81,7 @@
     "pre_steps": null,
     "qualified_key": "facts.weave",
     "strict_params": null,
+    "telemetry": null,
     "threads": [
       {
         "as_": null,
@@ -260,6 +261,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "facts/fact_orders.thread",
         "validations": null,
         "variables": null,

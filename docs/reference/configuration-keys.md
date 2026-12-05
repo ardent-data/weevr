@@ -125,6 +125,7 @@ The project document, `weevr.yaml` (`kind: project`). See
 | `defaults` | `dict[str, any]` | `None` | Defaults cascaded into every loom, weave and thread |
 | `lookups` | `dict[str, Lookup]` | `None` | Named lookups every config sees |
 | `column_sets` | `dict[str, ColumnSet]` | `None` | Named column sets every config sees |
+| `telemetry` | `TelemetryConfig` | `None` | Telemetry settings every config sees; the outermost tier |
 
 `variables:` is reserved at the project tier and rejected at load (`C210`).
 Each block cascades as in the
@@ -164,6 +165,7 @@ The top-level configuration unit for a single data pipeline.
 | `defaults` | `dict[str, Any]` | `None` | Inherited defaults |
 | `failure` | `FailureConfig` | `None` | Failure handling policy |
 | `execution` | `ExecutionConfig` | `None` | Declared but not applied at thread scope (warned) |
+| `telemetry` | `TelemetryConfig` | `None` | Telemetry settings, applied when the thread is the config you run. Inside a weave, its sinks are not added and they and its other keys warn `C494` |
 | `cache` | `bool` | `None` | Cache DataFrame before writing |
 | `exports` | `list[Export]` | `None` | Secondary output destinations |
 | `lookups` | `dict[str, Lookup]` | `None` | Thread-level lookup definitions |
@@ -461,10 +463,50 @@ fields win). Thread-scoped declarations are not applied. See the
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `log_level` | `"minimal" \| "standard" \| "verbose" \| "debug"` | `"standard"` | Logging verbosity. An explicit `Context(log_level=...)` argument takes precedence. |
-| `trace` | `bool` | `True` | Collect execution spans. `false` at loom scope disables telemetry for the run; at weave scope, omits that weave's nodes. |
 | `max_parallel_threads` | `int >= 1` | `None` | Cap on concurrently executing threads per weave group. Unset means unbounded. |
 | `capture_samples` | `bool` | `false` | Capture 10-row output/quarantine samples at write time. Preview always samples. |
+
+`execution.log_level` and `execution.trace` were renamed to
+`telemetry.level` and `telemetry.spans`; the old keys fail with `C112`.
+
+---
+
+## TelemetryConfig
+
+The `telemetry:` block of a project, loom, weave or thread. `sinks`
+merge by name across tiers (a nearer tier's sink of the same name
+replaces the outer one) and apply from the config you run only; every
+other key takes the nearest tier that sets it. See [The telemetry block](../guides/observability.md#the-telemetry-block).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `sinks` | `dict[str, SinkDeclaration]` | `None` | Named telemetry sinks |
+| `level` | `"minimal" \| "standard" \| "verbose" \| "debug"` | `"standard"` | Console (notebook cell) log level. `WEEVR_LOG_LEVEL` and the deprecated `Context(log_level=...)` override it |
+| `spans` | `bool` | `True` | Keep execution spans in the run's result. Off, records still stream to the sinks |
+| `spark_conf` | `list[str]` | `None` | Spark settings recorded with each run, beyond the curated set |
+| `spark_conf_dump` | `bool` | `False` | Record every Spark setting with each run, redacted. The `debug` level records them too |
+| `user_identity` | `bool` | `True` | Record the running user with each run |
+| `redact` | `bool` | `True` | Mask secrets in telemetry output. `false` warns `E123` once per run |
+| `defaults` | `bool` | `True` | Keep the invocation's default sinks beside the declared ones |
+| `step_rows` | `bool` | `False` | Count each pipeline step's rows in and out. Unset, the `verbose` and `debug` levels count them; an explicit value wins over the level. Unreliable with the Native Execution Engine on Delta writes |
+
+A run applies `level` and `spans` per weave, and `redact`,
+`user_identity`, `spark_conf`, `spark_conf_dump`, `defaults` and
+`step_rows` from the config it runs only; a setting declared where it can't apply warns
+`C494`.
+
+### SinkDeclaration
+
+One `telemetry.sinks` entry, chosen by `type`. Unknown keys are
+rejected; a missing `type` fails with `C101`, an unknown one with
+`C103`.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `type` | `"cell" \| "stdout" \| "log4j" \| "file" \| "run_store" \| "delta"` | *required* | Sink type |
+| `level` | `"minimal" \| "standard" \| "verbose" \| "debug"` | `None` | Lowest level of record the sink receives; unset means the sink's own default (`telemetry.level` for `cell`, `standard` otherwise) |
+| `path` | `str` | `None` | `file` only: folder the run files are written under; unset means the Run Store's |
+| `table` | `str` | *required* for `delta` | `delta` only: a metastore table name (`schema.table`) or a Delta path. Created if absent; never a Target of the run |
 
 ---
 
@@ -621,6 +663,7 @@ A collection of threads with shared lookups, hooks, and defaults.
 | `params` | `dict[str, ParamSpec]` | `None` | Parameter declarations |
 | `strict_params` | `bool` | `None` | Make `P120` and `P113` errors for references in this config and below (nearest setting wins, unset inherits). `P121` follows only the loaded config's setting. See [Params](../guides/params.md#strict-params). |
 | `execution` | `ExecutionConfig` | `None` | Runtime settings; field-level merge with the loom block |
+| `telemetry` | `TelemetryConfig` | `None` | Telemetry settings. Under a loom, `level` and `spans` apply to the weave; its sinks are not added, and they and the run-wide keys warn `C494` |
 | `naming` | `NamingConfig` | `None` | Naming normalization cascaded to threads |
 | `column_sets` | `dict[str, ColumnSet]` | `None` | Named column sets for bulk rename |
 | `audit_templates` | `dict[str, AuditTemplate]` | `None` | Named audit column templates cascaded to threads |
@@ -659,6 +702,7 @@ Deployment unit grouping one or more weaves.
 | `params` | `dict[str, ParamSpec]` | `None` | Parameter declarations |
 | `strict_params` | `bool` | `None` | Make `P120` and `P113` errors for references in this config and below (nearest setting wins, unset inherits). `P121` follows only the loaded config's setting. See [Params](../guides/params.md#strict-params). |
 | `execution` | `ExecutionConfig` | `None` | Runtime settings; weave blocks override field-level |
+| `telemetry` | `TelemetryConfig` | `None` | Telemetry settings for the run |
 | `naming` | `NamingConfig` | `None` | Naming normalization cascaded down |
 | `column_sets` | `dict[str, ColumnSet]` | `None` | Named column sets cascaded to weaves |
 | `lookups` | `dict[str, Lookup]` | `None` | Loom-level lookup definitions cascaded to weaves |

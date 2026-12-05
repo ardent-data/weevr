@@ -27,7 +27,7 @@
     "connections": null,
     "defaults": {
       "execution": {
-        "log_level": "debug"
+        "capture_samples": true
       }
     },
     "execution": null,
@@ -40,6 +40,7 @@
     "pre_steps": null,
     "qualified_key": "nightly.loom",
     "strict_params": null,
+    "telemetry": null,
     "variables": null,
     "weaves": [
       {
@@ -67,10 +68,8 @@
         "connections": null,
         "defaults": null,
         "execution": {
-          "capture_samples": false,
-          "log_level": "debug",
-          "max_parallel_threads": null,
-          "trace": true
+          "capture_samples": true,
+          "max_parallel_threads": null
         },
         "exports": null,
         "failure": null,
@@ -127,6 +126,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/ops_audit.thread",
         "validations": null,
         "variables": null,
@@ -142,10 +142,8 @@
         "connections": null,
         "defaults": null,
         "execution": {
-          "capture_samples": false,
-          "log_level": "debug",
-          "max_parallel_threads": null,
-          "trace": true
+          "capture_samples": true,
+          "max_parallel_threads": null
         },
         "exports": null,
         "failure": null,
@@ -202,6 +200,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": null,
         "validations": null,
         "variables": null,
@@ -219,10 +218,8 @@
         "connections": null,
         "defaults": null,
         "execution": {
-          "capture_samples": false,
-          "log_level": "debug",
-          "max_parallel_threads": null,
-          "trace": true
+          "capture_samples": true,
+          "max_parallel_threads": null
         },
         "exports": null,
         "failure": null,
@@ -293,6 +290,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/regional.thread",
         "validations": null,
         "variables": null,
@@ -317,10 +315,8 @@
         "connections": null,
         "defaults": null,
         "execution": {
-          "capture_samples": false,
-          "log_level": "debug",
-          "max_parallel_threads": null,
-          "trace": true
+          "capture_samples": true,
+          "max_parallel_threads": null
         },
         "exports": null,
         "failure": null,
@@ -391,6 +387,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/regional.thread",
         "validations": null,
         "variables": null,
@@ -415,10 +412,8 @@
         "connections": null,
         "defaults": null,
         "execution": {
-          "capture_samples": false,
-          "log_level": "minimal",
-          "max_parallel_threads": null,
-          "trace": true
+          "capture_samples": true,
+          "max_parallel_threads": null
         },
         "exports": null,
         "failure": null,
@@ -488,6 +483,7 @@
           "warp_init": false,
           "warp_mode": null
         },
+        "telemetry": null,
         "template_ref": "threads/stg_orders.thread",
         "validations": null,
         "variables": null,
@@ -623,8 +619,8 @@
     "source_ref": "<root>/nightly.loom"
   },
   "warnings": [
-    "WARN: loom '(unnamed)' declares defaults.execution (log_level) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave.",
-    "WARN: thread 'stg_orders' declares an execution block (log_level) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave."
+    "WARN: loom '(unnamed)' declares defaults.execution (capture_samples) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave.",
+    "WARN: thread 'stg_orders' declares an execution block (capture_samples) — thread-scoped execution settings are not applied. Move them to the top-level execution block on the loom or weave."
   ],
   "weaves": {
     "inline_ops": {
@@ -645,6 +641,7 @@
       "pre_steps": null,
       "qualified_key": "inline_ops",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,
@@ -687,6 +684,7 @@
       "pre_steps": null,
       "qualified_key": "weaves/sales.weave",
       "strict_params": null,
+      "telemetry": null,
       "threads": [
         {
           "as_": null,

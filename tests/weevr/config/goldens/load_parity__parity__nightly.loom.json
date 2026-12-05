@@ -5,7 +5,7 @@
     "config_version": "2.0",
     "defaults": {
       "execution": {
-        "log_level": "debug"
+        "capture_samples": true
       }
     },
     "name": "nightly",
@@ -24,7 +24,7 @@
       "ops_audit": {
         "config_version": "2.0",
         "execution": {
-          "log_level": "debug"
+          "capture_samples": true
         },
         "name": "ops_audit",
         "qualified_key": "threads/ops_audit.thread",
@@ -42,7 +42,7 @@
       "ops_summary": {
         "config_version": "2.0",
         "execution": {
-          "log_level": "debug"
+          "capture_samples": true
         },
         "name": "ops_summary",
         "qualified_key": "ops_summary",
@@ -61,7 +61,7 @@
       "orders_east": {
         "config_version": "2.0",
         "execution": {
-          "log_level": "debug"
+          "capture_samples": true
         },
         "name": "orders_east",
         "params": {
@@ -95,7 +95,7 @@
       "orders_west": {
         "config_version": "2.0",
         "execution": {
-          "log_level": "debug"
+          "capture_samples": true
         },
         "name": "orders_west",
         "params": {
@@ -129,7 +129,7 @@
       "stg_orders": {
         "config_version": "2.0",
         "execution": {
-          "log_level": "minimal"
+          "capture_samples": true
         },
         "name": "stg_orders",
         "qualified_key": "threads/stg_orders.thread",

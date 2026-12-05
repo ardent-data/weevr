@@ -31,6 +31,250 @@
       "title": "DiagnosticCounts",
       "type": "object"
     },
+    "ExecutorSizing": {
+      "additionalProperties": false,
+      "description": "Driver and executor sizing, as the Spark settings hold them (``\"56g\"``, ``\"8\"``).\n\nAttributes:\n    driver_cores: ``spark.driver.cores``.\n    driver_memory: ``spark.driver.memory``.\n    executor_instances: ``spark.executor.instances``.\n    executor_cores: ``spark.executor.cores``.\n    executor_memory: ``spark.executor.memory``.\n    dynamic_allocation_enabled: ``spark.dynamicAllocation.enabled``.\n    dynamic_allocation_min_executors: ``spark.dynamicAllocation.minExecutors``.\n    dynamic_allocation_max_executors: ``spark.dynamicAllocation.maxExecutors``.\n    task_cpus: ``spark.task.cpus``.",
+      "properties": {
+        "driver_cores": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Driver Cores"
+        },
+        "driver_memory": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Driver Memory"
+        },
+        "executor_instances": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Executor Instances"
+        },
+        "executor_cores": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Executor Cores"
+        },
+        "executor_memory": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Executor Memory"
+        },
+        "dynamic_allocation_enabled": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dynamic Allocation Enabled"
+        },
+        "dynamic_allocation_min_executors": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dynamic Allocation Min Executors"
+        },
+        "dynamic_allocation_max_executors": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dynamic Allocation Max Executors"
+        },
+        "task_cpus": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Cpus"
+        }
+      },
+      "title": "ExecutorSizing",
+      "type": "object"
+    },
+    "FabricRunContext": {
+      "additionalProperties": false,
+      "description": "The Fabric run context (``notebookutils.runtime.context``). Recorded, never acted on.\n\nAttributes:\n    workspace_id: The workspace the item runs in.\n    workspace_name: That workspace's name.\n    item_id: The notebook or Spark Job Definition that runs.\n    item_name: That item's name; ``None`` in a Spark Job Definition.\n    is_for_interactive: Whether the session is interactive.\n    is_for_pipeline: Whether a pipeline started the run.\n    activity_id: The Fabric activity id.\n    current_run_id: The item run's id; ``None`` for a manual run.\n    parent_run_id: The id of the run that started it.\n    root_run_id: The id of the outermost run of the chain.",
+      "properties": {
+        "workspace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workspace Id"
+        },
+        "workspace_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workspace Name"
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item Id"
+        },
+        "item_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item Name"
+        },
+        "is_for_interactive": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Is For Interactive"
+        },
+        "is_for_pipeline": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Is For Pipeline"
+        },
+        "activity_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Activity Id"
+        },
+        "current_run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Run Id"
+        },
+        "parent_run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Run Id"
+        },
+        "root_run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Root Run Id"
+        }
+      },
+      "title": "FabricRunContext",
+      "type": "object"
+    },
     "ModeReason": {
       "description": "Why a thread read its sources the way it did. Experimental.\n\nDerived from the thread's load mode and whether it found prior watermark\nstate; the write mode is reported separately (``write_mode``).\n\nAttributes:\n    FULL: ``load.mode: full`` \u2014 every run reads the whole source.\n    WATERMARK_FIRST_RUN: ``incremental_watermark`` with no prior\n        watermark state \u2014 the whole source was read.\n    WATERMARK: ``incremental_watermark`` past the stored high-water mark.\n    PARAMETER: ``incremental_parameter`` \u2014 the slice the params select.\n    CDC_FIRST_RUN: ``cdc`` with no prior state \u2014 the whole source was read.\n    CDC: ``cdc`` past the stored change position.",
       "enum": [
@@ -43,6 +287,127 @@
       ],
       "title": "ModeReason",
       "type": "string"
+    },
+    "RunArtifact": {
+      "additionalProperties": false,
+      "description": "One artifact a run wrote: a run file or a Run Store table row.\n\nAttributes:\n    kind: ``file`` for a run file, ``table`` for a Delta table the run\n        appended a row to.\n    name: The file's name (``run-summary.json``, ``telemetry.json``) or\n        the table's (``execution_history``).\n    uri: Where it is: the file's path or URI, or the table's path.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "file",
+            "table"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "uri": {
+          "title": "Uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "uri"
+      ],
+      "title": "RunArtifact",
+      "type": "object"
+    },
+    "RunEnvironment": {
+      "additionalProperties": false,
+      "description": "Where a run ran, on what, and as whom.\n\nAttributes:\n    spark: The Spark application and runtime.\n    fabric: The Fabric run context; every field ``None`` outside Fabric.\n    sizing: Driver and executor sizing.\n    spark_conf: By setting name, its value or ``None`` when unset: the\n        curated settings, then those ``telemetry.spark_conf`` adds.\n    spark_conf_dump: Every Spark setting, redacted; ``None`` unless the\n        run is at ``debug`` or ``telemetry.spark_conf_dump`` is on.\n    user: The running user; ``None`` outside Fabric or when\n        ``telemetry.user_identity`` is off.",
+      "properties": {
+        "spark": {
+          "$ref": "#/$defs/SparkRuntime",
+          "default": {
+            "application_id": null,
+            "spark_version": null,
+            "delta_version": null,
+            "python_version": null,
+            "image": null,
+            "native_enabled": null,
+            "resource_profile": null,
+            "ansi_enabled_at_start": null,
+            "ansi_enabled_at_end": null
+          }
+        },
+        "fabric": {
+          "$ref": "#/$defs/FabricRunContext",
+          "default": {
+            "workspace_id": null,
+            "workspace_name": null,
+            "item_id": null,
+            "item_name": null,
+            "is_for_interactive": null,
+            "is_for_pipeline": null,
+            "activity_id": null,
+            "current_run_id": null,
+            "parent_run_id": null,
+            "root_run_id": null
+          }
+        },
+        "sizing": {
+          "$ref": "#/$defs/ExecutorSizing",
+          "default": {
+            "driver_cores": null,
+            "driver_memory": null,
+            "executor_instances": null,
+            "executor_cores": null,
+            "executor_memory": null,
+            "dynamic_allocation_enabled": null,
+            "dynamic_allocation_min_executors": null,
+            "dynamic_allocation_max_executors": null,
+            "task_cpus": null
+          }
+        },
+        "spark_conf": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Spark Conf",
+          "type": "object"
+        },
+        "spark_conf_dump": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spark Conf Dump"
+        },
+        "user": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunUser"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "RunEnvironment",
+      "type": "object"
     },
     "RunStatus": {
       "enum": [
@@ -118,6 +483,154 @@
         }
       },
       "title": "RunTotals",
+      "type": "object"
+    },
+    "RunUser": {
+      "additionalProperties": false,
+      "description": "The user or service principal the run runs as, from the Fabric run context.\n\nAttributes:\n    id: Its object id.\n    name: Its display name.",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        }
+      },
+      "title": "RunUser",
+      "type": "object"
+    },
+    "SparkRuntime": {
+      "additionalProperties": false,
+      "description": "The Spark application and the runtime it runs on.\n\nAttributes:\n    application_id: The Spark application id (``spark.app.id``).\n    spark_version: The Spark version.\n    delta_version: The installed Delta Lake (``delta-spark``) version.\n    python_version: The Python version of the driver.\n    image: The Fabric runtime image (``spark.synapse.vhd.name``).\n    native_enabled: Whether the native execution engine is on\n        (``spark.native.enabled``).\n    resource_profile: The Fabric resource profile\n        (``spark.fabric.resourceProfile``).\n    ansi_enabled_at_start: ``spark.sql.ansi.enabled`` when the run\n        started.\n    ansi_enabled_at_end: ``spark.sql.ansi.enabled`` when the run ended.",
+      "properties": {
+        "application_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Application Id"
+        },
+        "spark_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spark Version"
+        },
+        "delta_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta Version"
+        },
+        "python_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Python Version"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image"
+        },
+        "native_enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Native Enabled"
+        },
+        "resource_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resource Profile"
+        },
+        "ansi_enabled_at_start": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ansi Enabled At Start"
+        },
+        "ansi_enabled_at_end": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ansi Enabled At End"
+        }
+      },
+      "title": "SparkRuntime",
       "type": "object"
     },
     "SummaryDiagnostic": {
@@ -215,6 +728,15 @@
       ],
       "title": "SummaryError",
       "type": "object"
+    },
+    "SummaryMode": {
+      "enum": [
+        "execute",
+        "validate",
+        "plan",
+        "preview"
+      ],
+      "type": "string"
     },
     "ThreadRollup": {
       "additionalProperties": false,
@@ -461,7 +983,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "A compact, versioned description of one execute run.\n\nAttributes:\n    version: The artifact version, ``\"1\"``.\n    run_id: The run's trace id; ``None`` when the run recorded no tree.\n    correlation_id: The id the caller passed to ``Context.run``.\n    project_id: The project's id (its ``weevr.yaml``); ``None`` without\n        one.\n    project_name: The project's name; ``None`` without one.\n    config_name: The executed config's name (the ref that ran).\n    config_kind: The executed config's kind.\n    source_kind: Where the project was loaded from (``local``,\n        ``remote``, ``in_memory``).\n    engine_version: The engine version that ran; ``None`` when unknown.\n    config_version: The executed document's ``config_version``.\n    mode: The execution mode; always ``execute``.\n    status: ``success``, ``failure`` or ``partial``.\n    started_at: When the root span started; ``None`` without a tree.\n    ended_at: When the root span ended; ``None`` without a tree.\n    duration_ms: Duration of the run in milliseconds.\n    error: The error that failed the run \u2014 the first error raised, at\n        the node that raised it; ``None`` when nothing failed.\n    weaves: Every weave of the run, in run order; empty for a thread run.\n    threads: Every thread of the run, in run order.\n    totals: Totals across the threads.\n    diagnostics: Every diagnostic of the run with its node path:\n        run-level ones first, then the tree's depth-first.\n    diagnostic_counts: The diagnostics counted by severity.\n    sink_errors: Telemetry sinks that failed during the run. Reserved:\n        always 0 until sinks ship.\n    artifacts: Where the run's artifacts were written, by artifact name.\n        Reserved: always empty until run artifacts are written.",
+  "description": "A compact, versioned description of one execute run.\n\nAttributes:\n    version: The artifact version, ``\"1\"``.\n    run_id: The run's trace id; ``None`` when the run recorded no tree.\n    correlation_id: The id the caller passed to ``Context.run``.\n    project_id: The project's id (its ``weevr.yaml``); ``None`` without\n        one.\n    project_name: The project's name; ``None`` without one.\n    config_name: The executed config's name (the ref that ran).\n    config_kind: The executed config's kind.\n    source_kind: Where the project was loaded from (``local``,\n        ``remote``, ``in_memory``).\n    engine_version: The engine version that ran; ``None`` when unknown.\n    config_version: The executed document's ``config_version``.\n    mode: The run mode. ``RunResult.run_summary`` is set for execute\n        runs only; a telemetry sink's ``close`` receives the summary of\n        a run in any mode (``validate``, ``plan``, ``preview``), with no\n        tree behind it.\n    status: ``success``, ``failure`` or ``partial``.\n    started_at: When the root span started; ``None`` without a tree.\n    ended_at: When the root span ended; ``None`` without a tree.\n    duration_ms: Duration of the run in milliseconds.\n    error: The error that failed the run \u2014 the first error raised, at\n        the node that raised it; ``None`` when nothing failed.\n    weaves: Every weave of the run, in run order; empty for a thread run.\n    threads: Every thread of the run, in run order.\n    totals: Totals across the threads.\n    diagnostics: Every diagnostic of the run with its node path:\n        run-level ones first, then the tree's depth-first.\n    diagnostic_counts: The diagnostics counted by severity.\n    sink_errors: Telemetry sinks that raised during the run, each\n        counted once however often it raised; each is reported as\n        ``E120`` on the run's root.\n    artifacts: The run files and Run Store tables the run's sinks\n        write (:class:`RunArtifact`), in sink order; empty when no sink\n        writes any. Listed before the sinks write them: a sink that\n        fails is reported as ``E120``.\n    environment: Where the run ran, on what and as whom; ``None`` when\n        not recorded. Experimental.",
   "properties": {
     "version": {
       "const": "1",
@@ -561,10 +1083,8 @@
       "title": "Config Version"
     },
     "mode": {
-      "const": "execute",
-      "default": "execute",
-      "title": "Mode",
-      "type": "string"
+      "$ref": "#/$defs/SummaryMode",
+      "default": "execute"
     },
     "status": {
       "$ref": "#/$defs/RunStatus"
@@ -673,12 +1193,24 @@
       "type": "integer"
     },
     "artifacts": {
-      "additionalProperties": {
-        "type": "string"
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RunArtifact"
       },
-      "default": {},
       "title": "Artifacts",
-      "type": "object"
+      "type": "array"
+    },
+    "environment": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunEnvironment"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "x-weevr-stability": "experimental"
     }
   },
   "required": [

@@ -25,6 +25,7 @@ file marks the project root and how the rest of the tree is organized.
 | `defaults` | `dict[string, any]` | no | `null` | Defaults cascaded into every loom, weave and thread. |
 | `lookups` | `dict[string, Lookup]` | no | `null` | Named lookups every config sees. |
 | `column_sets` | `dict[string, ColumnSet]` | no | `null` | Named column sets every config sees. |
+| `telemetry` | `TelemetryConfig` | no | `null` | Telemetry settings every config sees, the outermost tier. A run whose config fails to load reports under these. See [telemetry](#telemetry). |
 
 Unknown keys are rejected. `variables:` is reserved at the project tier: a
 `weevr.yaml` that declares it fails the load with
@@ -108,4 +109,25 @@ run_store:
   connection: central_lake
   layout: shared
   schema: weevr_ops
+```
+
+---
+
+## telemetry
+
+Optional. The outermost tier of every config's `telemetry:` block, with
+the same keys as a [weave's](weave.md#telemetry-telemetryconfig). A loom,
+weave or thread sink of the same name replaces the project's; every
+other key set lower down wins. A run whose config fails to load still
+reports, under the project's block, to its sinks and the default ones.
+See [The telemetry block](../../guides/observability.md#the-telemetry-block).
+
+```text
+telemetry:
+  level: standard
+  user_identity: false
+  sinks:
+    history:
+      type: delta
+      table: ops.weevr_telemetry
 ```

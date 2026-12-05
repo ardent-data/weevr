@@ -3,9 +3,6 @@
   "config_type": "weave",
   "model": {
     "config_version": "2.0",
-    "execution": {
-      "log_level": "verbose"
-    },
     "name": "orders_pipeline",
     "post_steps": [
       {
@@ -59,6 +56,9 @@
       }
     ],
     "qualified_key": "orders_pipeline.weave",
+    "telemetry": {
+      "level": "verbose"
+    },
     "threads": [
       {
         "name": "staging_orders"

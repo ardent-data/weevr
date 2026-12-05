@@ -48,6 +48,23 @@ listing each location probed.
 `RunTelemetry.source_kind` and as the `weevr.source_kind` span attribute, and
 the run summary records it as `RunSummary.source_kind`.
 
+### Telemetry sinks
+
+`Context(spark, project, sinks=[...])` adds sinks of your own
+(`TelemetrySink` objects) to every run the Context starts, in every mode.
+They receive each record before the run's
+[default sinks](../../guides/observability.md#default-sinks) and the ones
+the config declares under `telemetry.sinks`; a sink named like a default
+replaces it. A sink that raises never fails the run (`E120`). See
+[Implement a Custom Telemetry Sink](../../how-to/implement-custom-telemetry-sink.md).
+
+`Context(log_level=...)` is deprecated and warns with a
+`DeprecationWarning`; it will be removed in weevr 3.0. Set
+`telemetry.level` in the config, or the `WEEVR_LOG_LEVEL` environment
+variable, instead. While it remains, it overrides both, for the `cell`
+sink only. `Context.log_level` reports the level of the config the
+Context resolved last.
+
 ### Correlation ids
 
 `ctx.run(..., correlation_id="...")` joins a weevr run to whatever started it,
@@ -98,7 +115,13 @@ weevr-cli.
 | `--list-params` | Print the params the config takes as JSON, and exit without running |
 | `--orphan-warps`, `--no-orphan-warps` | Validate mode: force the unused-warp check (`C315`) on or off. By default it runs for local and in-memory projects and is skipped for remote ones |
 
-On every completed run, the last line on stdout is a one-line status:
+A run from the command line reports to the
+[default sinks](../../guides/observability.md#default-sinks) of a headless
+run: a short plain opening line, then one JSON line per record, on stdout
+while it runs, and its run files and
+`execution_history` row in the project's Run Store. A config that fails to
+load still reaches them. On every completed run, the last line on stdout is
+a one-line status, printed after the sinks have closed:
 
 ```text
 weevr: success loom:nightly in 42.3s (correlation id 7f3c...)

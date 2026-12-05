@@ -1,82 +1,324 @@
 # Observability
 
 weevr provides structured telemetry at every level of execution. This guide
-covers logging, execution spans, the telemetry tree, coded diagnostics, the
-run summary, and how to route telemetry data to external systems.
+covers where a run's output goes (telemetry sinks), the `telemetry:` block,
+log levels, redaction, execution spans, the telemetry tree, coded
+diagnostics, the run summary, and how to read weevr's output on Fabric.
 
-## Structured JSON logging
+## Where output goes
 
-All log output from weevr is emitted as structured JSON through Python's
-standard `logging` module. The `StructuredJsonFormatter` formats each log
-record as a single-line JSON object with OTel-compatible field names:
+weevr is a library: it configures no logging. Importing it attaches a
+`NullHandler` to the `weevr` logger and nothing else; it never adds
+handlers or sets levels on its own loggers, the root logger or Spark's
+log4j loggers. A run's output reaches you through its **telemetry
+sinks** instead. A sink receives every record of the run, in order, as
+the run produces it: `run_started`, then each node's `node_started`, its
+actions, steps and diagnostics and its `node_completed`, then
+`run_completed`. Each record is a `TelemetryRecord`, a mirror of the
+OpenTelemetry `LogRecord`; its event names, attributes and stability
+markers are published in
+[`record.json` and `attributes.json`](../reference/json-schema.md).
 
-```json
-{
-  "timestamp": "2025-06-15T14:30:22.451000+00:00",
-  "level": "INFO",
-  "logger": "weevr.engine.executor",
-  "message": "Thread 'stg_customers' completed: 1204 rows written",
-  "weevr_thread": "stg_customers",
-  "weevr_weave": "staging",
-  "trace_id": "a1b2c3d4e5f67890a1b2c3d4e5f67890",
-  "span_id": "f1e2d3c4b5a67890"
-}
+### Built-in sinks
+
+| Type | Writes | Where |
+|------|--------|-------|
+| `cell` | Short human lines: the run, each loom, weave and thread with its outcome, and each diagnostic | The notebook cell running the run (standard output) |
+| `stdout` | A short opening line, then one JSON line per record | Standard output |
+| `log4j` | One JSON line per record, on the log4j logger `weevr` | The Spark driver log (`sparkdriver.log`, driver stderr, and any Diagnostic Emitter destination) |
+| `file` | `run-summary.json` and `telemetry.json` for each execute run | Under its `path`, else the Run Store's run files |
+| `run_store` | The same two run files, and one row in `execution_history` | The project's [Run Store](../reference/project-layout.md) |
+| `delta` | One row per record, and one summary row per run | A Delta table you name |
+
+The `cell` sink never writes JSON. A thread's lines carry its place in
+the run (`[3/22]`, from the `weevr.progress.ordinal` and
+`weevr.progress.total` attributes of its node records). It shows at
+most 500 lines per run, then a final line counting the rest; the run's
+final status line always shows. The durable sinks keep every record.
+
+The `stdout` sink starts with one short plain-text line,
+`weevr: run <run_id> started`, then writes one JSON line per record. On
+a Spark Job Definition, Fabric's driver-log redirection inserts a line
+of its own about 1 KB into the job's first stdout output, which split
+the first record (`run_started`, always longer than that) in two; the
+short opening line takes that position instead. It is not JSON, so a
+reader that parses JSON lines can skip any line that doesn't start with
+`{`.
+
+The `stdout` and `log4j` sinks write the same line for a record
+(`weevr.telemetry.serialize.to_json_line`): compact JSON with a fixed
+key order, so one record always serializes to the same text. The
+`log4j` sink writes each line at the log4j level of its severity
+(`TRACE` to `FATAL`). In a session with no driver JVM, such as Spark
+Connect, it writes the same lines to standard output instead and the
+run warns once with `E121`.
+
+The `run_store` sink writes each execute run to the project's Run
+Store: its `run-summary.json` and `telemetry.json` in the run's own
+folder, `<run files>/<utc-ts>_<run_id>/` (for example
+`20261204T153012Z_<run_id>`), and one row in the `execution_history`
+table. A failed run is written too. In a lakehouse with schemas the
+tables take the schema form (`Tables/weevr_<name>/execution_history`);
+in a lakehouse without schemas they take the prefix form
+(`Tables/weevr_<name>_execution_history`), so each is a registered
+table rather than a folder. weevr tells them apart by the lakehouse's
+`Tables/dbo` folder, which every lakehouse with schemas has; when it
+can't tell, or the Run Store is local, it uses the schema form.
+
+The `file` sink writes the same two files under its `path`, or under
+the Run Store's run files when it names none. A `path` may be local,
+an `abfss://` URI or relative to the default lakehouse (`Files/...`);
+a `/lakehouse/<name>/...` path is written by its `abfss://` form, so it
+works in a Spark Job Definition too, which has no `/lakehouse/` mount.
+A local `/lakehouse/` path whose lakehouse is not mounted is refused
+rather than written to the driver's local disk. A local file is
+replaced atomically; on OneLake an existing file is deleted just before
+the new one is renamed into place.
+
+Both write execute runs only, and each file whole or not at all. Without
+a Run Store (a project held in memory), a declared `run_store` sink or a
+`file` sink without a `path` is skipped with one `E122` warning. A sink
+that can't write is reported as `E120` and the run's status stands.
+Retention of run files and history rows is left to you. The history
+row's columns are published as
+[`execution-history.json`](../reference/json-schema.md); every row
+carries the project's `id`, and columns are only ever added. Validate
+warns with `S201` when a per-project Run Store schema already holds
+another project's history.
+
+The `delta` sink appends to its `table`: a metastore table name
+(`schema.table`) or a Delta path (`abfss://...`, `/lakehouse/...` or
+local). The table is created if absent; every column is nullable, and
+`body` and `attributes` are JSON text, so new attributes never change
+its schema ([`delta-sink.json`](../reference/json-schema.md)). The sink
+only appends: it never reads, updates or prunes the table. Records are
+buffered and appended 1000 at a time and again when the run closes,
+with the summary row; a flush is a Spark write made while other
+threads' records wait. A batch that fails to write is dropped, not
+retried, and reported as `E120`. The sink refuses a table that is a
+Target or export of the run.
+
+### Default sinks
+
+With no telemetry configured, a run still reports somewhere useful. The
+defaults depend on how weevr was invoked:
+
+| Invocation | Default sinks |
+|------------|---------------|
+| A notebook (the run is inside an IPython kernel), interactive or scheduled | `cell`, `log4j`, `run_store` |
+| Anything else: a Spark Job Definition, `python -m weevr run`, a plain Python process | `stdout`, `run_store` |
+
+A declared sink, or one passed to `Context(sinks=[...])`, with a
+default's name replaces that default. `telemetry.defaults: false`
+turns the defaults off and leaves only the declared sinks. A default
+`run_store` sink with no Run Store to write to is left out silently;
+`E122` is only for run files a config asked for.
+
+A run whose config fails to load still reaches the defaults, under the
+project's own `telemetry:` block (`weevr.yaml`): its failure streams to
+them, and a Run Store that resolves from the project gets the failed
+run's files and history row.
+
+### Declaring sinks
+
+Declare sinks by name under `telemetry.sinks` in `weevr.yaml`, a loom,
+weave or thread, or pass sink objects to `Context(sinks=[...])`:
+
+```yaml
+telemetry:
+  sinks:
+    json:
+      type: stdout
+      level: verbose
+    history:
+      type: delta
+      table: ops.weevr_telemetry
+    archive:
+      type: file
+      path: abfss://ops@onelake.dfs.fabric.microsoft.com/logs.Lakehouse/Files/weevr
 ```
 
-Each entry includes:
+Sinks merge by name across tiers: every tier's sinks are seen below it,
+and a sink declared again under the same name at a nearer tier
+replaces the outer one whole. A `type` that names no built-in sink
+fails the load with `C103`; pass a sink of your own to
+`Context(sinks=[...])` instead (see the
+[custom sink how-to](../how-to/implement-custom-telemetry-sink.md)).
 
-- **timestamp** -- ISO 8601 UTC timestamp
-- **level** -- Python log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`)
-- **logger** -- Dotted module path that emitted the record
-- **message** -- Human-readable description
-- **weevr_thread**, **weevr_weave**, **weevr_loom** -- Execution context
-  (included when available)
-- **trace_id**, **span_id** -- Correlation IDs linking the log entry to
-  its execution span
-- **attributes** -- Optional key-value map with additional context
+A run delivers each record to the sinks passed to `Context` first, then
+to the defaults and the ones its config declares (the config's own over
+the project's). Sinks apply from the run's root config only: the run
+delivers to one sink set, that of the config you run. Sinks a weave
+declares inside a loom, or a thread inside a weave or loom, are not
+used, and the load warns with `C494` naming them.
 
-Because the output is JSON, it integrates directly with log aggregation
-systems (Azure Monitor, Elasticsearch, Splunk) without custom parsing.
+Delivery is synchronous and ordered: a slow sink slows the run. Records
+of threads running in parallel interleave, but each thread's records
+keep their order. A sink that raises never fails the run: the error is
+logged once per sink, counted in `RunSummary.sink_errors` and reported
+as `E120` on the run's root, and the sink keeps receiving records.
+
+## The telemetry block
+
+The `telemetry:` block is declarable on a project (`weevr.yaml`), loom,
+weave or thread:
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `sinks` | none | Named sink declarations (see [Declaring sinks](#declaring-sinks)). Each has a `type`, an optional `level`, and for `file` a `path`, for `delta` a `table` |
+| `level` | `standard` | The console (notebook cell) log level: the level of the `cell` sink |
+| `spans` | `true` | Whether execution spans are kept in the run's result. Off, records still stream to the sinks; only the span tree is dropped |
+| `spark_conf` | none | Spark settings recorded with each run, beyond the curated set |
+| `spark_conf_dump` | `false` | Record every Spark setting with each run, redacted |
+| `user_identity` | `true` | Record the running user with each run |
+| `redact` | `true` | Mask secrets in telemetry output. `false` warns with `E123` once per run |
+| `defaults` | `true` | Keep the invocation's [default sinks](#default-sinks) beside the declared ones |
+| `step_rows` | `false` | Count each pipeline step's rows in and out (see [Per-step row counts](#per-step-row-counts)). Unset, the `verbose` and `debug` levels turn it on |
+
+Except `sinks`, every key is a value: the nearest tier that sets it
+wins. Not every key applies at every scope. `sinks` applies from the
+config you run (over the project's) only; sinks on a weave or thread
+below it warn with `C494`. A run applies `level` and
+`spans` per weave (the loom's, or a weave's own over it), and
+`redact`, `user_identity`, `spark_conf`, `spark_conf_dump`,
+`defaults` and `step_rows` once, from the config you run. A thread
+inside a weave that sets any of them, or a weave inside a loom that
+sets one of the run-wide six, has no effect, and the load warns with `C494`. A weave
+can turn spans off under a loom, never on: an explicit `spans: true`
+under a loom whose spans are off warns with `C492`.
+
+### Per-step row counts
+
+`telemetry.step_rows` fills `rows_in` and `rows_out` on each of a
+thread's [pipeline steps](#thread-telemetry-fields) and adds them to
+its `step_stats` records. It is off by default. Unset, the run's
+console level decides: `verbose` or `debug` turns it on. An explicit
+`step_rows` wins over the level, so `step_rows: false` keeps the counts
+off at `debug`. The console level is the first of the deprecated
+`Context(log_level=...)`, `WEEVR_LOG_LEVEL`, and the `telemetry.level`
+of the config you run; in a loom, a weave's own `level` does not turn
+counting on.
+
+```yaml
+telemetry:
+  level: debug
+  step_rows: false   # debug output without the per-step counting cost
+```
+
+The counts come from Spark observed metrics fulfilled by the thread's
+write, so they cost no extra Spark job, but each counted step adds a
+`CollectMetrics` stage to the plan. That stage runs outside the Native
+Execution Engine, splits code generation and stops filters being pushed
+below it, so leave counting off for routine production runs.
+
+!!! warning "Native Execution Engine"
+    With the Native Execution Engine enabled, metrics observed on a
+    Delta write currently read as zero (a platform issue reported to
+    Microsoft). Treat per-step counts as unreliable on runs that use the
+    Native Execution Engine and write to Delta.
+
+`spans: false` on the config you run leaves `RunResult.telemetry`
+`None`; on a weave inside a loom it drops that weave's nodes from the
+tree. The run's records still reach every sink.
+
+v1's `execution.log_level` and `execution.trace` are now
+`telemetry.level` and `telemetry.spans`. The old keys fail the load
+with `C112`; `weevr migrate` moves them (see
+[migration rule 12](../reference/migration-rules.md#12-move-executionlog_level-and-executiontrace-under-telemetry)).
 
 ## Log levels
 
-weevr defines four log levels that map to Python's built-in levels:
+Each sink has one of four levels, the lowest record severity it
+receives:
 
-| weevr level  | Python level | What it includes |
-|--------------|-------------|------------------|
-| `minimal`    | `WARNING`   | Warnings and errors only |
-| `standard`   | `INFO`      | Execution milestones, row counts, timing |
-| `verbose`    | `DEBUG`     | Step-level detail, cache events, DAG decisions |
-| `debug`      | `DEBUG`     | Full diagnostic output including config dumps |
+| weevr level  | Lowest severity | What the `cell` sink shows |
+|--------------|-----------------|----------------------------|
+| `minimal`    | `WARN`          | Warnings and errors only |
+| `standard`   | `INFO`          | The run, each node with its outcome, row counts and timing |
+| `verbose`    | `DEBUG`         | Also each node's actions and steps |
+| `debug`      | `TRACE`         | Everything |
 
 The default is `standard`, which provides enough information to confirm
 execution success and diagnose common issues without flooding the output.
+At `debug`, `run_started` also records every Spark setting (redacted).
+Raising the level never turns redaction off.
 
 ### Configuring log level
 
-Set the log level when constructing a `Context`:
-
-```python
-from weevr import Context
-
-ctx = Context(spark, "my-project.weevr", log_level="verbose")
-result = ctx.run("nightly.loom")
-```
-
-You can also set it in the top-level `execution:` block of a loom or
-weave:
+`telemetry.level` sets the console level: the level of the `cell` sink.
+Set it in `weevr.yaml` or in the config you run:
 
 ```yaml
 # nightly.loom
-execution:
-  log_level: standard
+telemetry:
+  level: verbose
 ```
 
-The `Context` constructor value takes precedence over YAML settings.
-Loom and weave blocks merge field-level; `defaults.execution` lands at
-thread scope, where execution settings are not applied. See
-[Execution Settings](execution-settings.md) for the full precedence and
-merge rules.
+The level a run's `cell` sink uses is the first of:
+
+1. `Context(log_level=...)` — deprecated; it warns with a
+   `DeprecationWarning` and will be removed in weevr 3.0;
+2. the `WEEVR_LOG_LEVEL` environment variable;
+3. the sink's own `level`;
+4. the run's effective `telemetry.level`;
+5. `standard`.
+
+Every other sink uses its own `level`, else `standard`; neither
+`telemetry.level` nor `WEEVR_LOG_LEVEL` changes it.
+
+In a loom run, a weave's own `telemetry.level` applies to that weave:
+the `cell` sink shows the weave's node, its threads and their
+diagnostics at the weave's level, and the rest of the run at the run's
+level. `WEEVR_LOG_LEVEL`, `Context(log_level=...)` and a `level` on the
+`cell` sink itself set one level for the whole run instead.
+
+## Redaction and attribute limits
+
+Redaction is on by default, at every level including `debug`. Every
+record, `telemetry.json` and the run summary are masked with
+`[REDACTED]`:
+
+- **By name** — a value whose key looks like a credential (`secret`,
+  `key`, `password`, `token`, `sas`, `credential`, and compounds such
+  as `apikey` or `clientsecret`) is masked whole. weevr's own structural
+  names (`business_key`, `match_keys`, ...) are never masked.
+- **By value** — a value weevr knows to be secret is masked wherever it
+  appears in a string, inside an expression or an error message too.
+- **Inside values** — credentials written inside any string are masked
+  by their shape: a `-D<name>=` or `--conf <name>=` option with a
+  sensitive name, a URL's password (`scheme://user:password@host`), a
+  connection string's `SharedAccessKey`, `SharedAccessSignature` and
+  `AccountKey` segments, a `password=`, `pwd=`, `passwd=`, `secret=`,
+  `token=`, `api_key=` or `apikey=` pair, and a shared access
+  signature's `sig` parameter.
+
+`telemetry.redact: false` turns masking off for the run and warns with
+`E123` once. Two values are kept on purpose: a thread's watermark
+values are run state, kept in `telemetry.json`; and error text is kept
+verbatim apart from masking, so an error raised by Spark may quote a
+data value from the row it failed on.
+
+Attributes come in two tiers. Tier 1 holds bounded values
+(config-defined names, enums, ids, counts) and may go anywhere,
+including span attributes and metric labels. Tier 2 holds unbounded
+config-derived values (resolved settings, expressions, error text) and
+appears on records, span events and `telemetry.json` only. Strings are
+cut at 4 KiB and lists and mappings at 100 entries, the cut part
+replaced by `…[truncated N]`. See [JSON Schema](../reference/json-schema.md)
+for the published attribute list.
+
+## Run environment and identity
+
+`run_started`, the run summary (`RunSummary.environment`) and the
+telemetry tree carry the run's environment: the Spark, Delta and Python
+versions, the Fabric runtime image and run context (workspace, item and
+run ids), executor sizing, a curated map of Spark settings (extended by
+`telemetry.spark_conf`) and the running user. Set
+`telemetry.user_identity: false` to leave the user out. Every Spark
+setting is added, redacted, at `debug` or with
+`telemetry.spark_conf_dump: true`. The environment's bounded facts are
+also the tree's OTel `Resource` and attributes of the run's root span.
+Outside Fabric the Fabric fields and the user are empty.
 
 ## Execution spans
 
@@ -106,9 +348,10 @@ Each span is an `ExecutionSpan` with the following fields:
 | `links`          | Links to other spans. A thread span links to the threads it depends on (`weevr.link.kind` = `upstream`) and to the lookups it read (`lookup`) |
 
 `trace_state` and the `dropped_*_count` fields exist as in OTel but are
-reserved: weevr does not populate them yet. `RunTelemetry` likewise carries
-a `resource` (reserved, empty) and a `scope` naming `weevr` and the engine
-version.
+reserved: weevr does not populate them yet. `RunTelemetry` also carries
+a `resource`, the OTel resource holding the run's identity and the
+bounded facts of its [environment](#run-environment-and-identity), and a
+`scope` naming `weevr` and the engine version.
 
 Trace IDs and span IDs follow OTel conventions (hex-encoded random bytes),
 making them compatible with tracing backends that accept OTel data.
@@ -174,10 +417,10 @@ them (loom, weave or thread); each tree node keeps its spans in its
 | Span | Where | Attributes |
 |------|-------|------------|
 | `read:<alias>` | A source read, a secondary source, an on-demand lookup read, a CDC change window | `weevr.source.alias`, `weevr.source.type`, `weevr.load.mode` (`weevr.lookup.name` for a lookup-bound source) |
-| `lookup:materialize:<name>` | A materialized lookup is read and cached | `lookup.name`, `lookup.strategy`, `lookup.row_count`, ... |
-| `column_set:resolve:<name>` | A column set is resolved | `column_set.name`, `column_set.source_type`, ... |
-| `cte:<name>` | A `with:` sub-pipeline is counted | `from`, `step_count`, `row_count` |
-| `hook:<phase>:<type>[:<name>]` | A pre or post hook step | `hook.phase`, `hook.step_type`, `hook.step_index`, `hook.step_name` |
+| `lookup:materialize:<name>` | A materialized lookup is read and cached | `weevr.lookup.name`, `weevr.lookup.strategy`, `weevr.lookup.row_count`, ... |
+| `column_set:resolve:<name>` | A column set is resolved | `weevr.column_set.name`, `weevr.column_set.source_type`, ... |
+| `cte:<name>` | A `with:` sub-pipeline is counted | `weevr.cte.from`, `weevr.cte.step_count`, `weevr.cte.row_count` |
+| `hook:<phase>:<type>[:<name>]` | A pre or post hook step | `weevr.hook.phase`, `weevr.hook.step_type`, `weevr.hook.step_index`, `weevr.hook.step_name` |
 | `validation` | Validation rules are evaluated and quarantine rows written | `weevr.validation.rule_count`, `weevr.rows.quarantined` |
 | `write` | The target write or merge (standard, dimension or CDC) | `weevr.write.mode`, `weevr.write.route`, `weevr.rows.written` |
 | `export:<name>` | An export is written | `weevr.export.name`, `weevr.export.type`, `weevr.export.status` |
@@ -369,12 +612,10 @@ every v1 field to its new home.
   `index` (zero-based within its pipeline), `type`, `label`,
   `scope` (`main` or the CTE name), `settings` (the step's resolved
   settings), `rows_in` and `rows_out`. The row counts are filled
-  only when per-step counting is enabled, which a telemetry setting
-  will control; otherwise they are null. When enabled they come
-  from Spark observed metrics fulfilled by the write, so they cost
-  no extra Spark jobs, but each count adds a node to the Spark plan
-  that splits code generation and stops filters being pushed below
-  it. Steps get no spans and carry no timings, because a step is a
+  only when per-step counting is on (`telemetry.step_rows`, or a
+  `verbose` or `debug` level; see
+  [Per-step row counts](#per-step-row-counts)); otherwise they are
+  null. Steps get no spans and carry no timings, because a step is a
   lazy transformation. `extras` holds step-specific
   statistics (resolve match rates, validate-mode map counts) keyed
   by stat name; it is experimental and its keys and value shapes
@@ -558,8 +799,12 @@ for thread in summary.threads:
         print(thread.path, thread.error.code, thread.error.message)
 ```
 
-`sink_errors` and `artifacts` are reserved: always `0` and empty until
-later 2.0 prereleases add telemetry sinks and run artifacts.
+`sink_errors` counts the telemetry sinks that raised during the run,
+each once however often it raised; each is also reported as `E120` on
+the run's root, and the run's status is unchanged. `artifacts` lists
+what the `file` and `run_store` sinks write for the run: each entry's
+`kind` (`file` or `table`), `name` and `uri`. `environment` holds the
+run's [environment](#run-environment-and-identity) (experimental).
 
 The summary carries `version: "1"`. Its JSON Schema is published as
 [`run-summary.json`](../reference/json-schema.md), and the full tree has one
@@ -614,59 +859,141 @@ Two boundaries to be aware of:
   commits override it with the stamp; commits the engine does not
   stamp (merges, seeds, warp pre-init) still carry your session value.
 
-## Progress reporting
-
-During execution, weevr emits structured log events at key milestones.
-The events you can expect in a typical loom execution include:
-
-| Phase              | Events emitted |
-|--------------------|----------------|
-| Config loading     | Config parsed, variables resolved, references loaded |
-| DAG planning       | Dependency graph built, execution order determined |
-| Weave start        | Weave execution started, thread count logged |
-| Thread start       | Sources reading, pipeline steps executing |
-| Validation         | Per-rule pass/fail counts, quarantine row counts |
-| Write              | Write mode, target path, rows written |
-| Watermark          | Previous value, new value, persistence status |
-| Cache              | Persist/unpersist events for cached DataFrames |
-| Thread complete    | Final row counts, duration, status |
-| Weave complete     | Aggregate status, thread success/failure counts |
-| Loom complete      | Overall status, total duration, summary |
-
-At `standard` log level, you see the start/complete events with row counts
-and timing. At `verbose`, you see every step-level event. At `minimal`, you
-see only warnings and errors.
-
 ## Custom logging handlers
 
-weevr logs through a standard Python logger named `"weevr"`. To route log
-output to an external system, attach a custom handler:
+Every record a run delivers is also logged to the standard Python logger
+`weevr.telemetry.records`, at the level matching its severity (`DEBUG`,
+`INFO`, `WARNING`, `ERROR`, `CRITICAL`). weevr's other loggers are named
+after their modules, all under `weevr`; their lines (a materialized
+lookup, a cached thread output) go to Python logging only, not to the
+sinks. Because weevr attaches only a `NullHandler`, nothing is printed
+until your application attaches a handler:
 
 ```python
 import logging
 
 weevr_logger = logging.getLogger("weevr")
-
-# Example: send logs to a file
-file_handler = logging.FileHandler("/tmp/weevr-execution.log")
-weevr_logger.addHandler(file_handler)
-
-# Example: send logs to Azure Monitor, Datadog, etc.
-# weevr_logger.addHandler(your_custom_handler)
+weevr_logger.setLevel(logging.INFO)
+weevr_logger.addHandler(logging.FileHandler("/tmp/weevr-execution.log"))
 ```
 
-Because weevr uses `StructuredJsonFormatter`, each record is already a JSON
-string. Custom handlers can parse the JSON for routing, filtering, or
-enrichment.
+Each record logged to `weevr.telemetry.records` carries the record's
+attribution as attributes of the `LogRecord`: `event_name`, `trace_id`,
+`span_id`, `run_id`, `node_path`, `attributes` (the record's `weevr.*`
+attributes) and `telemetry_record` (the `TelemetryRecord` itself).
+
+Every record of a `weevr` logger also says where in the run it was logged,
+with these `LogRecord` attributes (`None` when not known, for example
+outside a run): `run_id`, `trace_id`, `span_id` (the active node or action
+span), `node_path` (such as `daily/sales/orders`), `loom_name`,
+`weave_name`, `thread_name`, and inside a pipeline step `step_index` and
+`step_type`. They hold for threads running in parallel, so a formatter can
+show them directly:
+
+```python
+handler.setFormatter(logging.Formatter("%(node_path)s [step %(step_index)s] %(message)s"))
+```
+
+Steps are planned lazily, so a step's attribution covers what weevr logs
+while it plans the step; work Spark carries out later is attributed to the
+action that runs it (usually the write). Records from Spark's own JVM
+logs and from executors carry none of these attributes.
 
 ## Custom telemetry sinks
 
-For more advanced telemetry export -- writing execution metrics to a Delta
-table, pushing spans to a tracing backend, or feeding a monitoring
-dashboard -- see the
+To send records somewhere the built-in sinks don't reach — a tracing
+backend, a monitoring service, a table of your own design — write a
+class with a `name`, a `level` and `open`, `emit` and `close` methods,
+and pass it to `Context(sinks=[...])`. See the
 [Implement a Custom Telemetry Sink](../how-to/implement-custom-telemetry-sink.md)
-how-to guide. That guide walks through extracting telemetry from a
-`RunResult`, flattening the hierarchy into rows, and writing to Delta.
+how-to.
+
+## Telemetry on Fabric
+
+Where each output lands depends on where the run executes. Measured on
+Fabric Runtime 2.0:
+
+| Output | Notebook | Spark Job Definition |
+|--------|----------|----------------------|
+| Python standard output (`cell`, `stdout` sinks) | The cell output only | The driver's stdout log |
+| Python `logging` (a handler on `weevr`) | The cell output only | Wherever the handler writes |
+| log4j (`log4j` sink) | `sparkdriver.log`, driver stderr, and the Environment's Diagnostic Emitter destinations | The same |
+| `/lakehouse/default` | Mounted | Not mounted: use `abfss://` or lakehouse-relative paths |
+
+In a notebook, Python output never reaches the driver logs, so the
+`log4j` sink is what carries a notebook run's records to Log Analytics,
+Event Hubs or Azure Storage through a Diagnostic Emitter. A Spark Job
+Definition's default `stdout` sink lands in the driver's stdout log,
+after its short opening line (see [Built-in sinks](#built-in-sinks)).
+
+### The driver log4j level
+
+weevr never sets a log4j level. The driver's log4j root logger is at
+`INFO` on Fabric, so a `log4j` sink's `INFO`, `WARN`, `ERROR` and
+`FATAL` lines are written. A `log4j` sink at `verbose` or `debug` also
+needs the driver's log4j level for the `weevr` logger lowered to
+`DEBUG` or `TRACE`; until it is, those lines are dropped by log4j, with
+no warning. Set the level in the Environment's Spark properties.
+
+### Quieting Spark's INFO output
+
+Spark's own `INFO` lines share the driver log with weevr's. Raising
+Spark's log level is an Environment setting, not something weevr does:
+set the driver's log4j level in the Environment's Spark properties.
+Raise it for Spark's loggers rather than the root logger, or keep the
+`weevr` logger at `INFO`; a root level of `WARN` alone also drops the
+`log4j` sink's `INFO` lines, `run_started` and `run_completed`
+included.
+
+### Querying Log Analytics
+
+With an Environment whose Diagnostic Emitter sends driver logs to a
+Log Analytics workspace, the `log4j` sink's lines land in the Spark
+logging table, one row per record, the record's JSON in the message
+column. A run's id is its trace id, which every record carries as
+`trace_id`. Only notebook runs reach Log Analytics this way, through
+the `log4j` sink: a Spark Job Definition's `stdout` lines go to the
+driver's stdout log and are not log4j events.
+
+<!-- Log Analytics query: requires a Diagnostic Emitter -->
+
+!!! example "Requires a Diagnostic Emitter"
+
+    ```kusto
+    let runId = "<run_id>";   // the run's run_id (its trace_id)
+    SparkLoggingEvent_CL
+    | where TimeGenerated > ago(7d)
+    | where logger_name_s == "weevr"
+    | extend rec = parse_json(Message)
+    | where tostring(rec.trace_id) == runId
+    | project TimeGenerated, Level,
+              event = tostring(rec.event_name),
+              node = tostring(rec.attributes["weevr.node.path"]),
+              status = tostring(rec.attributes["weevr.status"]),
+              severity = tostring(rec.severity_text),
+              body = rec.body, rec
+    | order by TimeGenerated asc
+    ```
+
+    Drop the `trace_id` filter and keep `event == "run_completed"` to list
+    recent runs with their outcome. Column names follow the emitter's
+    Log Analytics schema; if a column is missing, run
+    `SparkLoggingEvent_CL | getschema` to see your workspace's names.
+
+### Silent failure modes
+
+These cost no warning, so check them when output is missing:
+
+- **Python output in a notebook.** A `stdout` sink or a Python logging
+  handler in a notebook writes to the cell only; nothing reaches the
+  driver logs or a Diagnostic Emitter. Use the `log4j` sink.
+- **Verbose log4j lines.** A `log4j` sink at `verbose` or `debug`
+  writes `DEBUG` and `TRACE` lines the driver's `INFO` root level drops
+  (see [The driver log4j level](#the-driver-log4j-level)).
+- **No Diagnostic Emitter.** Without one, `log4j` lines stay in
+  `sparkdriver.log`; nothing reaches Log Analytics.
+- **No Run Store.** A default `run_store` sink with no Run Store to
+  write to (a project held in memory) is left out without `E122`.
 
 ## Debugging a failing pipeline
 
@@ -674,8 +1001,9 @@ When a thread fails, use this progression:
 
 1. **Check `result.status` and `result.summary()`** -- Quick overview of
    what failed.
-2. **Set `log_level="verbose"`** -- Rerun with verbose logging to see
-   step-by-step execution detail.
+2. **Raise the level** -- Set `telemetry.level: verbose` in the config, or
+   `WEEVR_LOG_LEVEL=verbose` in the environment, and rerun to see each
+   node's actions and steps in the `cell` sink.
 3. **Read the thread's error** -- Each failed thread's `ThreadResult` in
    `result.detail` carries the failure message in `error`, and its
    node in `result.telemetry` holds the coded error in `diagnostics`.
@@ -692,7 +1020,7 @@ When a thread fails, use this progression:
    in the transform logic or the write step.
 
 ```python
-ctx = Context(spark, "my-project.weevr", log_level="verbose")
+ctx = Context(spark, "my-project.weevr")
 result = ctx.run("nightly.loom")
 
 if result.status != "success":
@@ -708,7 +1036,7 @@ if result.status != "success":
 ## Next steps
 
 - [Implement Custom Telemetry Sink](../how-to/implement-custom-telemetry-sink.md)
-  -- Export telemetry to Delta or external systems
+  -- Send records to a system the built-in sinks don't reach
 - [Execution Modes](../concepts/execution-modes.md) -- Validate and preview
   without executing
 - [Fabric Runtime](fabric-runtime.md) -- Environment setup and

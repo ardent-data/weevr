@@ -419,13 +419,22 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _config_warning(
         "C492",
         "weave-trace-ineffective",
-        "A weave sets trace: true under a loom whose effective trace is false.",
+        "A weave sets telemetry spans: true under a loom whose effective spans setting is false.",
     ),
     _config(
         "C493",
         "auto-warp-read-only-source",
         "A thread sets warp_mode: auto in a project loaded from a source the engine can't "
         "write to (remote or in memory).",
+    ),
+    _config_warning(
+        "C494",
+        "telemetry-setting-ignored",
+        "A thread or weave below the run's root declares a telemetry setting that only a "
+        "wider scope applies: a thread's level, spans, redact, user_identity, spark_conf, "
+        "spark_conf_dump, defaults or step_rows, a weave's redact, user_identity, spark_conf, "
+        "spark_conf_dump, defaults or step_rows under a loom, or sinks on either: a run "
+        "builds its sinks from its root config only.",
     ),
     # P101–P149 — variables and parameters (config/resolver.py)
     _config(
@@ -602,6 +611,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "source-probe-failed",
         "A source's existence could not be checked, because probing its location failed.",
     ),
+    # S2xx — Delta storage
+    _platform_warning(
+        "S201",
+        "run-store-foreign-project",
+        "The project's own Run Store schema already holds another project's execution history.",
+    ),
     # E1xx — execution
     _platform(
         "E101",
@@ -653,7 +668,28 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "rows-written-unknown",
         "A successful write's row count could not be attributed, so it is reported as unknown.",
     ),
-    # E120–E123 are reserved for the telemetry sinks and run files.
+    # E120–E123 belong to the telemetry sinks and output.
+    _platform_warning(
+        "E120",
+        "sink-failed",
+        "A telemetry sink raised; the run went on, and the sink kept receiving records.",
+    ),
+    _platform_warning(
+        "E121",
+        "sink-fallback",
+        "The log4j sink found no driver JVM (as under Spark Connect) and wrote to standard "
+        "output instead.",
+    ),
+    _platform_warning(
+        "E122",
+        "run-files-skipped",
+        "Run files were not written: the project has no Run Store and the sink names no path.",
+    ),
+    _platform_warning(
+        "E123",
+        "redaction-disabled",
+        "Telemetry redaction was turned off; secret values may appear in telemetry output.",
+    ),
     _platform_warning(
         "E124",
         "advisory-check-failed",

@@ -280,10 +280,10 @@ class TestMaterializeLookups:
         spans = collector.get_spans()
         assert len(spans) == 1
         attrs = spans[0].attributes
-        assert attrs["lookup.key_columns"] == "id"
-        assert attrs["lookup.value_columns"] == "sk"
-        assert attrs["lookup.filter_applied"] is False
-        assert attrs["lookup.unique_key_checked"] is True
+        assert attrs["weevr.lookup.key_columns"] == "id"
+        assert attrs["weevr.lookup.value_columns"] == "sk"
+        assert attrs["weevr.lookup.filter_applied"] is False
+        assert attrs["weevr.lookup.unique_key_checked"] is True
 
 
 class TestFailedLookupSpan:

@@ -21,6 +21,7 @@ from weevr.diagnostics import Diagnostic, Severity
 from weevr.errors import ConfigError, DataValidationError, ExecutionError
 from weevr.model.source import Source
 from weevr.model.target import Target
+from weevr.model.telemetry import TelemetryConfig
 from weevr.model.thread import Thread
 from weevr.result import ExecutionMode, RunResult
 from weevr.telemetry.tree import ThreadNode
@@ -37,15 +38,16 @@ class TestContextValidation:
 
     def test_invalid_log_level(self) -> None:
         mock_spark = MagicMock(spec=SparkSession)
-        with pytest.raises(ValueError, match="log_level"):
+        with pytest.raises(ValueError, match="log_level"), pytest.warns(DeprecationWarning):
             Context(spark=mock_spark, project="dummy", log_level="nope")
 
     def test_valid_construction(self, tmp_path: Path) -> None:
         mock_spark = MagicMock(spec=SparkSession)
         project_dir = write_project(tmp_path / "test.weevr")
-        ctx = Context(
-            spark=mock_spark, project=str(project_dir), params={"a": "1"}, log_level="minimal"
-        )
+        with pytest.warns(DeprecationWarning):
+            ctx = Context(
+                spark=mock_spark, project=str(project_dir), params={"a": "1"}, log_level="minimal"
+            )
         assert ctx.spark is mock_spark
         assert ctx.params == {"a": "1"}
         assert ctx.log_level.value == "minimal"
@@ -348,6 +350,7 @@ class TestRunErrorHandling:
                 config_type="thread",
                 config_name="dim_test",
                 model=MagicMock(config_version="2.0"),
+                document=MagicMock(telemetry=TelemetryConfig()),
             )
             result = ctx.run(str(tmp_path / "threads" / "dim_test.yaml"))
 
@@ -386,6 +389,7 @@ class TestRunErrorHandling:
                 config_name="t",
                 diagnostics=[load_warning],
                 model=MagicMock(config_version="2.0"),
+                document=MagicMock(telemetry=TelemetryConfig()),
             )
             result = ctx.run("threads/t.thread", mode=mode)
 
@@ -1788,6 +1792,54 @@ class TestContextRunStore:
             == "abfss://proj-ws@onelake.dfs.fabric.microsoft.com/proj-lh.Lakehouse"
         )
 
+    @pytest.mark.parametrize(
+        ("has_schemas", "layout", "table"),
+        [
+            (True, "per_project", "weevr_sales/execution_history"),
+            (None, "per_project", "weevr_sales/execution_history"),
+            (False, "per_project", "weevr_sales_execution_history"),
+            (True, "shared", "weevr/execution_history"),
+            (False, "shared", "weevr_execution_history"),
+        ],
+    )
+    def test_the_lakehouse_decides_the_table_form(
+        self, tmp_path: Path, has_schemas: bool | None, layout: str, table: str
+    ) -> None:
+        settings = {"connection": "central", "layout": layout}
+        project = self._project_with_connection(tmp_path, "proj-ws", run_store=settings)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        with patch("weevr.config.fabric.lakehouse_has_schemas", return_value=has_schemas):
+            store = ctx.run_store
+        assert store is not None
+        assert store.schema_enabled is (has_schemas is not False)
+        assert store.tables["execution_history"].path == f"{store.base}/Tables/{table}"
+
+    def test_the_lakehouse_is_asked_once_per_base(self, tmp_path: Path) -> None:
+        project = self._project_with_connection(tmp_path, "proj-ws")
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        with patch("weevr.config.fabric.lakehouse_has_schemas", return_value=False) as detect:
+            forms = [ctx.run_store.schema_enabled for _ in range(3)]  # type: ignore[union-attr]
+        assert forms == [False, False, False]
+        detect.assert_called_once()
+        assert detect.call_args.args[1] == ctx.run_store.base  # type: ignore[union-attr]
+
+    def test_an_unknown_answer_is_asked_again(self, tmp_path: Path) -> None:
+        project = self._project_with_connection(tmp_path, "proj-ws")
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        answers = [None, False, True]
+        with patch("weevr.config.fabric.lakehouse_has_schemas", side_effect=answers) as detect:
+            forms = [ctx.run_store.schema_enabled for _ in range(3)]  # type: ignore[union-attr]
+        assert forms == [True, False, False]
+        assert detect.call_count == 2
+
+    def test_a_local_store_keeps_the_schema_form(self, tmp_path: Path) -> None:
+        project = self._project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        store = ctx.run_store
+        assert store is not None
+        assert store.schema_enabled is True
+        assert store.tables["execution_history"].path.endswith("/weevr_sales/execution_history")
+
     def test_loaded_config_connection_wins_by_name(self, tmp_path: Path) -> None:
         project = self._project_with_connection(tmp_path, "proj-ws")
         write_document(
@@ -1806,11 +1858,18 @@ class TestContextRunStore:
 
 
 class TestLogLevelWiring:
-    """YAML log_level application with Context-argument precedence."""
+    """The console level ladder: argument > WEEVR_LOG_LEVEL > telemetry.level > standard."""
+
+    @pytest.fixture(autouse=True)
+    def _no_env_level(self, monkeypatch) -> None:
+        monkeypatch.delenv("WEEVR_LOG_LEVEL", raising=False)
 
     def _ctx(self, project: Path, **kwargs) -> Context:
         mock_spark = MagicMock(spec=SparkSession)
-        return Context(spark=mock_spark, project=str(project), **kwargs)
+        if "log_level" not in kwargs:
+            return Context(spark=mock_spark, project=str(project), **kwargs)
+        with pytest.warns(DeprecationWarning, match="telemetry.level"):
+            return Context(spark=mock_spark, project=str(project), **kwargs)
 
     @staticmethod
     def _patch_modes(monkeypatch, ctx: Context, seen_levels: list) -> None:
@@ -1839,15 +1898,13 @@ class TestLogLevelWiring:
 
     def test_invalid_argument_still_raises(self) -> None:
         mock_spark = MagicMock(spec=SparkSession)
-        with pytest.raises(ValueError, match="log_level"):
+        with pytest.raises(ValueError, match="log_level"), pytest.warns(DeprecationWarning):
             Context(spark=mock_spark, project="dummy", log_level="nope")
 
     @pytest.mark.parametrize("mode", ["execute", "validate", "plan", "preview"])
     def test_yaml_applies_in_every_mode(self, tmp_path: Path, monkeypatch, mode: str) -> None:
         """Effective YAML level is applied before mode dispatch, all modes."""
-        project = _stub_execution_project(
-            tmp_path, weave_extra="execution:\n  log_level: minimal\n"
-        )
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project)
         seen: list = []
         self._patch_modes(monkeypatch, ctx, seen)
@@ -1859,9 +1916,7 @@ class TestLogLevelWiring:
 
     @pytest.mark.parametrize("mode", ["execute", "validate", "plan", "preview"])
     def test_argument_beats_yaml(self, tmp_path: Path, monkeypatch, mode: str) -> None:
-        project = _stub_execution_project(
-            tmp_path, weave_extra="execution:\n  log_level: minimal\n"
-        )
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project, log_level="verbose")
         seen: list = []
         self._patch_modes(monkeypatch, ctx, seen)
@@ -1882,7 +1937,7 @@ class TestLogLevelWiring:
         assert [lv.value for lv in seen] == ["standard"]
 
     def test_loom_yaml_level_applies(self, tmp_path: Path, monkeypatch) -> None:
-        project = _stub_execution_project(tmp_path, loom_extra="execution:\n  log_level: debug\n")
+        project = _stub_execution_project(tmp_path, loom_extra="telemetry:\n  level: debug\n")
         ctx = self._ctx(project)
         seen: list = []
         self._patch_modes(monkeypatch, ctx, seen)
@@ -1891,24 +1946,20 @@ class TestLogLevelWiring:
 
         assert [lv.value for lv in seen] == ["debug"]
 
-    def test_thread_scoped_yaml_never_applies(self, tmp_path: Path, monkeypatch) -> None:
-        """Standalone thread runs: argument > standard only (DEC-003)."""
-        project = _stub_execution_project(
-            tmp_path, thread_extra="execution:\n  log_level: minimal\n"
-        )
+    def test_thread_yaml_applies_to_a_standalone_thread(self, tmp_path: Path, monkeypatch) -> None:
+        """A standalone thread run uses the thread's own telemetry.level."""
+        project = _stub_execution_project(tmp_path, thread_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project)
         seen: list = []
         self._patch_modes(monkeypatch, ctx, seen)
 
         ctx.run("threads/stub.thread", mode="validate")
 
-        assert [lv.value for lv in seen] == ["standard"]
+        assert [lv.value for lv in seen] == ["minimal"]
 
     def test_load_applies_effective_level(self, tmp_path: Path) -> None:
         """load() applies the effective YAML level, same as run()."""
-        project = _stub_execution_project(
-            tmp_path, weave_extra="execution:\n  log_level: minimal\n"
-        )
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project)
 
         ctx.load("stub.weave")
@@ -1916,19 +1967,105 @@ class TestLogLevelWiring:
         assert ctx.log_level.value == "minimal"
 
     def test_load_argument_still_beats_yaml(self, tmp_path: Path) -> None:
-        project = _stub_execution_project(
-            tmp_path, weave_extra="execution:\n  log_level: minimal\n"
-        )
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
         ctx = self._ctx(project, log_level="verbose")
 
         ctx.load("stub.weave")
 
         assert ctx.log_level.value == "verbose"
 
+    def test_environment_beats_yaml(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", "debug")
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
+        ctx = self._ctx(project)
+        seen: list = []
+        self._patch_modes(monkeypatch, ctx, seen)
+
+        ctx.run("stub.weave", mode="validate")
+
+        assert [lv.value for lv in seen] == ["debug"]
+
+    def test_argument_beats_environment(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", "debug")
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
+        ctx = self._ctx(project, log_level="verbose")
+        seen: list = []
+        self._patch_modes(monkeypatch, ctx, seen)
+
+        ctx.run("stub.weave", mode="validate")
+
+        assert [lv.value for lv in seen] == ["verbose"]
+
+    def test_environment_level_is_case_insensitive(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", " Verbose ")
+        ctx = self._ctx(_stub_execution_project(tmp_path))
+        assert ctx.log_level.value == "verbose"
+
+    def test_empty_environment_is_unset(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", "")
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  level: minimal\n")
+        ctx = self._ctx(project)
+        ctx.load("stub.weave")
+        assert ctx.log_level.value == "minimal"
+
+    def test_invalid_environment_raises(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("WEEVR_LOG_LEVEL", "loud")
+        with pytest.raises(ValueError, match="WEEVR_LOG_LEVEL"):
+            self._ctx(_stub_execution_project(tmp_path))
+
+    def test_project_level_applies(self, tmp_path: Path, monkeypatch) -> None:
+        project = _stub_execution_project(tmp_path)
+        (project / "weevr.yaml").write_text(
+            (project / "weevr.yaml").read_text() + "telemetry:\n  level: verbose\n"
+        )
+        ctx = self._ctx(project)
+        ctx.load("stub.weave")
+        assert ctx.log_level.value == "verbose"
+
+    def test_no_argument_no_deprecation_warning(self, tmp_path: Path) -> None:
+        import warnings as warnings_module
+
+        with warnings_module.catch_warnings():
+            warnings_module.simplefilter("error", DeprecationWarning)
+            self._ctx(_stub_execution_project(tmp_path))
+
 
 # ---------------------------------------------------------------------------
 # Trace gating — standalone weave and thread runs
 # ---------------------------------------------------------------------------
+
+
+class _Unmounted(Exception):
+    """A sink's own construction failure."""
+
+
+class _Sink:
+    """A sink that keeps every record."""
+
+    name = "keeping"
+    level = "debug"
+
+    def __init__(self) -> None:
+        self.records: list[Any] = []
+
+    def open(self, run: Any) -> None:
+        """Ignore the run identity."""
+
+    def emit(self, record: Any) -> None:
+        """Keep the record."""
+        self.records.append(record)
+
+    def close(self, summary: Any) -> None:
+        """Ignore the summary."""
+
+
+@pytest.fixture
+def _mirror_off():
+    """Turn the records mirror logger off: with no sink, the run then has no consumer."""
+    records = logging.getLogger("weevr.telemetry.records")
+    records.setLevel(logging.CRITICAL + 1)
+    yield
+    records.setLevel(logging.NOTSET)
 
 
 class TestStandaloneTraceGating:
@@ -1955,10 +2092,11 @@ class TestStandaloneTraceGating:
         )
 
     @patch("weevr.context.execute_weave")
-    def test_standalone_weave_trace_false_creates_no_collector(
+    @pytest.mark.usefixtures("_mirror_off")
+    def test_standalone_weave_spans_false_creates_no_collector(
         self, mock_weave, tmp_path: Path
     ) -> None:
-        project = _stub_execution_project(tmp_path, weave_extra="execution:\n  trace: false\n")
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  spans: false\n")
         mock_weave.return_value = self._weave_result()
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(spark=mock_spark, project=str(project))
@@ -1982,10 +2120,8 @@ class TestStandaloneTraceGating:
         assert mock_weave.call_args.kwargs["collector"] is not None
 
     @patch("weevr.context.execute_thread")
-    def test_standalone_thread_always_traces(self, mock_thread, tmp_path: Path) -> None:
-        """Thread-scoped execution is unapplied — even trace: false in the
-        thread's own block never suppresses the collector (DEC-003)."""
-        project = _stub_execution_project(tmp_path, thread_extra="execution:\n  trace: false\n")
+    def test_standalone_thread_collects_spans_by_default(self, mock_thread, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path)
         mock_thread.return_value = self._thread_result()
         mock_spark = MagicMock(spec=SparkSession)
         ctx = Context(spark=mock_spark, project=str(project))
@@ -1994,6 +2130,433 @@ class TestStandaloneTraceGating:
 
         assert result.status == "success"
         assert mock_thread.call_args.kwargs["collector"] is not None
+
+    @patch("weevr.context.execute_thread")
+    @pytest.mark.usefixtures("_mirror_off")
+    def test_standalone_thread_spans_false_creates_no_collector(
+        self, mock_thread, tmp_path: Path
+    ) -> None:
+        project = _stub_execution_project(tmp_path, thread_extra="telemetry:\n  spans: false\n")
+        mock_thread.return_value = self._thread_result()
+        mock_spark = MagicMock(spec=SparkSession)
+        ctx = Context(spark=mock_spark, project=str(project))
+
+        result = ctx.run("threads/stub.thread")
+
+        assert result.status == "success"
+        assert result.telemetry is None
+        assert mock_thread.call_args.kwargs["collector"] is None
+
+    @patch("weevr.context.execute_thread")
+    def test_spans_false_still_reports_to_the_logging_mirror(
+        self, mock_thread, tmp_path: Path
+    ) -> None:
+        """With spans off and no sink, the mirror logger at its default level still listens."""
+        project = _stub_execution_project(tmp_path, thread_extra="telemetry:\n  spans: false\n")
+        mock_thread.return_value = self._thread_result()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+
+        result = ctx.run("threads/stub.thread")
+
+        assert result.telemetry is None
+        collector = mock_thread.call_args.kwargs["collector"]
+        assert collector is not None
+        assert collector.dispatch is not None
+
+    @patch("weevr.context.execute_weave")
+    def test_spans_false_with_sinks_still_streams(self, mock_weave, tmp_path: Path) -> None:
+        """With spans off, a run with sinks keeps a collector carrying the dispatcher."""
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  spans: false\n")
+        mock_weave.return_value = self._weave_result()
+        sink = _Sink()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink])
+
+        result = ctx.run("stub.weave")
+
+        assert result.telemetry is None
+        collector = mock_weave.call_args.kwargs["collector"]
+        assert collector is not None
+        assert collector.dispatch is not None
+
+
+class TestTelemetryBlockAtRunTime:
+    """The run reads the loaded config's telemetry: sinks beside the Context's, redaction."""
+
+    def _weave_result(self):
+        from weevr.engine.result import WeaveResult
+
+        return WeaveResult(
+            status="success",
+            weave_name="stub",
+            thread_results=[],
+            threads_skipped=[],
+            duration_ms=1,
+        )
+
+    @patch("weevr.context.execute_weave")
+    def test_context_sinks_receive_records_beside_resolved_sink_declarations(
+        self, mock_weave, tmp_path: Path
+    ) -> None:
+        project = _stub_execution_project(
+            tmp_path, weave_extra="telemetry:\n  sinks:\n    files:\n      type: file\n"
+        )
+        mock_weave.return_value = self._weave_result()
+        sink = _Sink()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink])
+
+        assert ctx.run("stub.weave").status == "success"
+
+        assert [r.event_name.value for r in sink.records][-1] == "run_completed"
+        assert set(ctx.load("stub.weave").document.telemetry.sinks or {}) == {"files"}
+
+    @patch("weevr.context.execute_weave")
+    def test_redaction_off_warns_once_on_the_result(self, mock_weave, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  redact: false\n")
+        mock_weave.return_value = self._weave_result()
+        sink = _Sink()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink])
+
+        result = ctx.run("stub.weave")
+
+        assert [d.code for d in result.run_level_diagnostics] == ["E123"]
+        assert [d.code for d in result.run_summary.diagnostics] == ["E123"]
+        streamed = [r.attributes.get("weevr.diagnostic.code") for r in sink.records]
+        assert streamed.count("E123") == 1
+
+    @patch("weevr.context.execute_weave")
+    def test_redaction_off_turns_the_sinks_redactor_off(self, mock_weave, tmp_path: Path) -> None:
+        project = _stub_execution_project(tmp_path, weave_extra="telemetry:\n  redact: false\n")
+        mock_weave.return_value = self._weave_result()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[_Sink()])
+        seen: list[bool] = []
+
+        def _run_execute(loaded: Any, **kwargs: Any) -> RunResult:
+            seen.append(kwargs["dispatch"].redactor.enabled)
+            return RunResult(
+                status="success",
+                mode=ExecutionMode.EXECUTE,
+                config_type="weave",
+                config_name="stub",
+            )
+
+        with patch.object(ctx, "_run_execute", side_effect=_run_execute):
+            ctx.run("stub.weave")
+        assert seen == [False]
+
+    @patch("weevr.context.execute_weave")
+    def test_redaction_on_by_default(self, mock_weave, tmp_path: Path) -> None:
+        mock_weave.return_value = self._weave_result()
+        project = _stub_execution_project(tmp_path)
+        result = Context(spark=MagicMock(spec=SparkSession), project=str(project)).run("stub.weave")
+        assert "E123" not in [d.code for d in result.run_level_diagnostics]
+
+
+def _json_events(out: str) -> list[str]:
+    """The ``event_name`` of each JSON line written to stdout, in order."""
+    return [json.loads(line)["event_name"] for line in out.splitlines() if line.startswith("{")]
+
+
+def _run_files(project: Path) -> list[Path]:
+    """The ``run-summary.json`` files under the project's local Run Store."""
+    return sorted((project / ".weevr" / "run_store").rglob("run-summary.json"))
+
+
+@pytest.mark.default_sinks
+class TestDefaultSinks:
+    """With no telemetry configured, a run reports to its invocation's default sinks."""
+
+    def _weave_result(self):
+        from weevr.engine.result import WeaveResult
+
+        return WeaveResult(
+            status="success",
+            weave_name="stub",
+            thread_results=[],
+            threads_skipped=[],
+            duration_ms=1,
+        )
+
+    @pytest.fixture(autouse=True)
+    def _headless(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("weevr.telemetry.defaults.in_ipython_kernel", lambda: False)
+
+    @patch("weevr.context.execute_weave")
+    def test_a_headless_run_writes_json_lines_and_run_files(
+        self, mock_weave, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        project = _stub_execution_project(tmp_path)
+        result = Context(spark=MagicMock(spec=SparkSession), project=str(project)).run("stub.weave")
+        events = _json_events(capsys.readouterr().out)
+        assert (events[0], events[-1]) == ("run_started", "run_completed")
+        [summary] = _run_files(project)
+        assert json.loads(summary.read_text())["status"] == "success"
+        assert result.run_summary is not None
+        names = [artifact.name for artifact in result.run_summary.artifacts]
+        assert "execution_history" in names
+        assert "E122" not in [d.code for d in result.run_level_diagnostics]
+
+    @patch("weevr.context.execute_weave")
+    def test_an_in_memory_project_skips_the_run_store_without_e122(
+        self, mock_weave, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from documents import parts_from_tree
+        from weevr.config import InMemorySource
+
+        mock_weave.return_value = self._weave_result()
+        project = _stub_execution_project(tmp_path)
+        source = InMemorySource(parts_from_tree(project))
+        result = Context(spark=MagicMock(spec=SparkSession), project=source).run("stub.weave")
+        assert result.status == "success"
+        assert "E122" not in [d.code for d in result.run_level_diagnostics]
+        assert _json_events(capsys.readouterr().out)[-1] == "run_completed"
+
+    @patch("weevr.context.execute_weave")
+    def test_a_declared_run_store_in_memory_still_warns_e122(
+        self, mock_weave, tmp_path: Path
+    ) -> None:
+        from documents import parts_from_tree
+        from weevr.config import InMemorySource
+
+        mock_weave.return_value = self._weave_result()
+        project = _stub_execution_project(
+            tmp_path, weave_extra="telemetry:\n  sinks:\n    history:\n      type: run_store\n"
+        )
+        source = InMemorySource(parts_from_tree(project))
+        result = Context(spark=MagicMock(spec=SparkSession), project=source).run("stub.weave")
+        assert [d.code for d in result.run_level_diagnostics].count("E122") == 1
+
+    @patch("weevr.context.execute_weave")
+    def test_declared_sinks_join_the_defaults(
+        self, mock_weave, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        elsewhere = tmp_path / "elsewhere"
+        project = _stub_execution_project(
+            tmp_path,
+            weave_extra=f"telemetry:\n  sinks:\n    copy:\n      type: file\n"
+            f"      path: {elsewhere.as_posix()}\n",
+        )
+        Context(spark=MagicMock(spec=SparkSession), project=str(project)).run("stub.weave")
+        assert len(_run_files(project)) == 1
+        assert len(list(elsewhere.rglob("run-summary.json"))) == 1
+        assert _json_events(capsys.readouterr().out).count("run_completed") == 1
+
+    @patch("weevr.context.execute_weave")
+    def test_a_declared_sink_of_a_defaults_name_replaces_it(
+        self, mock_weave, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        elsewhere = tmp_path / "elsewhere"
+        project = _stub_execution_project(
+            tmp_path,
+            weave_extra="telemetry:\n  sinks:\n"
+            "    stdout:\n      type: stdout\n      level: minimal\n"
+            f"    run_store:\n      type: file\n      path: {elsewhere.as_posix()}\n",
+        )
+        Context(spark=MagicMock(spec=SparkSession), project=str(project)).run("stub.weave")
+        assert _run_files(project) == []
+        assert len(list(elsewhere.rglob("run-summary.json"))) == 1
+        assert _json_events(capsys.readouterr().out) == []
+
+    @patch("weevr.context.execute_weave")
+    def test_a_context_sink_of_a_defaults_name_replaces_it(
+        self, mock_weave, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        project = _stub_execution_project(tmp_path)
+        sink = _Sink()
+        sink.name = "stdout"
+        Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink]).run(
+            "stub.weave"
+        )
+        assert _json_events(capsys.readouterr().out) == []
+        assert sink.records[-1].event_name.value == "run_completed"
+        assert len(_run_files(project)) == 1
+
+    @pytest.mark.parametrize("tier", ["project", "weave"])
+    @patch("weevr.context.execute_weave")
+    def test_defaults_off_leaves_only_the_declared_sinks(
+        self, mock_weave, tier: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        if tier == "weave":
+            project = _stub_execution_project(
+                tmp_path, weave_extra="telemetry:\n  defaults: false\n"
+            )
+        else:
+            project = _stub_execution_project(tmp_path)
+            write_project(project, telemetry={"defaults": False})
+        sink = _Sink()
+        Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink]).run(
+            "stub.weave"
+        )
+        assert _json_events(capsys.readouterr().out) == []
+        assert _run_files(project) == []
+        assert sink.records[-1].event_name.value == "run_completed"
+
+    @patch("weevr.context.execute_weave")
+    def test_a_notebook_run_shows_the_cell_and_writes_the_driver_log(
+        self,
+        mock_weave,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        monkeypatch.setattr("weevr.telemetry.defaults.in_ipython_kernel", lambda: True)
+        project = _stub_execution_project(tmp_path)
+        logged: list[tuple[str, str]] = []
+        jvm_logger = MagicMock()
+        jvm_logger.info.side_effect = lambda line: logged.append(("info", line))
+        spark = MagicMock(spec=SparkSession)
+        spark._jvm = MagicMock()
+        spark._jvm.org.apache.logging.log4j.LogManager.getLogger.return_value = jvm_logger
+
+        result = Context(spark=spark, project=str(project)).run("stub.weave")
+
+        out = capsys.readouterr().out
+        assert out.strip() and _json_events(out) == []
+        events = [json.loads(line)["event_name"] for _, line in logged]
+        assert (events[0], events[-1]) == ("run_started", "run_completed")
+        assert len(_run_files(project)) == 1
+        assert "E121" not in [d.code for d in result.run_level_diagnostics]
+
+    @patch("weevr.context.execute_weave")
+    def test_a_notebook_without_a_driver_jvm_falls_back_to_stdout_with_e121(
+        self,
+        mock_weave,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        monkeypatch.setattr("weevr.telemetry.defaults.in_ipython_kernel", lambda: True)
+        project = _stub_execution_project(tmp_path)
+        result = Context(spark=MagicMock(spec=SparkSession), project=str(project)).run("stub.weave")
+        assert [d.code for d in result.run_level_diagnostics].count("E121") == 1
+        assert [d.code for d in result.run_summary.diagnostics].count("E121") == 1
+        out = capsys.readouterr().out
+        events = _json_events(out)
+        assert (events[-1], events.count("run_completed")) == ("run_completed", 1)
+        cell_lines = [line for line in out.splitlines() if line and not line.startswith("{")]
+        assert cell_lines, "the cell sink shows progression beside the fallback's JSON lines"
+
+    @pytest.mark.parametrize("mode", ["execute", "validate"])
+    def test_a_config_that_fails_to_load_still_reaches_the_defaults(
+        self, mode: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        project = _stub_execution_project(tmp_path)
+        write_document(project / "broken.weave", 'config_version: "2.0"\nthreads: 5\n')
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        if mode == "execute":
+            with pytest.raises(ConfigError):
+                ctx.run("broken.weave", correlation_id="job-7")
+        else:
+            assert ctx.run("broken.weave", mode=mode, correlation_id="job-7").status == "failure"
+        events = _json_events(capsys.readouterr().out)
+        assert events[-1] == "run_completed"
+        assert (events.count("run_started"), events.count("run_completed")) == (1, 1)
+        files = _run_files(project)
+        assert len(files) == (1 if mode == "execute" else 0)
+        if files:
+            summary = json.loads(files[0].read_text())
+            assert summary["status"] == "failure"
+            assert (summary["source_kind"], summary["correlation_id"]) == ("local", "job-7")
+
+
+@pytest.mark.default_sinks
+class TestDefaultSinksAreIsolated:
+    """A default sink that fails never takes the run's other sinks with it."""
+
+    @pytest.fixture(autouse=True)
+    def _headless(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("weevr.telemetry.defaults.in_ipython_kernel", lambda: False)
+
+    def _weave_result(self):
+        from weevr.engine.result import WeaveResult
+
+        return WeaveResult(
+            status="success",
+            weave_name="stub",
+            thread_results=[],
+            threads_skipped=[],
+            duration_ms=1,
+        )
+
+    @patch("weevr.context.RunStoreSink", side_effect=_Unmounted("no lakehouse mounted"))
+    @patch("weevr.context.execute_weave")
+    def test_a_sink_that_fails_to_build_is_e120_and_the_rest_report(
+        self, mock_weave, _store, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        elsewhere = tmp_path / "elsewhere"
+        project = _stub_execution_project(
+            tmp_path,
+            weave_extra=f"telemetry:\n  sinks:\n    copy:\n      type: file\n"
+            f"      path: {elsewhere.as_posix()}\n",
+        )
+        sink = _Sink()
+        result = Context(
+            spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink]
+        ).run("stub.weave")
+        assert result.status == "success"
+        failures = [d for d in result.run_level_diagnostics if d.code == "E120"]
+        assert [d.expected for d in failures] == [("_Unmounted",)]
+        assert result.run_summary is not None and result.run_summary.sink_errors == 1
+        assert sink.records[-1].event_name.value == "run_completed"
+        assert _json_events(capsys.readouterr().out)[-1] == "run_completed"
+        assert len(list(elsewhere.rglob("run-summary.json"))) == 1
+
+    def test_a_failed_load_honours_the_projects_telemetry_block(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        project = _stub_execution_project(tmp_path)
+        write_project(project, telemetry={"defaults": False})
+        write_document(project / "broken.weave", 'config_version: "2.0"\nthreads: 5\n')
+        sink = _Sink()
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project), sinks=[sink])
+        with pytest.raises(ConfigError):
+            ctx.run("broken.weave")
+        assert _json_events(capsys.readouterr().out) == []
+        assert _run_files(project) == []
+        assert sink.records[-1].event_name.value == "run_completed"
+
+    def test_a_failed_load_takes_the_projects_sink_names(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        project = _stub_execution_project(tmp_path)
+        write_project(
+            project, telemetry={"sinks": {"stdout": {"type": "stdout", "level": "minimal"}}}
+        )
+        write_document(project / "broken.weave", 'config_version: "2.0"\nthreads: 5\n')
+        with pytest.raises(ConfigError):
+            Context(spark=MagicMock(spec=SparkSession), project=str(project)).run("broken.weave")
+        events = _json_events(capsys.readouterr().out)
+        assert "run_started" not in events and "run_completed" not in events
+        assert len(_run_files(project)) == 1
+
+    @patch("weevr.context.execute_weave")
+    def test_unreadable_telemetry_settings_fall_back_to_the_defaults(
+        self,
+        mock_weave,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        mock_weave.return_value = self._weave_result()
+        project = _stub_execution_project(tmp_path)
+        ctx = Context(spark=MagicMock(spec=SparkSession), project=str(project))
+        with (
+            patch.object(Context, "_telemetry_settings", side_effect=RuntimeError("bad tree")),
+            caplog.at_level(logging.ERROR, logger="weevr.context"),
+        ):
+            result = ctx.run("stub.weave")
+        assert result.status == "success"
+        assert [r.levelno for r in caplog.records if r.name == "weevr.context"] == [logging.ERROR]
+        events = _json_events(capsys.readouterr().out)
+        assert (events.count("run_started"), events.count("run_completed")) == (1, 1)
+        assert len(_run_files(project)) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -2020,19 +2583,19 @@ class TestExecutionScopeWarnings:
 
     def test_authored_thread_block_warns(self, tmp_path: Path, caplog) -> None:
         project = _stub_execution_project(
-            tmp_path, thread_extra="execution:\n  log_level: minimal\n"
+            tmp_path, thread_extra="execution:\n  capture_samples: true\n"
         )
         warnings = self._run_validate(project, "stub.loom", caplog)
         assert any("stub" in w and "execution block" in w for w in warnings)
 
-    def test_trace_true_under_traceless_loom_warns(self, tmp_path: Path, caplog) -> None:
+    def test_spans_true_under_a_spanless_loom_warns(self, tmp_path: Path, caplog) -> None:
         project = _stub_execution_project(
             tmp_path,
-            loom_extra="execution:\n  trace: false\n",
-            weave_extra="execution:\n  trace: true\n",
+            loom_extra="telemetry:\n  spans: false\n",
+            weave_extra="telemetry:\n  spans: true\n",
         )
         warnings = self._run_validate(project, "stub.loom", caplog)
-        assert any("trace: true" in w and "stub" in w for w in warnings)
+        assert any("spans: true" in w and "stub" in w for w in warnings)
 
     def test_clean_project_warns_nothing(self, tmp_path: Path, caplog) -> None:
         project = _stub_execution_project(tmp_path)
@@ -2060,16 +2623,18 @@ class TestExecutionScopeWarnings:
     def test_standalone_weave_run_warns_for_authored_thread_block(
         self, tmp_path: Path, caplog
     ) -> None:
-        project = _stub_execution_project(tmp_path, thread_extra="execution:\n  trace: false\n")
+        project = _stub_execution_project(
+            tmp_path, thread_extra="execution:\n  capture_samples: true\n"
+        )
         warnings = self._run_validate(project, "stub.weave", caplog)
-        assert any("execution block" in w and "trace" in w for w in warnings)
+        assert any("execution block" in w and "capture_samples" in w for w in warnings)
 
     def test_standalone_thread_run_warns_for_own_block(self, tmp_path: Path, caplog) -> None:
         project = _stub_execution_project(
-            tmp_path, thread_extra="execution:\n  log_level: minimal\n"
+            tmp_path, thread_extra="execution:\n  max_parallel_threads: 2\n"
         )
         warnings = self._run_validate(project, "threads/stub.thread", caplog)
-        assert any("execution block" in w and "log_level" in w for w in warnings)
+        assert any("execution block" in w and "max_parallel_threads" in w for w in warnings)
 
 
 def _sample_without_pandas(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2136,11 +2701,12 @@ target:
   path: "{tgt}"
 write:
   mode: overwrite
+telemetry:
+  step_rows: {"true" if step_rows else "false"}
 """,
         )
         _sample_without_pandas(monkeypatch)
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
-        ctx._step_rows = step_rows
         result = ctx.run(yaml_path, mode="preview", sample_rows=10)
 
         assert result.status == "success", result.warnings

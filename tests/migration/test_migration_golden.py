@@ -796,3 +796,100 @@ class TestAuditColumnsRule:
         out, report = _thread(text)
         assert out == text
         assert report.skipped == ["t.thread"]
+
+
+class TestLoggingKeysRule:
+    """Rule 12: ``execution.log_level`` and ``execution.trace`` move under ``telemetry``."""
+
+    def _out(self, body: str) -> str:
+        out, report = _thread(_v1(body))
+        assert report.skipped == []
+        assert migrate_document(out, ".thread") == out
+        return out
+
+    def test_a_block_of_only_moved_keys_becomes_the_telemetry_block(self):
+        out = self._out("execution:  # logging\n  log_level: debug  # loud\n  trace: false\n")
+        assert out.endswith("telemetry:  # logging\n  level: debug  # loud\n  spans: false\n")
+
+    def test_other_execution_keys_stay_and_telemetry_follows_the_block(self):
+        out = self._out(
+            "execution:\n  max_parallel_threads: 4\n  log_level: verbose\n"
+            "  capture_samples: true\nsources: {}\n"
+        )
+        assert (
+            "execution:\n  max_parallel_threads: 4\n  capture_samples: true\n"
+            "telemetry:\n  level: verbose\nsources: {}\n"
+        ) in out
+
+    def test_the_value_text_is_kept(self):
+        out = self._out("execution:\n  trace: no\n")
+        assert out.endswith("telemetry:\n  spans: no\n")
+        assert yaml.safe_load(out)["telemetry"] == {"spans": False}
+
+    def test_a_four_space_indent_is_kept(self):
+        out = self._out("execution:\n    trace: true\n    max_parallel_threads: 2\n")
+        assert out.endswith(
+            "execution:\n    max_parallel_threads: 2\ntelemetry:\n    spans: true\n"
+        )
+
+    def test_crlf_line_endings_are_kept(self):
+        text = _v1("execution:\n  trace: true\n  capture_samples: true\n").replace("\n", "\r\n")
+        out, report = _thread(text)
+        assert report.skipped == []
+        assert "\n" not in out.replace("\r\n", "")
+        assert yaml.safe_load(out)["telemetry"] == {"spans": True}
+
+    def test_a_document_with_a_telemetry_block_is_left_as_v1_and_reported(self):
+        text = _v1("execution:\n  trace: true\ntelemetry:\n  level: debug\n")
+        out, report = _thread(text)
+        assert out == text
+        assert report.skipped == ["t.thread"]
+
+    def test_a_flow_execution_block_is_left_as_v1_and_reported(self):
+        text = _v1("execution: {log_level: debug}\n")
+        out, report = _thread(text)
+        assert out == text
+        assert report.skipped == ["t.thread"]
+
+    def test_an_inline_weave_execution_block_is_not_changed(self):
+        text = _v1(
+            'weaves:\n  - name: w\n    config_version: "1.0"\n    execution:\n'
+            "      log_level: debug\n    threads: []\n"
+        )
+        out = _weave(text)
+        assert "      log_level: debug\n" in out
+
+    def test_execution_without_logging_keys_is_unchanged(self):
+        out = self._out("execution:\n  max_parallel_threads: 2\n")
+        assert out.endswith("execution:\n  max_parallel_threads: 2\n")
+
+
+def _v1_effective(loom: dict[str, Any], weave: dict[str, Any]) -> tuple[str, bool]:
+    """The level and trace setting v1 ran a weave with: the loom's execution, then the weave's."""
+    merged = {**(loom.get("execution") or {}), **(weave.get("execution") or {})}
+    return merged.get("log_level", "standard"), merged.get("trace", True)
+
+
+class TestLoggingKeysGolden:
+    """The migrated fixture runs each weave with the level and spans setting v1 used."""
+
+    def test_each_weave_keeps_its_v1_level_and_span_setting(self):
+        v1_loom = yaml.safe_load((V1 / "sales.loom").read_text(encoding="utf-8"))
+        v1_weaves = {
+            "dims": V1 / "dims.weave",
+            "facts": V1 / "facts.weave",
+            "returns": V1 / "weaves" / "returns.weave",
+        }
+        document = load_resolved(V2 / "sales.loom").document
+        assert (document.telemetry.level.value, document.telemetry.spans) == _v1_effective(
+            v1_loom, {}
+        )
+        for name, path in v1_weaves.items():
+            weave = yaml.safe_load(path.read_text(encoding="utf-8"))
+            telemetry = document.children[name].telemetry
+            assert (telemetry.level.value, telemetry.spans) == _v1_effective(v1_loom, weave), name
+
+    def test_the_fixture_covers_both_keys_and_both_placements(self):
+        v1 = {p: (V1 / p).read_text(encoding="utf-8") for p in ("sales.loom", "facts.weave")}
+        assert "log_level:" in v1["sales.loom"] and "trace:" in v1["sales.loom"]
+        assert "max_parallel_threads:" in v1["facts.weave"]

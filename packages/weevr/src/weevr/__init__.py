@@ -8,6 +8,7 @@ if TYPE_CHECKING:
 
 __all__ = ["Context", "ExecutionMode", "LoadedConfig", "RunResult"]
 
+
 # Map each public attribute to the submodule that defines it. Lazy access
 # preserves Phase A's no-pyspark contract: importing weevr does not load
 # weevr.context (and therefore PySpark) unless one of these attributes is
@@ -86,3 +87,11 @@ def _extend_namespace_path() -> None:
 
 _extend_namespace_path()
 del _extend_namespace_path
+
+# Library posture (weevr.library_logging): a NullHandler on the ``weevr``
+# logger and nothing else. Imported after the namespace is extended, since
+# the helper ships in weevr-core.
+from weevr.library_logging import attach_null_handler  # noqa: E402
+
+attach_null_handler()
+del attach_null_handler

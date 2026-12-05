@@ -3,7 +3,9 @@
 
 Exports Thread, Weave, Loom, Warp and Project schemas to docs/schema/ as individual
 JSON files plus a combined weevr.json bundle, and the output-artifact schemas (the
-run summary and the run telemetry tree, as serialized) to docs/schema/output/.
+run summary, the run telemetry tree, the execution history row, the delta sink row and the telemetry
+record with its event catalog, as serialized) and the published attribute list (attributes.json) to
+docs/schema/output/.
 
 Usage:
     python scripts/generate_schema.py          # Generate schema files
@@ -32,6 +34,8 @@ MODELS = {
 OUTPUT_MODELS = {
     "run-summary": "weevr.telemetry.summary:RunSummary",
     "telemetry": "weevr.telemetry.tree:RunTelemetry",
+    "execution-history": "weevr.telemetry.history:ExecutionHistoryRow",
+    "delta-sink": "weevr.telemetry.delta_row:DeltaSinkRow",
 }
 
 
@@ -60,9 +64,33 @@ def generate() -> dict[str, dict]:
     return _schemas(MODELS, "validation")
 
 
+def generate_record() -> dict:
+    """The telemetry record schema, with every event's marker and attribute shape.
+
+    The record's JSON Schema (as serialized) plus an ``events`` annotation: per
+    event name, its stability marker, removal version, body type and attributes
+    (type, required, stability).
+    """
+    from weevr.telemetry.record import TelemetryRecord, event_catalog
+
+    schema = TelemetryRecord.model_json_schema(mode="serialization")
+    schema["events"] = event_catalog()
+    return schema
+
+
+def generate_attributes() -> dict:
+    """The published attribute list: every attribute's tier and type, and the caps."""
+    from weevr.telemetry.attributes import attribute_catalog
+
+    return attribute_catalog()
+
+
 def generate_output() -> dict[str, dict]:
-    """Generate JSON Schema dicts for the output artifacts, as serialized."""
-    return _schemas(OUTPUT_MODELS, "serialization")
+    """Generate the output-artifact files: JSON Schemas as serialized, and the attribute list."""
+    schemas = _schemas(OUTPUT_MODELS, "serialization")
+    schemas["record"] = generate_record()
+    schemas["attributes"] = generate_attributes()
+    return schemas
 
 
 def _render(schema: dict) -> str:

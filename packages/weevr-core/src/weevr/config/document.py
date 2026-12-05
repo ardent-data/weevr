@@ -26,6 +26,7 @@ from weevr.model.connection import OneLakeConnection
 from weevr.model.lookup import Lookup
 from weevr.model.loom import WeaveEntry
 from weevr.model.project import Project
+from weevr.model.telemetry import TelemetryConfig, resolve_effective_telemetry
 from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, ThreadEntry
 
@@ -186,6 +187,8 @@ class Provenance:
             the key. A key the cascade merges across tiers (``target``,
             ``exports``) names the nearest tier that sets it. A thread's own
             ``defaults:`` is not a cascade tier and is not recorded.
+        sinks: Likewise, each telemetry sink (``telemetry.sinks``) in this
+            config's effective ``telemetry``.
     """
 
     params: Mapping[str, ParamProvenance] = field(default_factory=_frozen_params)
@@ -195,6 +198,7 @@ class Provenance:
     column_sets: Mapping[str, RegistryDeclaration] = field(default_factory=_frozen_declarations)
     variables: Mapping[str, RegistryDeclaration] = field(default_factory=_frozen_declarations)
     defaults: Mapping[str, RegistryDeclaration] = field(default_factory=_frozen_declarations)
+    sinks: Mapping[str, RegistryDeclaration] = field(default_factory=_frozen_declarations)
 
     def __post_init__(self) -> None:
         """Freeze every mapping."""
@@ -254,6 +258,22 @@ class ResolvedDocument:
             scope. A loom or weave materializes lookups and column sets with
             its own connections over these. ``None`` when the project
             declares none. Set on the loaded file's node only.
+        project_telemetry: The project's ``telemetry:`` block, resolved in its
+            own scope: the outermost tier of every node's ``telemetry``.
+            ``None`` when the project declares none (or there is no
+            project). Set on the loaded file's node only.
+        telemetry: The telemetry settings this config sees: its own
+            ``telemetry:`` block over every enclosing scope's, the project's
+            outermost. Sinks merge by name, the nearest winning; every other
+            key takes the nearest scope that sets it. Computed at load. Not
+            every key applies at every node: a run applies ``level`` and
+            ``spans`` per weave, and ``redact``, ``user_identity``,
+            ``spark_conf``, ``spark_conf_dump``, ``defaults`` and ``step_rows``
+            from its root config only (a setting below that warns ``C494``).
+            ``sinks`` is
+            resolved at every node too, but a run builds its sinks from its
+            root config's ``sinks`` only; sinks declared on a weave or thread
+            below the root are not used and warn ``C494``.
         provenance: Where this config's values came from: per param, its
             value source and winning declaration; per registry entry and
             ``defaults:`` key it sees, the declaring tier and file
@@ -275,6 +295,8 @@ class ResolvedDocument:
     project_root: str | None = None
     project_scope: ScopeRegistries | None = None
     project_connections: Mapping[str, OneLakeConnection] | None = None
+    project_telemetry: TelemetryConfig | None = None
+    telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
     provenance: Provenance = field(default_factory=Provenance)
     connection_bindings: tuple[ConnectionBinding, ...] = ()
 
@@ -288,29 +310,42 @@ class ResolvedDocument:
         return ScopeRegistries.declared_by(self.model)
 
     def with_scopes(
-        self, outer: ScopeRegistries | None = None, outer_level: str = ""
+        self,
+        outer: ScopeRegistries | None = None,
+        outer_level: str = "",
+        outer_telemetry: TelemetryConfig | None = None,
     ) -> ResolvedDocument:
-        """Return this tree with every node's effective registries computed.
+        """Return this tree with every node's effective registries and telemetry computed.
 
         Args:
             outer: The enclosing scope's effective registries; ``None`` for
                 the loaded file itself, which sits under its
                 ``project_scope`` when it has one.
             outer_level: The enclosing scope's kind, for shadowing logs.
+            outer_telemetry: The enclosing scope's effective telemetry;
+                ``None`` for the loaded file itself, which sits under its
+                ``project_telemetry`` when it has one.
 
         Returns:
-            A copy of the tree with ``effective`` set on every node.
+            A copy of the tree with ``effective`` and ``telemetry`` set on
+            every node.
         """
         if outer is None and (self.project_scope or self.project_connections):
             project = self.project_scope or ScopeRegistries()
             outer = replace(project, connections=self.project_connections)
             outer_level = "project"
+        if outer_telemetry is None:
+            outer_telemetry = self.project_telemetry
         declared = self.declared
         effective = declared if outer is None else declared.under(outer, outer_level, self.kind)
+        # Every key resolves at every node; which apply where is the run's
+        # concern (C494 warns for one that can't, sinks below the root included).
+        telemetry = resolve_effective_telemetry(outer_telemetry, self.model.telemetry)
         children = {
-            name: child.with_scopes(effective, self.kind) for name, child in self.children.items()
+            name: child.with_scopes(effective, self.kind, telemetry)
+            for name, child in self.children.items()
         }
-        return replace(self, children=children, effective=effective)
+        return replace(self, children=children, effective=effective, telemetry=telemetry)
 
     @classmethod
     def from_models(

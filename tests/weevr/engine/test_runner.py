@@ -13,6 +13,7 @@ from pyspark.sql import SparkSession
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.cache_manager import CacheManager
+from weevr.engine.executor import RunObservation
 from weevr.engine.planner import build_plan
 from weevr.engine.result import ThreadResult, WeaveResult
 from weevr.engine.runner import execute_loom, execute_weave
@@ -489,8 +490,10 @@ class TestStepRowsPassThrough:
         if step_rows is None:
             execute_weave(_MOCK_SPARK, plan, threads)
         else:
-            execute_weave(_MOCK_SPARK, plan, threads, step_rows=step_rows)
-        assert mock_exec.call_args.kwargs["step_rows"] is bool(step_rows)
+            execute_weave(
+                _MOCK_SPARK, plan, threads, observation=RunObservation(step_rows=step_rows)
+            )
+        assert mock_exec.call_args.kwargs["observation"].step_rows is bool(step_rows)
 
     @patch("weevr.engine.runner.execute_thread")
     def test_loom_passes_switch(self, mock_exec) -> None:
@@ -502,8 +505,8 @@ class TestStepRowsPassThrough:
             )
         }
         threads = {"dims": {"dim_a": _make_thread("dim_a")}}
-        execute_loom(_MOCK_SPARK, loom, weaves, threads, step_rows=True)
-        assert mock_exec.call_args.kwargs["step_rows"] is True
+        execute_loom(_MOCK_SPARK, loom, weaves, threads, observation=RunObservation(step_rows=True))
+        assert mock_exec.call_args.kwargs["observation"].step_rows is True
 
 
 class TestParallelismCap:
@@ -632,123 +635,45 @@ class TestParallelismCap:
         assert result.telemetry is not None
         assert result.telemetry.span is not None
         attrs = result.telemetry.span.attributes
-        assert attrs["execution.max_parallel_threads"] == 2
-        assert attrs["execution.group_thread_counts"] == "3"
+        assert attrs["weevr.execution.max_parallel_threads"] == 2
+        assert attrs["weevr.execution.group_thread_counts"] == "3"
 
 
 # ---------------------------------------------------------------------------
-# Per-weave log-level apply/restore during loom runs
+# Span gating
 # ---------------------------------------------------------------------------
 
 
-class TestLoomLogLevelOverride:
-    def _loom_fixtures(self, weave_execution: dict | None, thread_fails: bool = False):
-        loom = Loom.model_validate({"name": "nightly", "config_version": "2.0", "weaves": ["w1"]})
-        weave_data: dict[str, Any] = {
-            "config_version": "2.0",
-            "name": "w1",
-            "threads": ["A"],
-        }
-        if weave_execution is not None:
-            weave_data["execution"] = weave_execution
-        weaves = {"w1": Weave.model_validate(weave_data)}
-        threads = {"w1": {"A": _make_thread("A")}}
-        return loom, weaves, threads
-
-    @patch("weevr.engine.runner.configure_logging")
-    @patch("weevr.engine.runner.execute_thread")
-    def test_weave_level_applied_and_restored(self, mock_exec, mock_log):
-        """A weave whose effective level differs from the baseline is
-        applied at weave start and restored after."""
-        from weevr.model.execution import LogLevel
-
-        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures({"log_level": "debug"})
-
-        execute_loom(_MOCK_SPARK, loom, weaves, threads, log_level=LogLevel.STANDARD)
-
-        applied = [c.args[0] for c in mock_log.call_args_list]
-        assert applied == [LogLevel.DEBUG, LogLevel.STANDARD]
-
-    @patch("weevr.engine.runner.configure_logging")
-    @patch("weevr.engine.runner.execute_thread")
-    def test_restored_when_weave_fails(self, mock_exec, mock_log):
-        """Restore runs on the failure path too (finally)."""
-        from weevr.model.execution import LogLevel
-
-        def _fail(spark, thread, **kwargs):
-            raise ExecutionError("boom", thread_name=thread.name)
-
-        mock_exec.side_effect = _fail
-        loom, weaves, threads = self._loom_fixtures({"log_level": "verbose"})
-
-        result = execute_loom(_MOCK_SPARK, loom, weaves, threads, log_level=LogLevel.STANDARD)
-
-        assert result.status == "failure"
-        applied = [c.args[0] for c in mock_log.call_args_list]
-        assert applied == [LogLevel.VERBOSE, LogLevel.STANDARD]
-
-    @patch("weevr.engine.runner.configure_logging")
-    @patch("weevr.engine.runner.execute_thread")
-    def test_no_switch_when_levels_match(self, mock_exec, mock_log):
-        """No reconfiguration churn when the weave matches the baseline."""
-        from weevr.model.execution import LogLevel
-
-        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures(None)
-
-        execute_loom(_MOCK_SPARK, loom, weaves, threads, log_level=LogLevel.STANDARD)
-
-        assert mock_log.call_args_list == []
-
-    @patch("weevr.engine.runner.configure_logging")
-    @patch("weevr.engine.runner.execute_thread")
-    def test_yaml_suppressed_when_baseline_absent(self, mock_exec, mock_log):
-        """log_level=None (explicit Context argument given) → YAML levels
-        never applied by the loom."""
-        mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures({"log_level": "debug"})
-
-        execute_loom(_MOCK_SPARK, loom, weaves, threads)
-
-        assert mock_log.call_args_list == []
-
-
-# ---------------------------------------------------------------------------
-# Trace gating
-# ---------------------------------------------------------------------------
-
-
-class TestTraceGating:
+class TestSpanGating:
     def _loom_fixtures(
         self,
-        loom_execution: dict | None = None,
-        weave_execution: dict | None = None,
+        loom_telemetry: dict | None = None,
+        weave_telemetry: dict | None = None,
     ):
         loom_data: dict[str, Any] = {
             "name": "nightly",
             "config_version": "2.0",
             "weaves": ["w1"],
         }
-        if loom_execution is not None:
-            loom_data["execution"] = loom_execution
+        if loom_telemetry is not None:
+            loom_data["telemetry"] = loom_telemetry
         loom = Loom.model_validate(loom_data)
         weave_data: dict[str, Any] = {
             "config_version": "2.0",
             "name": "w1",
             "threads": ["A"],
         }
-        if weave_execution is not None:
-            weave_data["execution"] = weave_execution
+        if weave_telemetry is not None:
+            weave_data["telemetry"] = weave_telemetry
         weaves = {"w1": Weave.model_validate(weave_data)}
         threads = {"w1": {"A": _make_thread("A")}}
         return loom, weaves, threads
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_loom_trace_false_yields_no_telemetry(self, mock_exec):
-        """Effective trace: false at loom scope → no collector, telemetry None."""
+    def test_loom_spans_false_yields_no_telemetry(self, mock_exec):
+        """Effective spans: false at loom scope → no collector, telemetry None."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures(loom_execution={"trace": False})
+        loom, weaves, threads = self._loom_fixtures(loom_telemetry={"spans": False})
 
         result = execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
@@ -759,8 +684,8 @@ class TestTraceGating:
         assert result.weave_results[0].telemetry is None
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_loom_trace_default_keeps_telemetry(self, mock_exec):
-        """Default (trace unset) → telemetry populated as today."""
+    def test_loom_spans_default_keeps_telemetry(self, mock_exec):
+        """Default (spans unset) → telemetry populated as today."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
         loom, weaves, threads = self._loom_fixtures()
 
@@ -770,11 +695,11 @@ class TestTraceGating:
         assert result.weave_results[0].telemetry is not None
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_weave_trace_false_under_tracing_loom(self, mock_exec):
-        """Weave-level trace: false narrows: that weave's nodes are absent
+    def test_weave_spans_false_under_a_loom_with_spans(self, mock_exec):
+        """Weave-level spans: false narrows: that weave's nodes are absent
         while loom telemetry remains."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
-        loom, weaves, threads = self._loom_fixtures(weave_execution={"trace": False})
+        loom, weaves, threads = self._loom_fixtures(weave_telemetry={"spans": False})
 
         result = execute_loom(_MOCK_SPARK, loom, weaves, threads)
 
@@ -784,15 +709,15 @@ class TestTraceGating:
         assert "w1" not in result.telemetry.weaves
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_loom_trace_false_still_runs_hooks(self, mock_exec):
-        """A traceless loom still executes pre/post hook steps."""
+    def test_loom_spans_false_still_runs_hooks(self, mock_exec):
+        """A spanless loom still executes pre/post hook steps."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
         loom = Loom.model_validate(
             {
                 "name": "nightly",
                 "config_version": "2.0",
                 "weaves": ["w1"],
-                "execution": {"trace": False},
+                "execution": {"spans": False},
                 "pre_steps": [{"type": "log_message", "message": "starting"}],
             }
         )
