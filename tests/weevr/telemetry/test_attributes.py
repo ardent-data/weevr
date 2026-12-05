@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-import weevr.telemetry.attributes as attrs
 from telemetry_attributes import attribute_problems, tree_measurements
 from telemetry_goldens import STORED_RUN
 from weevr.diagnostics.record import Category, Diagnostic, Severity
@@ -24,6 +23,7 @@ from weevr.telemetry.attributes import (
     MAX_COLLECTION_ITEMS,
     MAX_STRING_BYTES,
     SPAN_ATTRIBUTES,
+    _build,
     apply_attribute_rules,
     apply_document_rules,
     apply_record_rules,
@@ -96,15 +96,15 @@ class TestPublishedList:
 
     def test_a_name_declared_twice_must_agree(self) -> None:
         one = AttributeSpec(name="weevr.x", type="string")
-        assert set(attrs._build((one, one))) == {"weevr.x"}
+        assert set(_build((one, one))) == {"weevr.x"}
         with pytest.raises(ValueError, match="two types or tiers"):
-            attrs._build((one, AttributeSpec(name="weevr.x", type="integer")))
+            _build((one, AttributeSpec(name="weevr.x", type="integer")))
         with pytest.raises(ValueError, match="two types or tiers"):
-            attrs._build((one, one.model_copy(update={"tier": AttributeTier.UNBOUNDED})))
+            _build((one, one.model_copy(update={"tier": AttributeTier.UNBOUNDED})))
 
     def test_a_name_outside_weevr_is_refused(self) -> None:
         with pytest.raises(ValueError, match="not under"):
-            attrs._build((AttributeSpec(name="lookup.name", type="string"),))
+            _build((AttributeSpec(name="lookup.name", type="string"),))
 
     def test_attributes_json_is_the_catalog(self) -> None:
         published = json.loads(

@@ -14,6 +14,7 @@ from weevr.telemetry.payloads import LookupResult
 from weevr.telemetry.record import (
     EVENTS,
     EventName,
+    EventSpec,
     SeverityNumber,
     Stability,
     TelemetryRecord,
@@ -130,14 +131,10 @@ class TestVocabulary:
             EVENTS[EventName.LOG].attribute("weevr.nope")
 
     def test_deprecated_event_requires_a_removal_version(self) -> None:
-        from weevr.telemetry.record import EventSpec
-
         with pytest.raises(ValidationError):
             EventSpec(name=EventName.LOG, stability=Stability.DEPRECATED, attributes=())
 
     def test_non_deprecated_event_rejects_a_removal_version(self) -> None:
-        from weevr.telemetry.record import EventSpec
-
         with pytest.raises(ValidationError):
             EventSpec(
                 name=EventName.LOG, stability=Stability.STABLE, removal_version="3.0", attributes=()

@@ -177,8 +177,7 @@ class TestLibraryHandler:
     def test_a_reloaded_module_keeps_one_handler(self) -> None:
         import importlib
 
-        import weevr.library_logging as library_logging
-
+        library_logging = importlib.import_module("weevr.library_logging")
         attach_null_handler()
         reloaded = importlib.reload(library_logging)
         try:

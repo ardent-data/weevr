@@ -80,8 +80,8 @@ from weevr.telemetry.results import (  # noqa: E402
     ValidationResult,
 )
 from weevr.telemetry.serialize import from_json_line, to_json_line  # noqa: E402
-from weevr.telemetry.sink import RunContextInfo, TelemetrySink  # noqa: E402
-from weevr.telemetry.sinks import CellSink, StdoutSink  # noqa: E402
+from weevr.telemetry.sink import RunArtifactSink, RunContextInfo, TelemetrySink  # noqa: E402
+from weevr.telemetry.sinks import CellSink, FileSink, StdoutSink  # noqa: E402
 from weevr.telemetry.span import (  # noqa: E402
     ExecutionSpan,
     InstrumentationScope,
@@ -165,8 +165,10 @@ __all__ = [
     "node_measurements",
     # Sinks
     "TelemetrySink",
+    "RunArtifactSink",
     "RunContextInfo",
     "CellSink",
+    "FileSink",
     "StdoutSink",
     # Run summary
     "RunSummary",

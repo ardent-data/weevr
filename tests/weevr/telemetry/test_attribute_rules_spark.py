@@ -18,6 +18,7 @@ import pytest
 from documents import loom_body, weave_body, write_document, write_project
 from spark_helpers import create_delta_table
 from telemetry_attributes import attribute_problems, tree_measurements
+from weevr import Context
 from weevr.telemetry.attributes import apply_record_rules
 from weevr.telemetry.record import EventName, SeverityNumber, TelemetryRecord
 from weevr.telemetry.redaction import KNOWN_SECRETS, Redactor
@@ -104,8 +105,6 @@ def _record_lines(result: Any) -> list[str]:
 
 @pytest.fixture(scope="module")
 def runs(spark: Any, tmp_path_factory: pytest.TempPathFactory, secret: str) -> dict[str, Any]:
-    from weevr import Context
-
     context = Context(spark, _project(tmp_path_factory.mktemp("attribute_rules"), spark))
     return {
         "thread": context.run("good.thread"),
@@ -170,8 +169,6 @@ def _bounded_values(telemetry: Any) -> list[str]:
 
 def test_watermark_values_stay_off_spans_links_and_labels(spark: Any, tmp_path: Path) -> None:
     """Watermark values are run state: in the tree's watermark fields, never tier 1."""
-    from weevr import Context
-
     source = str(tmp_path / "wm_src")
     create_delta_table(spark, source, [{"id": 1, "seq": 5}, {"id": 2, "seq": WATERMARK}])
     root = write_project(tmp_path / "wm")

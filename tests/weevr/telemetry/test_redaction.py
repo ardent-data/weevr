@@ -12,7 +12,6 @@ from pydantic import BaseModel
 
 import weevr.model
 import weevr.telemetry
-import weevr.telemetry.redaction as redaction
 from weevr.diagnostics.record import Severity
 from weevr.telemetry.redaction import (
     KNOWN_SECRETS,
@@ -21,12 +20,22 @@ from weevr.telemetry.redaction import (
     STRUCTURAL_NAMES,
     Redactor,
     SecretRegistry,
+    _is_sensitive_word,
+    _words,
     is_sensitive_name,
     mask_embedded_secrets,
     redaction_for_run,
 )
 
 SECRET = "s3cr3t-Value-91f2"
+
+
+_SERVICE_BUS = (
+    "Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=root;SharedAccessKey=abc"
+)
+_SERVICE_BUS_MASKED = _SERVICE_BUS.replace("SharedAccessKey=abc", f"SharedAccessKey={REDACTED}")
+_STORAGE = "DefaultEndpointsProtocol=https;AccountName=a;accountkey=k==;EndpointSuffix=net"
+_STORAGE_MASKED = _STORAGE.replace("accountkey=k==", f"accountkey={REDACTED}")
 
 
 class TestSensitiveName:
@@ -121,7 +130,7 @@ def _model_classes(package: Any) -> set[type[BaseModel]]:
 
 def _word_rule_flags(name: str) -> bool:
     """Whether the word rule alone (ignoring the structural list) flags ``name``."""
-    return any(redaction._is_sensitive_word(w) for w in redaction._words(name))
+    return any(_is_sensitive_word(w) for w in _words(name))
 
 
 def test_structural_names_cover_every_flagged_model_field() -> None:
@@ -292,21 +301,12 @@ class TestMaskEmbeddedSecrets:
                 f"--conf spark.api.token={REDACTED} --conf a.b=c",
             ),
             ("https://u:pw@host/path", f"https://u:{REDACTED}@host/path"),
-            (
-                "Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=root;"
-                "SharedAccessKey=abc",
-                "Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=root;"
-                f"SharedAccessKey={REDACTED}",
-            ),
+            (_SERVICE_BUS, _SERVICE_BUS_MASKED),
             (
                 "BlobEndpoint=https://a.blob;SharedAccessSignature=sv=1&sig=xyz;x=1",
                 f"BlobEndpoint=https://a.blob;SharedAccessSignature={REDACTED};x=1",
             ),
-            (
-                "DefaultEndpointsProtocol=https;AccountName=a;accountkey=k==;EndpointSuffix=net",
-                f"DefaultEndpointsProtocol=https;AccountName=a;accountkey={REDACTED};"
-                "EndpointSuffix=net",
-            ),
+            (_STORAGE, _STORAGE_MASKED),
             ("Server=s;User Id=u;Password=p;", f"Server=s;User Id=u;Password={REDACTED};"),
             ("Server=s;PWD=p", f"Server=s;PWD={REDACTED}"),
             (

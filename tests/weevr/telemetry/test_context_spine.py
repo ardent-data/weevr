@@ -20,6 +20,8 @@ from typing import Any
 import pytest
 
 from documents import loom_body, weave_body, write_document, write_project
+from weevr import Context
+from weevr.telemetry.collector import SpanCollector, action_span
 from weevr.telemetry.context import (
     LOG_FIELDS,
     Attribution,
@@ -267,8 +269,6 @@ def _missing(found: dict[str, Any], key: str) -> Any:
 
 class TestEngineScopes:
     def test_an_action_span_is_the_active_span_while_it_runs(self) -> None:
-        from weevr.telemetry.collector import SpanCollector, action_span
-
         thread = Attribution().for_node("thread", "orders", span_id="b" * 16)
         with attribution_scope(thread):
             with action_span(SpanCollector(TRACE), "write", "b" * 16) as builder:
@@ -279,8 +279,6 @@ class TestEngineScopes:
         assert after is thread
 
     def test_an_action_span_that_raises_puts_the_node_back(self) -> None:
-        from weevr.telemetry.collector import SpanCollector, action_span
-
         thread = Attribution().for_node("thread", "orders", span_id="b" * 16)
         with attribution_scope(thread):
             with pytest.raises(KeyError), action_span(SpanCollector(TRACE), "read:x", None):
@@ -312,7 +310,6 @@ class TestEngineScopes:
         ]
 
     def test_an_action_under_no_reported_node_takes_the_context_path(self) -> None:
-        from weevr.telemetry.collector import SpanCollector
         from weevr.telemetry.dispatch import SinkDispatcher
         from weevr.telemetry.redaction import Redactor
 
@@ -437,7 +434,6 @@ def test_the_engine_weave_hands_its_attribution_to_pooled_threads(
     from weevr.model.execution import ExecutionConfig
     from weevr.model.thread import Thread
     from weevr.model.weave import ThreadEntry
-    from weevr.telemetry.collector import SpanCollector
 
     body_log = logging.getLogger("weevr.engine.executor")
     seen: dict[str, tuple[int, Attribution | None]] = {}
@@ -512,7 +508,6 @@ def test_a_real_loom_attributes_its_threads_records(
     spark: Any, tmp_path: Path, captured: Capture
 ) -> None:
     from spark_helpers import create_delta_table
-    from weevr import Context
 
     source = str(tmp_path / "src")
     create_delta_table(spark, source, [{"id": 1, "code": "a"}, {"id": 2, "code": "b"}])
