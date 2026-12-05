@@ -437,11 +437,12 @@ with the loom's and the project's; every other key overrides theirs. See
 | `user_identity` | `bool` | no | `true` | Record the running user |
 | `redact` | `bool` | no | `true` | Mask secrets in telemetry output; `false` warns [`E123`](../diagnostics.md#e123) |
 | `defaults` | `bool` | no | `true` | Keep the invocation's default sinks beside the declared ones |
+| `step_rows` | `bool` | no | `false` | Count each pipeline step's rows in and out. Unset, the `verbose` and `debug` levels count them; an explicit value wins. See [Per-step row counts](../../guides/observability.md#per-step-row-counts) |
 
 When a loom runs the weave, `level` and `spans` apply to the weave; the
 weave's sinks are not added, and they and `spark_conf`,
-`spark_conf_dump`, `user_identity`, `redact` and `defaults` have no
-effect ([`C494`](../diagnostics.md#c494)): the loom's apply.
+`spark_conf_dump`, `user_identity`, `redact`, `defaults` and
+`step_rows` have no effect ([`C494`](../diagnostics.md#c494)): the loom's apply.
 
 ---
 
