@@ -34,6 +34,7 @@ BUILTIN_SINK_TYPES: tuple[str, ...] = (
     "run_store",
     "delta",
     "otlp",
+    "eventhouse",
 )
 """The sink ``type`` names a ``telemetry.sinks`` entry may declare."""
 
@@ -116,6 +117,40 @@ class OtlpSinkDeclaration(_SinkDeclarationBase):
     )
 
 
+_KUSTO_TABLE = r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+"""A table name the sink can quote in a management command: no spaces or quotes."""
+
+
+class EventhouseSinkDeclaration(_SinkDeclarationBase):
+    """The run's records and spans, streamed into two tables of an Eventhouse when the run ends.
+
+    Uses the Eventhouse's streaming ingestion, which is on by default. In
+    Fabric the token is the running user's; elsewhere pass the sink to
+    ``Context(sinks=...)`` with a token provider.
+    """
+
+    type: Literal["eventhouse"] = Field(description="Sink type.")
+    uri: str = Field(
+        pattern=r"^https://\S+$",
+        description="The Eventhouse's query URI (https://…kusto.fabric.microsoft.com).",
+    )
+    database: str = Field(
+        min_length=1,
+        pattern=r"^[A-Za-z0-9_][A-Za-z0-9_ .-]*$",
+        description="The KQL database the tables are in.",
+    )
+    records_table: str = Field(
+        default="weevr_records",
+        pattern=_KUSTO_TABLE,
+        description="Table the records are written to; created when absent.",
+    )
+    spans_table: str = Field(
+        default="weevr_spans",
+        pattern=_KUSTO_TABLE,
+        description="Table the spans are written to; created when absent.",
+    )
+
+
 class _UnknownSinkDeclaration(FrozenBase):
     """A sink entry whose ``type`` is missing or names no built-in sink; never validates."""
 
@@ -153,6 +188,7 @@ SinkDeclaration = Annotated[
     | Annotated[RunStoreSinkDeclaration, Tag("run_store")]
     | Annotated[DeltaSinkDeclaration, Tag("delta")]
     | Annotated[OtlpSinkDeclaration, Tag("otlp")]
+    | Annotated[EventhouseSinkDeclaration, Tag("eventhouse")]
     | SkipJsonSchema[Annotated[_UnknownSinkDeclaration, Tag(_UNKNOWN)]],
     Discriminator(_sink_tag),
 ]

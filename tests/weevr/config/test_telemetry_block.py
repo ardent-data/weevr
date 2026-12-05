@@ -67,6 +67,7 @@ class TestModel:
     def test_every_built_in_type_is_accepted(self) -> None:
         bodies: dict[str, dict[str, Any]] = {
             "delta": {"type": "delta", "table": "ops.runs"},
+            "eventhouse": {"type": "eventhouse", "uri": "https://eh.example.com", "database": "db"},
         }
         sinks = {name: bodies.get(name, {"type": name}) for name in BUILTIN_SINK_TYPES}
         config = TelemetryConfig.model_validate({"sinks": sinks})
@@ -82,6 +83,7 @@ class TestModel:
             "run_store",
             "delta",
             "otlp",
+            "eventhouse",
         }
 
     def test_type_specific_keys(self) -> None:

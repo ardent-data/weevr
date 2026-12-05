@@ -311,6 +311,64 @@
       "title": "DeltaSinkDeclaration",
       "type": "object"
     },
+    "EventhouseSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "The run's records and spans, streamed into two tables of an Eventhouse when the run ends.\n\nUses the Eventhouse's streaming ingestion, which is on by default. In\nFabric the token is the running user's; elsewhere pass the sink to\n``Context(sinks=...)`` with a token provider.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "eventhouse",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        },
+        "uri": {
+          "description": "The Eventhouse's query URI (https://\u2026kusto.fabric.microsoft.com).",
+          "pattern": "^https://\\S+$",
+          "title": "Uri",
+          "type": "string"
+        },
+        "database": {
+          "description": "The KQL database the tables are in.",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_ .-]*$",
+          "title": "Database",
+          "type": "string"
+        },
+        "records_table": {
+          "default": "weevr_records",
+          "description": "Table the records are written to; created when absent.",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+          "title": "Records Table",
+          "type": "string"
+        },
+        "spans_table": {
+          "default": "weevr_spans",
+          "description": "Table the spans are written to; created when absent.",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+          "title": "Spans Table",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "uri",
+        "database"
+      ],
+      "title": "EventhouseSinkDeclaration",
+      "type": "object"
+    },
     "ExecutionConfig": {
       "description": "Runtime execution settings declared on the top-level ``execution:`` block.\n\nCanonical declaration sites are the top-level ``execution:`` field on\nLoom and Weave. The effective settings for a weave execution merge\nfield-level (see :func:`resolve_effective_execution`) rather than\nreplacing whole-block. Thread-scoped execution settings are declared\nbut not applied in v1.x.\n\nThe log level and span collection are telemetry settings, declared on\nthe ``telemetry:`` block (:class:`weevr.model.telemetry.TelemetryConfig`).\n\nAttributes:\n    max_parallel_threads: Upper bound on concurrently executing\n        threads within a weave's parallel group. Unset means\n        unbounded (pool sized to the group).\n    capture_samples: Whether output and quarantine samples are\n        captured at write time. Off by default; preview always\n        samples.",
       "properties": {
@@ -1431,6 +1489,9 @@
                   },
                   {
                     "$ref": "#/$defs/OtlpSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/EventhouseSinkDeclaration"
                   }
                 ]
               },

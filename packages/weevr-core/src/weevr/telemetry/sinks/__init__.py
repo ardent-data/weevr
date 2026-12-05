@@ -9,7 +9,8 @@ here, or a ``file`` sink without a ``path``) is skipped and its name returned,
 for the caller to warn about once. A builder that raises costs only its own
 sink: the failure is logged and passed to the caller's ``on_error``. The
 engine passes ``builders`` for the sinks it builds itself: ``run_store``,
-``log4j``, ``delta``, ``otlp``, and ``file`` sinks writing to the Run Store or to OneLake.
+``log4j``, ``delta``, ``otlp``, ``eventhouse``, and ``file`` sinks writing
+to the Run Store or to OneLake.
 """
 
 from __future__ import annotations
