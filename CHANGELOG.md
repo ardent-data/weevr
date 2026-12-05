@@ -1,5 +1,34 @@
 # Changelog
 
+## [2.0.0-alpha.4](https://github.com/ardent-data/weevr/compare/weevr-v2.0.0-alpha.3...weevr-v2.0.0-alpha.4) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **telemetry:** stream runs through sinks with a telemetry block ([#364](https://github.com/ardent-data/weevr/issues/364))
+* **telemetry:** replace the telemetry trees with one typed run tree ([#362](https://github.com/ardent-data/weevr/issues/362))
+* **config:** resolve connections through a scoped registry ([#361](https://github.com/ardent-data/weevr/issues/361))
+* **config:** load projects from any config source ([#336](https://github.com/ardent-data/weevr/issues/336))
+
+### Features
+
+* **config:** load projects from any config source ([#336](https://github.com/ardent-data/weevr/issues/336)) ([bfcb104](https://github.com/ardent-data/weevr/commit/bfcb1043c5757b7e8c318b20d85d04ea6df460ab))
+* **config:** resolve connections through a scoped registry ([#361](https://github.com/ardent-data/weevr/issues/361)) ([dfede73](https://github.com/ardent-data/weevr/commit/dfede73197666c245b6b0aae4841b522c9b22cc1))
+* **telemetry:** replace the telemetry trees with one typed run tree ([#362](https://github.com/ardent-data/weevr/issues/362)) ([3771f85](https://github.com/ardent-data/weevr/commit/3771f853886e05bb7a391573600df7fe0d83c905))
+* **telemetry:** stream runs through sinks with a telemetry block ([#364](https://github.com/ardent-data/weevr/issues/364)) ([0d3b298](https://github.com/ardent-data/weevr/commit/0d3b298416d2d702e7c8540bd0e91fda693e1dde))
+
+
+### Bug Fixes
+
+* **config:** reject merge deletes on threads that don't load in full ([#343](https://github.com/ardent-data/weevr/issues/343)) ([33ab126](https://github.com/ardent-data/weevr/commit/33ab1263ca2e7b28faec500dc7019d9b230cbd12))
+* **engine:** treat condition params as values, not expression text ([#357](https://github.com/ardent-data/weevr/issues/357)) ([8a6651f](https://github.com/ardent-data/weevr/commit/8a6651f119e061bad8d9de532c21b5a50a268b32))
+* **operations:** fail merge batches with duplicate or null match keys ([#353](https://github.com/ardent-data/weevr/issues/353)) ([4dfbad2](https://github.com/ardent-data/weevr/commit/4dfbad28079a0ff284b963279f43431c7dd48b5f))
+* **operations:** fail or warn when a validation rule can't be evaluated ([#360](https://github.com/ardent-data/weevr/issues/360)) ([617f785](https://github.com/ardent-data/weevr/commit/617f785cc0ab6d6565fee00f3d59faa38b2a15b9))
+* **operations:** keep one current SCD2 row per business key ([#345](https://github.com/ardent-data/weevr/issues/345)) ([5a3b145](https://github.com/ardent-data/weevr/commit/5a3b145f55e7a6b7489ab091caa052ae63b9407a))
+* **operations:** pin incremental and CDC reads to one source snapshot ([#350](https://github.com/ardent-data/weevr/issues/350)) ([da4b2ef](https://github.com/ardent-data/weevr/commit/da4b2efb6c29493bc2820f24afbbc93a28de3b4b))
+* **operations:** replace CDC rows on a delete followed by an insert ([#341](https://github.com/ardent-data/weevr/issues/341)) ([c125ea2](https://github.com/ardent-data/weevr/commit/c125ea2c56b537fb4e070aec650d68de95114862))
+* **operations:** restore soft-deleted rows when a CDC change brings the key back ([#355](https://github.com/ardent-data/weevr/issues/355)) ([6b188a4](https://github.com/ardent-data/weevr/commit/6b188a4edea24b8f0372e942af58d4a14676a3aa))
+
 ## [2.0.0-alpha.3](https://github.com/ardent-data/weevr/compare/weevr-v2.0.0-alpha.2...weevr-v2.0.0-alpha.3) (2026-11-28)
 
 
