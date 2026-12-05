@@ -31,6 +31,12 @@ Repository = "https://github.com/ardent-data/weevr"
 Issues = "https://github.com/ardent-data/weevr/issues"
 Changelog = "https://github.com/ardent-data/weevr/blob/main/CHANGELOG.md"
 
+[project.optional-dependencies]
+otlp = [
+    "opentelemetry-exporter-otlp-proto-http>=1.46,<2",
+    "opentelemetry-sdk>=1.46,<2",
+]
+
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]
 build-backend = "uv_build"
@@ -55,4 +61,6 @@ dev = [
     "ruff>=0.15.0",
     "delta-spark==4.2.0",
     "pyspark==4.1.1",
+    "opentelemetry-sdk>=1.46,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.46,<2",
 ]

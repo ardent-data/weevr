@@ -26,7 +26,15 @@ from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
 from weevr.model.execution import LogLevel
 
-BUILTIN_SINK_TYPES: tuple[str, ...] = ("cell", "stdout", "log4j", "file", "run_store", "delta")
+BUILTIN_SINK_TYPES: tuple[str, ...] = (
+    "cell",
+    "stdout",
+    "log4j",
+    "file",
+    "run_store",
+    "delta",
+    "otlp",
+)
 """The sink ``type`` names a ``telemetry.sinks`` entry may declare."""
 
 
@@ -89,6 +97,25 @@ class DeltaSinkDeclaration(_SinkDeclarationBase):
     )
 
 
+class OtlpSinkDeclaration(_SinkDeclarationBase):
+    """The run's spans and records, exported over OTLP/HTTP when the run ends.
+
+    Needs the ``weevr[otlp]`` extra. Headers, credentials among them, come
+    from the standard ``OTEL_EXPORTER_OTLP_*`` environment variables, never
+    from config.
+    """
+
+    type: Literal["otlp"] = Field(description="Sink type.")
+    endpoint: str | None = Field(
+        default=None,
+        description=(
+            "Base URL of the OTLP/HTTP receiver, such as http://collector:4318; /v1/traces "
+            "and /v1/logs are appended. Unset means the standard OTEL_EXPORTER_OTLP_* "
+            "environment variables."
+        ),
+    )
+
+
 class _UnknownSinkDeclaration(FrozenBase):
     """A sink entry whose ``type`` is missing or names no built-in sink; never validates."""
 
@@ -125,6 +152,7 @@ SinkDeclaration = Annotated[
     | Annotated[FileSinkDeclaration, Tag("file")]
     | Annotated[RunStoreSinkDeclaration, Tag("run_store")]
     | Annotated[DeltaSinkDeclaration, Tag("delta")]
+    | Annotated[OtlpSinkDeclaration, Tag("otlp")]
     | SkipJsonSchema[Annotated[_UnknownSinkDeclaration, Tag(_UNKNOWN)]],
     Discriminator(_sink_tag),
 ]

@@ -73,8 +73,16 @@ class TestModel:
         assert config.sinks is not None
         assert {s.type for s in config.sinks.values()} == set(BUILTIN_SINK_TYPES)
 
-    def test_built_in_types_are_the_part_b_set(self) -> None:
-        assert set(BUILTIN_SINK_TYPES) == {"cell", "stdout", "log4j", "file", "run_store", "delta"}
+    def test_built_in_types(self) -> None:
+        assert set(BUILTIN_SINK_TYPES) == {
+            "cell",
+            "stdout",
+            "log4j",
+            "file",
+            "run_store",
+            "delta",
+            "otlp",
+        }
 
     def test_type_specific_keys(self) -> None:
         config = TelemetryConfig.model_validate(

@@ -2623,6 +2623,48 @@
         "title": "OneLakeConnection",
         "type": "object"
       },
+      "OtlpSinkDeclaration": {
+        "additionalProperties": false,
+        "description": "The run's spans and records, exported over OTLP/HTTP when the run ends.\n\nNeeds the ``weevr[otlp]`` extra. Headers, credentials among them, come\nfrom the standard ``OTEL_EXPORTER_OTLP_*`` environment variables, never\nfrom config.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LogLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Lowest level of record the sink receives; unset means the sink's own default."
+          },
+          "type": {
+            "const": "otlp",
+            "description": "Sink type.",
+            "title": "Type",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Base URL of the OTLP/HTTP receiver, such as http://collector:4318; /v1/traces and /v1/logs are appended. Unset means the standard OTEL_EXPORTER_OTLP_* environment variables.",
+            "title": "Endpoint"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "OtlpSinkDeclaration",
+        "type": "object"
+      },
       "ParamSpec": {
         "description": "Typed parameter specification for config-level param declarations.",
         "properties": {
@@ -4476,6 +4518,9 @@
                     },
                     {
                       "$ref": "#/$defs/DeltaSinkDeclaration"
+                    },
+                    {
+                      "$ref": "#/$defs/OtlpSinkDeclaration"
                     }
                   ]
                 },
@@ -6109,6 +6154,48 @@
         "title": "OneLakeConnection",
         "type": "object"
       },
+      "OtlpSinkDeclaration": {
+        "additionalProperties": false,
+        "description": "The run's spans and records, exported over OTLP/HTTP when the run ends.\n\nNeeds the ``weevr[otlp]`` extra. Headers, credentials among them, come\nfrom the standard ``OTEL_EXPORTER_OTLP_*`` environment variables, never\nfrom config.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LogLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Lowest level of record the sink receives; unset means the sink's own default."
+          },
+          "type": {
+            "const": "otlp",
+            "description": "Sink type.",
+            "title": "Type",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Base URL of the OTLP/HTTP receiver, such as http://collector:4318; /v1/traces and /v1/logs are appended. Unset means the standard OTEL_EXPORTER_OTLP_* environment variables.",
+            "title": "Endpoint"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "OtlpSinkDeclaration",
+        "type": "object"
+      },
       "ParamSpec": {
         "description": "Typed parameter specification for config-level param declarations.",
         "properties": {
@@ -6801,6 +6888,9 @@
                     },
                     {
                       "$ref": "#/$defs/DeltaSinkDeclaration"
+                    },
+                    {
+                      "$ref": "#/$defs/OtlpSinkDeclaration"
                     }
                   ]
                 },
@@ -7953,6 +8043,48 @@
         "title": "OneLakeConnection",
         "type": "object"
       },
+      "OtlpSinkDeclaration": {
+        "additionalProperties": false,
+        "description": "The run's spans and records, exported over OTLP/HTTP when the run ends.\n\nNeeds the ``weevr[otlp]`` extra. Headers, credentials among them, come\nfrom the standard ``OTEL_EXPORTER_OTLP_*`` environment variables, never\nfrom config.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LogLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Lowest level of record the sink receives; unset means the sink's own default."
+          },
+          "type": {
+            "const": "otlp",
+            "description": "Sink type.",
+            "title": "Type",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Base URL of the OTLP/HTTP receiver, such as http://collector:4318; /v1/traces and /v1/logs are appended. Unset means the standard OTEL_EXPORTER_OTLP_* environment variables.",
+            "title": "Endpoint"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "OtlpSinkDeclaration",
+        "type": "object"
+      },
       "ParamSpec": {
         "description": "Typed parameter specification for config-level param declarations.",
         "properties": {
@@ -8645,6 +8777,9 @@
                     },
                     {
                       "$ref": "#/$defs/DeltaSinkDeclaration"
+                    },
+                    {
+                      "$ref": "#/$defs/OtlpSinkDeclaration"
                     }
                   ]
                 },
@@ -9736,6 +9871,48 @@
         "title": "OneLakeConnection",
         "type": "object"
       },
+      "OtlpSinkDeclaration": {
+        "additionalProperties": false,
+        "description": "The run's spans and records, exported over OTLP/HTTP when the run ends.\n\nNeeds the ``weevr[otlp]`` extra. Headers, credentials among them, come\nfrom the standard ``OTEL_EXPORTER_OTLP_*`` environment variables, never\nfrom config.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LogLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Lowest level of record the sink receives; unset means the sink's own default."
+          },
+          "type": {
+            "const": "otlp",
+            "description": "Sink type.",
+            "title": "Type",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Base URL of the OTLP/HTTP receiver, such as http://collector:4318; /v1/traces and /v1/logs are appended. Unset means the standard OTEL_EXPORTER_OTLP_* environment variables.",
+            "title": "Endpoint"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "OtlpSinkDeclaration",
+        "type": "object"
+      },
       "ParamSpec": {
         "description": "Typed parameter specification for config-level param declarations.",
         "properties": {
@@ -10092,6 +10269,9 @@
                     },
                     {
                       "$ref": "#/$defs/DeltaSinkDeclaration"
+                    },
+                    {
+                      "$ref": "#/$defs/OtlpSinkDeclaration"
                     }
                   ]
                 },
