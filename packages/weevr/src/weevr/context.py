@@ -227,10 +227,6 @@ class Context:
 
         self._spark = spark
         self._params = params
-        # Per-step row counts (StepRecord.rows_in/rows_out) cost one
-        # CollectMetrics node per step, so they are off by default. A
-        # telemetry setting will drive this switch.
-        self._step_rows = False
         self._strict_params = strict_params
         self._log_level = resolved_level
         self._project_root, self._project = self._resolve_project_path(
@@ -1250,6 +1246,7 @@ class Context:
         """
         trace_id = dispatch.trace_id if dispatch is not None else None
         run_attributes = self._run_attributes(correlation_id, environment.start())
+        observation = RunObservation(step_rows=self._counts_step_rows(loaded))
         if loaded.config_type == "thread":
             model = loaded.model
             if not isinstance(model, Thread):
@@ -1279,7 +1276,7 @@ class Context:
                     registry=self._registry(model.connections),
                     scope=loaded.document.effective,
                     unresolved_column_sets=project_column_sets,
-                    observation=RunObservation(step_rows=self._step_rows),
+                    observation=observation,
                 )
             except (ExecutionError, DataValidationError) as exc:
                 # The failed thread is the tree: its node holds the error.
@@ -1378,7 +1375,7 @@ class Context:
                 weave_name=loaded.config_name,
                 effective_lookups=scope.lookups,
                 thread_scopes=_thread_scopes(loaded),
-                observation=RunObservation(step_rows=self._step_rows),
+                observation=observation,
             )
             if engine_result.status not in ("success", "failure", "partial"):
                 raise ExecutionError(f"Unexpected weave execution status: '{engine_result.status}'")
@@ -1433,7 +1430,7 @@ class Context:
             document=loaded.document,
             run_attributes=run_attributes,
             registry=self._registry(loaded.document.effective.connections),
-            observation=RunObservation(step_rows=self._step_rows),
+            observation=observation,
             dispatch=dispatch,
         )
         result = self._execute_result(
@@ -1544,6 +1541,18 @@ class Context:
         except ConfigError as exc:
             logger.debug("No param manifest for %s: %s", path, exc)
             return None
+
+    def _counts_step_rows(self, loaded: LoadedConfig) -> bool:
+        """Whether this run counts each pipeline step's rows in and out.
+
+        Read per run from the loaded config's effective telemetry: an
+        explicit ``telemetry.step_rows`` wins, else the run's console level
+        (``Context(log_level=...)`` or ``WEEVR_LOG_LEVEL`` over the config's
+        ``telemetry.level``) counts them at ``verbose`` and ``debug``
+        (:meth:`TelemetryConfig.counts_step_rows`). The counts cost one
+        metrics stage per step, so they are off by default.
+        """
+        return loaded.document.telemetry.counts_step_rows(self._level_override)
 
     def _run_validate(
         self,
@@ -1961,6 +1970,7 @@ class Context:
         from weevr.operations.validation import validate_dataframe
         from weevr.operations.writers import apply_target_mapping
 
+        step_rows = self._counts_step_rows(loaded)
         all_threads = self._collect_all_threads(loaded)
         all_threads, run_problems = self._filter_threads(
             all_threads, tags=tags, thread_names=thread_names
@@ -2016,7 +2026,7 @@ class Context:
                 frames = {**read_dfs, **lookup_dfs}
                 sources_map = {key: frames[key].limit(sample_rows) for key in thread.sources}
 
-                obs_registry = ObservationRegistry(scope="main", step_rows=self._step_rows)
+                obs_registry = ObservationRegistry(scope="main", step_rows=step_rows)
                 if thread.with_:
                     sources_map = resolve_with_block(
                         thread,

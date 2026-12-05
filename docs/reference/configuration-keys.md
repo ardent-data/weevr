@@ -488,10 +488,11 @@ other key takes the nearest tier that sets it. See [The telemetry block](../guid
 | `user_identity` | `bool` | `True` | Record the running user with each run |
 | `redact` | `bool` | `True` | Mask secrets in telemetry output. `false` warns `E123` once per run |
 | `defaults` | `bool` | `True` | Keep the invocation's default sinks beside the declared ones |
+| `step_rows` | `bool` | `False` | Count each pipeline step's rows in and out. Unset, the `verbose` and `debug` levels count them; an explicit value wins over the level. Unreliable with the Native Execution Engine on Delta writes |
 
 A run applies `level` and `spans` per weave, and `redact`,
-`user_identity`, `spark_conf`, `spark_conf_dump` and `defaults` from the
-config it runs only; a setting declared where it can't apply warns
+`user_identity`, `spark_conf`, `spark_conf_dump`, `defaults` and
+`step_rows` from the config it runs only; a setting declared where it can't apply warns
 `C494`.
 
 ### SinkDeclaration

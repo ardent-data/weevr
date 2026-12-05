@@ -2701,11 +2701,12 @@ target:
   path: "{tgt}"
 write:
   mode: overwrite
+telemetry:
+  step_rows: {"true" if step_rows else "false"}
 """,
         )
         _sample_without_pandas(monkeypatch)
         ctx = Context(spark=spark, project=_project_dir(tmp_path))
-        ctx._step_rows = step_rows
         result = ctx.run(yaml_path, mode="preview", sample_rows=10)
 
         assert result.status == "success", result.warnings

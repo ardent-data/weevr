@@ -162,7 +162,7 @@ The `telemetry:` block cascades from the project through the loom to
 each weave: `sinks` merge by name, and every other key takes the
 nearest tier that sets it. A weave's own `level` and `spans` apply to
 that weave. The run-wide keys (`redact`, `user_identity`, `spark_conf`,
-`spark_conf_dump`, `defaults`) and the sinks apply from the loom only;
+`spark_conf_dump`, `defaults`, `step_rows`) and the sinks apply from the loom only;
 set on a weave, they warn [`C494`](../diagnostics.md#c494).
 
 ---

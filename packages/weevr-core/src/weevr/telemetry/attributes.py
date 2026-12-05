@@ -49,13 +49,13 @@ The rule runs once, where telemetry is emitted:
 from __future__ import annotations
 
 import re
-import typing
 from collections.abc import Mapping
 from dataclasses import fields as dataclass_fields
 from dataclasses import replace
 from enum import Enum
+from functools import lru_cache
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel
 
@@ -366,7 +366,13 @@ def _holds_any(annotation: Any) -> bool:
     """Whether a field annotation admits ``Any`` anywhere: a free-form value."""
     if annotation is Any:
         return True
-    return any(_holds_any(arg) for arg in typing.get_args(annotation))
+    return any(_holds_any(arg) for arg in get_args(annotation))
+
+
+@lru_cache(maxsize=512)
+def _field_holds_any(model: type[BaseModel], name: str) -> bool:
+    """Whether a model class's field admits ``Any``; walked once per class and field."""
+    return _holds_any(model.model_fields[name].annotation)
 
 
 def _bears_models(value: Any) -> bool:
@@ -432,12 +438,13 @@ def _document_value(value: Any, redactor: Redactor, *, collections: bool) -> Any
 def _document_model[M: BaseModel](model: M, redactor: Redactor) -> M:
     """Rebuild ``model`` with the rule applied to every field."""
     data: dict[str, Any] = {}
-    for name, field in type(model).model_fields.items():
+    for name in type(model).model_fields:
         value = getattr(model, name)
         if name == "attributes" and isinstance(value, Mapping) and not _bears_models(value):
             data[name] = _document_attributes(value, redactor)
         else:
-            data[name] = _document_value(value, redactor, collections=_holds_any(field.annotation))
+            collections = _field_holds_any(type(model), name)
+            data[name] = _document_value(value, redactor, collections=collections)
     return type(model).model_validate(data)
 
 

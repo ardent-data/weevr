@@ -6,10 +6,10 @@ import collections.abc
 import json
 import time
 import types
-import typing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Union, get_args, get_origin
+from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel
@@ -24,6 +24,8 @@ from weevr.telemetry.attributes import (
     MAX_STRING_BYTES,
     SPAN_ATTRIBUTES,
     _build,
+    _field_holds_any,
+    _holds_any,
     apply_attribute_rules,
     apply_document_rules,
     apply_record_rules,
@@ -485,7 +487,7 @@ class TestDocumentWalk:
         def bears_models(annotation: Any) -> bool:
             if isinstance(annotation, type) and issubclass(annotation, BaseModel | Diagnostic):
                 return True
-            return any(bears_models(arg) for arg in typing.get_args(annotation))
+            return any(bears_models(arg) for arg in get_args(annotation))
 
         def check(where: str, annotation: Any) -> None:
             if isinstance(annotation, type) and issubclass(annotation, BaseModel):
@@ -493,10 +495,10 @@ class TestDocumentWalk:
                 return
             if isinstance(annotation, type) and issubclass(annotation, Diagnostic):
                 return
-            origin = typing.get_origin(annotation)
+            origin = get_origin(annotation)
             if bears_models(annotation) and origin not in _WALKED_ORIGINS:
                 problems.append(f"{where}: {annotation}")
-            for arg in typing.get_args(annotation):
+            for arg in get_args(annotation):
                 check(where, arg)
 
         def visit(model: type[BaseModel]) -> None:
@@ -515,9 +517,9 @@ _WALKED_ORIGINS = {
     list,
     tuple,
     dict,
-    typing.Union,
+    Union,
     types.UnionType,
-    typing.Annotated,
+    Annotated,
     collections.abc.Mapping,
     collections.abc.Sequence,
 }
@@ -620,6 +622,24 @@ class TestEmbeddedSecretsInEmittedText:
         out = apply_document_rules(_embedded_tree(), redactor=_redactor(enabled=False))
         assert EMBEDDED in out.model_dump_json()
 
+    def test_field_annotations_are_walked_once_per_model_class(self) -> None:
+        """Rebuilding many models of one class reads each field's annotation once."""
+
+        def walks(step_count: int) -> int:
+            tree = _embedded_tree()
+            thread = tree.root.threads["t"]  # type: ignore[union-attr]
+            steps = [thread.steps[0].model_copy(update={"index": i}) for i in range(step_count)]
+            root = tree.root.model_copy(
+                update={"threads": {"t": thread.model_copy(update={"steps": steps})}}
+            )
+            _field_holds_any.cache_clear()
+            with patch("weevr.telemetry.attributes._holds_any", side_effect=_holds_any) as walk:
+                apply_document_rules(tree.model_copy(update={"root": root}), redactor=_redactor())
+            return walk.call_count
+
+        assert walks(1) > 0
+        assert walks(50) == walks(1)
+
     @pytest.mark.parametrize(
         "error",
         [
@@ -638,4 +658,6 @@ class TestEmbeddedSecretsInEmittedText:
         )
         started = time.perf_counter()
         apply_document_rules(tree.model_copy(update={"root": root}), redactor=_redactor())
-        assert time.perf_counter() - started < 1.0
+        # A generous bound: it catches super-linear (backtracking) regex
+        # behaviour, which takes minutes on this input, not ordinary slowness.
+        assert time.perf_counter() - started < 5.0

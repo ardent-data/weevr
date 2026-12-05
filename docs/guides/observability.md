@@ -173,18 +173,49 @@ weave or thread:
 | `user_identity` | `true` | Record the running user with each run |
 | `redact` | `true` | Mask secrets in telemetry output. `false` warns with `E123` once per run |
 | `defaults` | `true` | Keep the invocation's [default sinks](#default-sinks) beside the declared ones |
+| `step_rows` | `false` | Count each pipeline step's rows in and out (see [Per-step row counts](#per-step-row-counts)). Unset, the `verbose` and `debug` levels turn it on |
 
 Except `sinks`, every key is a value: the nearest tier that sets it
 wins. Not every key applies at every scope. `sinks` applies from the
 config you run (over the project's) only; sinks on a weave or thread
 below it warn with `C494`. A run applies `level` and
 `spans` per weave (the loom's, or a weave's own over it), and
-`redact`, `user_identity`, `spark_conf`, `spark_conf_dump` and
-`defaults` once, from the config you run. A thread inside a weave that
-sets any of them, or a weave inside a loom that sets one of the
-run-wide five, has no effect, and the load warns with `C494`. A weave
+`redact`, `user_identity`, `spark_conf`, `spark_conf_dump`,
+`defaults` and `step_rows` once, from the config you run. A thread
+inside a weave that sets any of them, or a weave inside a loom that
+sets one of the run-wide six, has no effect, and the load warns with `C494`. A weave
 can turn spans off under a loom, never on: an explicit `spans: true`
 under a loom whose spans are off warns with `C492`.
+
+### Per-step row counts
+
+`telemetry.step_rows` fills `rows_in` and `rows_out` on each of a
+thread's [pipeline steps](#thread-telemetry-fields) and adds them to
+its `step_stats` records. It is off by default. Unset, the run's
+console level decides: `verbose` or `debug` turns it on. An explicit
+`step_rows` wins over the level, so `step_rows: false` keeps the counts
+off at `debug`. The console level is the first of the deprecated
+`Context(log_level=...)`, `WEEVR_LOG_LEVEL`, and the `telemetry.level`
+of the config you run; in a loom, a weave's own `level` does not turn
+counting on.
+
+```yaml
+telemetry:
+  level: debug
+  step_rows: false   # debug output without the per-step counting cost
+```
+
+The counts come from Spark observed metrics fulfilled by the thread's
+write, so they cost no extra Spark job, but each counted step adds a
+`CollectMetrics` stage to the plan. That stage runs outside the Native
+Execution Engine, splits code generation and stops filters being pushed
+below it, so leave counting off for routine production runs.
+
+!!! warning "Native Execution Engine"
+    With the Native Execution Engine enabled, metrics observed on a
+    Delta write currently read as zero (a platform issue reported to
+    Microsoft). Treat per-step counts as unreliable on runs that use the
+    Native Execution Engine and write to Delta.
 
 `spans: false` on the config you run leaves `RunResult.telemetry`
 `None`; on a weave inside a loom it drops that weave's nodes from the
@@ -581,12 +612,10 @@ every v1 field to its new home.
   `index` (zero-based within its pipeline), `type`, `label`,
   `scope` (`main` or the CTE name), `settings` (the step's resolved
   settings), `rows_in` and `rows_out`. The row counts are filled
-  only when per-step counting is enabled, which a telemetry setting
-  will control; otherwise they are null. When enabled they come
-  from Spark observed metrics fulfilled by the write, so they cost
-  no extra Spark jobs, but each count adds a node to the Spark plan
-  that splits code generation and stops filters being pushed below
-  it. Steps get no spans and carry no timings, because a step is a
+  only when per-step counting is on (`telemetry.step_rows`, or a
+  `verbose` or `debug` level; see
+  [Per-step row counts](#per-step-row-counts)); otherwise they are
+  null. Steps get no spans and carry no timings, because a step is a
   lazy transformation. `extras` holds step-specific
   statistics (resolve match rates, validate-mode map counts) keyed
   by stat name; it is experimental and its keys and value shapes

@@ -80,7 +80,7 @@ keeps its name and meaning on `X`.
 | `ThreadTelemetry` | `rows_read` | `ThreadNode.rows_read` |
 | `ThreadTelemetry` | `rows_written` | `ThreadNode.rows_written` |
 | `ThreadTelemetry` | `span` | `ThreadNode.span` |
-| `ThreadTelemetry` | `step_stats` | `ThreadNode.steps` — `rows_in`/`rows_out` per step (stable; filled only when per-step counting is enabled by a telemetry setting); the remaining keys under each step's `extras` (experimental) |
+| `ThreadTelemetry` | `step_stats` | `ThreadNode.steps` — `rows_in`/`rows_out` per step (stable; filled only when per-step counting is on: `telemetry.step_rows`, or a `verbose` or `debug` level); the remaining keys under each step's `extras` (experimental) |
 | `ThreadTelemetry` | `validation_results` | `ThreadNode.validation_results` |
 | `ThreadTelemetry` | `warp_enforcement` | `ThreadNode.warp_enforcement` |
 | `ThreadTelemetry` | `warp_name` | `ThreadNode.warp_name` |

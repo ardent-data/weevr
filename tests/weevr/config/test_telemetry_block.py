@@ -62,6 +62,7 @@ class TestModel:
         assert config.user_identity is True
         assert config.redact is True
         assert config.defaults is True
+        assert config.step_rows is False
 
     def test_every_built_in_type_is_accepted(self) -> None:
         bodies: dict[str, dict[str, Any]] = {
@@ -195,6 +196,47 @@ class TestResolveEffective:
     def test_effective_settings_record_what_was_set(self) -> None:
         effective = resolve_effective_telemetry(TelemetryConfig(level=LogLevel.DEBUG), None)
         assert effective.model_fields_set == {"level"}
+
+
+class TestCountsStepRows:
+    """Per-step row counts: an explicit ``step_rows`` wins, else verbose or debug implies them."""
+
+    @pytest.mark.parametrize(
+        ("settings", "expected"),
+        [
+            ({}, False),
+            ({"step_rows": True}, True),
+            ({"level": "verbose"}, True),
+            ({"level": "debug"}, True),
+            ({"level": "minimal"}, False),
+            ({"level": "verbose", "step_rows": False}, False),
+            ({"level": "minimal", "step_rows": True}, True),
+        ],
+    )
+    def test_from_the_settings(self, settings: dict[str, Any], expected: bool) -> None:
+        assert TelemetryConfig.model_validate(settings).counts_step_rows() is expected
+
+    @pytest.mark.parametrize(
+        ("settings", "console", "expected"),
+        [
+            ({}, LogLevel.VERBOSE, True),
+            ({}, LogLevel.DEBUG, True),
+            ({"level": "debug"}, LogLevel.STANDARD, False),
+            ({"step_rows": False}, LogLevel.DEBUG, False),
+            ({"step_rows": True}, LogLevel.MINIMAL, True),
+        ],
+    )
+    def test_a_console_level_override_replaces_the_configs_level(
+        self, settings: dict[str, Any], console: LogLevel, expected: bool
+    ) -> None:
+        config = TelemetryConfig.model_validate(settings)
+        assert config.counts_step_rows(console) is expected
+
+    def test_an_explicit_false_from_an_outer_tier_still_wins(self) -> None:
+        effective = resolve_effective_telemetry(
+            TelemetryConfig(step_rows=False), TelemetryConfig(level=LogLevel.DEBUG)
+        )
+        assert effective.counts_step_rows() is False
 
 
 class TestCascade:
@@ -356,7 +398,7 @@ class TestSettingsThatDoNotApply:
         assert (diag.node, diag.resolved_path) == ("t", "/telemetry")
         assert diag.expected == ("level", "redact", "spans")
 
-    @pytest.mark.parametrize("key", ["user_identity", "spark_conf", "defaults"])
+    @pytest.mark.parametrize("key", ["user_identity", "spark_conf", "defaults", "step_rows"])
     def test_each_thread_value_setting_counts(self, tmp_path: Path, key: str) -> None:
         value: Any = ["a.b"] if key == "spark_conf" else False
         loom = _tree(tmp_path, thread={key: value})
@@ -376,6 +418,11 @@ class TestSettingsThatDoNotApply:
         loom = _tree(tmp_path, weave={"defaults": False})
         [diag] = with_code(load_at(loom).diagnostics, "C494")
         assert diag.expected == ("defaults",)
+
+    def test_a_weave_step_rows_under_a_loom_warns(self, tmp_path: Path) -> None:
+        loom = _tree(tmp_path, weave={"step_rows": True})
+        [diag] = with_code(load_at(loom).diagnostics, "C494")
+        assert diag.expected == ("step_rows",)
 
     def test_weave_level_and_spans_under_a_loom_apply(self, tmp_path: Path) -> None:
         loom = _tree(tmp_path, weave={"level": "debug", "spans": False})
@@ -417,6 +464,7 @@ class TestSettingsThatDoNotApply:
             "redact": False,
             "user_identity": False,
             "defaults": False,
+            "step_rows": True,
         }
         kind = root.split(".")[1]
         _tree(tmp_path, project=settings, **{kind: {**settings, "spark_conf": ["a"]}})

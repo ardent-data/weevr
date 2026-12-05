@@ -939,12 +939,21 @@ def execution_scope_diagnostics(
 
 
 THREAD_IGNORED_TELEMETRY = frozenset(
-    {"level", "spans", "redact", "user_identity", "spark_conf", "spark_conf_dump", "defaults"}
+    {
+        "level",
+        "spans",
+        "redact",
+        "user_identity",
+        "spark_conf",
+        "spark_conf_dump",
+        "defaults",
+        "step_rows",
+    }
 )
 """The ``telemetry:`` keys a thread run inside a weave never applies: its weave's apply."""
 
 RUN_WIDE_TELEMETRY = frozenset(
-    {"redact", "user_identity", "spark_conf", "spark_conf_dump", "defaults"}
+    {"redact", "user_identity", "spark_conf", "spark_conf_dump", "defaults", "step_rows"}
 )
 """The ``telemetry:`` keys only the run's root config applies, once for the whole run."""
 
@@ -956,12 +965,12 @@ def telemetry_scope_diagnostics(
 
     A run applies ``level`` and ``spans`` per weave (the loom's, or the
     weave's own over it) and ``redact``, ``user_identity``, ``spark_conf``,
-    ``spark_conf_dump`` and ``defaults`` once, from its root config. So a thread inside a
-    weave setting any of them, and a weave inside a loom setting a run-wide one, has no
-    effect. ``telemetry.sinks`` likewise applies from the run's root config only: a
-    weave inside a loom, or a thread inside a weave or loom, declaring sinks draws its
-    own warning naming them (``resolved_path`` ``/telemetry/sinks``, the sink names in
-    ``expected``).
+    ``spark_conf_dump``, ``defaults`` and ``step_rows`` once, from its root
+    config. So a thread inside a weave setting any of them, and a weave inside
+    a loom setting a run-wide one, has no effect. ``telemetry.sinks`` likewise
+    applies from the run's root config only: a weave inside a loom, or a thread
+    inside a weave or loom, declaring sinks draws its own warning naming them
+    (``resolved_path`` ``/telemetry/sinks``, the sink names in ``expected``).
 
     Args:
         weaves: A loom's weave dicts *before* the cascade; empty for a weave

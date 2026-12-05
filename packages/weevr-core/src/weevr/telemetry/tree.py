@@ -120,9 +120,9 @@ class StepRecord(FrozenBase):
     """One pipeline step of a thread: what was planned and what flowed through it.
 
     Steps are lazy, so a step has no span and no timing. Its row counts are
-    collected only when per-step counting is on (an engine switch for now,
-    driven by the telemetry settings later); they then come from Spark
-    observed metrics fulfilled by the thread's write, at no extra Spark job.
+    collected only when per-step counting is on (``telemetry.step_rows``, or
+    a verbose or debug level); they then come from Spark observed metrics
+    fulfilled by the thread's write, at no extra Spark job.
 
     ``index``, ``type``, ``label``, ``scope``, ``rows_in`` and ``rows_out``
     are the stable core. ``extras`` is experimental: its keys and value
