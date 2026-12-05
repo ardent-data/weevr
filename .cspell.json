@@ -115,7 +115,12 @@
     "Weev",
     "xxhash",
     "uncoded",
-    "unevaluable"
+    "unevaluable",
+    "Eventhouse",
+    "leftouter",
+    "startswith",
+    "streamingingestion",
+    "todouble"
   ],
   "ignorePaths": [
     "**/*.py",

@@ -59,6 +59,7 @@ nav:
       - Add a Thread: how-to/add-a-thread.md
       - Add Validation Rules: how-to/add-validation-rules.md
       - Implement Custom Telemetry Sink: how-to/implement-custom-telemetry-sink.md
+      - Send Telemetry to an Eventhouse: how-to/send-telemetry-to-eventhouse.md
       - Cache a Lookup: how-to/cache-a-lookup.md
       - Run from Fabric Pipeline: how-to/run-from-fabric-pipeline.md
       - Move to Runtime 2.0: how-to/move-to-runtime-2.md

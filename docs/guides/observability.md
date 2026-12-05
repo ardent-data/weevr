@@ -29,6 +29,8 @@ markers are published in
 | `file` | `run-summary.json` and `telemetry.json` for each execute run | Under its `path`, else the Run Store's run files |
 | `run_store` | The same two run files, and one row in `execution_history` | The project's [Run Store](../reference/project-layout.md) |
 | `delta` | One row per record, and one summary row per run | A Delta table you name |
+| `eventhouse` | One row per record and one per span, in two tables | An Eventhouse KQL database you name |
+| `otlp` | Each run's spans, and its records as log records linked to them | An OpenTelemetry receiver over OTLP/HTTP |
 
 The `cell` sink never writes JSON. A thread's lines carry its place in
 the run (`[3/22]`, from the `weevr.progress.ordinal` and
@@ -98,6 +100,76 @@ threads' records wait. A batch that fails to write is dropped, not
 retried, and reported as `E120`. The sink refuses a table that is a
 Target or export of the run.
 
+The `eventhouse` sink writes each run to two tables of an Eventhouse
+KQL database when the run closes: one row per record to its
+`records_table` (`weevr_records` by default), one row per span to its
+`spans_table` (`weevr_spans`). Every row carries the run's `run_id`
+and `correlation_id`, so the tables join on `trace_id` and to the
+pipeline run that started weevr through the correlation id. The sink
+creates its tables on first use, and only ever adds columns to them.
+Rows go through the Eventhouse's streaming ingestion, which is on by
+default, and are typically queryable within seconds. In Fabric it writes
+as the user running the notebook or job and needs nothing installed.
+[Send Telemetry to an Eventhouse](../how-to/send-telemetry-to-eventhouse.md)
+walks through it and lists both tables' columns.
+
+```yaml
+telemetry:
+  sinks:
+    eventhouse:
+      type: eventhouse
+      uri: https://<your-eventhouse>.kusto.fabric.microsoft.com
+      database: ops_telemetry
+```
+
+The `otlp` sink exports each run to an OpenTelemetry receiver over
+OTLP/HTTP when the run closes: an OpenTelemetry Collector, or any
+backend that accepts OTLP. Each span becomes an OTel span and each
+record an OTel log record linked to its span, under one resource (the
+run's identity and environment) and the `weevr` instrumentation scope.
+The mapping is lossless: every field of weevr's spans, links, events
+and records reaches the receiver. The sink adds one resource
+attribute, `service.name`: `OTEL_SERVICE_NAME` when set, else `weevr`.
+It needs the OpenTelemetry SDK, from the `otlp` extra:
+
+```python
+%pip install 'weevr[otlp]'
+```
+
+Fabric Runtime 2.0 bundles an older OpenTelemetry (1.16); the extra
+upgrades it in the session and leaves the bundled protobuf alone.
+Without the extra, the sink fails as the run opens with `E120` naming
+it, and the run goes on. Give the receiver's base URL as `endpoint`
+(`/v1/traces` and `/v1/logs` are appended), or leave it unset to use
+the standard `OTEL_EXPORTER_OTLP_*` environment variables. Headers,
+credentials included, come from those variables only, never from
+config:
+
+```yaml
+telemetry:
+  sinks:
+    traces:
+      type: otlp
+      endpoint: http://otel-collector:4318
+```
+
+Records and spans are sent in batches of 512 as the run closes. To
+send through another OpenTelemetry exporter, pass the sink to
+`Context` with your SDK exporters; the sink leaves them open between
+runs:
+
+```python
+from weevr import Context
+from weevr.telemetry.sinks.otlp import OtlpSink
+
+sink = OtlpSink(span_exporter=my_span_exporter, log_exporter=my_log_exporter)
+ctx = Context(spark, project="my-project", sinks=[sink])
+```
+
+A receiver that reads OTLP back sees each span with trace flags `1`
+(the OTLP span carries no flags of its own; an exported span is a
+sampled one, and weevr samples every span).
+
 ### Default sinks
 
 With no telemetry configured, a run still reports somewhere useful. The
@@ -165,9 +237,9 @@ weave or thread:
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `sinks` | none | Named sink declarations (see [Declaring sinks](#declaring-sinks)). Each has a `type`, an optional `level`, and for `file` a `path`, for `delta` a `table` |
+| `sinks` | none | Named sink declarations (see [Declaring sinks](#declaring-sinks)). Each has a `type`, an optional `level`, and for `file` a `path`, for `delta` a `table`, for `eventhouse` a `uri` and `database` (and optional `records_table` and `spans_table`), for `otlp` an optional `endpoint` |
 | `level` | `standard` | The console (notebook cell) log level: the level of the `cell` sink |
-| `spans` | `true` | Whether execution spans are kept in the run's result. Off, records still stream to the sinks; only the span tree is dropped |
+| `spans` | `true` | Whether execution spans are kept in the run's result. Off, records still stream to the sinks; only the span tree is dropped, so the `eventhouse` and `otlp` sinks send records but no spans |
 | `spark_conf` | none | Spark settings recorded with each run, beyond the curated set |
 | `spark_conf_dump` | `false` | Record every Spark setting with each run, redacted |
 | `user_identity` | `true` | Record the running user with each run |
@@ -979,6 +1051,17 @@ driver's stdout log and are not log4j events.
     recent runs with their outcome. Column names follow the emitter's
     Log Analytics schema; if a column is missing, run
     `SparkLoggingEvent_CL | getschema` to see your workspace's names.
+
+### Sinks that send over the network
+
+The `eventhouse` and `otlp` sinks send from the Spark driver as the
+run closes. In a workspace with outbound access protection, a
+destination outside the workspace needs a managed private endpoint;
+without one the request fails. Like any sink failure, it costs the run
+nothing: the run reports `E120`, counts the sink in
+`RunSummary.sink_errors`, and its status stands. A run's other sinks
+still write, so a blocked network sink shows in the run summary rather
+than as a failed run.
 
 ### Silent failure modes
 

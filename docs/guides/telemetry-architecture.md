@@ -186,7 +186,8 @@ once the config loads, and the records produced before that are
 replayed to them. A run whose config fails to load gets the defaults
 and the project's own sinks as it closes. The sinks are built fresh
 for each run: `cell` and `stdout` in weevr-core, and `file`, `log4j`,
-`run_store` and `delta` by the engine, which owns the Spark session.
+`run_store`, `delta`, `eventhouse` and `otlp` by the engine, which owns
+the Spark session.
 
 Every record passes the attribute rule (`telemetry/attributes.py`:
 published names only, tiers, size caps) and redaction
@@ -197,9 +198,9 @@ building or checking a record is logged and dropped: telemetry never
 changes a run's outcome. Records no sink's level admits, and no
 enabled mirror logger wants, are not built at all.
 
-A `RunArtifactSink` (`run_store`, `file`) also lists its `artifacts()`
-for the run summary and receives the run's finished, redacted tree
-before `close`.
+A `RunArtifactSink` (`run_store`, `file`, `eventhouse`, `otlp`) also
+lists its `artifacts()` for the run summary and receives the run's
+finished, redacted tree before `close`.
 
 `run_started` is emitted once the config loads, so it carries the run's
 environment, read by `weevr.engine.environment` under the config's
@@ -234,7 +235,7 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 | `telemetry/serialize.py` | weevr-core | `to_json_line` / `from_json_line`, the JSON-line form every text sink shares |
 | `telemetry/sink.py` | weevr-core | The `TelemetrySink` and `RunArtifactSink` protocols, `RunContextInfo`, the level-to-severity map |
 | `telemetry/sinks/` | weevr-core | The built-in `cell` (`CellSink`), `stdout` (`StdoutSink`) and local `file` (`FileSink`) sinks, and `build_declared_sinks`, which builds the sinks a config declares |
-| `telemetry/sinks/` | weevr | The Spark-bound sinks: `log4j` (`Log4jSink`), `run_store` (`RunStoreSink`), `delta` (`DeltaSink`), and the OneLake writer for run files |
+| `telemetry/sinks/` | weevr | The Spark-bound sinks: `log4j` (`Log4jSink`), `run_store` (`RunStoreSink`), `delta` (`DeltaSink`), and the OneLake writer for run files; and the network sinks `eventhouse` (`EventhouseSink`, streaming ingestion over `requests`) and `otlp` (`OtlpSink`, the `weevr[otlp]` extra) |
 | `telemetry/defaults.py` | weevr | The default sinks of a run, by invocation (notebook kernel or not) |
 | `telemetry/dispatch.py` | weevr | `SinkDispatcher`: builds, rules and delivers one run's records, and mirrors them to `weevr.telemetry.records` |
 | `telemetry/run_lifecycle.py` | weevr | Opens a run on its sinks and closes it whatever happened |

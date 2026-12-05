@@ -503,10 +503,15 @@ rejected; a missing `type` fails with `C101`, an unknown one with
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `type` | `"cell" \| "stdout" \| "log4j" \| "file" \| "run_store" \| "delta"` | *required* | Sink type |
+| `type` | `"cell" \| "stdout" \| "log4j" \| "file" \| "run_store" \| "delta" \| "eventhouse" \| "otlp"` | *required* | Sink type |
 | `level` | `"minimal" \| "standard" \| "verbose" \| "debug"` | `None` | Lowest level of record the sink receives; unset means the sink's own default (`telemetry.level` for `cell`, `standard` otherwise) |
 | `path` | `str` | `None` | `file` only: folder the run files are written under; unset means the Run Store's |
 | `table` | `str` | *required* for `delta` | `delta` only: a metastore table name (`schema.table`) or a Delta path. Created if absent; never a Target of the run |
+| `uri` | `str` | *required* for `eventhouse` | `eventhouse` only: the KQL database's Query URI (`https://...`) |
+| `database` | `str` | *required* for `eventhouse` | `eventhouse` only: the KQL database's name |
+| `records_table` | `str` | `weevr_records` | `eventhouse` only: table the records are written to; created if absent |
+| `spans_table` | `str` | `weevr_spans` | `eventhouse` only: table the spans are written to; created if absent |
+| `endpoint` | `str` | `None` | `otlp` only: base URL of the OTLP/HTTP receiver (`/v1/traces` and `/v1/logs` are appended); unset means the `OTEL_EXPORTER_OTLP_*` environment variables |
 
 ---
 

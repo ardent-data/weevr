@@ -429,7 +429,7 @@ with the loom's and the project's; every other key overrides theirs. See
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `sinks` | `dict[string, SinkDeclaration]` | no | `null` | Named sinks, each with a `type` (`cell`, `stdout`, `log4j`, `file`, `run_store`, `delta`) and an optional `level`; `file` takes a `path`, `delta` a `table` |
+| `sinks` | `dict[string, SinkDeclaration]` | no | `null` | Named sinks, each with a `type` (`cell`, `stdout`, `log4j`, `file`, `run_store`, `delta`, `eventhouse`, `otlp`) and an optional `level`; `file` takes a `path`, `delta` a `table`, `eventhouse` a `uri` and `database`, `otlp` an `endpoint` |
 | `level` | `string` | no | `"standard"` | Console (notebook cell) log level: `"minimal"`, `"standard"`, `"verbose"`, `"debug"` |
 | `spans` | `bool` | no | `true` | Keep execution spans in the run's result. Under a loom, `false` drops this weave's nodes; `true` can't turn spans on under a loom whose spans are off ([`C492`](../diagnostics.md#c492)) |
 | `spark_conf` | `list[string]` | no | `null` | Spark settings recorded with the run, beyond the curated set |
