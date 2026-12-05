@@ -56,7 +56,6 @@ class RunFilesWriter(Protocol):
 
     def write(self, uri: str, data: bytes) -> None:
         """Write ``data`` to ``uri``, replacing any file there; raise when it can't."""
-        ...
 
 
 def run_folder_name(started_at: datetime, run_id: str) -> str:

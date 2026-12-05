@@ -48,7 +48,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Concatenate, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Concatenate, Literal, ParamSpec, Protocol
 
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import failure_reason
@@ -153,17 +153,16 @@ class StartedSpan(Protocol):
     @property
     def span_id(self) -> str:
         """The span's id."""
-        ...
+        raise NotImplementedError
 
     @property
     def parent_span_id(self) -> str | None:
         """The parent span's id; ``None`` for a root span."""
-        ...
 
     @property
     def name(self) -> str:
         """The span's name."""
-        ...
+        raise NotImplementedError
 
 
 @dataclass(frozen=True)
@@ -187,13 +186,17 @@ def _span_status(span: ExecutionSpan) -> str:
     return "failure" if span.status is SpanStatus.ERROR else "success"
 
 
-def _guarded[**P](
-    method: Callable[Concatenate[SinkDispatcher, P], None],
-) -> Callable[Concatenate[SinkDispatcher, P], None]:
+_P = ParamSpec("_P")
+
+
+# Module-level type variables: CodeQL misreads PEP 695 function type parameters.
+def _guarded(  # noqa: UP047
+    method: Callable[Concatenate[SinkDispatcher, _P], None],
+) -> Callable[Concatenate[SinkDispatcher, _P], None]:
     """Make a dispatcher entry point swallow its own failures, so a run never sees them."""
 
     @functools.wraps(method)
-    def guarded(self: SinkDispatcher, *args: P.args, **kwargs: P.kwargs) -> None:
+    def guarded(self: SinkDispatcher, *args: _P.args, **kwargs: _P.kwargs) -> None:
         """Run the entry point; a failure is logged, never raised."""
         try:
             method(self, *args, **kwargs)

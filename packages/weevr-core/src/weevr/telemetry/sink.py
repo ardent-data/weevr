@@ -164,24 +164,21 @@ class TelemetrySink(Protocol):
     @property
     def name(self) -> str:
         """Names the sink in logs and in ``E120``."""
-        ...
+        raise NotImplementedError
 
     @property
     def level(self) -> str:
         """The sink's level: ``minimal``, ``standard``, ``verbose`` or ``debug``."""
-        ...
+        raise NotImplementedError
 
     def open(self, run: RunContextInfo) -> None:
         """Called once, before any record of the run."""
-        ...
 
     def emit(self, record: TelemetryRecord) -> None:
         """Called for each record at or above the sink's level, in execution order."""
-        ...
 
     def close(self, summary: RunSummary) -> None:
         """Called once, after the run's last record, whatever the run's outcome."""
-        ...
 
 
 @runtime_checkable
@@ -197,8 +194,7 @@ class RunArtifactSink(TelemetrySink, Protocol):
 
     def artifacts(self) -> Sequence[RunArtifact]:
         """What the sink writes for the open run; empty when it writes nothing."""
-        ...
+        raise NotImplementedError
 
     def receive_telemetry(self, telemetry: RunTelemetry | None) -> None:
         """Called once before ``close`` with the run's redacted tree; ``None`` without one."""
-        ...

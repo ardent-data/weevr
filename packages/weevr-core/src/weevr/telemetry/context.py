@@ -57,7 +57,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
-from typing import Any, Literal
+from typing import Any, Literal, ParamSpec, TypeVar
 
 from weevr.library_logging import LIBRARY_LOGGER, attach_null_handler, library_handler
 
@@ -234,7 +234,12 @@ def attribution_scope(
         reset_attribution(token)
 
 
-def restores_attribution[**P, R](function: Callable[P, R]) -> Callable[P, R]:
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+# Module-level type variables: CodeQL misreads PEP 695 function type parameters.
+def restores_attribution(function: Callable[_P, _R]) -> Callable[_P, _R]:  # noqa: UP047
     """Wrap ``function`` so the attribution is put back however the call ends.
 
     The wrapped function may set the attribution as it goes (when its span
@@ -242,7 +247,7 @@ def restores_attribution[**P, R](function: Callable[P, R]) -> Callable[P, R]:
     """
 
     @functools.wraps(function)
-    def restoring(*args: P.args, **kwargs: P.kwargs) -> R:
+    def restoring(*args: _P.args, **kwargs: _P.kwargs) -> _R:
         """Call ``function``; reset the attribution in a ``finally``."""
         token = _current.set(_current.get())
         try:
@@ -274,8 +279,13 @@ def _is_weevr_logger(name: str) -> bool:
 
 
 _scan_lock = threading.Lock()
+
+
 # Size of the logging registry at the last scan; -1 before the first.
-_scanned_size = -1
+class _Scan:
+    """How many loggers the registry held when the filter was last installed."""
+
+    size = -1
 
 
 def install_attribution_filter() -> None:
@@ -286,15 +296,14 @@ def install_attribution_filter() -> None:
     after it is, and stamped by the library handler until then. Nothing
     outside ``weevr`` is touched.
     """
-    global _scanned_size
     manager = logging.Logger.manager
     with _scan_lock:
         library_handler().addFilter(_FILTER)
         size = len(manager.loggerDict)
-        if size == _scanned_size:
+        if size == _Scan.size:
             return
         logging.getLogger(LIBRARY_LOGGER).addFilter(_FILTER)
         for name, found in list(manager.loggerDict.items()):
             if isinstance(found, logging.Logger) and _is_weevr_logger(name):
                 found.addFilter(_FILTER)
-        _scanned_size = size
+        _Scan.size = size

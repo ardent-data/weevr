@@ -66,7 +66,7 @@ class _ConsoleLevels:
 
 type _Builder = Callable[[str, SinkDeclaration, _ConsoleLevels], TelemetrySink | None]
 
-type SinkBuilder = Callable[[str, SinkDeclaration], TelemetrySink]
+SinkBuilder = Callable[[str, SinkDeclaration], TelemetrySink]
 """Builds the sink of one declaration, from its name and its declaration."""
 
 
