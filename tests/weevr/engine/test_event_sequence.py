@@ -225,11 +225,10 @@ def test_a_failing_sink_never_fails_the_run(spark: SparkSession, project: Path, 
     assert [r.event_name for r in good.records][-1] is EventName.RUN_COMPLETED
 
 
-def test_step_stats_follow_the_switch(spark: SparkSession, project: Path) -> None:
+def test_step_stats_follow_the_switch(spark: SparkSession, project: Path, tmp_path: Path) -> None:
+    counted = _project_with(project, tmp_path / "counted.weevr", "telemetry:\n  step_rows: true\n")
     sink = RecordingSink(level="standard")
-    ctx = Context(spark, str(project), sinks=[sink])
-    ctx._step_rows = True
-    assert ctx.run("a.thread").status == "success"
+    assert Context(spark, str(counted), sinks=[sink]).run("a.thread").status == "success"
     rows = [_row(r) for r in sink.records]
     assert "step_stats a main.0:filter" in rows
     assert rows.index("step_stats a main.0:filter") < rows.index(
@@ -242,6 +241,39 @@ def test_step_stats_follow_the_switch(spark: SparkSession, project: Path) -> Non
         2,
         2,
     )
+
+
+@pytest.mark.parametrize(
+    ("telemetry", "counted"),
+    [
+        ("", False),
+        ("telemetry:\n  step_rows: true\n", True),
+        ("telemetry:\n  level: verbose\n", True),
+        ("telemetry:\n  level: verbose\n  step_rows: false\n", False),
+    ],
+    ids=["default", "step_rows", "verbose", "verbose_but_off"],
+)
+def test_step_rows_follow_the_config(
+    spark: SparkSession, project: Path, tmp_path: Path, telemetry: str, counted: bool
+) -> None:
+    root = _project_with(project, tmp_path / "step_rows.weevr", telemetry)
+    result = Context(spark, str(root)).run("a.thread")
+    assert result.status == "success"
+    [step] = result.telemetry.root.steps
+    if counted:
+        assert (step.rows_in, step.rows_out) == (2, 2)
+    else:
+        assert (step.rows_in, step.rows_out) == (None, None)
+
+
+def test_a_verbose_level_override_counts_step_rows(
+    spark: SparkSession, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WEEVR_LOG_LEVEL", "verbose")
+    result = Context(spark, str(project)).run("a.thread")
+    assert result.status == "success"
+    [step] = result.telemetry.root.steps
+    assert (step.rows_in, step.rows_out) == (2, 2)
 
 
 def test_a_node_record_failure_never_fails_the_run(spark: SparkSession, project: Path) -> None:

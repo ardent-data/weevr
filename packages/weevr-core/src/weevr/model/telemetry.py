@@ -158,6 +158,10 @@ class TelemetryConfig(FrozenBase):
             ``stdout`` and ``run_store``) beside the declared ones. A
             declared sink of a default's name replaces that default either
             way.
+        step_rows: Whether each pipeline step's rows in and out are counted
+            into its step record. Unset, the run's console level decides:
+            ``verbose`` and ``debug`` count them (:meth:`counts_step_rows`).
+            Applied once per run, from its root config.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -211,6 +215,33 @@ class TelemetryConfig(FrozenBase):
             "ones. A declared sink with a default's name replaces that default either way."
         ),
     )
+    step_rows: bool = Field(
+        default=False,
+        description=(
+            "Whether each pipeline step's rows in and out are counted. Unset, the verbose "
+            "and debug levels count them; an explicit value wins over the level. Each "
+            "counted step adds a metrics stage to the Spark plan."
+        ),
+    )
+
+    def counts_step_rows(self, console_level: LogLevel | None = None) -> bool:
+        """Whether a run with these settings counts each step's rows in and out.
+
+        An explicit ``step_rows`` (set on any tier) wins. Unset, the run's
+        console level decides: ``verbose`` and ``debug`` count the rows.
+
+        Args:
+            console_level: The run's console level when something overrides
+                the config's (``Context(log_level=...)`` or
+                ``WEEVR_LOG_LEVEL``); ``None`` to use ``level``.
+
+        Returns:
+            Whether per-step row counting is on.
+        """
+        if "step_rows" in self.model_fields_set:
+            return self.step_rows
+        level = console_level or self.level
+        return level in (LogLevel.VERBOSE, LogLevel.DEBUG)
 
 
 def resolve_effective_telemetry(*tiers: TelemetryConfig | None) -> TelemetryConfig:

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import types
-import typing
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 from weevr.model.base import FrozenBase
 
@@ -44,7 +43,7 @@ def row_schema(model: type[FrozenBase]) -> StructType:
     fields = []
     for name, info in model.model_fields.items():
         annotation = info.annotation
-        kinds = typing.get_args(annotation) if isinstance(annotation, types.UnionType) else ()
+        kinds = get_args(annotation) if isinstance(annotation, types.UnionType) else ()
         (kind,) = [k for k in kinds if k is not type(None)] or [annotation]
         fields.append(StructField(name, spark_types[kind], nullable=True))
     return StructType(fields)

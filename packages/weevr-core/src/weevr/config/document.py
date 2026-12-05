@@ -268,8 +268,9 @@ class ResolvedDocument:
             key takes the nearest scope that sets it. Computed at load. Not
             every key applies at every node: a run applies ``level`` and
             ``spans`` per weave, and ``redact``, ``user_identity``,
-            ``spark_conf``, ``spark_conf_dump`` and ``defaults`` from its root
-            config only (a setting below that warns ``C494``). ``sinks`` is
+            ``spark_conf``, ``spark_conf_dump``, ``defaults`` and ``step_rows``
+            from its root config only (a setting below that warns ``C494``).
+            ``sinks`` is
             resolved at every node too, but a run builds its sinks from its
             root config's ``sinks`` only; sinks declared on a weave or thread
             below the root are not used and warn ``C494``.

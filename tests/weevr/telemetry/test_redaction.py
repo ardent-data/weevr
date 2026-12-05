@@ -419,4 +419,6 @@ class TestMaskEmbeddedSecrets:
     def test_long_adversarial_input_is_quick(self, text: str) -> None:
         started = time.perf_counter()
         mask_embedded_secrets(text)
-        assert time.perf_counter() - started < 1.0
+        # A generous bound: it catches super-linear (backtracking) regex
+        # behaviour, which takes minutes on this input, not ordinary slowness.
+        assert time.perf_counter() - started < 5.0

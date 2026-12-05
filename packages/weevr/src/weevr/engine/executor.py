@@ -152,8 +152,8 @@ class RunObservation:
     Attributes:
         step_rows: Count the rows in and out of every pipeline step into
             ``ThreadNode.steps``. Off by default: each count adds a
-            ``CollectMetrics`` node to the plan. An engine switch for now;
-            the telemetry settings drive it later.
+            ``CollectMetrics`` node to the plan. The run sets it from
+            its config's ``telemetry.step_rows`` (or a verbose or debug level).
         reader: The run's observation reader. The thread reads through its
             own ``scope()`` of it, so a timed-out read parks at most one
             worker per run and the thread's E113 names only its own reads.
