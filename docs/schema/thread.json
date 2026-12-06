@@ -2714,6 +2714,32 @@
           "default": null,
           "description": "Base URL of the OTLP/HTTP receiver, such as http://collector:4318; /v1/traces and /v1/logs are appended. Unset means the standard OTEL_EXPORTER_OTLP_* environment variables.",
           "title": "Endpoint"
+        },
+        "traces_endpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Full URL spans are sent to, in place of endpoint's /v1/traces.",
+          "title": "Traces Endpoint"
+        },
+        "logs_endpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Full URL records are sent to, in place of endpoint's /v1/logs.",
+          "title": "Logs Endpoint"
         }
       },
       "required": [

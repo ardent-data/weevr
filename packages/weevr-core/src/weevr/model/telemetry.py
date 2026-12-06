@@ -115,6 +115,14 @@ class OtlpSinkDeclaration(_SinkDeclarationBase):
             "environment variables."
         ),
     )
+    traces_endpoint: str | None = Field(
+        default=None,
+        description="Full URL spans are sent to, in place of endpoint's /v1/traces.",
+    )
+    logs_endpoint: str | None = Field(
+        default=None,
+        description="Full URL records are sent to, in place of endpoint's /v1/logs.",
+    )
 
 
 _KUSTO_TABLE = r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"

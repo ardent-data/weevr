@@ -36,6 +36,7 @@ from weevr.model.telemetry import OtlpSinkDeclaration, TelemetryConfig
 from weevr.telemetry.record import EventName, SeverityNumber, TelemetryRecord
 from weevr.telemetry.sink import RunArtifactSink, RunContextInfo
 from weevr.telemetry.sinks.otlp import (
+    EVENT_NAME_ATTRIBUTE,
     EXTRA,
     OtlpSink,
     build_otlp_sink,
@@ -337,6 +338,11 @@ class TestLosslessMapping:
         request = _on_the_wire_logs(exporters[1].get_finished_logs())
         [resource_logs] = request.resource_logs
         [scope_logs] = resource_logs.scope_logs
+        exported = list(scope_logs.log_records)
+        assert all(
+            _attributes(log.attributes).pop(EVENT_NAME_ATTRIBUTE) == log.event_name
+            for log in exported
+        )
         back = [
             TelemetryRecord(
                 timestamp=_nanos_to_datetime(log.time_unix_nano),
@@ -344,14 +350,18 @@ class TestLosslessMapping:
                 severity_number=SeverityNumber(log.severity_number),
                 severity_text=log.severity_text,
                 body=_value(log.body),
-                attributes=_attributes(log.attributes),
+                attributes={
+                    k: v
+                    for k, v in _attributes(log.attributes).items()
+                    if k != EVENT_NAME_ATTRIBUTE
+                },
                 trace_id=log.trace_id.hex() or None,
                 span_id=log.span_id.hex() or None,
                 trace_flags=log.flags,
                 event_name=EventName(log.event_name),
                 dropped_attributes_count=log.dropped_attributes_count,
             )
-            for log in scope_logs.log_records
+            for log in exported
         ]
 
         assert back == records
@@ -475,6 +485,7 @@ class _FakeExporter:
 
     built: list[_FakeExporter] = []
     fail_on: str | None = None
+    success: Any = None  # each subclass's export result
 
     def __init__(self, **kwargs: Any) -> None:
         if type(self).__name__ == _FakeExporter.fail_on:
@@ -484,18 +495,19 @@ class _FakeExporter:
         _FakeExporter.built.append(self)
 
     def export(self, batch: Any) -> Any:
-        raise AssertionError("no export expected")
+        self.exported = getattr(self, "exported", 0) + len(batch)
+        return self.success
 
     def shutdown(self) -> None:
         self.shut = True
 
 
 class FakeSpanExporter(_FakeExporter):
-    pass
+    success = SpanExportResult.SUCCESS
 
 
 class FakeLogExporter(_FakeExporter):
-    pass
+    success = LogRecordExportResult.SUCCESS
 
 
 @pytest.fixture
@@ -516,46 +528,107 @@ class TestDefaultExporters:
     def test_a_declared_endpoint_gets_the_signal_paths(
         self, fake_exporters: list[_FakeExporter]
     ) -> None:
-        sink = OtlpSink(endpoint="http://collector:4318/")
-        sink.open(_info())
+        _run(OtlpSink(endpoint="http://collector:4318/"), _records(), _telemetry())
 
         spans, logs = fake_exporters
-        assert spans.kwargs == {"endpoint": "http://collector:4318/v1/traces"}
-        assert logs.kwargs == {"endpoint": "http://collector:4318/v1/logs"}
+        assert spans.kwargs == {"endpoint": "http://collector:4318/v1/traces", "headers": None}
+        assert logs.kwargs == {"endpoint": "http://collector:4318/v1/logs", "headers": None}
+
+    def test_per_signal_endpoints_take_the_place_of_the_base(
+        self, fake_exporters: list[_FakeExporter]
+    ) -> None:
+        sink = OtlpSink(
+            endpoint="http://ignored:4318",
+            traces_endpoint="https://dce.example/streams/Microsoft-OTLP-Traces/otlp/v1/traces",
+            logs_endpoint="https://dce.example/streams/Microsoft-OTLP-Logs/otlp/v1/logs",
+        )
+        _run(sink, _records(), _telemetry())
+
+        assert [e.kwargs["endpoint"] for e in fake_exporters] == [
+            "https://dce.example/streams/Microsoft-OTLP-Traces/otlp/v1/traces",
+            "https://dce.example/streams/Microsoft-OTLP-Logs/otlp/v1/logs",
+        ]
 
     def test_without_an_endpoint_the_environment_decides(
         self, fake_exporters: list[_FakeExporter]
     ) -> None:
-        OtlpSink().open(_info())
+        _run(OtlpSink(), _records(), _telemetry())
 
-        assert [e.kwargs for e in fake_exporters] == [{"endpoint": None}, {"endpoint": None}]
+        assert [e.kwargs for e in fake_exporters] == [
+            {"endpoint": None, "headers": None},
+            {"endpoint": None, "headers": None},
+        ]
 
-    def test_exporters_it_built_are_shut_down_at_close(
+    def test_exporters_are_built_per_export_and_shut_down(
         self, fake_exporters: list[_FakeExporter]
     ) -> None:
         sink = OtlpSink(endpoint="http://collector:4318")
         sink.open(_info())
-        sink.receive_telemetry(None)
-        sink.close(_summary())  # nothing to export
+        assert fake_exporters == []  # nothing built until the run is exported
+
+        sink.receive_telemetry(_telemetry())
+        sink.close(_summary())
 
         assert [e.shut for e in fake_exporters] == [True, True]
+        assert fake_exporters[0].exported == len(_telemetry().to_spans())
 
     def test_a_given_exporter_is_used_and_only_the_other_is_built(
         self, fake_exporters: list[_FakeExporter], exporters: Any
     ) -> None:
-        sink = OtlpSink(span_exporter=exporters[0])
-        sink.open(_info())
+        _run(OtlpSink(span_exporter=exporters[0]), _records(), _telemetry())
 
         assert [type(e).__name__ for e in fake_exporters] == ["FakeLogExporter"]
-        assert sink.exporters[0] is exporters[0]
+        assert len(exporters[0].get_finished_spans()) == len(_telemetry().to_spans())
 
     def test_a_half_built_pair_is_shut_down(self, fake_exporters: list[_FakeExporter]) -> None:
         _FakeExporter.fail_on = "FakeLogExporter"
 
         with pytest.raises(ValueError, match="bad exporter settings"):
-            OtlpSink().open(_info())
+            _run(OtlpSink(), _records(), _telemetry())
         [spans] = fake_exporters
         assert spans.shut
+
+
+class TestHeadersProvider:
+    def test_headers_are_fetched_for_each_export(self, fake_exporters: list[_FakeExporter]) -> None:
+        tokens = iter(["first", "second"])
+        sink = OtlpSink(
+            endpoint="https://dce.example",
+            headers_provider=lambda: {"Authorization": f"Bearer {next(tokens)}"},
+        )
+        _run(sink, _records(), _telemetry())
+        _run(sink, _records(), _telemetry())
+
+        assert [e.kwargs["headers"] for e in fake_exporters] == [
+            {"Authorization": "Bearer first"},
+            {"Authorization": "Bearer first"},
+            {"Authorization": "Bearer second"},
+            {"Authorization": "Bearer second"},
+        ]
+
+    def test_a_provider_with_both_exporters_given_is_refused(self, exporters: Any) -> None:
+        with pytest.raises(ValueError, match="headers_provider"):
+            OtlpSink(
+                span_exporter=exporters[0],
+                log_exporter=exporters[1],
+                headers_provider=lambda: {},
+            )
+
+    def test_a_failing_provider_fails_the_export(self, fake_exporters: list[_FakeExporter]) -> None:
+        def no_token() -> dict[str, str]:
+            raise PermissionError("token request refused")
+
+        with pytest.raises(PermissionError, match="token request refused"):
+            _run(OtlpSink(headers_provider=no_token), _records(), _telemetry())
+        assert fake_exporters == []
+
+
+class TestEventNameAttribute:
+    def test_every_record_also_carries_its_event_name(self, exporters: Any) -> None:
+        _run(_sink(exporters), _records(), _telemetry())
+
+        for log in exporters[1].get_finished_logs():
+            assert log.log_record.attributes[EVENT_NAME_ATTRIBUTE] == log.log_record.event_name
 
 
 class TestFailureMessages:
@@ -656,6 +729,23 @@ class TestMissingExtra:
     def test_the_extra_is_named_once(self) -> None:
         assert EXTRA == "weevr[otlp]"
 
+    def test_a_missing_exporter_is_named_at_open(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(
+            sys.modules, "opentelemetry.exporter.otlp.proto.http.trace_exporter", None
+        )
+
+        with pytest.raises(ImportError, match=r"OTLP exporter.*pip install 'weevr\[otlp\]'"):
+            OtlpSink().open(_info())
+
+    def test_given_exporters_need_no_otlp_exporter(
+        self, monkeypatch: pytest.MonkeyPatch, exporters: Any
+    ) -> None:
+        monkeypatch.setitem(
+            sys.modules, "opentelemetry.exporter.otlp.proto.http.trace_exporter", None
+        )
+
+        _sink(exporters).open(_info())
+
 
 class TestDeclaration:
     def test_a_telemetry_block_declares_an_otlp_sink(self) -> None:
@@ -676,6 +766,36 @@ class TestDeclaration:
         sink = build_otlp_sink("traces", declaration)
 
         assert (sink.name, sink.level, sink.endpoint) == ("traces", "minimal", "http://c")
+
+    def test_the_builder_takes_per_signal_endpoints(self) -> None:
+        declaration = OtlpSinkDeclaration.model_validate(
+            {
+                "type": "otlp",
+                "traces_endpoint": "https://dce.example/t",
+                "logs_endpoint": "https://dce.example/l",
+            }
+        )
+
+        sink = build_otlp_sink("azmon", declaration)
+
+        assert (sink.traces_endpoint, sink.logs_endpoint) == (
+            "https://dce.example/t",
+            "https://dce.example/l",
+        )
+
+    def test_the_error_names_per_signal_endpoints(
+        self, fake_exporters: list[_FakeExporter], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(FakeSpanExporter, "success", SpanExportResult.FAILURE)
+        sink = OtlpSink(
+            traces_endpoint="https://dce.example/t", logs_endpoint="https://dce.example/l"
+        )
+
+        with pytest.raises(
+            RuntimeError,
+            match=r"to https://dce\.example/t and https://dce\.example/l failed: spans",
+        ):
+            _run(sink, [], _telemetry())  # the built span exporter reports failure
 
     def test_the_builder_defaults_to_standard(self) -> None:
         sink = build_otlp_sink("traces", OtlpSinkDeclaration(type="otlp"))
