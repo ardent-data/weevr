@@ -184,9 +184,14 @@ def _carriers() -> tuple[type[Any], type[Any], type[Any]]:
     class _LogRecord(ReadableLogRecord):
         """A weevr record, with weevr's dropped-attribute count."""
 
+        _weevr_dropped: int
+
         def __init__(self, *args: Any, dropped: int, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
-            self._weevr_dropped = dropped
+            # The SDK record is a frozen, slotted dataclass; its generated
+            # __setattr__ fails for subclasses on older Python 3.13 patch
+            # releases (Fabric Runtime 2.0's among them), so bypass it.
+            object.__setattr__(self, "_weevr_dropped", dropped)
 
         @property
         def dropped_attributes(self) -> int:

@@ -596,6 +596,21 @@ class TestFailureMessages:
             _run(sink, [], _telemetry())
 
 
+class TestLogRecordConstruction:
+    def test_it_does_not_rely_on_the_frozen_dataclass_setattr(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Older Python 3.13 patch releases (Fabric Runtime 2.0's 3.13.11) break the
+        # generated __setattr__ of a frozen, slotted dataclass for subclasses.
+        def broken(self: Any, name: str, value: Any) -> None:
+            raise TypeError("super(type, obj): obj is not an instance or subtype of type")
+
+        monkeypatch.setattr(ReadableLogRecord, "__setattr__", broken)
+        record = to_otel_record(_records()[0], otel_resource(Resource()), OtelScope("weevr", "1"))
+
+        assert record.dropped_attributes == 0
+
+
 class TestLogRecordEquality:
     def test_the_dropped_count_is_part_of_equality(self) -> None:
         resource = otel_resource(Resource())
