@@ -120,7 +120,8 @@
     "leftouter",
     "startswith",
     "streamingingestion",
-    "todouble"
+    "todouble",
+    "datacollection"
   ],
   "ignorePaths": [
     "**/*.py",

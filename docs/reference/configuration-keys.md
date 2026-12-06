@@ -512,6 +512,8 @@ rejected; a missing `type` fails with `C101`, an unknown one with
 | `records_table` | `str` | `weevr_records` | `eventhouse` only: table the records are written to; created if absent |
 | `spans_table` | `str` | `weevr_spans` | `eventhouse` only: table the spans are written to; created if absent |
 | `endpoint` | `str` | `None` | `otlp` only: base URL of the OTLP/HTTP receiver (`/v1/traces` and `/v1/logs` are appended); unset means the `OTEL_EXPORTER_OTLP_*` environment variables |
+| `traces_endpoint` | `str` | `None` | `otlp` only: full URL spans are sent to, in place of `endpoint`'s `/v1/traces` |
+| `logs_endpoint` | `str` | `None` | `otlp` only: full URL records are sent to, in place of `endpoint`'s `/v1/logs` |
 
 ---
 

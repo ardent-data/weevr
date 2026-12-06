@@ -60,6 +60,7 @@ nav:
       - Add Validation Rules: how-to/add-validation-rules.md
       - Implement Custom Telemetry Sink: how-to/implement-custom-telemetry-sink.md
       - Send Telemetry to an Eventhouse: how-to/send-telemetry-to-eventhouse.md
+      - Send Telemetry to Azure Monitor: how-to/send-telemetry-to-azure-monitor.md
       - Cache a Lookup: how-to/cache-a-lookup.md
       - Run from Fabric Pipeline: how-to/run-from-fabric-pipeline.md
       - Move to Runtime 2.0: how-to/move-to-runtime-2.md

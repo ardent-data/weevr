@@ -128,22 +128,37 @@ backend that accepts OTLP. Each span becomes an OTel span and each
 record an OTel log record linked to its span, under one resource (the
 run's identity and environment) and the `weevr` instrumentation scope.
 The mapping is lossless: every field of weevr's spans, links, events
-and records reaches the receiver. The sink adds one resource
-attribute, `service.name`: `OTEL_SERVICE_NAME` when set, else `weevr`.
-It needs the OpenTelemetry SDK, from the `otlp` extra:
+and records reaches the receiver. The sink adds two attributes of its
+own: `service.name` on the resource (`OTEL_SERVICE_NAME` when set, else
+`weevr`), and `event.name` on each record, a copy of the record's
+event name for stores that have no column for OTLP's event name field
+(Azure Monitor's `OTelLogs` is one). It needs the OpenTelemetry SDK,
+from the `otlp` extra.
+
+Fabric Runtime 2.0 bundles an older OpenTelemetry (1.16) and loads it
+when the session starts, so install the extra before weevr runs: in
+the session's Environment (recommended for scheduled runs), or with
+`%pip` in the notebook's first cell, which restarts Python:
 
 ```python
 %pip install 'weevr[otlp]'
 ```
 
-Fabric Runtime 2.0 bundles an older OpenTelemetry (1.16); the extra
-upgrades it in the session and leaves the bundled protobuf alone.
-Without the extra, the sink fails as the run opens with `E120` naming
-it, and the run goes on. Give the receiver's base URL as `endpoint`
-(`/v1/traces` and `/v1/logs` are appended), or leave it unset to use
-the standard `OTEL_EXPORTER_OTLP_*` environment variables. Headers,
-credentials included, come from those variables only, never from
-config:
+A notebook run by a pipeline or a schedule installs with `%pip` only
+when the run passes `_inlineInstallationEnabled` set to `true` (a
+parameter of the pipeline's notebook activity); without it the run
+fails as the cell starts. A `pip install` from Python code inside a
+running session leaves the old OpenTelemetry loaded and the sink fails
+to import. The extra keeps the runtime's bundled protobuf. Without the
+extra, the sink fails as the run opens with `E120` naming it, and the
+run goes on.
+
+Give the receiver's base URL as `endpoint` (`/v1/traces` and
+`/v1/logs` are appended), or each signal's full URL as
+`traces_endpoint` and `logs_endpoint`, or leave them unset to use the
+standard `OTEL_EXPORTER_OTLP_*` environment variables. Headers,
+credentials included, come from those variables, or from a
+`headers_provider` passed in code (below), never from config:
 
 ```yaml
 telemetry:
@@ -153,10 +168,13 @@ telemetry:
       endpoint: http://otel-collector:4318
 ```
 
-Records and spans are sent in batches of 512 as the run closes. To
-send through another OpenTelemetry exporter, pass the sink to
-`Context` with your SDK exporters; the sink leaves them open between
-runs:
+Records and spans are sent in batches of 512 as the run closes. For
+a receiver that takes a short-lived token, such as Azure Monitor (see
+[Send Telemetry to Azure Monitor](../how-to/send-telemetry-to-azure-monitor.md)),
+pass the sink to `Context` with a `headers_provider`: the sink calls it
+each time it exports a run, so the token is always fresh. To send
+through another OpenTelemetry exporter instead, pass your SDK
+exporters; the sink leaves them open between runs:
 
 ```python
 from weevr import Context
@@ -237,7 +255,7 @@ weave or thread:
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `sinks` | none | Named sink declarations (see [Declaring sinks](#declaring-sinks)). Each has a `type`, an optional `level`, and for `file` a `path`, for `delta` a `table`, for `eventhouse` a `uri` and `database` (and optional `records_table` and `spans_table`), for `otlp` an optional `endpoint` |
+| `sinks` | none | Named sink declarations (see [Declaring sinks](#declaring-sinks)). Each has a `type`, an optional `level`, and for `file` a `path`, for `delta` a `table`, for `eventhouse` a `uri` and `database` (and optional `records_table` and `spans_table`), for `otlp` an optional `endpoint`, `traces_endpoint` and `logs_endpoint` |
 | `level` | `standard` | The console (notebook cell) log level: the level of the `cell` sink |
 | `spans` | `true` | Whether execution spans are kept in the run's result. Off, records still stream to the sinks; only the span tree is dropped, so the `eventhouse` and `otlp` sinks send records but no spans |
 | `spark_conf` | none | Spark settings recorded with each run, beyond the curated set |
