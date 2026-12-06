@@ -8,23 +8,28 @@ reaches the receiver, the dropped counts included. Two OTLP rules apply on
 the way back: an exported span is sampled (its trace flags are 1, the only
 value weevr sets), and a timestamp of 0 means unset.
 
-``service.name`` is ``OTEL_SERVICE_NAME`` when set, else ``weevr``; it is
-the one resource attribute the sink adds, and a run resource that already
-has one keeps it.
+The sink adds two attributes of its own. ``service.name`` on the resource
+is ``OTEL_SERVICE_NAME`` when set, else ``weevr``; a run resource that
+already has one keeps it. ``event.name`` (:data:`EVENT_NAME_ATTRIBUTE`) on
+each record repeats the record's event name, for stores with no column for
+OTLP's event name field.
 
 The sink holds the run's records and sends everything when the run closes,
 once the span tree is known, in batches of :data:`BATCH_SIZE`. Without the
 ``weevr[otlp]`` extra it fails at ``open`` with an error naming the extra;
 like every sink failure that costs the run nothing (``E120``). By default it
-sends OTLP/HTTP protobuf to its ``endpoint``, else to where the standard
-``OTEL_EXPORTER_OTLP_*`` environment variables point, with the headers they
-give. Any OTel SDK ``SpanExporter`` and ``LogRecordExporter`` can take the
-default exporters' place.
+builds OTLP/HTTP protobuf exporters for each export, sending to each signal's
+URL (``traces_endpoint``, ``logs_endpoint``), else under its ``endpoint``,
+else to where the standard ``OTEL_EXPORTER_OTLP_*`` environment variables
+point; the headers come from its ``headers_provider``, called per export,
+else those variables. Any OTel SDK ``SpanExporter`` and ``LogRecordExporter``
+can take the default exporters' place.
 """
 
 from __future__ import annotations
 
 import importlib
+import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -80,6 +85,17 @@ column for that field but keep every attribute.
 """
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+logger = logging.getLogger(__name__)
+
+
+def _shutdown_all(exporters: Sequence[SpanExporter | LogRecordExporter]) -> None:
+    """Shut down every exporter; one that raises is logged and the rest still shut down."""
+    for exporter in exporters:
+        try:
+            exporter.shutdown()
+        except Exception as exc:  # a failed shutdown must not hide the export's outcome
+            logger.warning("An OTLP exporter failed to shut down: %s", failure_reason(exc))
 
 
 def _require_otel() -> None:
@@ -374,7 +390,7 @@ class OtlpSink:
         batch_size: int = BATCH_SIZE,
     ) -> None:
         """Create the sink; nothing is imported or connected until a run opens."""
-        if headers_provider is not None and span_exporter and log_exporter:
+        if headers_provider is not None and span_exporter is not None and log_exporter is not None:
             raise ValueError("headers_provider applies to the OTLP/HTTP exporters the sink builds")
         self._name = name
         self._level = LogLevel(level)
@@ -440,8 +456,7 @@ class OtlpSink:
             try:
                 failed = self._export(run, exporters)
             finally:
-                for exporter in built:
-                    exporter.shutdown()
+                _shutdown_all(built)
         finally:
             self._records, self._telemetry = [], None
         if failed:
@@ -468,8 +483,7 @@ class OtlpSink:
                 logs = _default_log_exporter(url, headers)
                 built.append(logs)
         except BaseException:
-            for exporter in built:
-                exporter.shutdown()
+            _shutdown_all(built)
             raise
         return (spans, logs), built
 
@@ -477,10 +491,16 @@ class OtlpSink:
         """Where the sink sends, for its error messages; never the headers."""
         if all(exporter is not None for exporter in self._given):
             return "the given exporters"
-        if self.traces_endpoint is not None or self.logs_endpoint is not None:
-            sent = [self.traces_endpoint or self.endpoint, self.logs_endpoint or self.endpoint]
-            return " and ".join(str(x) for x in dict.fromkeys(sent) if x) or "the environment"
-        return self.endpoint or "the OTEL_EXPORTER_OTLP_* settings"
+        settings = "the OTEL_EXPORTER_OTLP_* settings"
+        if self.traces_endpoint is None and self.logs_endpoint is None:
+            return self.endpoint or settings
+        sent = [
+            "the given exporters" if given is not None else (url or self.endpoint or settings)
+            for given, url in zip(
+                self._given, (self.traces_endpoint, self.logs_endpoint), strict=True
+            )
+        ]
+        return " and ".join(dict.fromkeys(sent))
 
     def _export(
         self, run: RunContextInfo, exporters: tuple[SpanExporter, LogRecordExporter]

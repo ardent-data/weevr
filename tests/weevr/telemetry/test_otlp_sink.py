@@ -339,10 +339,8 @@ class TestLosslessMapping:
         [resource_logs] = request.resource_logs
         [scope_logs] = resource_logs.scope_logs
         exported = list(scope_logs.log_records)
-        assert all(
-            _attributes(log.attributes).pop(EVENT_NAME_ATTRIBUTE) == log.event_name
-            for log in exported
-        )
+        names = [_attributes(log.attributes)[EVENT_NAME_ATTRIBUTE] for log in exported]
+        assert names == [log.event_name for log in exported]
         back = [
             TelemetryRecord(
                 timestamp=_nanos_to_datetime(log.time_unix_nano),
@@ -622,6 +620,25 @@ class TestHeadersProvider:
             _run(OtlpSink(headers_provider=no_token), _records(), _telemetry())
         assert fake_exporters == []
 
+    def test_the_run_after_a_failed_export_exports(
+        self, fake_exporters: list[_FakeExporter]
+    ) -> None:
+        answers = iter([PermissionError("token request refused"), {"Authorization": "Bearer t"}])
+
+        def provider() -> dict[str, str]:
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        sink = OtlpSink(headers_provider=provider)
+        with pytest.raises(PermissionError):
+            _run(sink, _records(), _telemetry())
+        _run(sink, _records()[:1], _telemetry())
+
+        spans, logs = fake_exporters
+        assert (spans.exported, logs.exported) == (len(_telemetry().to_spans()), 1)
+
 
 class TestEventNameAttribute:
     def test_every_record_also_carries_its_event_name(self, exporters: Any) -> None:
@@ -667,6 +684,34 @@ class TestFailureMessages:
 
         with pytest.raises(RuntimeError, match=r"to the OTEL_EXPORTER_OTLP_\* settings failed"):
             _run(sink, [], _telemetry())
+
+
+class TestPartialEndpointsAndShutdown:
+    def test_a_signal_without_a_url_is_named_as_the_settings(
+        self, fake_exporters: list[_FakeExporter], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(FakeSpanExporter, "success", SpanExportResult.FAILURE)
+        sink = OtlpSink(traces_endpoint="https://dce.example/t")
+
+        with pytest.raises(
+            RuntimeError,
+            match=r"to https://dce\.example/t and the OTEL_EXPORTER_OTLP_\* settings failed",
+        ):
+            _run(sink, [], _telemetry())
+
+    def test_a_raising_shutdown_neither_stops_the_others_nor_hides_the_outcome(
+        self, fake_exporters: list[_FakeExporter], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def broken_shutdown(self: _FakeExporter) -> None:
+            raise OSError("socket already closed")
+
+        monkeypatch.setattr(FakeSpanExporter, "shutdown", broken_shutdown)
+
+        _run(OtlpSink(endpoint="http://collector:4318"), _records(), _telemetry())
+
+        spans, logs = fake_exporters
+        assert logs.shut
+        assert spans.exported == len(_telemetry().to_spans())
 
 
 class TestLogRecordConstruction:
