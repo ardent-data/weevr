@@ -413,3 +413,19 @@ class TestDeclaration:
         assert (sink.name, sink.level) == ("eh", "minimal")
         assert (sink.uri, sink.database) == (URI, "eh_db")
         assert (sink.records_table, sink.spans_table) == ("logs", "traces")
+
+
+class TestTransportErrors:
+    def test_a_dropped_connection_doesnt_stop_the_other_table(self) -> None:
+        class Dropping(Session):
+            def post(self, url: str, **kwargs: Any) -> Response:
+                if "/v1/rest/ingest/eh_db/weevr_records" in url:
+                    self.calls.append({"url": url, **kwargs})
+                    raise ConnectionError("connection reset by peer")
+                return super().post(url, **kwargs)
+
+        session = Dropping()
+
+        with pytest.raises(RuntimeError, match="weevr_records failed: connection reset by peer"):
+            _run(_sink(session), _records(), _telemetry())
+        assert len(session.ingests("weevr_spans")) == 1

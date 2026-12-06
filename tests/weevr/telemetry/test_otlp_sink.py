@@ -29,12 +29,19 @@ from opentelemetry.sdk.logs.export import (
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.util.instrumentation import InstrumentationScope as OtelScope
 
 from weevr.model.execution import LogLevel
 from weevr.model.telemetry import OtlpSinkDeclaration, TelemetryConfig
 from weevr.telemetry.record import EventName, SeverityNumber, TelemetryRecord
 from weevr.telemetry.sink import RunArtifactSink, RunContextInfo
-from weevr.telemetry.sinks.otlp import EXTRA, OtlpSink, build_otlp_sink
+from weevr.telemetry.sinks.otlp import (
+    EXTRA,
+    OtlpSink,
+    build_otlp_sink,
+    otel_resource,
+    to_otel_record,
+)
 from weevr.telemetry.span import (
     ExecutionSpan,
     InstrumentationScope,
@@ -446,7 +453,7 @@ class TestDelivery:
 
         sink = OtlpSink(span_exporter=Failing(), log_exporter=exporters[1])
 
-        with pytest.raises(RuntimeError, match="OTLP export of spans failed"):
+        with pytest.raises(RuntimeError, match="OTLP export to the given exporters failed: spans"):
             _run(sink, _records(), _telemetry())
         assert len(exporters[1].get_finished_logs()) == len(_records())
 
@@ -457,31 +464,153 @@ class TestDelivery:
 
         sink = OtlpSink(span_exporter=exporters[0], log_exporter=Failing())
 
-        with pytest.raises(RuntimeError, match="OTLP export of records failed"):
+        with pytest.raises(
+            RuntimeError, match="OTLP export to the given exporters failed: records"
+        ):
             _run(sink, _records(), _telemetry())
 
 
+class _FakeExporter:
+    """Stands in for an OTLP/HTTP exporter: records its arguments and shutdown."""
+
+    built: list[_FakeExporter] = []
+    fail_on: str | None = None
+
+    def __init__(self, **kwargs: Any) -> None:
+        if type(self).__name__ == _FakeExporter.fail_on:
+            raise ValueError("bad exporter settings")
+        self.kwargs = kwargs
+        self.shut = False
+        _FakeExporter.built.append(self)
+
+    def export(self, batch: Any) -> Any:
+        raise AssertionError("no export expected")
+
+    def shutdown(self) -> None:
+        self.shut = True
+
+
+class FakeSpanExporter(_FakeExporter):
+    pass
+
+
+class FakeLogExporter(_FakeExporter):
+    pass
+
+
+@pytest.fixture
+def fake_exporters(monkeypatch: pytest.MonkeyPatch) -> list[_FakeExporter]:
+    _FakeExporter.built = []
+    _FakeExporter.fail_on = None
+    monkeypatch.setattr(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter.OTLPSpanExporter",
+        FakeSpanExporter,
+    )
+    monkeypatch.setattr(
+        "opentelemetry.exporter.otlp.proto.http.log_exporter.OTLPLogExporter", FakeLogExporter
+    )
+    return _FakeExporter.built
+
+
 class TestDefaultExporters:
-    def test_a_declared_endpoint_gets_the_signal_paths(self) -> None:
+    def test_a_declared_endpoint_gets_the_signal_paths(
+        self, fake_exporters: list[_FakeExporter]
+    ) -> None:
         sink = OtlpSink(endpoint="http://collector:4318/")
         sink.open(_info())
-        try:
-            spans, logs = sink.exporters
-            assert spans._endpoint == "http://collector:4318/v1/traces"  # type: ignore[attr-defined]
-            assert logs._endpoint == "http://collector:4318/v1/logs"  # type: ignore[attr-defined]
-        finally:
-            sink.receive_telemetry(None)
-            sink.close(_summary())
 
-    def test_exporters_it_built_are_shut_down_at_close(self) -> None:
-        sink = OtlpSink(endpoint="http://127.0.0.1:9")
+        spans, logs = fake_exporters
+        assert spans.kwargs == {"endpoint": "http://collector:4318/v1/traces"}
+        assert logs.kwargs == {"endpoint": "http://collector:4318/v1/logs"}
+
+    def test_without_an_endpoint_the_environment_decides(
+        self, fake_exporters: list[_FakeExporter]
+    ) -> None:
+        OtlpSink().open(_info())
+
+        assert [e.kwargs for e in fake_exporters] == [{"endpoint": None}, {"endpoint": None}]
+
+    def test_exporters_it_built_are_shut_down_at_close(
+        self, fake_exporters: list[_FakeExporter]
+    ) -> None:
+        sink = OtlpSink(endpoint="http://collector:4318")
         sink.open(_info())
-        spans, logs = sink.exporters
         sink.receive_telemetry(None)
-        sink.close(_summary())  # nothing to export: no network call
+        sink.close(_summary())  # nothing to export
 
-        assert spans._shutdown  # type: ignore[attr-defined]
-        assert logs._shutdown  # type: ignore[attr-defined]
+        assert [e.shut for e in fake_exporters] == [True, True]
+
+    def test_a_given_exporter_is_used_and_only_the_other_is_built(
+        self, fake_exporters: list[_FakeExporter], exporters: Any
+    ) -> None:
+        sink = OtlpSink(span_exporter=exporters[0])
+        sink.open(_info())
+
+        assert [type(e).__name__ for e in fake_exporters] == ["FakeLogExporter"]
+        assert sink.exporters[0] is exporters[0]
+
+    def test_a_half_built_pair_is_shut_down(self, fake_exporters: list[_FakeExporter]) -> None:
+        _FakeExporter.fail_on = "FakeLogExporter"
+
+        with pytest.raises(ValueError, match="bad exporter settings"):
+            OtlpSink().open(_info())
+        [spans] = fake_exporters
+        assert spans.shut
+
+
+class TestFailureMessages:
+    def test_an_exporter_that_raises_doesnt_stop_the_other_signal(self, exporters: Any) -> None:
+        class Raising(SpanExporter):
+            def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+                raise ConnectionError("collector unreachable")
+
+        sink = OtlpSink(span_exporter=Raising(), log_exporter=exporters[1])
+
+        with pytest.raises(RuntimeError, match="spans: collector unreachable"):
+            _run(sink, _records(), _telemetry())
+        assert len(exporters[1].get_finished_logs()) == len(_records())
+
+    def test_the_error_names_the_endpoint(self, fake_exporters: list[_FakeExporter]) -> None:
+        class Failing(SpanExporter):
+            def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+                return SpanExportResult.FAILURE
+
+        sink = OtlpSink(endpoint="http://collector:4318", span_exporter=Failing())
+
+        with pytest.raises(
+            RuntimeError,
+            match=r"OTLP export to http://collector:4318 failed: spans: the exporter reported",
+        ):
+            _run(sink, [], _telemetry())  # no records: only the span export runs
+
+    def test_without_an_endpoint_the_error_names_the_settings(
+        self, fake_exporters: list[_FakeExporter]
+    ) -> None:
+        class Failing(SpanExporter):
+            def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+                return SpanExportResult.FAILURE
+
+        sink = OtlpSink(span_exporter=Failing())
+
+        with pytest.raises(RuntimeError, match=r"to the OTEL_EXPORTER_OTLP_\* settings failed"):
+            _run(sink, [], _telemetry())
+
+
+class TestLogRecordEquality:
+    def test_the_dropped_count_is_part_of_equality(self) -> None:
+        resource = otel_resource(Resource())
+        scope = OtelScope("weevr", "1")
+        built = to_otel_record(_records()[0], resource, scope)
+        record_cls: Any = type(built)  # the sink's subclass, which takes `dropped`
+        inner = built.log_record
+
+        same = record_cls(inner, resource, scope, dropped=2)
+        again = record_cls(inner, resource, scope, dropped=2)
+        other = record_cls(inner, resource, scope, dropped=5)
+
+        assert same == again
+        assert hash(same) == hash(again)
+        assert same != other
 
 
 class TestMissingExtra:

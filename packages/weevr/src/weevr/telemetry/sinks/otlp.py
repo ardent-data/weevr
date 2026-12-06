@@ -24,12 +24,14 @@ default exporters' place.
 
 from __future__ import annotations
 
+import importlib
 import os
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
+from weevr.errors import failure_reason
 from weevr.model.execution import LogLevel
 from weevr.model.telemetry import OtlpSinkDeclaration, SinkDeclaration
 from weevr.telemetry.record import TelemetryRecord
@@ -79,8 +81,8 @@ def _require_otel() -> None:
         ImportError: The SDK is not installed.
     """
     try:
-        import opentelemetry.sdk.logs  # noqa: F401
-        import opentelemetry.sdk.trace  # noqa: F401
+        importlib.import_module("opentelemetry.sdk.logs")
+        importlib.import_module("opentelemetry.sdk.trace")
     except ImportError as exc:
         raise ImportError(
             f"The otlp telemetry sink needs the OpenTelemetry SDK; install it with: "
@@ -88,26 +90,42 @@ def _require_otel() -> None:
         ) from exc
 
 
-def _default_exporters(endpoint: str | None) -> tuple[SpanExporter, LogRecordExporter]:
-    """OTLP/HTTP exporters to ``endpoint``, else to the ``OTEL_EXPORTER_OTLP_*`` settings.
+def _exporter_missing() -> ImportError:
+    """The error for a missing OTLP exporter, naming the extra."""
+    return ImportError(
+        f"The otlp telemetry sink needs the OTLP exporter; install it with: pip install '{EXTRA}'"
+    )
+
+
+def _signal_endpoint(endpoint: str | None, path: str) -> str | None:
+    """One signal's URL under ``endpoint``; ``None`` (the environment's settings) without one."""
+    return None if endpoint is None else f"{endpoint.rstrip('/')}/{path}"
+
+
+def _default_span_exporter(endpoint: str | None) -> SpanExporter:
+    """An OTLP/HTTP span exporter to ``endpoint``, else to the ``OTEL_EXPORTER_OTLP_*`` settings.
+
+    Raises:
+        ImportError: The OTLP exporter is not installed.
+    """
+    try:
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    except ImportError as exc:
+        raise _exporter_missing() from exc
+    return OTLPSpanExporter(endpoint=_signal_endpoint(endpoint, "v1/traces"))
+
+
+def _default_log_exporter(endpoint: str | None) -> LogRecordExporter:
+    """An OTLP/HTTP log-record exporter to ``endpoint``, else to the environment's settings.
 
     Raises:
         ImportError: The OTLP exporter is not installed.
     """
     try:
         from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     except ImportError as exc:
-        raise ImportError(
-            f"The otlp telemetry sink needs the OTLP exporter; install it with: "
-            f"pip install '{EXTRA}'"
-        ) from exc
-    if endpoint is None:
-        return OTLPSpanExporter(), OTLPLogExporter()
-    base = endpoint.rstrip("/")
-    return OTLPSpanExporter(endpoint=f"{base}/v1/traces"), OTLPLogExporter(
-        endpoint=f"{base}/v1/logs"
-    )
+        raise _exporter_missing() from exc
+    return OTLPLogExporter(endpoint=_signal_endpoint(endpoint, "v1/logs"))
 
 
 def _nanos(moment: datetime) -> int:
@@ -174,6 +192,17 @@ def _carriers() -> tuple[type[Any], type[Any], type[Any]]:
         def dropped_attributes(self) -> int:
             """Attributes weevr's emitter dropped."""
             return self._weevr_dropped
+
+        def __eq__(self, other: object) -> bool:
+            """Equal as SDK records, with the same dropped-attribute count."""
+            same = super().__eq__(other)
+            if same is not True:
+                return same
+            return self._weevr_dropped == getattr(other, "_weevr_dropped", None)
+
+        def __hash__(self) -> int:
+            """The SDK record's hash; equal records have equal SDK hashes."""
+            return super().__hash__()
 
     return _Span, _Link, _LogRecord
 
@@ -353,9 +382,18 @@ class OtlpSink:
         self._run, self._records, self._telemetry, self._exporters = None, [], None, None
         _require_otel()
         spans, logs = self._given
-        if spans is None or logs is None:
-            default_spans, default_logs = _default_exporters(self.endpoint)
-            spans, logs = spans or default_spans, logs or default_logs
+        built: list[SpanExporter | LogRecordExporter] = []
+        try:
+            if spans is None:
+                spans = _default_span_exporter(self.endpoint)
+                built.append(spans)
+            if logs is None:
+                logs = _default_log_exporter(self.endpoint)
+                built.append(logs)
+        except BaseException:
+            for exporter in built:
+                exporter.shutdown()
+            raise
         self._exporters = (spans, logs)
         self._run = run
 
@@ -376,7 +414,8 @@ class OtlpSink:
         """Export the run's spans, then its records, and release what the run opened.
 
         Raises:
-            RuntimeError: An export reported failure; both are tried first.
+            RuntimeError: An export failed or raised; spans and records are
+                both tried first, and the error names where they were sent.
         """
         run, exporters = self._run, self._exporters
         if run is None or exporters is None:
@@ -386,12 +425,22 @@ class OtlpSink:
         finally:
             self._release(exporters)
         if failed:
-            raise RuntimeError(f"OTLP export of {' and '.join(failed)} failed")
+            raise RuntimeError(f"OTLP export to {self._destination()} failed: {'; '.join(failed)}")
+
+    def _destination(self) -> str:
+        """Where the sink sends, for its error messages; never the headers."""
+        if all(exporter is not None for exporter in self._given):
+            return "the given exporters"
+        return self.endpoint or "the OTEL_EXPORTER_OTLP_* settings"
 
     def _export(
         self, run: RunContextInfo, exporters: tuple[SpanExporter, LogRecordExporter]
     ) -> list[str]:
-        """Send the run's spans and records; the kinds whose export failed."""
+        """Send the run's spans and records; why each kind failed, if it did.
+
+        Every batch of both kinds is tried: a batch that fails, or whose
+        exporter raises, doesn't stop the others.
+        """
         from opentelemetry.sdk.logs.export import LogRecordExportResult
         from opentelemetry.sdk.trace.export import SpanExportResult
 
@@ -412,13 +461,20 @@ class OtlpSink:
         )
         records = [to_otel_record(r, resource, scope) for r in self._records]
         span_exporter, log_exporter = exporters
-        span_results = [span_exporter.export(b) for b in _batches(spans, self._batch_size)]
-        log_results = [log_exporter.export(b) for b in _batches(records, self._batch_size)]
         failed: list[str] = []
-        if any(result is not SpanExportResult.SUCCESS for result in span_results):
-            failed.append("spans")
-        if any(result is not LogRecordExportResult.SUCCESS for result in log_results):
-            failed.append("records")
+        for kind, export, items, success in (
+            ("spans", span_exporter.export, spans, SpanExportResult.SUCCESS),
+            ("records", log_exporter.export, records, LogRecordExportResult.SUCCESS),
+        ):
+            reasons: list[str] = []
+            for batch in _batches(items, self._batch_size):
+                try:
+                    if export(batch) is not success:
+                        reasons.append("the exporter reported failure")
+                except Exception as exc:  # one failed batch must not cost the others
+                    reasons.append(failure_reason(exc))
+            if reasons:
+                failed.append(f"{kind}: {reasons[0]}")
         return failed
 
     def _release(self, exporters: tuple[SpanExporter, LogRecordExporter]) -> None:

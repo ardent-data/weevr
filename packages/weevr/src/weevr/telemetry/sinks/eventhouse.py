@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Protocol
 from urllib.parse import quote
 
+from weevr.errors import failure_reason
 from weevr.model.execution import LogLevel
 from weevr.model.telemetry import EventhouseSinkDeclaration, SinkDeclaration
 from weevr.telemetry.record import TelemetryRecord
@@ -316,16 +317,20 @@ class EventhouseSink:
         failures: list[str] = []
         for table, rows in ((self.records_table, records), (self.spans_table, spans)):
             for body in _batches(rows, self._max_request_bytes):
-                response = session.post(
-                    f"{self.uri}/v1/rest/ingest/{quote(self.database)}/{quote(table)}"
-                    "?streamFormat=MultiJSON",
-                    data=body,
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Content-Type": "application/json",
-                    },
-                    timeout=_TIMEOUT_S,
-                )
+                try:
+                    response = session.post(
+                        f"{self.uri}/v1/rest/ingest/{quote(self.database)}/{quote(table)}"
+                        "?streamFormat=MultiJSON",
+                        data=body,
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "Content-Type": "application/json",
+                        },
+                        timeout=_TIMEOUT_S,
+                    )
+                except Exception as exc:  # a dropped connection must not cost the other table
+                    failures.append(f"Eventhouse ingest into {table} failed: {failure_reason(exc)}")
+                    break
                 if response.status_code != 200:
                     failures.append(_refused("ingest", table, response.status_code, response.text))
                     break
