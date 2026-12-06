@@ -26,7 +26,16 @@ from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
 from weevr.model.execution import LogLevel
 
-BUILTIN_SINK_TYPES: tuple[str, ...] = ("cell", "stdout", "log4j", "file", "run_store", "delta")
+BUILTIN_SINK_TYPES: tuple[str, ...] = (
+    "cell",
+    "stdout",
+    "log4j",
+    "file",
+    "run_store",
+    "delta",
+    "otlp",
+    "eventhouse",
+)
 """The sink ``type`` names a ``telemetry.sinks`` entry may declare."""
 
 
@@ -89,6 +98,67 @@ class DeltaSinkDeclaration(_SinkDeclarationBase):
     )
 
 
+class OtlpSinkDeclaration(_SinkDeclarationBase):
+    """The run's spans and records, exported over OTLP/HTTP when the run ends.
+
+    Needs the ``weevr[otlp]`` extra. Headers, credentials among them, come
+    from the standard ``OTEL_EXPORTER_OTLP_*`` environment variables, never
+    from config.
+    """
+
+    type: Literal["otlp"] = Field(description="Sink type.")
+    endpoint: str | None = Field(
+        default=None,
+        description=(
+            "Base URL of the OTLP/HTTP receiver, such as http://collector:4318; /v1/traces "
+            "and /v1/logs are appended. Unset means the standard OTEL_EXPORTER_OTLP_* "
+            "environment variables."
+        ),
+    )
+    traces_endpoint: str | None = Field(
+        default=None,
+        description="Full URL spans are sent to, in place of endpoint's /v1/traces.",
+    )
+    logs_endpoint: str | None = Field(
+        default=None,
+        description="Full URL records are sent to, in place of endpoint's /v1/logs.",
+    )
+
+
+_KUSTO_TABLE = r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+"""A table name the sink can quote in a management command: no spaces or quotes."""
+
+
+class EventhouseSinkDeclaration(_SinkDeclarationBase):
+    """The run's records and spans, streamed into two tables of an Eventhouse when the run ends.
+
+    Uses the Eventhouse's streaming ingestion, which is on by default. In
+    Fabric the token is the running user's; elsewhere pass the sink to
+    ``Context(sinks=...)`` with a token provider.
+    """
+
+    type: Literal["eventhouse"] = Field(description="Sink type.")
+    uri: str = Field(
+        pattern=r"^https://\S+$",
+        description="The Eventhouse's query URI (https://…kusto.fabric.microsoft.com).",
+    )
+    database: str = Field(
+        min_length=1,
+        pattern=r"^[A-Za-z0-9_][A-Za-z0-9_ .-]*$",
+        description="The KQL database the tables are in.",
+    )
+    records_table: str = Field(
+        default="weevr_records",
+        pattern=_KUSTO_TABLE,
+        description="Table the records are written to; created when absent.",
+    )
+    spans_table: str = Field(
+        default="weevr_spans",
+        pattern=_KUSTO_TABLE,
+        description="Table the spans are written to; created when absent.",
+    )
+
+
 class _UnknownSinkDeclaration(FrozenBase):
     """A sink entry whose ``type`` is missing or names no built-in sink; never validates."""
 
@@ -125,6 +195,8 @@ SinkDeclaration = Annotated[
     | Annotated[FileSinkDeclaration, Tag("file")]
     | Annotated[RunStoreSinkDeclaration, Tag("run_store")]
     | Annotated[DeltaSinkDeclaration, Tag("delta")]
+    | Annotated[OtlpSinkDeclaration, Tag("otlp")]
+    | Annotated[EventhouseSinkDeclaration, Tag("eventhouse")]
     | SkipJsonSchema[Annotated[_UnknownSinkDeclaration, Tag(_UNKNOWN)]],
     Discriminator(_sink_tag),
 ]

@@ -296,6 +296,64 @@
       "title": "DeltaSinkDeclaration",
       "type": "object"
     },
+    "EventhouseSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "The run's records and spans, streamed into two tables of an Eventhouse when the run ends.\n\nUses the Eventhouse's streaming ingestion, which is on by default. In\nFabric the token is the running user's; elsewhere pass the sink to\n``Context(sinks=...)`` with a token provider.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "eventhouse",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        },
+        "uri": {
+          "description": "The Eventhouse's query URI (https://\u2026kusto.fabric.microsoft.com).",
+          "pattern": "^https://\\S+$",
+          "title": "Uri",
+          "type": "string"
+        },
+        "database": {
+          "description": "The KQL database the tables are in.",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_ .-]*$",
+          "title": "Database",
+          "type": "string"
+        },
+        "records_table": {
+          "default": "weevr_records",
+          "description": "Table the records are written to; created when absent.",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+          "title": "Records Table",
+          "type": "string"
+        },
+        "spans_table": {
+          "default": "weevr_spans",
+          "description": "Table the spans are written to; created when absent.",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+          "title": "Spans Table",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "uri",
+        "database"
+      ],
+      "title": "EventhouseSinkDeclaration",
+      "type": "object"
+    },
     "FileSinkDeclaration": {
       "additionalProperties": false,
       "description": "Run files written at the end of each run.",
@@ -508,6 +566,74 @@
         "lakehouse"
       ],
       "title": "OneLakeConnection",
+      "type": "object"
+    },
+    "OtlpSinkDeclaration": {
+      "additionalProperties": false,
+      "description": "The run's spans and records, exported over OTLP/HTTP when the run ends.\n\nNeeds the ``weevr[otlp]`` extra. Headers, credentials among them, come\nfrom the standard ``OTEL_EXPORTER_OTLP_*`` environment variables, never\nfrom config.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest level of record the sink receives; unset means the sink's own default."
+        },
+        "type": {
+          "const": "otlp",
+          "description": "Sink type.",
+          "title": "Type",
+          "type": "string"
+        },
+        "endpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Base URL of the OTLP/HTTP receiver, such as http://collector:4318; /v1/traces and /v1/logs are appended. Unset means the standard OTEL_EXPORTER_OTLP_* environment variables.",
+          "title": "Endpoint"
+        },
+        "traces_endpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Full URL spans are sent to, in place of endpoint's /v1/traces.",
+          "title": "Traces Endpoint"
+        },
+        "logs_endpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Full URL records are sent to, in place of endpoint's /v1/logs.",
+          "title": "Logs Endpoint"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "OtlpSinkDeclaration",
       "type": "object"
     },
     "ParamSpec": {
@@ -866,6 +992,12 @@
                   },
                   {
                     "$ref": "#/$defs/DeltaSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/OtlpSinkDeclaration"
+                  },
+                  {
+                    "$ref": "#/$defs/EventhouseSinkDeclaration"
                   }
                 ]
               },

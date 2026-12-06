@@ -96,7 +96,9 @@ from weevr.telemetry.sinks import (
     declared_table,
 )
 from weevr.telemetry.sinks.delta import DeltaSink
+from weevr.telemetry.sinks.eventhouse import build_eventhouse_sink
 from weevr.telemetry.sinks.log4j import Log4jSink, sink_fallback
+from weevr.telemetry.sinks.otlp import build_otlp_sink
 from weevr.telemetry.sinks.remote_files import run_files_target
 from weevr.telemetry.sinks.run_store import RunStoreSink, foreign_project_ids
 from weevr.telemetry.span import InstrumentationScope, Resource, generate_trace_id
@@ -1072,7 +1074,9 @@ class Context:
     def _engine_sink_builders(
         self, store: RunStoreLocation | None, document: ResolvedDocument | None
     ) -> dict[str, SinkBuilder]:
-        """The engine-built sinks: ``file``, ``run_store``, ``log4j`` and ``delta``.
+        """The engine-built sinks, by type.
+
+        ``file``, ``run_store``, ``log4j``, ``delta``, ``otlp`` and ``eventhouse``.
 
         A ``file`` sink writes under its ``path``, else the Run Store's run
         files; an ``abfss://``, relative or ``/lakehouse/…`` path is written
@@ -1133,7 +1137,14 @@ class Context:
                 targets=_run_targets,
             )
 
-        return {"file": _file, "run_store": _run_store, "log4j": _log4j, "delta": _delta}
+        return {
+            "file": _file,
+            "run_store": _run_store,
+            "log4j": _log4j,
+            "delta": _delta,
+            "otlp": build_otlp_sink,
+            "eventhouse": build_eventhouse_sink,
+        }
 
     def _run_attributes(
         self, correlation_id: str | None = None, environment: RunEnvironment | None = None
