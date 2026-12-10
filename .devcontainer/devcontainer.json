@@ -72,6 +72,15 @@
     // ~250 MB and the native installer never cleans them up.
     "postStartCommand": "uv sync; claude update 2>/dev/null || true; TARGET=\"$(readlink -f /home/vscode/.local/bin/claude 2>/dev/null)\"; [ -n \"$TARGET\" ] && find /home/vscode/.local/share/claude/versions -maxdepth 1 -type f ! -path \"$TARGET\" -delete 2>/dev/null || true",
 
+    // The .gitconfig VS Code copies in from a Windows host names gh.exe as the
+    // GitHub credential helper, which can't run here: git falls back to VS
+    // Code's askpass bridge, which only works while a window is attached, and
+    // every push prints "gh.exe: not found". Point git at the container's gh
+    // instead (logged in through the ~/.config/gh mount above). Runs on every
+    // attach because VS Code sets up the copied git config when it attaches;
+    // without a gh login it changes nothing.
+    "postAttachCommand": "gh auth setup-git 2>/dev/null || true",
+
     "remoteEnv": {
         "TZ": "UTC",
         "UV_PROJECT_ENVIRONMENT": "/home/vscode/.venv",
