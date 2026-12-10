@@ -33,6 +33,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -161,8 +162,17 @@ def _content(root: Path, path: str, generic: set[str], lock: dict[str, set[str]]
     return data
 
 
-def explain(root: Path) -> Explanation:
-    """Fingerprint ``root`` and report the file count and denylisted paths."""
+def list_inputs(root: Path) -> list[str]:
+    """Return the repo-relative paths the fingerprint can hash: listed and not denylisted."""
+    return [p for p in _list_files(root) if not is_denylisted(p)]
+
+
+def explain(root: Path, select: Callable[[str], bool] | None = None) -> Explanation:
+    """Fingerprint ``root`` and report the file count and denylisted paths.
+
+    With ``select``, only the inputs it accepts are hashed (a family's scope); the
+    digest of every input is the default and the whole-tree fingerprint.
+    """
     generic, lock = _normalization_rules(root)
     digest = hashlib.sha256()
     count = 0
@@ -170,6 +180,8 @@ def explain(root: Path) -> Explanation:
     for path in _list_files(root):
         if is_denylisted(path):
             denylisted.append(path)
+            continue
+        if select is not None and not select(path):
             continue
         data = _content(root, path, generic, lock)
         if data is None:

@@ -239,7 +239,9 @@ def unmatched_globs(scopes: Scopes, files: Iterable[str]) -> list[tuple[str, str
     paths = list(files)
     missing: list[tuple[str, str, str]] = []
     for family in scopes.families:
-        for field, globs in (("paths", family.paths), ("exclude", family.exclude)):
+        version_paths = family.mechanism.version_paths if family.mechanism else ()
+        fields = (("paths", family.paths), ("exclude", family.exclude))
+        for field, globs in (*fields, ("version_paths", version_paths)):
             for glob in globs:
                 if not any(glob_matches(glob, p) for p in paths):
                     missing.append((family.name, field, glob))
