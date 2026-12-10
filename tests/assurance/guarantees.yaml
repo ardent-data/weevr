@@ -23,3 +23,33 @@ entries:
   - name: watermark.unseeded-append-target-fails
     kind: guarantee
     anchor: watermark-unseeded-append-target-fails
+  - name: cdc.latest-change-per-key-wins
+    kind: guarantee
+    anchor: cdc-latest-change-per-key-wins
+  - name: cdc.delete-then-insert-replaces
+    kind: guarantee
+    anchor: cdc-delete-then-insert-replaces
+  - name: cdc.replayed-window-is-a-no-op
+    kind: guarantee
+    anchor: cdc-replayed-window-is-a-no-op
+  - name: cdc.null-match-keys-fail
+    kind: guarantee
+    anchor: cdc-null-match-keys-fail
+  - name: cdc.soft-deleted-key-comes-back
+    kind: guarantee
+    anchor: cdc-soft-deleted-key-comes-back
+  - name: cdc.stored-version-ahead-fails
+    kind: guarantee
+    anchor: cdc-stored-version-ahead-fails
+  - name: cdc.window-read-at-one-version
+    kind: guarantee
+    anchor: cdc-window-read-at-one-version
+  - name: scd2.one-current-row-per-key
+    kind: guarantee
+    anchor: scd2-one-current-row-per-key
+  - name: scd2.closed-rows-keep-history
+    kind: guarantee
+    anchor: scd2-closed-rows-keep-history
+  - name: dimension.null-business-keys-match
+    kind: guarantee
+    anchor: dimension-null-business-keys-match

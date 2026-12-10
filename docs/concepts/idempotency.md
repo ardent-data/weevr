@@ -282,7 +282,7 @@ hashing, joins, and dimension merges:
 | **Surrogate keys** | `hash(NULL)` produces inconsistent results | Null → sentinel before hashing; keys always non-null |
 | **Join keys** | `NULL = NULL` → `NULL` (row dropped) | Null-safe `<=>` equality; null keys participate in joins |
 | **Change detection** | `hash(NULL)` masks null↔value changes | Null → `__NULL__` sentinel before hashing |
-| **Dimension merge keys** | `NULL = NULL` → no match (row orphaned) | Business keys compared null-safely; null keys match and version correctly. A batch repeating a key (null included) fails before writing |
+| **Dimension merge keys** | `NULL = NULL` → no match (row orphaned) | Business keys compared null-safely; null keys match and version correctly ([guarantee](../reference/guarantees.md#dimension-null-business-keys-match)). A batch repeating a key (null included) fails before writing |
 
 These defaults prevent the most common Spark null-related pitfalls without
 requiring authors to add defensive logic to every thread.

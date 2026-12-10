@@ -234,6 +234,7 @@ class TestMergeCountsUnderAutoCompaction:
 class TestIdempotency:
     """Second run with same data: no-op."""
 
+    @pytest.mark.guarantee("scd2.one-current-row-per-key")
     def test_no_changes_on_rerun(self, spark: SparkSession, tmp_delta_path) -> None:
         path = tmp_delta_path("dim_idempotent")
         dim = _make_dim(
@@ -266,6 +267,10 @@ class TestIdempotency:
 class TestVersioning:
     """Hash change triggers close + insert new version."""
 
+    @pytest.mark.guarantee(
+        "scd2.one-current-row-per-key",
+        control="leave the closed row flagged current",
+    )
     def test_changed_row_versioned(self, spark: SparkSession, tmp_delta_path) -> None:
         path = tmp_delta_path("dim_version")
         dim = _make_dim(
@@ -316,6 +321,10 @@ class TestVersionedLifecycle:
         ]:
             self._write(spark, path, dim, [{"customer_id": "C1", "name": name}], ts)
 
+    @pytest.mark.guarantee(
+        "scd2.closed-rows-keep-history",
+        control="let the close clause match closed rows too",
+    )
     def test_third_version_leaves_closed_rows_untouched(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -1075,6 +1084,7 @@ class TestNoMatchSourceVersioned:
         src2 = _prepare_source(spark, rows2, dim, "2026-02-01")
         execute_dimension_merge(spark, src2, builder, path, "2026-02-01")
 
+    @pytest.mark.guarantee("scd2.closed-rows-keep-history")
     def test_delete_spares_closed_history_rows(self, spark: SparkSession, tmp_delta_path) -> None:
         path = tmp_delta_path("dim_nms_v_delete")
         dim = self._dim()
@@ -1421,6 +1431,10 @@ class TestNullBusinessKey:
     SCHEMA = "customer_id string, name string"
     COMPOSITE = "region string, customer_id string, name string"
 
+    @pytest.mark.guarantee(
+        "dimension.null-business-keys-match",
+        control="compare business keys with = instead of <=>",
+    )
     def test_null_key_change_closes_and_inserts_a_version(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -1438,6 +1452,10 @@ class TestNullBusinessKey:
         ]
         assert result.rows_versioned == 1
 
+    @pytest.mark.guarantee(
+        "dimension.null-business-keys-match",
+        control="compare business keys with = instead of <=>",
+    )
     def test_partly_null_composite_key_change_inserts_a_version(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -1455,6 +1473,10 @@ class TestNullBusinessKey:
         ]
         assert result.rows_versioned == 1
 
+    @pytest.mark.guarantee(
+        "dimension.null-business-keys-match",
+        control="compare business keys with = instead of <=>",
+    )
     def test_unchanged_null_key_stays_as_it_was(self, spark: SparkSession, tmp_delta_path) -> None:
         path = tmp_delta_path("dim_null_bk_same")
         dim = _versioned_dim()
