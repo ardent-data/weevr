@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest_plugins = ["pytester"]
@@ -112,3 +114,48 @@ def test_every_problem_is_reported_at_once(project: pytest.Pytester) -> None:
     result = project.runpytest()
     result.stderr.fnmatch_lines(["*area.missing-one*"])
     result.stderr.fnmatch_lines(["*area.missing-two*"])
+
+
+def test_index_lists_mechanisms_and_controls(project: pytest.Pytester) -> None:
+    project.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.guarantee("area.first-promise", control="drop the filter")
+        def test_controlled():
+            pass
+
+        @pytest.mark.guarantee("area.first-promise", "area.second-promise")
+        def test_uncontrolled():
+            pass
+        """
+    )
+    result = project.runpytest("--collect-only", "--guarantee-index=index.json")
+    assert result.ret == pytest.ExitCode.OK
+    index = json.loads((project.path / "index.json").read_text())
+    assert index["version"] == 1
+    by_name = {g["name"]: g for g in index["guarantees"]}
+    first = by_name["area.first-promise"]
+    assert first["complete"] is True
+    assert sorted((m["nodeid"].split("::")[-1], m["controlled"]) for m in first["mechanisms"]) == [
+        ("test_controlled", True),
+        ("test_uncontrolled", False),
+    ]
+    second = by_name["area.second-promise"]
+    assert second["complete"] is False
+    assert [m["controlled"] for m in second["mechanisms"]] == [False]
+    (assumption,) = index["assumptions"]
+    assert assumption == {
+        "name": "runtime.some-precondition",
+        "trust_basis": {"class": "operational-precondition", "evidence": "a test"},
+        "relied_on_by": [],
+    }
+
+
+def test_index_shows_a_guarantee_with_no_mechanism(project: pytest.Pytester) -> None:
+    project.makepyfile("def test_unmarked():\n    pass\n")
+    project.runpytest("--collect-only", "--guarantee-index=index.json")
+    index = json.loads((project.path / "index.json").read_text())
+    for guarantee in index["guarantees"]:
+        assert guarantee["mechanisms"] == []
+        assert guarantee["complete"] is False
