@@ -1,0 +1,84 @@
+"""Pytest plugin for the ``guarantee`` marker.
+
+A test cites the guarantees it guards::
+
+    @pytest.mark.guarantee("scd2.one-current-row-per-key", control="skip closing the old version")
+
+``control`` is optional. Add it only after seeing the test fail against the break it names
+(the negative control), then reverting the break. Every name must be a registered guarantee:
+an unknown or malformed marker stops the run at collection.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from assurance.registry import REGISTRY_PATH, Registry, load_registry
+
+MARKER = "guarantee"
+_REGISTRY_KEY = pytest.StashKey[Registry]()
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Add the ``guarantee_registry`` ini option (defaults to the repository registry)."""
+    parser.addini(
+        "guarantee_registry",
+        "Path to the guarantees registry, relative to the rootdir",
+        default=None,
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Load the registry once per run."""
+    configured = config.getini("guarantee_registry")
+    path = Path(config.rootpath, configured) if configured else REGISTRY_PATH
+    config.stash[_REGISTRY_KEY] = load_registry(path)
+
+
+def registry_of(config: pytest.Config) -> Registry:
+    """Return the registry loaded for this run."""
+    return config.stash[_REGISTRY_KEY]
+
+
+def citations(item: pytest.Item) -> list[tuple[str, str | None]]:
+    """Return ``(name, control)`` for every guarantee ``item`` cites."""
+    return [
+        (name, marker.kwargs.get("control"))
+        for marker in item.iter_markers(MARKER)
+        for name in marker.args
+    ]
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Stop the run if any ``guarantee`` marker is malformed or names no registered guarantee."""
+    registry = registry_of(config)
+    guarantees = {entry.name for entry in registry.guarantees()}
+    problems: list[str] = []
+    for item in items:
+        for marker in item.iter_markers(MARKER):
+            problems += [f"{item.nodeid}: {p}" for p in _marker_problems(marker, guarantees)]
+    if problems:
+        raise pytest.UsageError(
+            "Invalid guarantee markers (names must be registered guarantees in "
+            "tests/assurance/guarantees.yaml):\n  " + "\n  ".join(problems)
+        )
+
+
+def _marker_problems(marker: pytest.Mark, guarantees: set[str]) -> list[str]:
+    problems: list[str] = []
+    if not marker.args:
+        problems.append("guarantee marker names no guarantee")
+    for name in marker.args:
+        if not isinstance(name, str):
+            problems.append(f"guarantee name {name!r} is not a string")
+        elif name not in guarantees:
+            problems.append(f"{name!r} is not a registered guarantee")
+    unknown = sorted(set(marker.kwargs) - {"control"})
+    if unknown:
+        problems.append(f"unknown guarantee marker keyword(s): {', '.join(unknown)}")
+    control = marker.kwargs.get("control")
+    if control is not None and (not isinstance(control, str) or not control.strip()):
+        problems.append("control must name the break the test was seen failing against")
+    return problems
