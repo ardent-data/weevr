@@ -85,7 +85,8 @@ Each write mode has different rerun characteristics:
 
 **Overwrite** is naturally idempotent. The target table is replaced
 entirely, so rerunning produces identical business data regardless of
-how many times the thread executes.
+how many times the thread executes
+([guarantee](../reference/guarantees.md#overwrite-replaces-the-target)).
 
 **Append** is not idempotent. Each run inserts rows, and a rerun inserts
 them again. To prevent duplicates, pair append with an incremental load
@@ -155,7 +156,8 @@ be read at a version and has no such guarantee.
 
 This creates a natural deduplication boundary: each run processes a
 non-overlapping window of source data. Combined with merge or overwrite
-write modes, the result is idempotent incremental processing.
+write modes, the result is idempotent incremental processing
+([guarantee](../reference/guarantees.md#watermark-reruns-do-not-duplicate)).
 
 !!! tip "Inclusive watermarks"
 
@@ -194,13 +196,14 @@ writes the data. If saving the watermark to the state store fails after the
 write, the next run finds the newer value in the target's commit history
 (the latest 100 commits) and continues from it instead of re-appending the
 same rows. A watermark you set in the store after that commit — a manual
-reset — takes precedence.
+reset — takes precedence
+([guarantee](../reference/guarantees.md#watermark-failed-save-recovers-from-commit)).
 
 A first run that finds no stored or recorded watermark, but an append target
 that already holds rows, fails before writing: re-reading the whole source
 would duplicate data. Seed the watermark or truncate the target as
 described below. Merge targets are not affected, since a merge does not
-duplicate rows.
+duplicate rows ([guarantee](../reference/guarantees.md#watermark-unseeded-append-target-fails)).
 
 If that error says the target's commit history can't be read, retry once the
 history is readable before you seed or truncate: the history may hold a
@@ -262,7 +265,8 @@ for correct idempotent behavior:
 - Match keys should uniquely identify a business entity in the target table.
 - Each batch must hold each match key once. A batch that repeats a match key
   fails before any of its rows are written; de-duplicate it on the match keys first
-  (for example with a source `dedup`).
+  (for example with a source `dedup`;
+  [guarantee](../reference/guarantees.md#merge-batch-match-keys-unique)).
 - The `keys.business_key` declaration and the `write.match_keys` declaration
   often use the same columns, but they serve different purposes: business
   keys identify the entity, match keys drive the merge operation.

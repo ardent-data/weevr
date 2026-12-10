@@ -8,3 +8,18 @@ entries:
   - name: merge.batch-match-keys-unique
     kind: guarantee
     anchor: merge-batch-match-keys-unique
+  - name: merge.delete-needs-a-full-batch
+    kind: guarantee
+    anchor: merge-delete-needs-a-full-batch
+  - name: overwrite.replaces-the-target
+    kind: guarantee
+    anchor: overwrite-replaces-the-target
+  - name: watermark.reruns-do-not-duplicate
+    kind: guarantee
+    anchor: watermark-reruns-do-not-duplicate
+  - name: watermark.failed-save-recovers-from-commit
+    kind: guarantee
+    anchor: watermark-failed-save-recovers-from-commit
+  - name: watermark.unseeded-append-target-fails
+    kind: guarantee
+    anchor: watermark-unseeded-append-target-fails

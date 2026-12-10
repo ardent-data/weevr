@@ -261,7 +261,8 @@ run's batch, so they need a batch that is the whole source:
 the batch holds only the changes, and every other row would be deleted
 or flagged on each run. A thread that combines them fails when its config
 loads with [C488](../reference/diagnostics.md#c488); set `load.mode: full`,
-or `on_no_match_source: ignore`.
+or `on_no_match_source: ignore`
+([guarantee](../reference/guarantees.md#merge-delete-needs-a-full-batch)).
 
 Merge is idempotent by match key -- rerunning with the same data produces
 the same target state.

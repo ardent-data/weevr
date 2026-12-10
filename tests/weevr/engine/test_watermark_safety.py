@@ -269,6 +269,10 @@ def _int_thread(src: str, tgt: str, store: str, *, write: dict[str, Any] | None 
 class TestFailedSaveRecovery:
     """A failed watermark save never makes the next run re-append."""
 
+    @pytest.mark.guarantee(
+        "watermark.failed-save-recovers-from-commit",
+        control="ignore the watermark stamped in the target's commits",
+    )
     def test_next_run_recovers_from_the_commit_stamp(self, spark: SparkSession, tmp_path, caplog):
         import logging
 
@@ -300,6 +304,10 @@ class TestFailedSaveRecovery:
             (TablePropertiesStore, {"watermark_store": {"type": "table_properties"}}),
         ],
         ids=["metadata_table", "table_properties"],
+    )
+    @pytest.mark.guarantee(
+        "watermark.failed-save-recovers-from-commit",
+        control="ignore the watermark stamped in the target's commits",
     )
     def test_failed_save_on_a_later_run_recovers(
         self, new_york_session, tmp_path, store_cls, store_config
@@ -345,6 +353,7 @@ class TestFailedSaveRecovery:
         meta = json.loads(latest["userMetadata"])
         assert meta["engine"] == "weevr" and meta["thread"] == "t" and meta["hwm"] == "10"
 
+    @pytest.mark.guarantee("watermark.failed-save-recovers-from-commit")
     def test_manual_reset_after_the_commit_wins(self, spark: SparkSession, tmp_path):
         src, tgt, store = (str(tmp_path / n) for n in ("src", "tgt", "wm"))
         _append(spark, src, "select 1 as id, 10L as seq union all select 2, 20L")
@@ -526,6 +535,10 @@ class TestCorruptStoredWatermark:
 class TestFirstRunGuard:
     """A first run never re-appends onto an already-populated target."""
 
+    @pytest.mark.guarantee(
+        "watermark.unseeded-append-target-fails",
+        control="skip the first-run guard for a non-empty append target",
+    )
     def test_non_empty_target_without_state_fails_before_writing(
         self, spark: SparkSession, tmp_path
     ):

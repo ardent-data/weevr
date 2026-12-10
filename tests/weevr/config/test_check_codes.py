@@ -85,6 +85,10 @@ class TestIncrementalCodes:
         ],
         ids=["incremental_watermark", "incremental_parameter", "cdc"],
     )
+    @pytest.mark.guarantee(
+        "merge.delete-needs-a-full-batch",
+        control="drop the full-load check on on_no_match_source delete",
+    )
     def test_merge_delete_on_partial_load(
         self, load: dict[str, Any], on_no_match_source: str
     ) -> None:
