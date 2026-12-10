@@ -14,8 +14,9 @@ There is no default mode. Choosing a looser mode for an existing oracle weakens 
 
 from __future__ import annotations
 
+import math
 from collections import Counter
-from collections.abc import Hashable, Iterable
+from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -37,13 +38,13 @@ def assert_frames_equal(actual: DataFrame, expected: DataFrame, *, mode: Mode) -
     if mode not in MODES:
         raise ValueError(f"unknown comparison mode {mode!r}; use one of {', '.join(MODES)}")
     _assert_schema(actual, expected, mode)
-    actual_rows, expected_rows = actual.collect(), expected.collect()
+    actual_rows = [_hashable(r) for r in actual.collect()]
+    expected_rows = [_hashable(r) for r in expected.collect()]
     if mode == "exact":
         if actual_rows != expected_rows:
-            raise AssertionError(_rows_message(mode, actual_rows, expected_rows, ordered=True))
+            raise AssertionError(_rows_message(mode, actual_rows, expected_rows))
         return
-    actual_keys = Counter(_hashable(r) for r in actual_rows)
-    expected_keys = Counter(_hashable(r) for r in expected_rows)
+    actual_keys, expected_keys = Counter(actual_rows), Counter(expected_rows)
     if mode == "set":
         actual_keys, expected_keys = Counter(set(actual_keys)), Counter(set(expected_keys))
     if actual_keys != expected_keys:
@@ -66,7 +67,25 @@ def _names_and_types(df: DataFrame) -> list[tuple[str, str]]:
     return [(f.name, f.dataType.simpleString()) for f in df.schema.fields]
 
 
+class _NaN:
+    """Stands in for float NaN so that NaN equals NaN, as in Spark."""
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _NaN)
+
+    def __hash__(self) -> int:
+        return hash("NaN")
+
+    def __repr__(self) -> str:
+        return "nan"
+
+
+_NAN = _NaN()
+
+
 def _hashable(value: Any) -> Hashable:
+    if isinstance(value, float) and math.isnan(value):
+        return _NAN
     fields = getattr(value, "__fields__", None)
     if fields is not None and isinstance(value, tuple):
         return ("Row", tuple(fields), tuple(_hashable(v) for v in value))
@@ -77,9 +96,8 @@ def _hashable(value: Any) -> Hashable:
     return value
 
 
-def _show(rows: Iterable[Any]) -> str:
-    rows = list(rows)
-    lines = [f"    {r!r}" for r in rows[:SHOWN_ROWS]]
+def _show(rows: list[Any]) -> str:
+    lines = [f"    {_render(r)}" for r in rows[:SHOWN_ROWS]]
     if len(rows) > SHOWN_ROWS:
         lines.append(f"    … {len(rows) - SHOWN_ROWS} more")
     return "\n".join(lines) or "    (none)"
@@ -88,26 +106,22 @@ def _show(rows: Iterable[Any]) -> str:
 def _diff_message(mode: Mode, missing: list[Any], unexpected: list[Any]) -> str:
     return (
         f"mode={mode}: rows differ ({len(missing)} missing, {len(unexpected)} unexpected)\n"
-        f"  missing (expected, not in actual):\n{_show(_rows_of(missing))}\n"
-        f"  unexpected (in actual, not expected):\n{_show(_rows_of(unexpected))}"
+        f"  missing (expected, not in actual):\n{_show(missing)}\n"
+        f"  unexpected (in actual, not expected):\n{_show(unexpected)}"
     )
 
 
-def _rows_message(mode: Mode, actual: list[Any], expected: list[Any], *, ordered: bool) -> str:
+def _rows_message(mode: Mode, actual: list[Any], expected: list[Any]) -> str:
     first = next(
         (i for i, (a, e) in enumerate(zip(actual, expected, strict=False)) if a != e),
         min(len(actual), len(expected)),
     )
     return (
-        f"mode={mode}: rows differ{' in order' if ordered else ''} "
+        f"mode={mode}: rows differ in order "
         f"({len(actual)} actual, {len(expected)} expected; first difference at row {first})\n"
         f"  actual from row {first}:\n{_show(actual[first:])}\n"
         f"  expected from row {first}:\n{_show(expected[first:])}"
     )
-
-
-def _rows_of(keys: list[Any]) -> list[str]:
-    return [_render(k) for k in keys]
 
 
 def _render(key: Any) -> str:

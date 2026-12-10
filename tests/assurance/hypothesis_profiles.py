@@ -22,7 +22,7 @@ from hypothesis import settings
 PROFILE_ENV = "HYPOTHESIS_PROFILE"
 DEFAULT_PROFILE = "ci"
 PROFILES = ("ci", "milestone", "campaign", "dev")
-_SEED_KEY = pytest.StashKey[int]()
+_SEED_KEY = pytest.StashKey[str]()
 
 settings.register_profile("ci", derandomize=True, database=None, max_examples=50, deadline=None)
 settings.register_profile(
@@ -47,7 +47,7 @@ def pytest_configure(config: pytest.Config) -> None:
     if seed is None:
         seed = random.SystemRandom().randrange(2**32)
         config.option.hypothesis_seed = str(seed)
-    config.stash[_SEED_KEY] = int(seed)
+    config.stash[_SEED_KEY] = str(seed)
 
 
 def pytest_report_header(config: pytest.Config) -> str | None:

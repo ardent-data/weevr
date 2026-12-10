@@ -3,6 +3,9 @@
 # The wording of each entry lives once, in docs/reference/guarantees.md, under a heading
 # with the entry's anchor. Tests cite guarantees with @pytest.mark.guarantee("<name>").
 # Schema and checks: tests/assurance/registry.py.
+# relies_on lists the assumptions a guarantee holds only while they hold. Platform behavior
+# the engine works around (delta.no-snapshot-pinning-across-actions, for one-version reads)
+# is registered but not relied on.
 version: 1
 entries:
   - name: merge.batch-match-keys-unique

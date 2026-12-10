@@ -136,6 +136,7 @@ def test_index_lists_mechanisms_and_controls(project: pytest.Pytester) -> None:
     assert index["version"] == 1
     by_name = {g["name"]: g for g in index["guarantees"]}
     first = by_name["area.first-promise"]
+    assert first["kind"] == "guarantee"
     assert first["complete"] is True
     assert sorted((m["nodeid"].split("::")[-1], m["controlled"]) for m in first["mechanisms"]) == [
         ("test_controlled", True),
@@ -159,3 +160,11 @@ def test_index_shows_a_guarantee_with_no_mechanism(project: pytest.Pytester) -> 
     for guarantee in index["guarantees"]:
         assert guarantee["mechanisms"] == []
         assert guarantee["complete"] is False
+
+
+def test_invalid_registry_is_a_usage_error(project: pytest.Pytester) -> None:
+    project.makefile(".yaml", guarantees="version: 2\nentries: []\n")
+    project.makepyfile("def test_a():\n    pass\n")
+    result = project.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*Invalid guarantees registry*version*"])

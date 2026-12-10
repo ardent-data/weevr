@@ -79,3 +79,11 @@ def test_campaign_records_a_seed(pytester: pytest.Pytester) -> None:
     pytester.makepyfile("def test_nothing():\n    pass\n")
     result = pytester.runpytest("--hypothesis-profile=campaign")
     result.stdout.fnmatch_lines(["*hypothesis campaign seed: *"])
+
+
+def test_campaign_keeps_a_non_integer_seed(pytester: pytest.Pytester) -> None:
+    pytester.makeconftest('pytest_plugins = ["assurance.hypothesis_profiles"]\n')
+    pytester.makepyfile("def test_nothing():\n    pass\n")
+    result = pytester.runpytest("--hypothesis-profile=campaign", "--hypothesis-seed=random")
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(["*hypothesis campaign seed: random*"])

@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from assurance.registry import REGISTRY_PATH, Registry, load_registry
+from assurance.registry import REGISTRY_PATH, Registry, RegistryError, load_registry
 
 MARKER = "guarantee"
 _REGISTRY_KEY = pytest.StashKey[Registry]()
@@ -48,7 +48,10 @@ def pytest_configure(config: pytest.Config) -> None:
     """Load the registry once per run."""
     configured = config.getini("guarantee_registry")
     path = Path(config.rootpath, configured) if configured else REGISTRY_PATH
-    config.stash[_REGISTRY_KEY] = load_registry(path)
+    try:
+        config.stash[_REGISTRY_KEY] = load_registry(path)
+    except (OSError, RegistryError) as err:
+        raise pytest.UsageError(f"Invalid guarantees registry {path}: {err}") from err
 
 
 def registry_of(config: pytest.Config) -> Registry:
@@ -105,6 +108,7 @@ def build_index(registry: Registry, items: list[pytest.Item]) -> dict[str, Any]:
         "guarantees": [
             {
                 "name": name,
+                "kind": "guarantee",
                 "mechanisms": [
                     {"nodeid": nodeid, "controlled": flag}
                     for nodeid, flag in sorted(mechanisms.items())

@@ -361,6 +361,10 @@ class TestCdcMultiChangeWindowGeneric:
         )
         return cdc_config, write_config, load_config
 
+    @pytest.mark.guarantee(
+        "cdc.latest-change-per-key-wins",
+        control="order each key's changes oldest first",
+    )
     def test_reverse_order_updates_latest_watermark_wins(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -505,6 +509,10 @@ class TestCdcMultiChangeWindowGeneric:
         rows = {(r["id"], r["region"]): r["name"] for r in result.collect()}
         assert rows == {(1, "east"): "A2", (1, "west"): "B1"}
 
+    @pytest.mark.guarantee(
+        "cdc.latest-change-per-key-wins",
+        control="order each key's changes oldest first",
+    )
     def test_formatted_watermark_orders_multi_change_window(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -637,6 +645,10 @@ class TestCdcMultiChangeWindowCdf:
             f"ALTER TABLE delta.`{path}` SET TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true')"
         )
 
+    @pytest.mark.guarantee(
+        "cdc.latest-change-per-key-wins",
+        control="order each key's changes oldest first",
+    )
     def test_two_updates_one_key_merge_to_final_state(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:

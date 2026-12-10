@@ -1,8 +1,11 @@
 """The guarantees registry: names and metadata for guarantees and trusted assumptions.
 
-The registry (``guarantees.yaml`` beside this module) records identity only. What each
-guarantee promises is worded once, in ``docs/reference/guarantees.md``, under a heading whose
-explicit anchor is the entry's ``anchor``. Tests cite guarantees with
+The registry (``guarantees.yaml`` beside this module) records identity only. A guarantee's
+``relies_on`` names the trusted assumptions it holds only while they hold; platform behavior
+the engine works around (rather than depends on) is registered but not relied on.
+
+What each guarantee promises is worded once, in ``docs/reference/guarantees.md``, under a
+heading whose explicit anchor is the entry's ``anchor``. Tests cite guarantees with
 ``@pytest.mark.guarantee``; which tests guard what is derived from those markers.
 """
 

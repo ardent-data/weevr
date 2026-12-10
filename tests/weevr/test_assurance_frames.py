@@ -96,3 +96,18 @@ def test_unhashable_values_compare(spark: SparkSession) -> None:
         assert_frames_equal(
             spark.createDataFrame([(1, [2, 1], {"k": "v"})], schema), expected, mode="multiset"
         )
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_nan_equals_nan(spark: SparkSession, mode: Mode) -> None:
+    schema = "id long, x double"
+    rows = [(1, float("nan")), (2, 1.0)]
+    assert_frames_equal(
+        spark.createDataFrame(rows, schema), spark.createDataFrame(rows, schema), mode=mode
+    )
+    with pytest.raises(AssertionError):
+        assert_frames_equal(
+            spark.createDataFrame([(1, 0.0), (2, 1.0)], schema),
+            spark.createDataFrame(rows, schema),
+            mode=mode,
+        )
