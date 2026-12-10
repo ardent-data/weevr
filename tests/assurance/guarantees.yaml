@@ -1,0 +1,10 @@
+# Guarantees and trusted assumptions: names and metadata only.
+#
+# The wording of each entry lives once, in docs/reference/guarantees.md, under a heading
+# with the entry's anchor. Tests cite guarantees with @pytest.mark.guarantee("<name>").
+# Schema and checks: tests/assurance/registry.py.
+version: 1
+entries:
+  - name: merge.batch-match-keys-unique
+    kind: guarantee
+    anchor: merge-batch-match-keys-unique
