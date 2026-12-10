@@ -70,10 +70,12 @@ Merge targets are not affected.
 
 `cdc.latest-change-per-key-wins`
 
-Before merging, weevr reduces each change window to the latest state per key:
-the `delta_cdf` preset orders changes by commit version, and explicit mappings
-order by the watermark column. Ties at the same position resolve by operation
-precedence — a delete outranks an update, which outranks an insert.
+Before merging, weevr reduces each change window to the latest change per
+key: the `delta_cdf` preset orders changes by commit version, and explicit
+mappings order by the watermark column. When a delete and an update for a key
+share its latest position, the delete wins. A delete and an insert at the same
+position are a replacement instead
+([see below](#cdc-delete-then-insert-replaces)).
 
 ### A delete followed by an insert replaces the row {#cdc-delete-then-insert-replaces}
 
