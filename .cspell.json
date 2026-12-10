@@ -121,7 +121,9 @@
     "startswith",
     "streamingingestion",
     "todouble",
-    "datacollection"
+    "datacollection",
+    "multiset",
+    "derandomized"
   ],
   "ignorePaths": [
     "**/*.py",
