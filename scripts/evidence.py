@@ -37,6 +37,17 @@ Usage:
     python scripts/evidence.py lookup KEY --profile P [--fresh]
     python scripts/evidence.py record OUT FAMILY --profile P --run-url URL --sha SHA
         --event EVENT [--java V] [--runner-image I] [--extra NAME=VALUE ...]
+    python scripts/evidence.py plan [--java V] [--fresh]
+    python scripts/evidence.py run FAMILY
+
+``plan`` is the Spark Tests decision for a pull request or push: the suite's key and
+lookup (``suite_key``, ``suite_name``, ``reuse_url``, ``reuse_run_id``, ``reason``), the
+targeted matrix (``targeted_matrix``: JSON list of ``{"family", "key", "budget"}`` for each
+family with a mechanism whose evidence missed; stubs and the suite never appear), and
+``decisions`` (JSON list of ``{"family", "decision", "reason"}`` for the summary). If the
+scope declarations can't be read, it fails closed: the suite runs in full and the matrix
+is empty. ``run`` runs a declared family's command under ``uv run`` and exits with its
+status.
 
 ``key`` and ``record`` print ``key=<hex>`` and ``name=evidence-<hex>`` for
 ``$GITHUB_OUTPUT``. ``lookup`` prints ``reuse_url``, ``reuse_run_id`` and ``reason``
@@ -391,6 +402,97 @@ def lookup(
     return result
 
 
+def plan(
+    root: Path,
+    environment: Mapping[str, str | None],
+    repo: str,
+    repo_id: int,
+    *,
+    fresh: bool,
+    fetch: Fetch,
+    fetch_bytes: FetchBytes,
+    scopes_path: Path | None = None,
+) -> dict[str, str]:
+    """Decide suite reuse and the targeted matrix for one Spark Tests run; never raises."""
+
+    def find(key: str, profile: str) -> dict[str, str]:
+        return lookup(
+            key, repo, repo_id, profile=profile, fresh=fresh, fetch=fetch, fetch_bytes=fetch_bytes
+        )
+
+    out = {"suite_key": "", "suite_name": "", "reuse_url": "", "reuse_run_id": ""}
+    decisions: list[dict[str, str]] = []
+    matrix: list[dict[str, Any]] = []
+    try:
+        suite_key = key_parts(root, SUITE, "continuous", environment)["key"]
+    except Exception as exc:  # no key means a full run, never a failed job
+        suite = {"reuse_url": "", "reuse_run_id": "", "reason": f"lookup-error: {exc}"}
+    else:
+        out.update(suite_key=suite_key, suite_name=f"{RECORD_PREFIX}{suite_key}")
+        suite = find(suite_key, "continuous")
+    try:
+        module = scopes_module()
+        families = module.load_scopes(scopes_path or module.SCOPES_PATH).families
+    except Exception as exc:  # unreadable declarations: run everything we can't vouch for
+        cause = " ".join(str(exc).split()) or type(exc).__name__
+        suite = {"reuse_url": "", "reuse_run_id": "", "reason": f"lookup-error: {cause}"}
+        families = ()
+    out.update(suite)
+    decisions.append(
+        {
+            "family": SUITE,
+            "decision": "reused" if suite["reuse_url"] else "ran",
+            "reason": suite["reason"],
+        }
+    )
+    for family in families:
+        if family.whole_tree and family.name == SUITE:
+            continue
+        if family.is_stub:
+            decisions.append({"family": family.name, "decision": "stub", "reason": "stub"})
+            continue
+        if family.mechanism.runs_in is not None:
+            continue
+        try:
+            key = key_parts(root, family.name, "targeted", environment, scopes_path=scopes_path)[
+                "key"
+            ]
+        except Exception as exc:  # a family we can't key runs
+            matrix.append(
+                {"family": family.name, "key": "", "budget": family.mechanism.budget_minutes}
+            )
+            decisions.append(
+                {"family": family.name, "decision": "ran", "reason": f"lookup-error: {exc}"}
+            )
+            continue
+        found = find(key, "targeted")
+        if found["reuse_url"]:
+            decisions.append(
+                {
+                    "family": family.name,
+                    "decision": f"reused {found['reuse_url']}",
+                    "reason": found["reason"],
+                }
+            )
+        else:
+            matrix.append(
+                {"family": family.name, "key": key, "budget": family.mechanism.budget_minutes}
+            )
+            decisions.append({"family": family.name, "decision": "ran", "reason": found["reason"]})
+    out["targeted_matrix"] = json.dumps(matrix, separators=(",", ":"))
+    out["decisions"] = json.dumps(decisions, separators=(",", ":"))
+    return {k: " ".join(v.split()) for k, v in out.items()}
+
+
+def run_family(root: Path, name: str, scopes_path: Path | None = None) -> int:
+    """Run a declared family's command under ``uv run`` and return its exit status."""
+    module = scopes_module()
+    family = module.load_scopes(scopes_path or module.SCOPES_PATH).get(name)
+    if family.mechanism is None:
+        raise ValueError(f"family {name!r} is a stub: it has no mechanism to run")
+    return subprocess.run(["uv", "run", *family.mechanism.command], cwd=root).returncode
+
+
 def _gh_fetch_bytes(endpoint: str) -> bytes:
     result = subprocess.run(["gh", "api", endpoint], capture_output=True)
     if result.returncode != 0:
@@ -446,6 +548,11 @@ def _parser() -> argparse.ArgumentParser:
     for flag in ("--run-url", "--sha", "--event"):
         rec.add_argument(flag, required=True)
     rec.add_argument("--extra", action="append", default=[], metavar="NAME=VALUE")
+    decide = sub.add_parser("plan", help="decide suite reuse and the targeted matrix")
+    decide.add_argument("--java", default="17", help="Java version the workflow sets up")
+    decide.add_argument("--fresh", action="store_true", help="skip lookups; run everything")
+    run = sub.add_parser("run", help="run a declared family's command")
+    run.add_argument("family")
     return parser
 
 
@@ -453,6 +560,30 @@ def main(argv: list[str] | None = None) -> int:
     """Run the ``key``, ``lookup`` or ``record`` subcommand."""
     args = _parser().parse_args(argv)
     root: Path = args.root
+
+    if args.command == "plan":
+        try:
+            environment = environment_from_lock(root, java=args.java)
+        except Exception as exc:  # no environment identity: run everything
+            print(f"reason=lookup-error: {' '.join(str(exc).split())}")
+            print("targeted_matrix=[]")
+            return 0
+        decided = plan(
+            root,
+            environment,
+            os.environ.get("GITHUB_REPOSITORY", ""),
+            int(os.environ.get("GITHUB_REPOSITORY_ID") or 0),
+            fresh=args.fresh,
+            fetch=_gh_fetch,
+            fetch_bytes=_gh_fetch_bytes,
+            scopes_path=args.scopes,
+        )
+        for name, value in decided.items():
+            print(f"{name}={value}")
+        return 0
+
+    if args.command == "run":
+        return run_family(root, args.family, args.scopes)
 
     if args.command == "lookup":
         out = lookup(

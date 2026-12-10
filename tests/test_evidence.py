@@ -25,6 +25,7 @@ from evidence import (
     key_parts,
     lookup,
     make_body,
+    plan,
     read_record_body,
     select_record,
 )
@@ -637,3 +638,113 @@ def test_cli_record_writes_a_body_whose_key_it_prints(tree: Path) -> None:
     assert lines["name"] == f"{RECORD_PREFIX}{lines['key']}"
     assert body["environment"]["pyspark"] == "4.1.1"
     assert body["extra"] == {"coverage": "91.2"}
+
+
+# plan: the Spark Tests decision for one run.
+
+
+def _plan(tree: Path, artifacts=None, runs=None, *, fresh=False, scopes=None) -> dict[str, str]:
+    return plan(
+        tree,
+        ENV,
+        "o/r",
+        REPO_ID,
+        fresh=fresh,
+        fetch=_any_fetcher(artifacts or [], runs or []),
+        fetch_bytes=_key_zip_fetcher(),
+        scopes_path=scopes or tree / "scopes.yaml",
+    )
+
+
+_BODY_KEYS: dict[int, str] = {}
+
+
+def _any_fetcher(artifacts: list[dict], runs: list[dict]):
+    by_id = {r["id"]: r for r in runs}
+
+    def fetch(endpoint: str) -> dict:
+        if "/actions/artifacts?name=" in endpoint:
+            name = endpoint.split("name=")[1].split("&")[0]
+            return {"artifacts": [a for a in artifacts if a["name"] == name]}
+        return by_id[int(endpoint.rsplit("/", 1)[1])]
+
+    return fetch
+
+
+def _key_zip_fetcher():
+    def fetch_bytes(endpoint: str) -> bytes:
+        artifact_id = int(endpoint.split("/artifacts/")[1].split("/")[0])
+        return _zip(
+            {"schema": SCHEMA, "key": _BODY_KEYS[artifact_id], "sha": f"sha{artifact_id // 10}"}
+        )
+
+    return fetch_bytes
+
+
+def _record_for(key: str, run_id: int, path: str = WORKFLOW_PATH):
+    _BODY_KEYS[run_id * 10] = key
+    return _artifact(run_id, name=f"{RECORD_PREFIX}{key}"), _run(run_id, path=path)
+
+
+def test_plan_with_no_records_runs_the_suite_and_the_real_families(tree: Path) -> None:
+    out = _plan(tree)
+    assert out["reason"] == "no-record"
+    assert out["suite_name"] == f"{RECORD_PREFIX}{out['suite_key']}"
+    matrix = json.loads(out["targeted_matrix"])
+    assert [m["family"] for m in matrix] == ["writes"]
+    assert matrix[0]["budget"] == 5
+    decisions = {d["family"]: d["decision"] for d in json.loads(out["decisions"])}
+    assert decisions == {"suite": "ran", "writes": "ran", "later": "stub"}
+
+
+def test_plan_reuses_found_evidence(tree: Path) -> None:
+    suite_key = key_parts(tree, "suite", "continuous", ENV)["key"]
+    writes_key = _key(tree)
+    a1, r1 = _record_for(suite_key, 1)
+    a2, r2 = _record_for(writes_key, 2)
+    out = _plan(tree, [a1, a2], [r1, r2])
+    assert out["reason"] == "found"
+    assert out["reuse_run_id"] == "1"
+    assert json.loads(out["targeted_matrix"]) == []
+    decisions = {d["family"]: d["decision"] for d in json.loads(out["decisions"])}
+    assert decisions["writes"].startswith("reused ")
+
+
+def test_plan_fresh_runs_everything(tree: Path) -> None:
+    suite_key = key_parts(tree, "suite", "continuous", ENV)["key"]
+    a1, r1 = _record_for(suite_key, 1)
+    out = _plan(tree, [a1], [r1], fresh=True)
+    assert out["reason"] == "forced"
+    assert [m["family"] for m in json.loads(out["targeted_matrix"])] == ["writes"]
+
+
+def test_plan_fails_closed_on_unreadable_declarations(tree: Path) -> None:
+    suite_key = key_parts(tree, "suite", "continuous", ENV)["key"]
+    a1, r1 = _record_for(suite_key, 1)
+    bad = tree / "bad.yaml"
+    bad.write_text("version: 7\nfamilies: []\n")
+    out = _plan(tree, [a1], [r1], scopes=bad)
+    assert out["reuse_url"] == ""
+    assert out["reason"].startswith("lookup-error: ")
+    assert json.loads(out["targeted_matrix"]) == []
+
+
+def test_plan_on_the_real_declarations_has_an_empty_matrix() -> None:
+    root = Path(__file__).resolve().parents[1]
+    out = plan(
+        root,
+        ENV,
+        "o/r",
+        REPO_ID,
+        fresh=False,
+        fetch=_any_fetcher([], []),
+        fetch_bytes=_key_zip_fetcher(),
+    )
+    assert json.loads(out["targeted_matrix"]) == []
+    stubs = [d["family"] for d in json.loads(out["decisions"]) if d["decision"] == "stub"]
+    assert {"write-path", "protocol", "core-properties", "mutation"} == set(stubs)
+
+
+def test_plan_output_values_are_single_lines(tree: Path) -> None:
+    out = _plan(tree)
+    assert all("\n" not in value for value in out.values())
