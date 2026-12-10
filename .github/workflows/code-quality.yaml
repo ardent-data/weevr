@@ -65,6 +65,22 @@ jobs:
           uv run --no-sync interrogate packages/weevr-core/src/weevr/
           packages/weevr/src/weevr/ --fail-under 90
 
+      # Review aid: lists changes to the assurance assets (guarantee registry,
+      # markers, comparison modes, Hypothesis settings, strict xfails). It
+      # never fails the job.
+      - name: Assurance asset changes
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=50 origin "$BASE_REF"
+          {
+            echo "## Assurance asset changes"
+            echo
+            uv run --no-sync python scripts/assurance/asset_diff.py "origin/$BASE_REF"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Tests (fast)
         run: uv run --no-sync pytest -n auto
 
