@@ -1,0 +1,69 @@
+# Assurance scope declarations: which code each mechanism family covers, and its risk class.
+#
+# Schema and checks: scripts/assurance_scopes.py (tested by tests/assurance/test_scopes.py).
+# Every glob must match at least one tracked file: a glob that matches nothing is a typo, and a
+# typo silently narrows a scope. Globs are coarse on purpose; widening one is free, narrowing
+# one is reviewed (a too-narrow scope lets evidence be reused after covered code changed).
+#
+# A family without a mechanism is a stub: it sets the risk class of the code it covers but
+# never runs and never has evidence. A later change attaches its mechanism.
+#
+# A diff's risk class is the highest class among the families it touches; a changed
+# packages/** file that no family claims counts as semantic, any other unclaimed file as other.
+# The whole-tree suite claims nothing for classification.
+version: 1
+families:
+  # The existing test suite. On pull requests it runs in the Spark Tests workflow's own jobs,
+  # reused when every test input in the tree matches a passing run (scripts/input_fingerprint.py).
+  # The command is what milestone runs use.
+  - name: suite
+    risk_class: other
+    paths: ["**"]
+    mechanism:
+      runs_in: spark-tests
+      command: [pytest, -o, "addopts=", -m, "not install_smoke", -n, "2", -p, no:warnings]
+      version_paths: []
+      budget_minutes: 60
+
+  # Writers, merge, dimensions and SCD2, CDC, batch keys, hashing, drift, validation and
+  # quarantine, exports, and the Delta helpers they share.
+  - name: write-path
+    risk_class: data-integrity
+    paths:
+      - "packages/weevr/src/weevr/operations/**"
+      - "packages/weevr/src/weevr/delta.py"
+      - "packages/weevr/src/weevr/engine/target_identity.py"
+
+  # Watermarks and run state, and the executor and runner that sequence reads, writes and
+  # state updates.
+  - name: protocol
+    risk_class: data-integrity
+    paths:
+      - "packages/weevr/src/weevr/state/**"
+      - "packages/weevr-core/src/weevr/config/run_store.py"
+      - "packages/weevr/src/weevr/engine/executor.py"
+      - "packages/weevr/src/weevr/engine/runner.py"
+
+  # Spark-free semantics: config resolution and cascade, interpolation, the object model
+  # (keys included), the planner, and conditions.
+  - name: core-properties
+    risk_class: semantic
+    paths:
+      - "packages/weevr-core/src/weevr/config/**"
+      - "packages/weevr-core/src/weevr/model/**"
+      - "packages/weevr-core/src/weevr/engine/planner.py"
+      - "packages/weevr/src/weevr/engine/conditions.py"
+    exclude:
+      - "packages/weevr-core/src/weevr/config/run_store.py"
+
+  # Mutation scoring covers the data-integrity code: the union of those families' globs.
+  - name: mutation
+    risk_class: data-integrity
+    paths:
+      - "packages/weevr/src/weevr/operations/**"
+      - "packages/weevr/src/weevr/delta.py"
+      - "packages/weevr/src/weevr/engine/target_identity.py"
+      - "packages/weevr/src/weevr/state/**"
+      - "packages/weevr-core/src/weevr/config/run_store.py"
+      - "packages/weevr/src/weevr/engine/executor.py"
+      - "packages/weevr/src/weevr/engine/runner.py"

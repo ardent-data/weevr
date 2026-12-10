@@ -3,7 +3,7 @@
 
 The assurance assets are the files and lines that decide how strongly the
 tests verify the engine: the guarantee registry, ``guarantee`` markers and
-their ``control=`` text, comparison-mode choices, Hypothesis settings,
+their ``control=`` text, comparison-mode choices, Hypothesis settings, the scope declarations,
 anti-vacuity thresholds and strict xfails. A change to any of them can weaken
 verification without failing a test, so the listing makes it visible in review.
 
@@ -35,6 +35,7 @@ WATCHED_FILES: dict[str, tuple[str, ...]] = {
     "comparison-modes": ("tests/assurance/frames.py",),
     "hypothesis": ("tests/assurance/hypothesis_profiles.py",),
     "anti-vacuity": ("tests/assurance/vacuity.py",),
+    "scopes": ("tests/assurance/scopes.yaml", "scripts/assurance_scopes.py"),
     "asset-diff": ("scripts/assurance/asset_diff.py",),
 }
 
@@ -56,6 +57,7 @@ CLASSES = (
     "hypothesis",
     "anti-vacuity",
     "xfail",
+    "scopes",
     "asset-diff",
 )
 
