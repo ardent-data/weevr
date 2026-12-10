@@ -261,7 +261,8 @@ run's batch, so they need a batch that is the whole source:
 the batch holds only the changes, and every other row would be deleted
 or flagged on each run. A thread that combines them fails when its config
 loads with [C488](../reference/diagnostics.md#c488); set `load.mode: full`,
-or `on_no_match_source: ignore`.
+or `on_no_match_source: ignore`
+([guarantee](../reference/guarantees.md#merge-delete-needs-a-full-batch)).
 
 Merge is idempotent by match key -- rerunning with the same data produces
 the same target state.
@@ -429,7 +430,7 @@ updated.
 A stored version ahead of the source's latest version fails the run, since the
 source was recreated or restored and its history no longer holds that version.
 [Seed or reset the watermark](idempotency.md#seed-or-reset-a-watermark) to
-continue.
+continue ([guarantee](../reference/guarantees.md#cdc-stored-version-ahead-fails)).
 
 ```yaml
 load:
@@ -463,14 +464,15 @@ it, weevr would re-read the full history on every run.
 
 An explicit mapping reads a Delta source at one table version per run, as
 incremental watermark loads do, so the stored watermark matches the changes
-merged and a change committed during the run is merged by the next one.
+merged and a change committed during the run is merged by the next one
+([guarantee](../reference/guarantees.md#cdc-window-read-at-one-version)).
 
 Before merging, weevr reduces each change window to the latest state per
 key: the `delta_cdf` preset orders changes by commit version; explicit
 mappings order by the watermark column. Ties at the same position resolve
 by operation precedence — a delete outranks an update, which outranks an
 insert — so a key that changes many times between runs merges cleanly to
-its final state.
+its final state ([guarantee](../reference/guarantees.md#cdc-latest-change-per-key-wins)).
 
 A delete followed by an insert for the same key is a replacement: the key
 ends with the inserted row's values. That holds when the insert comes later
@@ -478,7 +480,7 @@ in the window (a row deleted and re-inserted between runs) and when both
 share a position. A Delta overwrite or `replaceWhere` emits a delete and an
 insert for every row it rewrites at one commit version, so a CDC target fed
 by an overwritten source keeps its rows. A replacement of a row the target
-holds counts as an update.
+holds counts as an update ([guarantee](../reference/guarantees.md#cdc-delete-then-insert-replaces)).
 
 An insert or update for a key the target doesn't hold yet inserts the row,
 so a key inserted and then updated in one window lands with its updated
@@ -490,7 +492,7 @@ With `on_delete: soft_delete`, a deleted row stays in the target with its
 flag set. When its key comes back, an insert or an update for it writes the
 change's values and clears the flag: to `soft_delete_active_value`, or to
 null when that isn't set. A delete for a row that is already soft-deleted
-leaves it as it is.
+leaves it as it is ([guarantee](../reference/guarantees.md#cdc-soft-deleted-key-comes-back)).
 
 The run's insert, update, and delete counts are the target rows the merge
 changed: a row brought back from a soft delete counts as an update, and a
@@ -503,11 +505,14 @@ cannot be placed in the sequence cannot be merged safely.
 
 Every change window needs non-null match keys: the merge matches keys with
 `=`, so a row with a null match key could never update or delete its row.
-A window with one fails before any of its rows are written. An insert-only
+A window with one fails before any of its rows are written
+([guarantee](../reference/guarantees.md#cdc-null-match-keys-fail)). An insert-only
 window that repeats a match key fails the same way. Replaying a window that was
 already merged changes nothing, since an insert for a key whose row is live
-is a no-op. That also means an insert carrying different values for a key
-whose row is live is skipped without an error.
+is a no-op
+([guarantee](../reference/guarantees.md#cdc-replayed-window-is-a-no-op)).
+That also means an insert carrying different values for a key whose row is
+live is skipped without an error.
 
 ### String-typed watermark columns (`watermark_format`)
 

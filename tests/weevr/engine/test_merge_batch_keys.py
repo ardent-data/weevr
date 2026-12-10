@@ -30,6 +30,10 @@ def _rows(spark: SparkSession, path: str) -> list[tuple]:
 
 
 class TestStandardMergeThread:
+    @pytest.mark.guarantee(
+        "merge.batch-match-keys-unique",
+        control="skip the match-key uniqueness check before a standard merge",
+    )
     def test_duplicate_match_key_batch_fails_the_thread(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:

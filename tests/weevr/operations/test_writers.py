@@ -288,6 +288,10 @@ class TestWriteTargetOverwrite:
         assert rows == 2
         assert spark.read.format("delta").load(path).count() == 2
 
+    @pytest.mark.guarantee(
+        "overwrite.replaces-the-target",
+        control="write the overwrite as an append",
+    )
     def test_overwrite_replaces_existing_table(
         self, spark: SparkSession, simple_df, tmp_delta_path
     ) -> None:

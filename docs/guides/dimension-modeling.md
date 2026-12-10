@@ -37,6 +37,10 @@ When `true`, the engine maintains row versions with SCD columns:
 - `_valid_to` — effective end timestamp (`9999-12-31` for current)
 - `_is_current` — boolean flag for the active row
 
+Each business key keeps exactly one current row, and closed rows stay as
+history ([one current row](../reference/guarantees.md#scd2-one-current-row-per-key),
+[history kept](../reference/guarantees.md#scd2-closed-rows-keep-history)).
+
 When `false` (default), the dimension uses standard merge:
 match on business key, update on change, insert new.
 

@@ -151,6 +151,50 @@ uv run pytest -m spark -n 2
 The first Spark run downloads the Delta 4.2 JARs; run it with `-n 1` once so
 parallel workers don't race the download.
 
+### Guarantees and the tests that guard them
+
+[Guarantees](reference/guarantees.md) lists what weevr promises about data.
+Each guarantee has a name, registered in `tests/assurance/guarantees.yaml`, and
+the tests that check it cite that name with a marker:
+
+```python
+@pytest.mark.guarantee("scd2.one-current-row-per-key")
+def test_changed_row_versioned(spark, tmp_delta_path): ...
+```
+
+A marker with an unregistered name stops the test run at collection. To add a
+guarantee, add its wording under an anchored heading on the guarantees page,
+its registry entry and its markers in the same pull request.
+
+A test counts as proof only once it has been seen failing. Break the behavior
+the guarantee describes (the smallest change that breaks it, not a crash), run
+the test and watch it fail, revert the break, then record what you broke:
+
+```python
+@pytest.mark.guarantee(
+    "scd2.one-current-row-per-key", control="leave the closed row flagged current"
+)
+```
+
+To see every guarantee, the tests that cite it, and which of them have a
+recorded control:
+
+```bash
+uv run python scripts/assurance/guarantee_index.py
+```
+
+Oracles that compare DataFrames name how strictly they compare with
+`assert_frames_equal(actual, expected, mode=...)` from `tests/assurance/frames.py`:
+`exact`, `multiset`, `multiset-values` or `set`. Property tests run under the
+derandomized `ci` Hypothesis profile unless `HYPOTHESIS_PROFILE` names another
+(`milestone`, `campaign`, `dev`). Decorate a property with
+`@requires_cases(...)` from `tests/assurance/vacuity.py` so it fails when it
+never reaches the inputs it exists for.
+
+Changes to these files and markers can weaken the tests without failing any of
+them, so each pull request's Code Quality summary lists them for review
+(`scripts/assurance/asset_diff.py`).
+
 ## Branching model
 
 Create feature branches from `main`. Never commit directly to `main`.

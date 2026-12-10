@@ -105,6 +105,10 @@ class TestWatermarkFirstRun:
 class TestWatermarkSecondRun:
     """Second-run behavior: prior state → filtered read."""
 
+    @pytest.mark.guarantee(
+        "watermark.reruns-do-not-duplicate",
+        control="make the watermark filter inclusive (>= instead of >)",
+    )
     def test_second_run_reads_only_new_rows(self, spark: SparkSession, tmp_delta_path) -> None:
         """Second run with HWM=20 only reads rows where ts > 20."""
         src = tmp_delta_path("wm_inc_src")
@@ -390,6 +394,10 @@ class TestWatermarkTypeRequiredEndToEnd:
         )
         return project, thread, target
 
+    @pytest.mark.guarantee(
+        "watermark.reruns-do-not-duplicate",
+        control="make the watermark filter inclusive (>= instead of >)",
+    )
     def test_reruns_over_unchanged_source_do_not_duplicate(
         self, spark: SparkSession, tmp_path
     ) -> None:

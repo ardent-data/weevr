@@ -12,6 +12,7 @@ pytestmark = pytest.mark.spark
 class TestRequireUniqueKeysIgnoringNulls:
     """``ignore_null_keys`` leaves rows with a null key column out of the check."""
 
+    @pytest.mark.guarantee("merge.batch-match-keys-unique")
     def test_duplicate_match_key_fails(self, spark: SparkSession) -> None:
         df = spark.createDataFrame([(1, "a"), (1, "b")], "id int, v string")
         with pytest.raises(ExecutionError) as exc_info:

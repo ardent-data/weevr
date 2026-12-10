@@ -75,6 +75,7 @@ markers = [
     "spark: marks tests that require PySpark and Delta Lake (deselected by default)",
     "install_smoke: builds wheels and installs into isolated venvs (deselected by default)",
     "default_sinks: runs keep the invocation's default telemetry sinks (off in other tests)",
+    "guarantee(*names, control=None): cites the registered guarantees a test guards (tests/assurance)",
 ]
 
 [tool.interrogate]

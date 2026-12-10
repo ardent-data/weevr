@@ -361,6 +361,10 @@ class TestCdcMultiChangeWindowGeneric:
         )
         return cdc_config, write_config, load_config
 
+    @pytest.mark.guarantee(
+        "cdc.latest-change-per-key-wins",
+        control="order each key's changes oldest first",
+    )
     def test_reverse_order_updates_latest_watermark_wins(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -407,6 +411,10 @@ class TestCdcMultiChangeWindowGeneric:
         result = spark.read.format("delta").load(tgt)
         assert {r["id"] for r in result.collect()} == {2}
 
+    @pytest.mark.guarantee(
+        "cdc.latest-change-per-key-wins",
+        control="reverse operation precedence at a tie",
+    )
     def test_watermark_tie_delete_wins(self, spark: SparkSession, tmp_delta_path) -> None:
         """Equal watermark values resolve by op precedence: delete is terminal."""
         tgt = tmp_delta_path("gen_tie_tgt")
@@ -501,6 +509,10 @@ class TestCdcMultiChangeWindowGeneric:
         rows = {(r["id"], r["region"]): r["name"] for r in result.collect()}
         assert rows == {(1, "east"): "A2", (1, "west"): "B1"}
 
+    @pytest.mark.guarantee(
+        "cdc.latest-change-per-key-wins",
+        control="order each key's changes oldest first",
+    )
     def test_formatted_watermark_orders_multi_change_window(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -633,6 +645,10 @@ class TestCdcMultiChangeWindowCdf:
             f"ALTER TABLE delta.`{path}` SET TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true')"
         )
 
+    @pytest.mark.guarantee(
+        "cdc.latest-change-per-key-wins",
+        control="order each key's changes oldest first",
+    )
     def test_two_updates_one_key_merge_to_final_state(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -710,6 +726,10 @@ class TestCdcMultiChangeWindowCdf:
         ids = {r["id"] for r in result.collect()}
         assert ids == {1}
 
+    @pytest.mark.guarantee(
+        "cdc.delete-then-insert-replaces",
+        control="drop the insert's priority over a delete at the same position",
+    )
     def test_same_commit_delete_and_insert_replace_the_row(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -756,6 +776,10 @@ class TestCdcMultiChangeWindowCdf:
         result = spark.read.format("delta").load(tgt)
         assert {r["id"]: r["name"] for r in result.collect()} == {1: "Alice", 7: "New"}
 
+    @pytest.mark.guarantee(
+        "cdc.delete-then-insert-replaces",
+        control="drop the insert's priority over a delete at the same position",
+    )
     def test_upstream_overwrite_keeps_every_row(self, spark: SparkSession, tmp_delta_path) -> None:
         """A CDC target fed by a CDF source that is overwritten ends with the source's rows."""
         src = tmp_delta_path("cdf_ow_src")
@@ -1662,6 +1686,10 @@ class TestCdfFirstRun:
         with pytest.raises(StateError, match="not-a-version"):
             execute_thread(spark, self._thread(src, tgt, store))
 
+    @pytest.mark.guarantee(
+        "cdc.stored-version-ahead-fails",
+        control="skip the stored-version-ahead check",
+    )
     def test_stored_version_ahead_of_the_source_fails(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -2233,6 +2261,7 @@ class TestCdcWindowPinnedToSnapshot:
         state = MetadataTableStore(store).read(spark, "t")
         return None if state is None else state.last_value
 
+    @pytest.mark.guarantee("cdc.window-read-at-one-version", control="read the CDC source unpinned")
     @pytest.mark.parametrize("metadata_query", ["true", "false"])
     @pytest.mark.parametrize("first_run", [True, False])
     def test_generic_cdc_hwm_pinned_to_applied_rows(
@@ -2302,6 +2331,10 @@ class TestCdcWindowPinnedToSnapshot:
         assert self._ids(spark, tgt) == [*expected, 9]
         assert self._stored(spark, store) == "90"
 
+    @pytest.mark.guarantee(
+        "cdc.window-read-at-one-version",
+        control="drop the change feed's ending version",
+    )
     def test_delta_cdf_window_pinned_to_stored_version(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
@@ -2366,6 +2399,7 @@ class TestCdcMatchKeyChecks:
     def _rows(spark: SparkSession, path: str) -> list[tuple]:
         return sorted(tuple(r) for r in spark.read.format("delta").load(path).collect())
 
+    @pytest.mark.guarantee("cdc.null-match-keys-fail", control="skip the non-null match key check")
     @pytest.mark.parametrize("op", ["I", "U", "D"])
     def test_null_match_key_fails_on_merge(
         self, spark: SparkSession, tmp_delta_path, op: str
@@ -2388,6 +2422,7 @@ class TestCdcMatchKeyChecks:
         assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
         assert self._rows(spark, tgt) == [(1, "a", 0)]
 
+    @pytest.mark.guarantee("cdc.null-match-keys-fail", control="skip the non-null match key check")
     def test_null_match_key_fails_on_first_write(self, spark: SparkSession, tmp_delta_path) -> None:
         tgt = tmp_delta_path("cdc_null_mk_first")
         cdc, load = self._generic(ordered=False)
@@ -2404,6 +2439,7 @@ class TestCdcMatchKeyChecks:
         assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
         assert not DeltaTable.isDeltaTable(spark, tgt)
 
+    @pytest.mark.guarantee("cdc.null-match-keys-fail", control="skip the non-null match key check")
     def test_null_match_key_fails_for_delta_cdf(self, spark: SparkSession, tmp_delta_path) -> None:
         tgt = tmp_delta_path("cdc_null_mk_cdf")
         create_delta_table(spark, tgt, [{"id": 1, "name": "a"}])
@@ -2517,6 +2553,10 @@ class TestCdcInsertOnlyContract:
         assert self._merge(spark, tgt, [(3, "c", "I")])["inserts"] == 1
         assert self._rows(spark, tgt) == [(1, "a"), (2, "b"), (3, "c")]
 
+    @pytest.mark.guarantee(
+        "cdc.replayed-window-is-a-no-op",
+        control="make the CDC merge condition never match",
+    )
     def test_replayed_window_is_a_no_op(self, spark: SparkSession, tmp_delta_path) -> None:
         """A retry after a committed run presents the same window again."""
         tgt = tmp_delta_path("io_replay")
@@ -2606,6 +2646,10 @@ class TestCdcSoftDeletedKeyComesBack:
     def _rows(spark: SparkSession, path: str) -> list[tuple]:
         return sorted(tuple(r) for r in spark.read.format("delta").load(path).collect())
 
+    @pytest.mark.guarantee(
+        "cdc.soft-deleted-key-comes-back",
+        control="drop the clause that revives a soft-deleted key on insert",
+    )
     @pytest.mark.parametrize("active", [False, None])
     def test_insert_revives_soft_deleted_key(
         self, spark: SparkSession, tmp_delta_path, active: bool | None
@@ -2617,6 +2661,7 @@ class TestCdcSoftDeletedKeyComesBack:
         assert self._rows(spark, tgt) == [(1, "A2", 3, active)]
         assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
 
+    @pytest.mark.guarantee("cdc.soft-deleted-key-comes-back")
     @pytest.mark.parametrize("active", [False, None])
     def test_update_revives_soft_deleted_key(
         self, spark: SparkSession, tmp_delta_path, active: bool | None
@@ -2628,6 +2673,10 @@ class TestCdcSoftDeletedKeyComesBack:
         assert self._rows(spark, tgt) == [(1, "A3", 3, active)]
         assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
 
+    @pytest.mark.guarantee(
+        "cdc.soft-deleted-key-comes-back",
+        control="drop the clause that revives a soft-deleted key on insert",
+    )
     def test_replayed_revive_window_is_a_no_op(self, spark: SparkSession, tmp_delta_path) -> None:
         tgt = tmp_delta_path("revive_replay")
         self._merge(spark, tgt, [(1, "A", "I", 1)], active=False)
@@ -2681,6 +2730,10 @@ class TestCdcSoftDeletedKeyComesBack:
             )
         assert self._rows(spark, tgt) == [(1, "A2", 3)]
 
+    @pytest.mark.guarantee(
+        "cdc.soft-deleted-key-comes-back",
+        control="drop the clause that revives a soft-deleted key on insert",
+    )
     def test_soft_deleted_key_comes_back_through_a_thread(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:

@@ -68,6 +68,23 @@ jobs:
       - name: Tests (fast)
         run: uv run --no-sync pytest -n auto
 
+      # Review aid: lists changes to the assurance assets (guarantee registry,
+      # markers, comparison modes, Hypothesis settings, strict xfails). It
+      # never fails the job. Keep it last: fetching the base deepens the
+      # shallow checkout, which history-dependent tests would then see.
+      - name: Assurance asset changes
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=50 origin "$BASE_REF"
+          {
+            echo "## Assurance asset changes"
+            echo
+            uv run --no-sync python scripts/assurance/asset_diff.py "origin/$BASE_REF"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # weevr-core's floor (3.12) sits below the workspace's (3.13), so the core
   # can't be checked through uv sync. Build its wheel, install it alone into
   # a fresh 3.12 environment (no engine wheel, no PySpark) and validate every
