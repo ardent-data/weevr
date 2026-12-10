@@ -145,3 +145,77 @@ rows in place: a new version closes only the current row, and
 A dimension merge compares business keys null-safely: a row whose business
 key is null, or partly null, matches its earlier version and is versioned like
 any other key.
+
+## Operational preconditions
+
+The guarantees above assume you run weevr this way. weevr does not enforce
+these preconditions; breaking one can break the guarantees that name it.
+
+### One run of a thread at a time {#runtime-no-overlapping-runs-of-a-thread}
+
+`runtime.no-overlapping-runs-of-a-thread`
+
+Don't start a thread while an earlier run of the same thread is still under
+way. Two overlapping runs read the same stored watermark, so both process the
+same window, and an append target receives it twice. Nothing in the state
+store prevents this. Relied on by
+[incremental reruns](#watermark-reruns-do-not-duplicate) and
+[failed-save recovery](#watermark-failed-save-recovers-from-commit).
+
+### Storage and driver clocks agree {#runtime-comparable-clocks}
+
+`runtime.comparable-clocks`
+
+Recovery after a failed state save compares the target commit's timestamp,
+set by the storage service, with the time the state store was last saved, set
+by the Spark driver. The two clocks must differ by less than the time between
+one run's state save and the next run's write. Normal clock synchronization
+keeps the difference far below that. Relied on by
+[failed-save recovery](#watermark-failed-save-recovers-from-commit).
+
+### The recorded watermark is in recent history {#state-stamp-within-history-window}
+
+`state.stamp-within-history-window`
+
+Recovery after a failed state save searches the target's latest 100 commits
+for the recorded watermark. If 100 or more commits land on the target between
+the failed save and the next run (other threads' state saves on a shared
+target, `OPTIMIZE`, other writers), the recorded value is not found and the
+stale stored value is used. Relied on by
+[failed-save recovery](#watermark-failed-save-recovers-from-commit).
+
+## Platform behavior weevr relies on
+
+Spark, Delta and Fabric behavior that weevr's design takes into account, with
+how it was established.
+
+### A Delta read is not pinned across actions {#delta-no-snapshot-pinning-across-actions}
+
+`delta.no-snapshot-pinning-across-actions`
+
+A Delta table read by path or name is resolved again by each Spark action, so
+two actions on the same DataFrame can see different table versions; caching
+does not pin it, and reading with a version does. This is why incremental and
+CDC loads read their window at one version
+([one-version reads](#cdc-window-read-at-one-version)). Observed on OSS Spark
+4.1.1 with Delta 4.2.0.
+
+### The Native Execution Engine can turn ANSI mode off {#nee-ansi-may-reset-during-planning}
+
+`nee.ansi-may-reset-during-planning`
+
+On Fabric Runtime 2.0 with the Native Execution Engine on, query planning can
+leave `spark.sql.ansi.enabled` off even when the session turned it on. weevr
+doesn't rely on ANSI mode, and records the setting at the start and end of
+each run so a change shows in the run's telemetry. Observed 2026-11-03.
+
+### Observed row counts on Delta writes {#nee-delta-write-observation-counts}
+
+`nee.delta-write-observation-counts`
+
+weevr's per-step row counts come from Spark observations. On Fabric Runtime
+2.0 with the Native Execution Engine on, an observation on a Delta write
+reports zero rows, without an error; with the Native Execution Engine off, it
+is correct. Treat per-step counts as unreliable on such runs (see
+[Observability](../guides/observability.md)). The rows written come from the
+Delta commit and are not affected. Observed 2026-12-04.

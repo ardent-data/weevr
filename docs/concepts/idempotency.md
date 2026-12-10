@@ -194,7 +194,9 @@ none, fails the config load with the required value.
 An incremental append records its new watermark in the Delta commit that
 writes the data. If saving the watermark to the state store fails after the
 write, the next run finds the newer value in the target's commit history
-(the latest 100 commits) and continues from it instead of re-appending the
+(the latest 100 commits;
+[precondition](../reference/guarantees.md#state-stamp-within-history-window))
+and continues from it instead of re-appending the
 same rows. A watermark you set in the store after that commit — a manual
 reset — takes precedence
 ([guarantee](../reference/guarantees.md#watermark-failed-save-recovers-from-commit)).

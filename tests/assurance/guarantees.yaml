@@ -17,9 +17,11 @@ entries:
   - name: watermark.reruns-do-not-duplicate
     kind: guarantee
     anchor: watermark-reruns-do-not-duplicate
+    relies_on: [runtime.no-overlapping-runs-of-a-thread]
   - name: watermark.failed-save-recovers-from-commit
     kind: guarantee
     anchor: watermark-failed-save-recovers-from-commit
+    relies_on: [runtime.comparable-clocks, state.stamp-within-history-window, runtime.no-overlapping-runs-of-a-thread]
   - name: watermark.unseeded-append-target-fails
     kind: guarantee
     anchor: watermark-unseeded-append-target-fails
@@ -53,3 +55,39 @@ entries:
   - name: dimension.null-business-keys-match
     kind: guarantee
     anchor: dimension-null-business-keys-match
+  - name: runtime.no-overlapping-runs-of-a-thread
+    kind: assumption
+    anchor: runtime-no-overlapping-runs-of-a-thread
+    trust_basis:
+      class: operational-precondition
+      evidence: "No lock or compare-and-set guards the state store; a test running a second run inside the first's read appends the window twice."
+  - name: runtime.comparable-clocks
+    kind: assumption
+    anchor: runtime-comparable-clocks
+    trust_basis:
+      class: operational-precondition
+      evidence: "Recovery compares the target commit timestamp (storage clock) with the stored save time (driver clock); a test with the driver clock 120 s ahead re-appends a window."
+  - name: state.stamp-within-history-window
+    kind: assumption
+    anchor: state-stamp-within-history-window
+    trust_basis:
+      class: documented
+      evidence: "docs/concepts/idempotency.md, Recovery after a failed state save: the latest 100 commits are searched."
+  - name: delta.no-snapshot-pinning-across-actions
+    kind: assumption
+    anchor: delta-no-snapshot-pinning-across-actions
+    trust_basis:
+      class: empirical
+      evidence: "Probe on OSS Spark 4.1.1 / Delta 4.2.0 (2026-11-28): a path read sees commits made between actions, persist does not pin it, versionAsOf does."
+  - name: nee.ansi-may-reset-during-planning
+    kind: assumption
+    anchor: nee-ansi-may-reset-during-planning
+    trust_basis:
+      class: empirical
+      evidence: "Fabric Runtime 2.0 probe (2026-11-03): with the Native Execution Engine on, query planning can leave spark.sql.ansi.enabled off."
+  - name: nee.delta-write-observation-counts
+    kind: assumption
+    anchor: nee-delta-write-observation-counts
+    trust_basis:
+      class: empirical
+      evidence: "Fabric Runtime 2.0 probe (2026-12-04): with the Native Execution Engine on, an Observation on a Delta write reports 0 rows and no error; correct with it off."
