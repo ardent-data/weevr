@@ -244,3 +244,51 @@ def unmatched_globs(scopes: Scopes, files: Iterable[str]) -> list[tuple[str, str
                 if not any(glob_matches(glob, p) for p in paths):
                     missing.append((family.name, field, glob))
     return missing
+
+
+RANK = {name: rank for rank, name in enumerate(reversed(RISK_CLASSES))}
+PRODUCT_PREFIX = "packages/"
+
+
+@dataclass(frozen=True)
+class Classification:
+    """What a set of changed paths touches: the families, the risk class, unclaimed code."""
+
+    risk_class: str
+    families: tuple[str, ...]
+    unclaimed_product: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the JSON shape printed by ``scripts/assurance/classify.py``."""
+        return {
+            "risk_class": self.risk_class,
+            "families": list(self.families),
+            "unclaimed_product": list(self.unclaimed_product),
+        }
+
+
+def classify_paths(scopes: Scopes, paths: Iterable[str]) -> Classification:
+    """Classify changed ``paths`` by the families that claim them.
+
+    The risk class is the highest class among the matched families. A product file
+    (under ``packages/``) that no family claims counts as ``semantic``, any other
+    unclaimed file as ``other``. A whole-tree family claims nothing here, so it neither
+    raises every change to its class nor hides unclaimed product files.
+    """
+    claiming = [f for f in scopes.families if not f.whole_tree]
+    matched: set[str] = set()
+    classes = {"other"}
+    unclaimed: list[str] = []
+    for path in sorted(set(paths)):
+        owners = [f for f in claiming if f.matches(path)]
+        if owners:
+            matched.update(f.name for f in owners)
+            classes.update(f.risk_class for f in owners)
+        elif path.startswith(PRODUCT_PREFIX):
+            unclaimed.append(path)
+            classes.add("semantic")
+    return Classification(
+        risk_class=max(classes, key=RANK.__getitem__),
+        families=tuple(f.name for f in claiming if f.name in matched),
+        unclaimed_product=tuple(unclaimed),
+    )
