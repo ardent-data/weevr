@@ -125,15 +125,17 @@ The development environment matches Fabric Runtime 2.0: Python 3.13, PySpark
 stack, and installs the `weevr-core` wheel alone on Python 3.12 to validate the
 examples. Runtime 1.3 is tested on the `1.x` branch.
 
-CI doesn't test the same inputs twice. The Spark Tests workflow fingerprints
-every file a test can read (`scripts/input_fingerprint.py`), and when an earlier
-run of the same fingerprint passed in the last 14 days, it reuses that run: the
-`spark-tests` check is green and its summary links the run it reused. A merge of
-an up-to-date pull request, and the release commit after it, usually reuse the
-pull request's run. A run is reused only when its record names the same
-fingerprint and the head commit of the run that wrote it; a record that doesn't
-match is skipped, and its reason is in the summary. To force a full run, start
-Spark Tests by hand with `fresh` set, from the Actions tab or with:
+CI doesn't test the same inputs twice. The Spark Tests workflow keys the suite
+on every file a test can read (`scripts/input_fingerprint.py`) and the locked
+Python, PySpark, Delta and Java versions, and when an earlier run with the same
+key passed in the last 14 days, it reuses that run: the `spark-tests` check is
+green and its summary links the run it reused. A merge of an up-to-date pull
+request, and the release commit after it, usually reuse the pull request's run.
+A run is reused only when its evidence record (`evidence-<key>`, written by
+`scripts/evidence.py`) names the same key and the head commit of the run that
+wrote it; a record that doesn't match is skipped, and its reason is in the
+summary. To force a full run, start Spark Tests by hand with `fresh` set, from
+the Actions tab or with:
 
 ```bash
 gh workflow run spark-tests.yaml -f fresh=true --ref <branch>
@@ -194,6 +196,43 @@ never reaches the inputs it exists for.
 Changes to these files and markers can weaken the tests without failing any of
 them, so each pull request's Code Quality summary lists them for review
 (`scripts/assurance/asset_diff.py`).
+
+### Assurance families and runs
+
+`tests/assurance/scopes.yaml` groups the checks into families. Each family
+declares the code it covers (globs), a risk class (`data-integrity`, `semantic`
+or `other`) and, once it has one, a mechanism: the command that runs its
+checks, the files that define them and a time budget. A family without a
+mechanism only classifies code. Every glob must match at least one tracked
+file, so a typo can't quietly narrow a scope.
+
+On a pull request, each family with a mechanism runs in the `targeted` job of
+Spark Tests when its own evidence misses (its files, its mechanism or the
+environment changed since a passing run) and is reused otherwise. To see which
+families and which risk class a change touches:
+
+```bash
+uv run python scripts/assurance/classify.py --diff origin/main
+```
+
+The slower runs are started by hand in the Assurance workflow:
+
+```bash
+# Every family, reusing milestone evidence from the last 90 days
+gh workflow run assurance.yaml -f profile=milestone
+# Before a release: run every family regardless of evidence
+gh workflow run assurance.yaml -f profile=milestone -f fresh=true
+# Randomized property tests under a recorded seed; never reused
+gh workflow run assurance.yaml -f profile=campaign
+```
+
+Each run publishes a report: every family's result and wall time, and the
+guarantee gaps (guarantees no test cites, citing tests with no recorded
+control, unverified assumptions) against `tests/assurance/gap-baseline.json`.
+A count above its baseline fails the run. Lower the baseline when a count
+drops; raising it weakens the tests and needs a maintainer's approval. The
+Code Quality summary lists changes to the scope declarations and the baseline
+with the other assurance assets.
 
 ## Branching model
 

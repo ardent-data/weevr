@@ -1,0 +1,263 @@
+name: Assurance
+
+# Started by hand only (no schedule yet). Two profiles:
+#
+# - milestone: every assurance family with a mechanism (the whole suite
+#   included, by its declared command), with Hypothesis property tests on
+#   their larger derandomized budget. A family whose milestone evidence
+#   (evidence-<key>, 90 days) matches is reused unless fresh is set; a
+#   release cut runs fresh. Passing families record milestone evidence.
+# - campaign: the same families with Hypothesis randomized under a recorded
+#   seed, hunting new counterexamples. Never reused, never recorded.
+#
+# Both publish a report: per family decision, result and wall time, and the
+# guarantee gaps against tests/assurance/gap-baseline.json. A gap count above
+# its baseline fails the run. Families and their commands come from
+# tests/assurance/scopes.yaml.
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Assurance profile
+        type: choice
+        options:
+          - milestone
+          - campaign
+        default: milestone
+      fresh:
+        description: Ignore milestone evidence and run every family (release cut)
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.profile }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      decisions: ${{ steps.plan.outputs.decisions }}
+      seed: ${{ steps.seed.outputs.seed }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version-file: ".tool-versions"
+
+      # A campaign's seed is chosen once so every family runs under it and a
+      # failure can be replayed with --hypothesis-seed.
+      - name: Choose the campaign seed
+        id: seed
+        if: inputs.profile == 'campaign'
+        run: echo "seed=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')" >> "$GITHUB_OUTPUT"
+
+      - name: Decide what to run
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROFILE: ${{ inputs.profile }}
+          FRESH: ${{ inputs.fresh }}
+        run: |
+          args=(--profile "$PROFILE" --java 17 --runner-image "$ImageOS/$ImageVersion")
+          if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
+          # pyyaml: match uv.lock (tests/test_workflow_pins.py checks it).
+          uv run --no-project --with pyyaml==6.0.4 \
+            python scripts/evidence.py assurance-plan "${args[@]}" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    if: needs.plan.outputs.matrix != '' && needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.target.budget }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: run (${{ matrix.target.family }})
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: ".python-version"
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version-file: ".tool-versions"
+          enable-cache: true
+
+      - name: Sync (locked)
+        run: uv sync --locked --dev
+
+      - name: Cache Ivy (Delta JARs)
+        uses: actions/cache@v6
+        with:
+          path: ~/.ivy2.5.2
+          key: ivy2.5.2-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: ivy2.5.2-${{ runner.os }}-
+
+      - name: Resolve Delta JARs
+        run: >-
+          uv run python -c "from delta import configure_spark_with_delta_pip;
+          from pyspark.sql import SparkSession;
+          configure_spark_with_delta_pip(SparkSession.builder.master('local[1]')).getOrCreate().stop()"
+
+      - name: Run the family's checks
+        id: checks
+        env:
+          FAMILY: ${{ matrix.target.family }}
+          HYPOTHESIS_PROFILE: ${{ inputs.profile }}
+          SEED: ${{ needs.plan.outputs.seed }}
+        run: |
+          extra=()
+          if [ -n "$SEED" ]; then extra+=(-- "--hypothesis-seed=$SEED"); fi
+          start=$(date +%s)
+          set +e
+          uv run python scripts/evidence.py run "$FAMILY" "${extra[@]}"
+          status=$?
+          set -e
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      # Milestone passes only. The record holds the key parts the plan
+      # computed (this checkout now has files the run created). The plan job
+      # keyed the runner image it ran on; if this leg landed on another image,
+      # nothing is recorded (a warning: the checks themselves passed).
+      - name: Write the evidence record
+        id: record
+        if: inputs.profile == 'milestone'
+        env:
+          FAMILY: ${{ matrix.target.family }}
+          PARTS: ${{ toJSON(matrix.target.parts) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          planned=$(echo "$PARTS" | jq -r .environment.runner_image)
+          if [ "$planned" != "$ImageOS/$ImageVersion" ]; then
+            echo "::warning::$FAMILY ran on $ImageOS/$ImageVersion, planned on $planned; not recorded"
+            exit 0
+          fi
+          python3 scripts/evidence.py record evidence.json "$FAMILY" \
+            --profile milestone --parts "$PARTS" --run-url "$RUN_URL" --sha "$SHA" \
+            --event "$EVENT" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the evidence record
+        if: steps.record.outputs.name != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: evidence.json
+          retention-days: 90
+
+      - name: Write the family result
+        if: ${{ !cancelled() }}
+        env:
+          FAMILY: ${{ matrix.target.family }}
+          OUTCOME: ${{ steps.checks.outcome }}
+          SECONDS_TAKEN: ${{ steps.checks.outputs.seconds }}
+          KEY: ${{ steps.record.outputs.key || matrix.target.key }}
+        run: |
+          result=fail
+          if [ "$OUTCOME" = "success" ]; then result=pass; fi
+          jq -n --arg family "$FAMILY" --arg result "$result" --arg key "$KEY" \
+            --argjson seconds "${SECONDS_TAKEN:-null}" \
+            '{family: $family, decision: "ran", result: $result, seconds: $seconds, key: $key}' \
+            > "result-$FAMILY.json"
+
+      - name: Upload the family result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: result-${{ matrix.target.family }}
+          path: result-${{ matrix.target.family }}.json
+          retention-days: 90
+
+  report:
+    needs: [plan, run]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: ".python-version"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version-file: ".tool-versions"
+          enable-cache: true
+
+      # The guarantee index comes from a collect-only pass, which imports the
+      # test modules and so needs the project environment.
+      - name: Sync (locked)
+        run: uv sync --locked --dev
+
+      - name: Download the family results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: result-*
+          merge-multiple: true
+          path: results
+
+      # The report merges the plan's decisions with the result files: a reused
+      # family has none and is reported as reused; a family that ran but left
+      # none (timed out, cancelled) is reported as missing and fails the run.
+      - name: Write the report
+        env:
+          PROFILE: ${{ inputs.profile }}
+          FRESH: ${{ inputs.fresh }}
+          SEED: ${{ needs.plan.outputs.seed }}
+          DECISIONS: ${{ needs.plan.outputs.decisions }}
+        run: |
+          mkdir -p results
+          uv run python scripts/assurance/guarantee_index.py --json > index.json
+          echo "${DECISIONS:-[]}" > decisions.json
+          args=(--index index.json --decisions decisions.json --results-dir results
+                --profile "$PROFILE" --json-out assurance-report.json --markdown-out summary.md)
+          if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
+          if [ -n "$SEED" ]; then args+=(--seed "$SEED"); fi
+          set +e
+          python3 scripts/assurance/report.py "${args[@]}"
+          status=$?
+          set -e
+          if [ -f summary.md ]; then cat summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
+
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: assurance-report
+          path: assurance-report.json
+          retention-days: 90

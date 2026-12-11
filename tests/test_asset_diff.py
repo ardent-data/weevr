@@ -79,6 +79,20 @@ def test_registry_change(repo: Path) -> None:
     assert any(i["change"] == "removed" and i["line"] == 1 for i in items)
 
 
+def test_scope_declaration_change(repo: Path) -> None:
+    _write(repo, "tests/assurance/scopes.yaml", "version: 1\nfamilies: []\n")
+    _commit(repo)
+    items = _listing(repo)["scopes"]
+    assert {i["path"] for i in items} == {"tests/assurance/scopes.yaml"}
+
+
+def test_gap_baseline_change(repo: Path) -> None:
+    _write(repo, "tests/assurance/gap-baseline.json", '{"version": 1}\n')
+    _commit(repo)
+    items = _listing(repo)["gap-baseline"]
+    assert {i["path"] for i in items} == {"tests/assurance/gap-baseline.json"}
+
+
 def test_markers_include_control_text(repo: Path) -> None:
     _write(
         repo,

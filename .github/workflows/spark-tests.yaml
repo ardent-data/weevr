@@ -41,11 +41,16 @@ permissions:
 # on the 1.x branch.
 #
 # A run whose test inputs match an earlier passing run reuses it instead of
-# testing again. The fingerprint job hashes the inputs
-# (scripts/input_fingerprint.py) and looks for a trusted spark-pass-<fingerprint>
-# record (scripts/spark_reuse.py). When it finds one, the test jobs are skipped
-# and the spark-tests gate reports success with a link to the run it reused.
-# Otherwise everything runs as before, and a passing gate writes the record.
+# testing again. The fingerprint job keys the suite on every test input in the
+# tree (scripts/input_fingerprint.py) and the environment, and looks for a
+# trusted evidence-<key> record (scripts/evidence.py). When it finds one, the
+# test jobs are skipped and the spark-tests gate reports success with a link to
+# the run it reused. Otherwise everything runs, and a passing gate writes the
+# record.
+#
+# The same job reads the assurance scope declarations (tests/assurance/scopes.yaml)
+# and lists, in targeted_matrix, each family with a mechanism whose own evidence
+# missed. The targeted job runs those families; stub families never run.
 jobs:
   fingerprint:
     runs-on: ubuntu-latest
@@ -53,38 +58,42 @@ jobs:
       contents: read
       actions: read
     outputs:
-      fingerprint: ${{ steps.fp.outputs.fingerprint }}
-      reuse_url: ${{ steps.lookup.outputs.reuse_url }}
-      reuse_run_id: ${{ steps.lookup.outputs.reuse_run_id }}
-      reason: ${{ steps.lookup.outputs.reason }}
+      suite_key: ${{ steps.plan.outputs.suite_key }}
+      suite_name: ${{ steps.plan.outputs.suite_name }}
+      suite_parts: ${{ steps.plan.outputs.suite_parts }}
+      reuse_url: ${{ steps.plan.outputs.reuse_url }}
+      reuse_run_id: ${{ steps.plan.outputs.reuse_run_id }}
+      reason: ${{ steps.plan.outputs.reason }}
+      targeted_matrix: ${{ steps.plan.outputs.targeted_matrix }}
+      decisions: ${{ steps.plan.outputs.decisions }}
 
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      # Standard library only, so the runner's python3 is enough. A failure
-      # leaves the fingerprint empty, which the lookup reports as a
-      # lookup-error: the run goes full rather than failing.
-      - name: Fingerprint the test inputs
-        id: fp
-        run: |
-          if fp=$(python3 scripts/input_fingerprint.py --explain); then
-            echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
-          else
-            echo "fingerprint=" >> "$GITHUB_OUTPUT"
-          fi
+      # The plan needs PyYAML for the scope declarations and nothing else, so
+      # it runs without syncing the project environment.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version-file: ".tool-versions"
 
-      - name: Look for a passing run of the same inputs
-        id: lookup
+      # Prints the inputs it hashed (stderr), then the decisions. A failure
+      # leaves the outputs empty: the suite runs in full and nothing targeted
+      # runs, rather than the job failing.
+      - name: Decide what to run
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          FINGERPRINT: ${{ steps.fp.outputs.fingerprint }}
           FRESH: ${{ inputs.fresh }}
         run: |
+          python3 scripts/input_fingerprint.py --explain > /dev/null || true
           args=()
           if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
-          python3 scripts/spark_reuse.py lookup "$FINGERPRINT" "${args[@]}" >> "$GITHUB_OUTPUT"
+          # pyyaml: match uv.lock (tests/test_workflow_pins.py checks it).
+          uv run --no-project --with pyyaml==6.0.4 \
+            python scripts/evidence.py plan --java 17 "${args[@]}" >> "$GITHUB_OUTPUT" || true
 
   spark-suite:
     needs: fingerprint
@@ -189,8 +198,96 @@ jobs:
           path: .coverage.fast
           include-hidden-files: true
 
+  # One job per family the plan listed: the families with a mechanism whose
+  # evidence missed. Skipped when the list is empty. Each passing family
+  # records evidence-<key> so a later run of the same inputs reuses it.
+  targeted:
+    needs: fingerprint
+    if: needs.fingerprint.outputs.targeted_matrix != '' && needs.fingerprint.outputs.targeted_matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.target.budget }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.fingerprint.outputs.targeted_matrix) }}
+    name: targeted (${{ matrix.target.family }})
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: ".python-version"
+
+      # Same setup as the suite job, so the environment the record names
+      # (read from the lock) is the one that ran.
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version-file: ".tool-versions"
+          enable-cache: true
+
+      - name: Sync (locked)
+        run: uv sync --locked --dev
+
+      - name: Cache Ivy (Delta JARs)
+        uses: actions/cache@v6
+        with:
+          path: ~/.ivy2.5.2
+          key: ivy2.5.2-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: ivy2.5.2-${{ runner.os }}-
+
+      - name: Resolve Delta JARs
+        run: >-
+          uv run python -c "from delta import configure_spark_with_delta_pip;
+          from pyspark.sql import SparkSession;
+          configure_spark_with_delta_pip(SparkSession.builder.master('local[1]')).getOrCreate().stop()"
+
+      - name: Run the family's checks
+        env:
+          FAMILY: ${{ matrix.target.family }}
+          HYPOTHESIS_PROFILE: ci
+        run: uv run python scripts/evidence.py run "$FAMILY"
+
+      # Fork PRs don't record (the lookup wouldn't trust their record anyway).
+      # The record holds the key parts the plan computed: this checkout now has
+      # files the run created, which would change a recomputed scope.
+      - name: Write the evidence record
+        id: record
+        if: >-
+          matrix.target.key != '' && (
+          github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          FAMILY: ${{ matrix.target.family }}
+          PARTS: ${{ toJSON(matrix.target.parts) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 scripts/evidence.py record evidence.json "$FAMILY" \
+            --profile targeted --parts "$PARTS" --run-url "$RUN_URL" --sha "$SHA" \
+            --event "$EVENT" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the evidence record
+        if: steps.record.outputs.name != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: evidence.json
+          retention-days: 14
+
   spark-tests:
-    needs: [fingerprint, spark-suite, fast-coverage]
+    needs: [fingerprint, spark-suite, fast-coverage, targeted]
     # Run even when a test job fails, so a failure reports here as a failed
     # gate rather than a skipped one; skip only when the run is cancelled.
     # On reuse the test jobs are skipped on purpose and aren't checked.
@@ -201,16 +298,21 @@ jobs:
       actions: read
 
     steps:
-      - name: Report the reuse decision
+      - name: Report the reuse decisions
         env:
-          FINGERPRINT: ${{ needs.fingerprint.outputs.fingerprint }}
+          SUITE_KEY: ${{ needs.fingerprint.outputs.suite_key }}
           REASON: ${{ needs.fingerprint.outputs.reason }}
+          DECISIONS: ${{ needs.fingerprint.outputs.decisions }}
         run: |
           {
             echo "### Spark Tests"
             echo ""
-            echo "- fingerprint: \`${FINGERPRINT:-none}\`"
+            echo "- suite key: \`${SUITE_KEY:-none}\`"
             echo "- reason: ${REASON:-fingerprint job failed}"
+            echo ""
+            echo "| family | decision | reason |"
+            echo "|---|---|---|"
+            echo "${DECISIONS:-[]}" | jq -r '.[] | "| \(.family) | \(.decision) | \(.reason) |"'
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Reuse: fetch the record the earlier run wrote and report it. The
@@ -219,7 +321,7 @@ jobs:
         if: needs.fingerprint.outputs.reuse_url != ''
         uses: actions/download-artifact@v8
         with:
-          name: spark-pass-${{ needs.fingerprint.outputs.fingerprint }}
+          name: ${{ needs.fingerprint.outputs.suite_name }}
           run-id: ${{ needs.fingerprint.outputs.reuse_run_id }}
           github-token: ${{ github.token }}
           path: reused
@@ -231,19 +333,21 @@ jobs:
         run: |
           {
             echo "- reused: $REUSE_URL"
-            echo "- source sha: $(jq -r .sha reused/spark-pass.json)"
-            echo "- source event: $(jq -r .event reused/spark-pass.json)"
-            echo "- coverage gate: reused ($(jq -r .coverage reused/spark-pass.json)%)"
+            echo "- source sha: $(jq -r .sha reused/evidence.json)"
+            echo "- source event: $(jq -r .event reused/evidence.json)"
+            echo "- coverage gate: reused ($(jq -r .extra.coverage reused/evidence.json)%)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require every test job to pass
         if: >-
-          needs.fingerprint.outputs.reuse_url == '' && (
+          (needs.fingerprint.outputs.reuse_url == '' && (
           needs.spark-suite.result != 'success' ||
-          needs.fast-coverage.result != 'success')
+          needs.fast-coverage.result != 'success')) ||
+          (needs.targeted.result != 'success' && needs.targeted.result != 'skipped')
         run: |
           echo "spark-suite: ${{ needs.spark-suite.result }}"
           echo "fast-coverage: ${{ needs.fast-coverage.result }}"
+          echo "targeted: ${{ needs.targeted.result }}"
           exit 1
 
       # Sources are needed for the report; both test jobs checked out to the
@@ -279,17 +383,19 @@ jobs:
 
       # Record the pass so later runs of the same inputs can reuse it. Fork
       # PRs don't record (the lookup wouldn't trust their record anyway), and
-      # nothing is recorded without a fingerprint. Records expire after 14
-      # days, which bounds drift in the runner image and floating actions.
-      - name: Write the reuse record
+      # nothing is recorded without a key. Records expire after 14 days, which
+      # bounds drift in the runner image and floating actions. The record holds
+      # the key parts the plan computed: this job's checkout now has downloaded
+      # coverage data, which would change a recomputed scope.
+      - name: Write the evidence record
         id: record
         if: >-
           needs.fingerprint.outputs.reuse_url == '' &&
-          needs.fingerprint.outputs.fingerprint != '' &&
+          needs.fingerprint.outputs.suite_parts != '' &&
           (github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository)
         env:
-          FINGERPRINT: ${{ needs.fingerprint.outputs.fingerprint }}
+          SUITE_PARTS: ${{ needs.fingerprint.outputs.suite_parts }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           # The run's head SHA (a PR's head, not the merge commit GitHub tests),
           # so a later lookup can match the record to the run that wrote it.
@@ -297,15 +403,15 @@ jobs:
           EVENT: ${{ github.event_name }}
           COVERAGE: ${{ steps.coverage.outputs.total }}
         run: |
-          python3 scripts/spark_reuse.py record spark-pass.json \
-            --fingerprint "$FINGERPRINT" --run-url "$RUN_URL" --sha "$SHA" \
-            --event "$EVENT" --coverage "$COVERAGE"
-          echo "- recorded: \`spark-pass-$FINGERPRINT\` (14 days)" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/evidence.py record evidence.json suite \
+            --profile continuous --parts "$SUITE_PARTS" --run-url "$RUN_URL" --sha "$SHA" \
+            --event "$EVENT" --extra "coverage=$COVERAGE" >> "$GITHUB_OUTPUT"
+          echo "- recorded: \`evidence-$(jq -r .key evidence.json)\` (14 days)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the reuse record
-        if: steps.record.outcome == 'success'
+      - name: Upload the evidence record
+        if: steps.record.outputs.name != ''
         uses: actions/upload-artifact@v7
         with:
-          name: spark-pass-${{ needs.fingerprint.outputs.fingerprint }}
-          path: spark-pass.json
+          name: ${{ steps.record.outputs.name }}
+          path: evidence.json
           retention-days: 14
