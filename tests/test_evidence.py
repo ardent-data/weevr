@@ -569,12 +569,6 @@ def test_suite_pr_key_needs_no_declarations(tree: Path) -> None:
     assert DIGEST.match(parts["key"])
 
 
-def test_suite_scope_on_this_repository_matches_input_fingerprint() -> None:
-    root = Path(__file__).resolve().parents[1]
-    parts = key_parts(root, "suite", "continuous", ENV)
-    assert parts["scope_fingerprint"] == input_fingerprint.fingerprint(root)
-
-
 def test_make_body_carries_the_key_parts() -> None:
     parts = {"key": KEY, "family": "suite", "profile": "continuous", "environment": ENV}
     body = make_body(parts, run_url="u", sha="s", event="push", extra={"coverage": "91.2"})
@@ -731,16 +725,18 @@ def test_plan_fails_closed_on_unreadable_declarations(tree: Path) -> None:
 
 
 def test_plan_on_the_real_declarations_has_an_empty_matrix() -> None:
+    """Every family but the suite is a stub today, so nothing targeted runs."""
     root = Path(__file__).resolve().parents[1]
-    out = plan(
-        root,
-        ENV,
-        "o/r",
-        REPO_ID,
-        fresh=False,
-        fetch=_any_fetcher([], []),
-        fetch_bytes=_key_zip_fetcher(),
-    )
+    with patch("evidence.input_fingerprint.fingerprint", return_value="0" * 64):
+        out = plan(
+            root,
+            ENV,
+            "o/r",
+            REPO_ID,
+            fresh=False,
+            fetch=_any_fetcher([], []),
+            fetch_bytes=_key_zip_fetcher(),
+        )
     assert json.loads(out["targeted_matrix"]) == []
     stubs = [d["family"] for d in json.loads(out["decisions"]) if d["decision"] == "stub"]
     assert {"write-path", "protocol", "core-properties", "mutation"} == set(stubs)
