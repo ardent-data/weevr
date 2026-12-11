@@ -222,8 +222,9 @@ jobs:
           merge-multiple: true
           path: results
 
-      # Families the plan reused have no result file; they are reported from
-      # the plan's decisions. Families with a result file report what ran.
+      # The report merges the plan's decisions with the result files: a reused
+      # family has none and is reported as reused; a family that ran but left
+      # none (timed out, cancelled) is reported as missing and fails the run.
       - name: Write the report
         env:
           PROFILE: ${{ inputs.profile }}
@@ -231,27 +232,18 @@ jobs:
           SEED: ${{ needs.plan.outputs.seed }}
           DECISIONS: ${{ needs.plan.outputs.decisions }}
         run: |
-          shopt -s nullglob
-          files=(results/*.json)
+          mkdir -p results
           uv run python scripts/assurance/guarantee_index.py --json > index.json
-          # With no result files, jq reads the empty stdin as an empty list.
-          jq -s --argjson decisions "${DECISIONS:-[]}" '
-            (map({(.family): .}) | add // {}) as $ran
-            | {families: [
-                $decisions[]
-                | select(.decision != "stub")
-                | $ran[.family] // {family: .family, decision: .decision, result: "reused",
-                                    seconds: null, key: ""}
-              ]}' "${files[@]}" < /dev/null > results.json
-          args=(--index index.json --results results.json --profile "$PROFILE"
-                --json-out assurance-report.json --markdown-out summary.md)
+          echo "${DECISIONS:-[]}" > decisions.json
+          args=(--index index.json --decisions decisions.json --results-dir results
+                --profile "$PROFILE" --json-out assurance-report.json --markdown-out summary.md)
           if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
           if [ -n "$SEED" ]; then args+=(--seed "$SEED"); fi
           set +e
           python3 scripts/assurance/report.py "${args[@]}"
           status=$?
           set -e
-          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -f summary.md ]; then cat summary.md >> "$GITHUB_STEP_SUMMARY"; fi
           exit "$status"
 
       - name: Upload the report
