@@ -89,7 +89,7 @@ from typing import TYPE_CHECKING, Any
 import input_fingerprint
 
 if TYPE_CHECKING:  # the loader needs PyYAML; import it only to type-check
-    from assurance_scopes import Family
+    import assurance_scopes
 
 SCHEMA = 1
 RECORD_PREFIX = "evidence-"
@@ -134,7 +134,7 @@ def scopes_module() -> ModuleType:
     return assurance_scopes
 
 
-def scope_fingerprint(root: Path, family: Family | None = None) -> str:
+def scope_fingerprint(root: Path, family: assurance_scopes.Family | None = None) -> str:
     """Hash a family's files as ``input_fingerprint.py`` hashes the tree.
 
     ``None`` or a whole-tree family gives the whole-tree fingerprint itself.
@@ -144,7 +144,7 @@ def scope_fingerprint(root: Path, family: Family | None = None) -> str:
     return input_fingerprint.explain(root, select=family.matches).digest
 
 
-def mechanism_version(root: Path, family: Family | None, profile: str) -> str:
+def mechanism_version(root: Path, family: assurance_scopes.Family | None, profile: str) -> str:
     """Hash what runs a family's checks for ``profile``.
 
     The suite on pull requests and pushes is run by the Spark Tests workflow, which the
@@ -221,7 +221,7 @@ def evidence_key(
     return _sha256(_canonical(parts))
 
 
-def _family(name: str, scopes_path: Path | None) -> Family | None:
+def _family(name: str, scopes_path: Path | None) -> assurance_scopes.Family | None:
     """The declared family ``name``; ``None`` for the suite when no file is given."""
     if name == SUITE and scopes_path is None:
         return None
@@ -240,7 +240,7 @@ def key_parts(
     environment: Mapping[str, str | None],
     *,
     scopes_path: Path | None = None,
-    declared: Family | None = None,
+    declared: assurance_scopes.Family | None = None,
 ) -> dict[str, Any]:
     """Compute a family's key and the parts it hashes.
 
@@ -411,7 +411,7 @@ def lookup(
 
 
 def _decide(
-    family: Family, key: str, found: Mapping[str, str]
+    family: assurance_scopes.Family, key: str, found: Mapping[str, str]
 ) -> tuple[dict[str, Any] | None, dict[str, str]]:
     """A family's matrix entry (None when reused) and its decision row, from its lookup."""
     assert family.mechanism is not None  # callers skip stubs
@@ -422,7 +422,7 @@ def _decide(
     return entry, {"family": family.name, "decision": "ran", "reason": found["reason"]}
 
 
-def _stub_row(family: Family) -> dict[str, str]:
+def _stub_row(family: assurance_scopes.Family) -> dict[str, str]:
     return {"family": family.name, "decision": "stub", "reason": "stub"}
 
 
