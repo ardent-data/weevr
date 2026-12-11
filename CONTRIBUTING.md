@@ -114,14 +114,15 @@ uv run pytest -m spark -n 2
 
 Runtime 1.3 is tested on the `1.x` branch.
 
-CI doesn't test the same inputs twice. The Spark Tests workflow fingerprints every file a test
-can read (`scripts/input_fingerprint.py`), and when an earlier run of the same fingerprint passed in
-the last 14 days, it reuses that run: the `spark-tests` check is green and its summary links the
-run it reused. A merge of an up-to-date pull request, and the release commit after it, usually
-reuse the pull request's run. A run is reused only when its record names the same fingerprint and
-the head commit of the run that wrote it; a record that doesn't match is skipped, and its reason
-is in the summary. To force a full run, start Spark Tests by hand with `fresh` set, from the
-Actions tab or with:
+CI doesn't test the same inputs twice. The Spark Tests workflow keys the suite on every file a test
+can read (`scripts/input_fingerprint.py`) and the locked Python, PySpark, Delta and Java versions,
+and when an earlier run with the same key passed in the last 14 days, it reuses that run: the
+`spark-tests` check is green and its summary links the run it reused. A merge of an up-to-date pull
+request, and the release commit after it, usually reuse the pull request's run. A run is reused only
+when its evidence record (`evidence-<key>`, written by `scripts/evidence.py`) names the same key and
+the head commit of the run that wrote it; a record that doesn't match is skipped, and its reason is
+in the summary. To force a full run, start Spark Tests by hand with `fresh` set, from the Actions
+tab or with:
 
 ```bash
 gh workflow run spark-tests.yaml -f fresh=true --ref <branch>
@@ -129,6 +130,11 @@ gh workflow run spark-tests.yaml -f fresh=true --ref <branch>
 
 A new push to a pull request cancels that pull request's runs still in progress. Pushes to `main`
 and `1.x` are never cancelled.
+
+Assurance families (`tests/assurance/scopes.yaml`) add checks that run on a pull request only when
+the code they cover, their own files or the environment changed; the slower milestone and campaign
+runs are started by hand in the Assurance workflow. The contributing guide on the documentation site
+describes both.
 
 ### JSON schema check
 
