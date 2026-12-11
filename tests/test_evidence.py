@@ -26,6 +26,7 @@ from evidence import (
     key_parts,
     lookup,
     make_body,
+    parts_from_json,
     plan,
     read_record_body,
     select_record,
@@ -831,3 +832,58 @@ def test_suite_milestone_key_hashes_its_declared_command(tree: Path) -> None:
         SCOPES_YAML.replace('command: [pytest, -m, "not install_smoke"]', "command: [pytest]")
     )
     assert _milestone_key(tree, "suite") != before
+
+
+# Recording what the plan keyed: a job's checkout gains files as it runs.
+
+
+def _record_cli(tree: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tree), "record", *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_record_with_parts_keeps_the_planned_key_after_the_checkout_changes(tree: Path) -> None:
+    planned = _plan(tree)
+    parts = planned["suite_parts"]
+    (tree / "coverage-data").mkdir()
+    (tree / "coverage-data" / ".coverage.spark").write_text("data\n")
+    assert key_parts(tree, "suite", "continuous", ENV)["key"] != planned["suite_key"]
+    out = tree / "evidence.json"
+    common = ["--profile", "continuous", "--run-url", "u", "--sha", "s", "--event", "push"]
+    result = _record_cli(tree, str(out), "suite", *common, "--parts", parts)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(out.read_text())["key"] == planned["suite_key"]
+    assert f"key={planned['suite_key']}" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        pytest.param(lambda p: {**p, "scope_fingerprint": "0" * 64}, id="altered-part"),
+        pytest.param(lambda p: {k: v for k, v in p.items() if k != "environment"}, id="missing"),
+    ],
+)
+def test_parts_that_do_not_hash_to_their_key_are_refused(tree: Path, tamper) -> None:
+    parts = json.loads(_plan(tree)["suite_parts"])
+    with pytest.raises(ValueError, match="key parts"):
+        parts_from_json(json.dumps(tamper(parts)))
+
+
+def test_record_refuses_parts_for_another_family(tree: Path) -> None:
+    parts = _plan(tree)["suite_parts"]
+    common = ["--profile", "continuous", "--run-url", "u", "--sha", "s", "--event", "push"]
+    result = _record_cli(tree, str(tree / "e.json"), "writes", *common, "--parts", parts)
+    assert result.returncode == 1
+    assert "key parts are for suite/continuous" in result.stderr
+
+
+def test_matrix_entries_carry_their_key_parts(tree: Path) -> None:
+    (entry,) = json.loads(_plan(tree)["targeted_matrix"])
+    assert entry["parts"]["key"] == entry["key"]
+    assert parts_from_json(json.dumps(entry["parts"]))["family"] == "writes"
+    suite = json.loads(_assure(tree, "milestone")["matrix"])[0]
+    assert suite["parts"]["profile"] == "milestone"
+    assert suite["parts"]["environment"]["runner_image"] == "ubuntu24/1"

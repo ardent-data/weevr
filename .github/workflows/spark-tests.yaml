@@ -60,6 +60,7 @@ jobs:
     outputs:
       suite_key: ${{ steps.plan.outputs.suite_key }}
       suite_name: ${{ steps.plan.outputs.suite_name }}
+      suite_parts: ${{ steps.plan.outputs.suite_parts }}
       reuse_url: ${{ steps.plan.outputs.reuse_url }}
       reuse_run_id: ${{ steps.plan.outputs.reuse_run_id }}
       reason: ${{ steps.plan.outputs.reason }}
@@ -258,29 +259,24 @@ jobs:
         run: uv run python scripts/evidence.py run "$FAMILY"
 
       # Fork PRs don't record (the lookup wouldn't trust their record anyway).
-      # The key is recomputed here and must equal the plan's, or nothing is
-      # recorded (a warning, not a failure: the checks themselves passed).
+      # The record holds the key parts the plan computed: this checkout now has
+      # files the run created, which would change a recomputed scope.
       - name: Write the evidence record
         id: record
         if: >-
+          matrix.target.key != '' && (
           github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.full_name == github.repository
+          github.event.pull_request.head.repo.full_name == github.repository)
         env:
           FAMILY: ${{ matrix.target.family }}
-          PLANNED_KEY: ${{ matrix.target.key }}
+          PARTS: ${{ toJSON(matrix.target.parts) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT: ${{ github.event_name }}
         run: |
-          uv run python scripts/evidence.py record evidence.json "$FAMILY" \
-            --profile targeted --java 17 --run-url "$RUN_URL" --sha "$SHA" \
-            --event "$EVENT" > record.out
-          key=$(jq -r .key evidence.json)
-          if [ "$key" != "$PLANNED_KEY" ]; then
-            echo "::warning::$FAMILY key changed during the run ($PLANNED_KEY -> $key); not recorded"
-          else
-            cat record.out >> "$GITHUB_OUTPUT"
-          fi
+          python3 scripts/evidence.py record evidence.json "$FAMILY" \
+            --profile targeted --parts "$PARTS" --run-url "$RUN_URL" --sha "$SHA" \
+            --event "$EVENT" >> "$GITHUB_OUTPUT"
 
       - name: Upload the evidence record
         if: steps.record.outputs.name != ''
@@ -388,18 +384,18 @@ jobs:
       # Record the pass so later runs of the same inputs can reuse it. Fork
       # PRs don't record (the lookup wouldn't trust their record anyway), and
       # nothing is recorded without a key. Records expire after 14 days, which
-      # bounds drift in the runner image and floating actions. The key is
-      # recomputed from this checkout; if it differs from the plan's, nothing
-      # is recorded (a warning, not a failure).
+      # bounds drift in the runner image and floating actions. The record holds
+      # the key parts the plan computed: this job's checkout now has downloaded
+      # coverage data, which would change a recomputed scope.
       - name: Write the evidence record
         id: record
         if: >-
           needs.fingerprint.outputs.reuse_url == '' &&
-          needs.fingerprint.outputs.suite_key != '' &&
+          needs.fingerprint.outputs.suite_parts != '' &&
           (github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository)
         env:
-          PLANNED_KEY: ${{ needs.fingerprint.outputs.suite_key }}
+          SUITE_PARTS: ${{ needs.fingerprint.outputs.suite_parts }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           # The run's head SHA (a PR's head, not the merge commit GitHub tests),
           # so a later lookup can match the record to the run that wrote it.
@@ -408,15 +404,9 @@ jobs:
           COVERAGE: ${{ steps.coverage.outputs.total }}
         run: |
           python3 scripts/evidence.py record evidence.json suite \
-            --profile continuous --java 17 --run-url "$RUN_URL" --sha "$SHA" \
-            --event "$EVENT" --extra "coverage=$COVERAGE" > record.out
-          key=$(jq -r .key evidence.json)
-          if [ "$key" != "$PLANNED_KEY" ]; then
-            echo "::warning::suite key changed during the run ($PLANNED_KEY -> $key); not recorded"
-          else
-            cat record.out >> "$GITHUB_OUTPUT"
-            echo "- recorded: \`evidence-$key\` (14 days)" >> "$GITHUB_STEP_SUMMARY"
-          fi
+            --profile continuous --parts "$SUITE_PARTS" --run-url "$RUN_URL" --sha "$SHA" \
+            --event "$EVENT" --extra "coverage=$COVERAGE" >> "$GITHUB_OUTPUT"
+          echo "- recorded: \`evidence-$(jq -r .key evidence.json)\` (14 days)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the evidence record
         if: steps.record.outputs.name != ''

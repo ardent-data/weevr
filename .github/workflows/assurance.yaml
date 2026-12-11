@@ -143,20 +143,28 @@ jobs:
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
           exit "$status"
 
-      # Milestone passes only. The key is recomputed here, on this runner's
-      # image, which is the image the checks just ran on.
+      # Milestone passes only. The record holds the key parts the plan
+      # computed (this checkout now has files the run created). The plan job
+      # keyed the runner image it ran on; if this leg landed on another image,
+      # nothing is recorded (a warning: the checks themselves passed).
       - name: Write the evidence record
         id: record
         if: inputs.profile == 'milestone'
         env:
           FAMILY: ${{ matrix.target.family }}
+          PARTS: ${{ toJSON(matrix.target.parts) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
           EVENT: ${{ github.event_name }}
         run: |
-          uv run python scripts/evidence.py record evidence.json "$FAMILY" \
-            --profile milestone --java 17 --runner-image "$ImageOS/$ImageVersion" \
-            --run-url "$RUN_URL" --sha "$SHA" --event "$EVENT" >> "$GITHUB_OUTPUT"
+          planned=$(echo "$PARTS" | jq -r .environment.runner_image)
+          if [ "$planned" != "$ImageOS/$ImageVersion" ]; then
+            echo "::warning::$FAMILY ran on $ImageOS/$ImageVersion, planned on $planned; not recorded"
+            exit 0
+          fi
+          python3 scripts/evidence.py record evidence.json "$FAMILY" \
+            --profile milestone --parts "$PARTS" --run-url "$RUN_URL" --sha "$SHA" \
+            --event "$EVENT" >> "$GITHUB_OUTPUT"
 
       - name: Upload the evidence record
         if: steps.record.outputs.name != ''

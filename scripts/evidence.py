@@ -36,15 +36,20 @@ Usage (global options ``--root DIR`` and ``--scopes FILE`` go before the subcomm
     python scripts/evidence.py key FAMILY --profile P [--java V] [--runner-image I]
     python scripts/evidence.py lookup KEY --profile P [--fresh]
     python scripts/evidence.py record OUT FAMILY --profile P --run-url URL --sha SHA
-        --event EVENT [--java V] [--runner-image I] [--extra NAME=VALUE ...]
+        --event EVENT [--java V] [--runner-image I] [--extra NAME=VALUE ...] [--parts JSON]
     python scripts/evidence.py plan [--java V] [--fresh]
     python scripts/evidence.py assurance-plan --profile milestone|campaign
         [--java V] [--runner-image I] [--fresh]
     python scripts/evidence.py run FAMILY [-- EXTRA_ARGS ...]
 
-``plan`` is the Spark Tests decision for a pull request or push: the suite's key and
-lookup (``suite_key``, ``suite_name``, ``reuse_url``, ``reuse_run_id``, ``reason``), the
-targeted matrix (``targeted_matrix``: JSON list of ``{"family", "key", "budget"}`` for each
+``record --parts`` writes the key parts a plan printed instead of hashing the checkout
+again, after checking that they hash to their key: a job that ran checks has created
+files (coverage data, logs) that would change the scope fingerprint.
+
+``plan`` is the Spark Tests decision for a pull request or push: the suite's key, key parts
+and lookup (``suite_key``, ``suite_name``, ``suite_parts``, ``reuse_url``, ``reuse_run_id``,
+``reason``), the targeted matrix (``targeted_matrix``: JSON list of
+``{"family", "key", "budget", "parts"}`` for each
 family with a mechanism whose evidence missed; stubs and the suite never appear), and
 ``decisions`` (JSON list of ``{"family", "decision", "reason"}`` for the summary). If the
 scope declarations can't be read, it fails closed: the suite runs in full and the matrix
@@ -269,6 +274,37 @@ def key_parts(
     }
 
 
+_PART_FIELDS = ("family", "profile", "mechanism_version", "scope_fingerprint", "environment")
+
+
+def parts_from_json(text: str) -> dict[str, Any]:
+    """Read key parts a plan printed, and check that their key is the hash of the rest.
+
+    A job that records evidence writes the parts its plan keyed rather than hashing its
+    own checkout again: by then the checkout holds files the run created (downloaded
+    coverage, logs), which would change the scope fingerprint.
+
+    Raises:
+        ValueError: The parts are malformed or their key doesn't match them.
+    """
+    try:
+        parts = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"unreadable key parts: {exc}") from exc
+    if not isinstance(parts, dict) or any(f not in parts for f in ("key", *_PART_FIELDS)):
+        raise ValueError("key parts need key, " + ", ".join(_PART_FIELDS))
+    expected = evidence_key(
+        family=parts["family"],
+        profile=parts["profile"],
+        mechanism=parts["mechanism_version"],
+        scope=parts["scope_fingerprint"],
+        environment=parts["environment"],
+    )
+    if parts["key"] != expected:
+        raise ValueError("key parts don't hash to their key")
+    return {name: parts[name] for name in ("key", *_PART_FIELDS)}
+
+
 def make_body(
     parts: Mapping[str, Any],
     *,
@@ -411,14 +447,23 @@ def lookup(
 
 
 def _decide(
-    family: assurance_scopes.Family, key: str, found: Mapping[str, str]
+    family: assurance_scopes.Family, parts: Mapping[str, Any] | None, found: Mapping[str, str]
 ) -> tuple[dict[str, Any] | None, dict[str, str]]:
-    """A family's matrix entry (None when reused) and its decision row, from its lookup."""
+    """A family's matrix entry (None when reused) and its decision row, from its lookup.
+
+    The entry carries the key parts, so the job that runs the family records exactly
+    what was keyed here.
+    """
     assert family.mechanism is not None  # callers skip stubs
     if found["reuse_url"]:
         decision = f"reused {found['reuse_url']}"
         return None, {"family": family.name, "decision": decision, "reason": found["reason"]}
-    entry = {"family": family.name, "key": key, "budget": family.mechanism.budget_minutes}
+    entry = {
+        "family": family.name,
+        "key": parts["key"] if parts else "",
+        "budget": family.mechanism.budget_minutes,
+        "parts": dict(parts) if parts else None,
+    }
     return entry, {"family": family.name, "decision": "ran", "reason": found["reason"]}
 
 
@@ -448,15 +493,26 @@ def plan(
             key, repo, repo_id, profile=profile, fresh=fresh, fetch=fetch, fetch_bytes=fetch_bytes
         )
 
-    out = {"suite_key": "", "suite_name": "", "reuse_url": "", "reuse_run_id": ""}
+    out = {
+        "suite_key": "",
+        "suite_name": "",
+        "suite_parts": "",
+        "reuse_url": "",
+        "reuse_run_id": "",
+    }
     decisions: list[dict[str, str]] = []
     matrix: list[dict[str, Any]] = []
     try:
-        suite_key = key_parts(root, SUITE, "continuous", environment)["key"]
+        suite_parts = key_parts(root, SUITE, "continuous", environment)
+        suite_key = suite_parts["key"]
     except Exception as exc:  # no key means a full run, never a failed job
         suite = {"reuse_url": "", "reuse_run_id": "", "reason": f"lookup-error: {exc}"}
     else:
-        out.update(suite_key=suite_key, suite_name=f"{RECORD_PREFIX}{suite_key}")
+        out.update(
+            suite_key=suite_key,
+            suite_name=f"{RECORD_PREFIX}{suite_key}",
+            suite_parts=_json(suite_parts),
+        )
         suite = find(suite_key, "continuous")
     try:
         module = scopes_module()
@@ -485,9 +541,9 @@ def plan(
             parts = key_parts(root, family.name, "targeted", environment, declared=family)
         except Exception as exc:  # a family we can't key runs
             found = {"reuse_url": "", "reason": f"lookup-error: {exc}"}
-            entry, row = _decide(family, "", found)
+            entry, row = _decide(family, None, found)
         else:
-            entry, row = _decide(family, parts["key"], find(parts["key"], "targeted"))
+            entry, row = _decide(family, parts, find(parts["key"], "targeted"))
         if entry is not None:
             matrix.append(entry)
         decisions.append(row)
@@ -531,9 +587,9 @@ def assurance_plan(
             )
             decisions.append({"family": family.name, "decision": "ran", "reason": "campaign"})
             continue
-        key = key_parts(root, family.name, "milestone", environment, declared=family)["key"]
+        parts = key_parts(root, family.name, "milestone", environment, declared=family)
         found = lookup(
-            key,
+            parts["key"],
             repo,
             repo_id,
             profile="milestone",
@@ -541,7 +597,7 @@ def assurance_plan(
             fetch=fetch,
             fetch_bytes=fetch_bytes,
         )
-        entry, row = _decide(family, key, found)
+        entry, row = _decide(family, parts, found)
         if entry is not None:
             matrix.append(entry)
         decisions.append(row)
@@ -620,6 +676,9 @@ def _parser() -> argparse.ArgumentParser:
     for flag in ("--run-url", "--sha", "--event"):
         rec.add_argument(flag, required=True)
     rec.add_argument("--extra", action="append", default=[], metavar="NAME=VALUE")
+    rec.add_argument(
+        "--parts", help="key parts a plan printed (JSON); recorded as given, not recomputed"
+    )
     decide = sub.add_parser("plan", help="decide suite reuse and the targeted matrix")
     decide.add_argument("--java", default="17", help="Java version the workflow sets up")
     decide.add_argument("--fresh", action="store_true", help="skip lookups; run everything")
@@ -692,9 +751,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        parts = key_parts(
-            root, args.family, args.profile, _environment(args, root), scopes_path=args.scopes
-        )
+        if args.command == "record" and args.parts:
+            parts = parts_from_json(args.parts)
+            if (parts["family"], parts["profile"]) != (args.family, args.profile):
+                raise ValueError(
+                    f"key parts are for {parts['family']}/{parts['profile']}, "
+                    f"not {args.family}/{args.profile}"
+                )
+        else:
+            parts = key_parts(
+                root, args.family, args.profile, _environment(args, root), scopes_path=args.scopes
+            )
         if args.command == "record":
             body = make_body(
                 parts,
