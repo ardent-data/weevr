@@ -32,7 +32,7 @@ A record is trusted only when all of these hold:
 A record whose body disagrees is skipped (an older one may still match). A lookup
 problem never fails the job: it reports ``lookup-error`` and the checks run.
 
-Usage:
+Usage (global options ``--root DIR`` and ``--scopes FILE`` go before the subcommand):
     python scripts/evidence.py key FAMILY --profile P [--java V] [--runner-image I]
     python scripts/evidence.py lookup KEY --profile P [--fresh]
     python scripts/evidence.py record OUT FAMILY --profile P --run-url URL --sha SHA
@@ -84,9 +84,12 @@ import zipfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import input_fingerprint
+
+if TYPE_CHECKING:  # the loader needs PyYAML; import it only to type-check
+    from assurance_scopes import Family
 
 SCHEMA = 1
 RECORD_PREFIX = "evidence-"
@@ -131,18 +134,17 @@ def scopes_module() -> ModuleType:
     return assurance_scopes
 
 
-def scope_fingerprint(root: Path, family: Any | None = None) -> str:
+def scope_fingerprint(root: Path, family: Family | None = None) -> str:
     """Hash a family's files as ``input_fingerprint.py`` hashes the tree.
 
-    ``family`` is an ``assurance_scopes.Family``; ``None`` or a whole-tree family gives
-    the whole-tree fingerprint itself.
+    ``None`` or a whole-tree family gives the whole-tree fingerprint itself.
     """
     if family is None or family.whole_tree:
         return input_fingerprint.fingerprint(root)
     return input_fingerprint.explain(root, select=family.matches).digest
 
 
-def mechanism_version(root: Path, family: Any | None, profile: str) -> str:
+def mechanism_version(root: Path, family: Family | None, profile: str) -> str:
     """Hash what runs a family's checks for ``profile``.
 
     The suite on pull requests and pushes is run by the Spark Tests workflow, which the
@@ -219,7 +221,7 @@ def evidence_key(
     return _sha256(_canonical(parts))
 
 
-def _family(name: str, scopes_path: Path | None) -> Any | None:
+def _family(name: str, scopes_path: Path | None) -> Family | None:
     """The declared family ``name``; ``None`` for the suite when no file is given."""
     if name == SUITE and scopes_path is None:
         return None
@@ -238,14 +240,15 @@ def key_parts(
     environment: Mapping[str, str | None],
     *,
     scopes_path: Path | None = None,
+    declared: Family | None = None,
 ) -> dict[str, Any]:
     """Compute a family's key and the parts it hashes.
 
     The suite on the pull-request path needs nothing from the scope declarations; every
-    other family (and the suite's milestone command) is read from them.
+    other family (and the suite's milestone command) is read from them, unless the
+    caller passes the already-loaded ``declared`` family.
     """
-    declared = None
-    if family != SUITE or profile == "milestone" or scopes_path is not None:
+    if declared is None and (family != SUITE or profile == "milestone" or scopes_path is not None):
         declared = _family(family, scopes_path)
     mechanism = mechanism_version(root, declared, profile)
     scope = scope_fingerprint(root, declared)
@@ -407,6 +410,26 @@ def lookup(
     return result
 
 
+def _decide(
+    family: Family, key: str, found: Mapping[str, str]
+) -> tuple[dict[str, Any] | None, dict[str, str]]:
+    """A family's matrix entry (None when reused) and its decision row, from its lookup."""
+    assert family.mechanism is not None  # callers skip stubs
+    if found["reuse_url"]:
+        decision = f"reused {found['reuse_url']}"
+        return None, {"family": family.name, "decision": decision, "reason": found["reason"]}
+    entry = {"family": family.name, "key": key, "budget": family.mechanism.budget_minutes}
+    return entry, {"family": family.name, "decision": "ran", "reason": found["reason"]}
+
+
+def _stub_row(family: Family) -> dict[str, str]:
+    return {"family": family.name, "decision": "stub", "reason": "stub"}
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
 def plan(
     root: Path,
     environment: Mapping[str, str | None],
@@ -453,39 +476,23 @@ def plan(
     for family in families:
         if family.whole_tree and family.name == SUITE:
             continue
-        if family.is_stub:
-            decisions.append({"family": family.name, "decision": "stub", "reason": "stub"})
+        if family.mechanism is None:
+            decisions.append(_stub_row(family))
             continue
         if family.mechanism.runs_in is not None:
             continue
         try:
-            key = key_parts(root, family.name, "targeted", environment, scopes_path=scopes_path)[
-                "key"
-            ]
+            parts = key_parts(root, family.name, "targeted", environment, declared=family)
         except Exception as exc:  # a family we can't key runs
-            matrix.append(
-                {"family": family.name, "key": "", "budget": family.mechanism.budget_minutes}
-            )
-            decisions.append(
-                {"family": family.name, "decision": "ran", "reason": f"lookup-error: {exc}"}
-            )
-            continue
-        found = find(key, "targeted")
-        if found["reuse_url"]:
-            decisions.append(
-                {
-                    "family": family.name,
-                    "decision": f"reused {found['reuse_url']}",
-                    "reason": found["reason"],
-                }
-            )
+            found = {"reuse_url": "", "reason": f"lookup-error: {exc}"}
+            entry, row = _decide(family, "", found)
         else:
-            matrix.append(
-                {"family": family.name, "key": key, "budget": family.mechanism.budget_minutes}
-            )
-            decisions.append({"family": family.name, "decision": "ran", "reason": found["reason"]})
-    out["targeted_matrix"] = json.dumps(matrix, separators=(",", ":"))
-    out["decisions"] = json.dumps(decisions, separators=(",", ":"))
+            entry, row = _decide(family, parts["key"], find(parts["key"], "targeted"))
+        if entry is not None:
+            matrix.append(entry)
+        decisions.append(row)
+    out["targeted_matrix"] = _json(matrix)
+    out["decisions"] = _json(decisions)
     return {k: " ".join(v.split()) for k, v in out.items()}
 
 
@@ -515,15 +522,16 @@ def assurance_plan(
     matrix: list[dict[str, Any]] = []
     decisions: list[dict[str, str]] = []
     for family in families:
-        if family.is_stub:
-            decisions.append({"family": family.name, "decision": "stub", "reason": "stub"})
+        if family.mechanism is None:
+            decisions.append(_stub_row(family))
             continue
-        entry = {"family": family.name, "key": "", "budget": family.mechanism.budget_minutes}
         if profile == "campaign":
-            matrix.append(entry)
+            matrix.append(
+                {"family": family.name, "key": "", "budget": family.mechanism.budget_minutes}
+            )
             decisions.append({"family": family.name, "decision": "ran", "reason": "campaign"})
             continue
-        key = key_parts(root, family.name, "milestone", environment, scopes_path=scopes_path)["key"]
+        key = key_parts(root, family.name, "milestone", environment, declared=family)["key"]
         found = lookup(
             key,
             repo,
@@ -533,21 +541,11 @@ def assurance_plan(
             fetch=fetch,
             fetch_bytes=fetch_bytes,
         )
-        if found["reuse_url"]:
-            decisions.append(
-                {
-                    "family": family.name,
-                    "decision": f"reused {found['reuse_url']}",
-                    "reason": found["reason"],
-                }
-            )
-        else:
-            matrix.append({**entry, "key": key})
-            decisions.append({"family": family.name, "decision": "ran", "reason": found["reason"]})
-    return {
-        "matrix": json.dumps(matrix, separators=(",", ":")),
-        "decisions": json.dumps(decisions, separators=(",", ":")),
-    }
+        entry, row = _decide(family, key, found)
+        if entry is not None:
+            matrix.append(entry)
+        decisions.append(row)
+    return {"matrix": _json(matrix), "decisions": _json(decisions)}
 
 
 def run_family(
@@ -572,6 +570,11 @@ def _gh_fetch_bytes(endpoint: str) -> bytes:
 
 def _gh_fetch(endpoint: str) -> dict[str, Any]:
     return json.loads(_gh_fetch_bytes(endpoint))
+
+
+def _repo_context() -> tuple[str, int]:
+    """The repository name and id GitHub Actions sets for the run."""
+    return os.environ.get("GITHUB_REPOSITORY", ""), int(os.environ.get("GITHUB_REPOSITORY_ID") or 0)
 
 
 def _environment(args: argparse.Namespace, root: Path) -> dict[str, str | None]:
@@ -632,7 +635,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the ``key``, ``lookup`` or ``record`` subcommand."""
+    """Run one subcommand: key, lookup, record, plan, assurance-plan or run."""
     args = _parser().parse_args(argv)
     root: Path = args.root
 
@@ -646,8 +649,7 @@ def main(argv: list[str] | None = None) -> int:
         decided = plan(
             root,
             environment,
-            os.environ.get("GITHUB_REPOSITORY", ""),
-            int(os.environ.get("GITHUB_REPOSITORY_ID") or 0),
+            *_repo_context(),
             fresh=args.fresh,
             fetch=_gh_fetch,
             fetch_bytes=_gh_fetch_bytes,
@@ -665,8 +667,7 @@ def main(argv: list[str] | None = None) -> int:
         decided = assurance_plan(
             root,
             environment_from_lock(root, java=args.java, runner_image=args.runner_image),
-            os.environ.get("GITHUB_REPOSITORY", ""),
-            int(os.environ.get("GITHUB_REPOSITORY_ID") or 0),
+            *_repo_context(),
             profile=args.profile,
             fresh=args.fresh,
             fetch=_gh_fetch,
@@ -680,8 +681,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "lookup":
         out = lookup(
             args.key,
-            os.environ.get("GITHUB_REPOSITORY", ""),
-            int(os.environ.get("GITHUB_REPOSITORY_ID") or 0),
+            *_repo_context(),
             profile=args.profile,
             fresh=args.fresh,
             fetch=_gh_fetch,
