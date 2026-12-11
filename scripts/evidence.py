@@ -38,7 +38,9 @@ Usage:
     python scripts/evidence.py record OUT FAMILY --profile P --run-url URL --sha SHA
         --event EVENT [--java V] [--runner-image I] [--extra NAME=VALUE ...]
     python scripts/evidence.py plan [--java V] [--fresh]
-    python scripts/evidence.py run FAMILY
+    python scripts/evidence.py assurance-plan --profile milestone|campaign
+        [--java V] [--runner-image I] [--fresh]
+    python scripts/evidence.py run FAMILY [-- EXTRA_ARGS ...]
 
 ``plan`` is the Spark Tests decision for a pull request or push: the suite's key and
 lookup (``suite_key``, ``suite_name``, ``reuse_url``, ``reuse_run_id``, ``reason``), the
@@ -46,8 +48,11 @@ targeted matrix (``targeted_matrix``: JSON list of ``{"family", "key", "budget"}
 family with a mechanism whose evidence missed; stubs and the suite never appear), and
 ``decisions`` (JSON list of ``{"family", "decision", "reason"}`` for the summary). If the
 scope declarations can't be read, it fails closed: the suite runs in full and the matrix
-is empty. ``run`` runs a declared family's command under ``uv run`` and exits with its
-status.
+is empty. ``assurance-plan`` is the same decision for the assurance workflow: every
+family with a mechanism (the suite included, by its declared command); a milestone run
+reuses a valid milestone record unless ``--fresh``, a campaign run never reuses. It prints
+``matrix`` and ``decisions``. ``run`` runs a declared family's command under ``uv run``,
+with any extra arguments appended, and exits with its status.
 
 ``key`` and ``record`` print ``key=<hex>`` and ``name=evidence-<hex>`` for
 ``$GITHUB_OUTPUT``. ``lookup`` prints ``reuse_url``, ``reuse_run_id`` and ``reason``
@@ -484,13 +489,77 @@ def plan(
     return {k: " ".join(v.split()) for k, v in out.items()}
 
 
-def run_family(root: Path, name: str, scopes_path: Path | None = None) -> int:
+def assurance_plan(
+    root: Path,
+    environment: Mapping[str, str | None],
+    repo: str,
+    repo_id: int,
+    *,
+    profile: str,
+    fresh: bool,
+    fetch: Fetch,
+    fetch_bytes: FetchBytes,
+    scopes_path: Path | None = None,
+) -> dict[str, str]:
+    """Decide which families a milestone or campaign run runs.
+
+    Every family with a mechanism takes part. A milestone run reuses a trusted milestone
+    record unless ``fresh``; a campaign run hunts for new counterexamples and never
+    reuses or records. Raises when the declarations can't be read: the run can't decide
+    what to check.
+    """
+    if profile not in ("milestone", "campaign"):
+        raise ValueError(f"unknown assurance profile {profile!r}")
+    module = scopes_module()
+    families = module.load_scopes(scopes_path or module.SCOPES_PATH).families
+    matrix: list[dict[str, Any]] = []
+    decisions: list[dict[str, str]] = []
+    for family in families:
+        if family.is_stub:
+            decisions.append({"family": family.name, "decision": "stub", "reason": "stub"})
+            continue
+        entry = {"family": family.name, "key": "", "budget": family.mechanism.budget_minutes}
+        if profile == "campaign":
+            matrix.append(entry)
+            decisions.append({"family": family.name, "decision": "ran", "reason": "campaign"})
+            continue
+        key = key_parts(root, family.name, "milestone", environment, scopes_path=scopes_path)["key"]
+        found = lookup(
+            key,
+            repo,
+            repo_id,
+            profile="milestone",
+            fresh=fresh,
+            fetch=fetch,
+            fetch_bytes=fetch_bytes,
+        )
+        if found["reuse_url"]:
+            decisions.append(
+                {
+                    "family": family.name,
+                    "decision": f"reused {found['reuse_url']}",
+                    "reason": found["reason"],
+                }
+            )
+        else:
+            matrix.append({**entry, "key": key})
+            decisions.append({"family": family.name, "decision": "ran", "reason": found["reason"]})
+    return {
+        "matrix": json.dumps(matrix, separators=(",", ":")),
+        "decisions": json.dumps(decisions, separators=(",", ":")),
+    }
+
+
+def run_family(
+    root: Path, name: str, scopes_path: Path | None = None, extra: list[str] | None = None
+) -> int:
     """Run a declared family's command under ``uv run`` and return its exit status."""
     module = scopes_module()
     family = module.load_scopes(scopes_path or module.SCOPES_PATH).get(name)
     if family.mechanism is None:
         raise ValueError(f"family {name!r} is a stub: it has no mechanism to run")
-    return subprocess.run(["uv", "run", *family.mechanism.command], cwd=root).returncode
+    argv = ["uv", "run", *family.mechanism.command, *(extra or [])]
+    return subprocess.run(argv, cwd=root).returncode
 
 
 def _gh_fetch_bytes(endpoint: str) -> bytes:
@@ -551,8 +620,14 @@ def _parser() -> argparse.ArgumentParser:
     decide = sub.add_parser("plan", help="decide suite reuse and the targeted matrix")
     decide.add_argument("--java", default="17", help="Java version the workflow sets up")
     decide.add_argument("--fresh", action="store_true", help="skip lookups; run everything")
+    assure = sub.add_parser("assurance-plan", help="decide what an assurance run runs")
+    assure.add_argument("--profile", required=True, choices=("milestone", "campaign"))
+    assure.add_argument("--java", default="17", help="Java version the workflow sets up")
+    assure.add_argument("--runner-image", help="runner image (part of milestone keys)")
+    assure.add_argument("--fresh", action="store_true", help="skip lookups; run everything")
     run = sub.add_parser("run", help="run a declared family's command")
     run.add_argument("family")
+    run.add_argument("extra", nargs=argparse.REMAINDER, help="arguments appended after --")
     return parser
 
 
@@ -583,7 +658,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "run":
-        return run_family(root, args.family, args.scopes)
+        extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
+        return run_family(root, args.family, args.scopes, extra)
+
+    if args.command == "assurance-plan":
+        decided = assurance_plan(
+            root,
+            environment_from_lock(root, java=args.java, runner_image=args.runner_image),
+            os.environ.get("GITHUB_REPOSITORY", ""),
+            int(os.environ.get("GITHUB_REPOSITORY_ID") or 0),
+            profile=args.profile,
+            fresh=args.fresh,
+            fetch=_gh_fetch,
+            fetch_bytes=_gh_fetch_bytes,
+            scopes_path=args.scopes,
+        )
+        for name, value in decided.items():
+            print(f"{name}={value}")
+        return 0
 
     if args.command == "lookup":
         out = lookup(

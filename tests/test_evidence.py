@@ -19,6 +19,7 @@ from evidence import (
     RECORD_PREFIX,
     SCHEMA,
     SPARK_TESTS_WORKFLOW,
+    assurance_plan,
     body_mismatch,
     environment_from_lock,
     evidence_key,
@@ -748,3 +749,89 @@ def test_plan_on_the_real_declarations_has_an_empty_matrix() -> None:
 def test_plan_output_values_are_single_lines(tree: Path) -> None:
     out = _plan(tree)
     assert all("\n" not in value for value in out.values())
+
+
+# assurance-plan: what a milestone or campaign run runs.
+
+
+def _assure(tree: Path, profile: str, artifacts=None, runs=None, *, fresh=False):
+    env = {**ENV, "runner_image": "ubuntu24/1"}
+    return assurance_plan(
+        tree,
+        env,
+        "o/r",
+        REPO_ID,
+        profile=profile,
+        fresh=fresh,
+        fetch=_any_fetcher(artifacts or [], runs or []),
+        fetch_bytes=_key_zip_fetcher(),
+        scopes_path=tree / "scopes.yaml",
+    )
+
+
+def _milestone_key(tree: Path, family: str) -> str:
+    env = {**ENV, "runner_image": "ubuntu24/1"}
+    return key_parts(tree, family, "milestone", env, scopes_path=tree / "scopes.yaml")["key"]
+
+
+def test_milestone_runs_every_family_with_a_mechanism_including_the_suite(tree: Path) -> None:
+    out = _assure(tree, "milestone")
+    matrix = json.loads(out["matrix"])
+    assert [m["family"] for m in matrix] == ["suite", "writes"]
+    assert all(DIGEST.match(m["key"]) for m in matrix)
+    decisions = {d["family"]: d["decision"] for d in json.loads(out["decisions"])}
+    assert decisions["later"] == "stub"
+
+
+def test_milestone_reuses_a_milestone_record_from_the_assurance_workflow(tree: Path) -> None:
+    a1, r1 = _record_for(_milestone_key(tree, "suite"), 1, ASSURANCE_WORKFLOW)
+    out = _assure(tree, "milestone", [a1], [r1])
+    assert [m["family"] for m in json.loads(out["matrix"])] == ["writes"]
+
+
+def test_milestone_ignores_records_from_the_pull_request_workflow(tree: Path) -> None:
+    a1, r1 = _record_for(_milestone_key(tree, "suite"), 1, WORKFLOW_PATH)
+    out = _assure(tree, "milestone", [a1], [r1])
+    assert [m["family"] for m in json.loads(out["matrix"])] == ["suite", "writes"]
+
+
+def test_fresh_milestone_runs_everything(tree: Path) -> None:
+    a1, r1 = _record_for(_milestone_key(tree, "suite"), 1, ASSURANCE_WORKFLOW)
+    out = _assure(tree, "milestone", [a1], [r1], fresh=True)
+    assert [m["family"] for m in json.loads(out["matrix"])] == ["suite", "writes"]
+
+
+def test_campaign_never_looks_up_or_keys(tree: Path) -> None:
+    def fetch(endpoint: str) -> dict:
+        raise AssertionError("campaign runs make no API call")
+
+    out = assurance_plan(
+        tree,
+        ENV,
+        "o/r",
+        REPO_ID,
+        profile="campaign",
+        fresh=False,
+        fetch=fetch,
+        fetch_bytes=_key_zip_fetcher(),
+        scopes_path=tree / "scopes.yaml",
+    )
+    matrix = json.loads(out["matrix"])
+    assert [m["family"] for m in matrix] == ["suite", "writes"]
+    assert {m["key"] for m in matrix} == {""}
+
+
+def test_milestone_key_depends_on_the_runner_image(tree: Path) -> None:
+    env_a = {**ENV, "runner_image": "a"}
+    env_b = {**ENV, "runner_image": "b"}
+    key_a = key_parts(tree, "suite", "milestone", env_a, scopes_path=tree / "scopes.yaml")
+    key_b = key_parts(tree, "suite", "milestone", env_b, scopes_path=tree / "scopes.yaml")
+    assert key_a["key"] != key_b["key"]
+
+
+def test_suite_milestone_key_hashes_its_declared_command(tree: Path) -> None:
+    before = _milestone_key(tree, "suite")
+    (tree / "scopes.yaml").write_text(
+        SCOPES_YAML.replace('command: [pytest, -m, "not install_smoke"]', "command: [pytest]")
+    )
+    assert _milestone_key(tree, "suite") != before
