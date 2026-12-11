@@ -131,10 +131,26 @@ gh workflow run spark-tests.yaml -f fresh=true --ref <branch>
 A new push to a pull request cancels that pull request's runs still in progress. Pushes to `main`
 and `1.x` are never cancelled.
 
-Assurance families (`tests/assurance/scopes.yaml`) add checks that run on a pull request only when
-the code they cover, their own files or the environment changed; the slower milestone and campaign
-runs are started by hand in the Assurance workflow. The contributing guide on the documentation site
-describes both.
+Assurance families (`tests/assurance/scopes.yaml`) declare the code they cover, a risk class and,
+once they have one, a mechanism. A family with a mechanism runs in the `targeted` job of Spark Tests
+when its own evidence misses (its files, its mechanism or the environment changed) and is reused
+otherwise. `uv run python scripts/assurance/classify.py --diff origin/main` shows the families and
+the risk class a change touches.
+
+The slower runs are started by hand in the Assurance workflow:
+
+```bash
+# Every family, reusing milestone evidence from the last 90 days
+gh workflow run assurance.yaml -f profile=milestone
+# Before a release: run every family regardless of evidence
+gh workflow run assurance.yaml -f profile=milestone -f fresh=true
+# Randomized property tests under a recorded seed; never reused
+gh workflow run assurance.yaml -f profile=campaign
+```
+
+Each run publishes a report with every family's result and the guarantee gaps against
+`tests/assurance/gap-baseline.json`; a count above its baseline fails the run. Lower the baseline
+when a count drops; raising it weakens the tests and needs a maintainer's approval.
 
 ### JSON schema check
 
