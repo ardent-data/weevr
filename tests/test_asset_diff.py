@@ -86,6 +86,13 @@ def test_scope_declaration_change(repo: Path) -> None:
     assert {i["path"] for i in items} == {"tests/assurance/scopes.yaml"}
 
 
+def test_gap_baseline_change(repo: Path) -> None:
+    _write(repo, "tests/assurance/gap-baseline.json", '{"version": 1}\n')
+    _commit(repo)
+    items = _listing(repo)["gap-baseline"]
+    assert {i["path"] for i in items} == {"tests/assurance/gap-baseline.json"}
+
+
 def test_markers_include_control_text(repo: Path) -> None:
     _write(
         repo,
