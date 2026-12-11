@@ -79,6 +79,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -134,9 +135,7 @@ def scopes_module() -> ModuleType:
     """Import the scope declarations' loader (needs PyYAML)."""
     if str(SCRIPTS) not in sys.path:
         sys.path.insert(0, str(SCRIPTS))
-    import assurance_scopes
-
-    return assurance_scopes
+    return importlib.import_module("assurance_scopes")
 
 
 def scope_fingerprint(root: Path, family: assurance_scopes.Family | None = None) -> str:
