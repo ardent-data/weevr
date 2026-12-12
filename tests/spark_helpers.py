@@ -4,11 +4,70 @@ These are plain functions (not fixtures) so they can be imported directly by
 test modules that need programmatic DataFrame setup or comparison.
 """
 
+import os
+import sys
 from typing import Any
 
 import pyspark
+import pytest
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import StructType
+
+# PySpark workers must run the test runner's interpreter. Overwrite, not
+# setdefault: a shell that exports PYSPARK_PYTHON for one environment (the
+# devcontainer does) would otherwise start workers on the wrong Python when
+# the tests run from another, such as the Runtime 2.0 stack.
+os.environ["PYSPARK_PYTHON"] = sys.executable
+os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+
+
+def build_session(tmp_path_factory: pytest.TempPathFactory) -> SparkSession:
+    """Build the local SparkSession with Delta Lake support that the Spark tests share.
+
+    Uses configure_spark_with_delta_pip to handle Delta JAR loading automatically.
+
+    Test tables hold a handful of rows, so default parallelism only adds
+    scheduling overhead: Delta alone replays the transaction log across 50
+    snapshot partitions per read. Everything is pinned to one partition.
+    Whole-stage code generation is off for the same reason: compiling
+    generated code costs more than it saves on a handful of rows.
+
+    Under pytest-xdist each worker gets its own session, so each also gets
+    its own warehouse directory to keep default-catalog tables apart.
+
+    ANSI mode is off, as on both Fabric runtimes. Spark 3.5 already
+    defaults to off; Spark 4 defaults to on. Tests that need ANSI on set
+    it themselves.
+    """
+    from delta import configure_spark_with_delta_pip
+
+    builder = (
+        SparkSession.builder.master("local[2]")  # type: ignore[attr-defined]
+        .appName("weevr-tests")
+        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
+        .config(
+            "spark.sql.catalog.spark_catalog",
+            "org.apache.spark.sql.delta.catalog.DeltaCatalog",
+        )
+        .config("spark.sql.shuffle.partitions", "1")
+        .config("spark.default.parallelism", "1")
+        .config("spark.databricks.delta.snapshotPartitions", "1")
+        .config("spark.sql.sources.parallelPartitionDiscovery.parallelism", "1")
+        .config("spark.sql.codegen.wholeStage", "false")
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.ansi.enabled", "false")
+        .config("spark.driver.memory", "3g")
+        .config("spark.ui.enabled", "false")
+        .config("spark.ui.showConsoleProgress", "false")
+        .config("spark.driver.bindAddress", "127.0.0.1")
+        .config("spark.driver.host", "127.0.0.1")
+    )
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        warehouse = tmp_path_factory.mktemp("spark-warehouse")
+        builder = builder.config("spark.sql.warehouse.dir", str(warehouse))
+    session = configure_spark_with_delta_pip(builder).getOrCreate()
+    session.sparkContext.setLogLevel("ERROR")
+    return session
 
 
 def create_delta_table(
