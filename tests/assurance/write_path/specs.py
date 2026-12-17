@@ -66,13 +66,35 @@ MERGE = Spec(
     runs=4,
 )
 
+# A source flag column means something only to a soft delete.
+SOURCE_FLAG_NEEDS_SOFT_DELETE = (
+    {"on_no_match_source": "ignore", "flag_in_source": True},
+    {"on_no_match_source": "delete", "flag_in_source": True},
+)
+
 TYPE_1 = Spec(
     family="type-1",
     factors=(
         Factor("on_no_match_source", ("ignore", "delete", "soft_delete")),
         Factor("change_detection", ("default", "named")),
+        Factor("flag_in_source", (False, True)),
         Factor("empty_batch", (False, True)),
     ),
+    forbidden=SOURCE_FLAG_NEEDS_SOFT_DELETE,
+    start=("absent", "new"),
+    then=KEY_STEPS,
+    runs=4,
+)
+
+SCD2 = Spec(
+    family="scd2",
+    factors=(
+        Factor("on_no_match_source", ("ignore", "delete", "soft_delete")),
+        Factor("change_detection", ("default", "version_overwrite", "version_static")),
+        Factor("flag_in_source", (False, True)),
+        Factor("empty_batch", (False, True)),
+    ),
+    forbidden=SOURCE_FLAG_NEEDS_SOFT_DELETE,
     start=("absent", "new"),
     then=KEY_STEPS,
     runs=4,

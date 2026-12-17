@@ -9,9 +9,12 @@ alone (``WRITE_PATH_LANE``).
 
 from __future__ import annotations
 
+import datetime as dt
+import itertools
 import os
 import random
 import shlex
+import warnings
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -27,11 +30,22 @@ from assurance.hypothesis_profiles import DEFAULT_PROFILE, PROFILE_ENV
 from assurance.write_path.divergences import of_family
 from assurance.write_path.families import FAMILIES, Family
 from assurance.write_path.harness import THREAD_FILE, ThreadProject
-from assurance.write_path.model import Rows
+from assurance.write_path.model import (
+    DATES_MAX,
+    DATES_MIN,
+    IS_CURRENT,
+    VALID_FROM,
+    VALID_TO,
+    Rows,
+    run_stamp,
+)
 from assurance.write_path.specs import CAMPAIGN_SEQUENCES, FILLS
 
 LANE_ENV = "WRITE_PATH_LANE"
 SHOWN_LANES = 5
+# How far a run's stamp may fall outside the harness's clock readings around the run.
+CLOCK_TOLERANCE = dt.timedelta(seconds=5)
+STAMPS = (VALID_FROM, VALID_TO)
 
 
 def profile() -> str:
@@ -127,6 +141,8 @@ def run_sequence(
     expected: Rows | None = None
     documented: Rows | None = None
     keys: dict[tuple[Any, ...], Any] = {}
+    windows: list[tuple[dt.datetime, dt.datetime]] = []
+    stamps: dict[str, int] = {}
     summary = Summary(lanes=len(lanes), runs=len(plan))
     where = f"{case.family} {_config_id(case.config)}"
     managed = (*([family.surrogate_key] if family.surrogate_key else []), *family.hashes)
@@ -135,14 +151,18 @@ def run_sequence(
         outcome = project.run()
         at = f"{where}: run {run} of {len(plan)}"
         assert outcome.ok, f"{at} failed: {outcome.error}\nreplay: {replay}"
-        expected = family.step(expected, batch, divergences)
-        documented = family.step(documented, batch, ())
+        expected = family.step(expected, batch, divergences, run)
+        documented = family.step(documented, batch, (), run)
+        windows.append((outcome.started, outcome.finished))
         got = project.target_types()
         assert got == family.columns, f"{at}: target columns {got}, expected {family.columns}"
         rows = project.target_rows()
         if family.surrogate_key:
             _check_surrogate_keys(rows, family.surrogate_key, keys, at)
         rows = [{k: v for k, v in row.items() if k not in managed} for row in rows]
+        if family.versioned:
+            rows = _stamped(rows, stamps, windows, f"{at} (replay: {replay})")
+            _check_versions(rows, f"{at} (replay: {replay})")
         differ = _differing_lanes(lanes, rows, expected)
         if differ:
             listed = sorted(divergences)
@@ -155,6 +175,83 @@ def run_sequence(
         )
     summary.transitions = len(reached_transitions(reached))
     return summary
+
+
+def _stamped(
+    rows: Sequence[Mapping[str, Any]],
+    seen: dict[str, int],
+    windows: Sequence[tuple[dt.datetime, dt.datetime]],
+    at: str,
+) -> Rows:
+    """Rows with each run's timestamp replaced by ``run_stamp(n)``; dates stay as they are.
+
+    A stamp belongs to the run after which it first appeared in the target (``seen`` keeps
+    that across runs), so a run must add at most one new value: a closed row's valid_to
+    then equals its successor's valid_from whenever both come from one run. Each stamp must
+    also fall within its run's clock window, give or take ``CLOCK_TOLERANCE``.
+    """
+    run = len(windows)
+    fresh = {
+        row[column]
+        for row in rows
+        for column in STAMPS
+        if isinstance(row[column], str)
+        and row[column] not in (DATES_MIN, DATES_MAX)
+        and row[column] not in seen
+    }
+    assert len(fresh) <= 1, f"{at}: the run wrote several timestamps: {sorted(fresh)}"
+    for value in fresh:
+        seen[value] = run
+        _check_clock(dt.datetime.fromisoformat(value), windows, at)
+    return [
+        {
+            column: run_stamp(seen[value]) if column in STAMPS and value in seen else value
+            for column, value in row.items()
+        }
+        for row in rows
+    ]
+
+
+def _check_clock(
+    stamp: dt.datetime, windows: Sequence[tuple[dt.datetime, dt.datetime]], at: str
+) -> None:
+    """A run's stamp falls within its clock window; a host clock that stepped back warns."""
+    start, end = windows[-1]
+    if start - CLOCK_TOLERANCE <= stamp <= end + CLOCK_TOLERANCE:
+        return
+    stepped = any(later[0] < earlier[1] for earlier, later in itertools.pairwise(windows)) or any(
+        begin > finish for begin, finish in windows
+    )
+    message = f"{at}: stamp {stamp.isoformat()} is outside the run's window {start}..{end}"
+    if stepped:
+        warnings.warn(f"{message}; the host clock stepped back", stacklevel=2)
+        return
+    raise AssertionError(message)
+
+
+def _check_versions(rows: Sequence[Mapping[str, Any]], at: str) -> None:
+    """Without the model: one current row per key, ending at dates.max; no overlap."""
+    by_key: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
+    for row in rows:
+        by_key.setdefault(tuple(row[name] for name in lanes_.KEYS), []).append(row)
+    for key, versions in by_key.items():
+        current = [row for row in versions if row[IS_CURRENT]]
+        assert len(current) <= 1, f"{at}: {key} has {len(current)} current rows"
+        assert all(row[VALID_TO] == DATES_MAX for row in current), f"{at}: {key} current row ends"
+        spans = sorted((_order(row[VALID_FROM]), _order(row[VALID_TO])) for row in versions)
+        for (_, end), (start, _) in itertools.pairwise(spans):
+            assert end <= start, f"{at}: versions of {key} overlap"
+
+
+def _order(stamp: Any) -> tuple[int, Any]:
+    """Sort key: dates.min first, then runs in order, then dates.max."""
+    if stamp == DATES_MIN:
+        return (0, 0)
+    if stamp == DATES_MAX:
+        return (2, 0)
+    if isinstance(stamp, str) and stamp.startswith("run "):
+        return (1, int(stamp.split()[1]))
+    return (1, stamp)
 
 
 def _check_config(project: ThreadProject, family: Family) -> None:

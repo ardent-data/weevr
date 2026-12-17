@@ -28,6 +28,8 @@ class Divergence:
 
 MERGE_KEEPS_SOURCE_FLAG = "merge-keeps-the-sources-delete-flag"
 CHANGE_HASH_MISSES = "change-hash-misses-ambiguous-values"
+DIMENSION_KEEPS_SOURCE_FLAG = "dimension-keeps-the-sources-delete-flag"
+FIRST_VERSION_AT_RUN_TIME = "scd2-first-version-starts-at-run-time"
 
 DIVERGENCES: dict[str, Divergence] = {
     entry.name: entry
@@ -47,7 +49,7 @@ DIVERGENCES: dict[str, Divergence] = {
         ),
         Divergence(
             name=CHANGE_HASH_MISSES,
-            families=("type-1",),
+            families=("type-1", "scd2"),
             documented=(
                 "A dimension updates a row when its values change; change detection maps "
                 "null to a sentinel so that null-to-value changes are seen."
@@ -58,6 +60,26 @@ DIVERGENCES: dict[str, Divergence] = {
                 "columns. A row brought back from a soft delete gets the new values."
             ),
             fix="Hash values so that null, __NULL__ and separators can't collide.",
+        ),
+        Divergence(
+            name=DIMENSION_KEEPS_SOURCE_FLAG,
+            families=("type-1", "scd2"),
+            documented=(
+                "With on_no_match_source: soft_delete, a dimension writes "
+                "soft_delete_active_value on rows it inserts or brings back, null when unset."
+            ),
+            engine=(
+                "With the active value unset and a source column of that name, every insert, "
+                "update and new version keeps the source's value, the first write included."
+            ),
+            fix="Write the active value (or null) whatever the source holds, as for merge.",
+        ),
+        Divergence(
+            name=FIRST_VERSION_AT_RUN_TIME,
+            families=("scd2",),
+            documented="A key's first version starts at dates.min (default 1970-01-01).",
+            engine="A key's first version starts at the run's time.",
+            fix="Start a key's first version at dates.min.",
         ),
     )
 }

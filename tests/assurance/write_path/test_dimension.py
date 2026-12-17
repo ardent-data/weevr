@@ -42,7 +42,7 @@ def test_a_type_1_rerun_over_an_unchanged_source_changes_no_row(
     spark: SparkSession, tmp_path: Path
 ) -> None:
     config = {"on_no_match_source": "soft_delete", "change_detection": "named"}
-    family = type_1_family({**config, "empty_batch": False})
+    family = type_1_family({**config, "flag_in_source": False, "empty_batch": False})
     lanes = lanes_.pack(case_for(TYPE_1, "c0-f0", None).histories, null_keys_match=True)
     runs = lanes_.batches(lanes, flag=False, seed="rerun")
     project = ThreadProject(spark, tmp_path, **family.blocks)

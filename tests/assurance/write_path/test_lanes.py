@@ -10,7 +10,7 @@ import assurance.write_path.lanes as lanes_
 from assurance.covering import assert_covered, histories
 from assurance.write_path.families import FAMILIES
 from assurance.write_path.sequences import case_for, case_ids
-from assurance.write_path.specs import MERGE, TYPE_1
+from assurance.write_path.specs import MERGE, SCD2, TYPE_1
 
 MERGE_LANES = lanes_.pack(histories(MERGE))
 
@@ -65,7 +65,7 @@ def test_a_step_that_cant_follow_is_an_error() -> None:
         raise AssertionError("expected a ValueError")
 
 
-@pytest.mark.parametrize("spec", [MERGE, TYPE_1], ids=lambda spec: spec.family)
+@pytest.mark.parametrize("spec", [MERGE, TYPE_1, SCD2], ids=lambda spec: spec.family)
 def test_the_ci_sequences_together_cover_the_spec(spec) -> None:
     cases = [case_for(spec, case_id, None) for case_id in case_ids(spec)]
     assert_covered(
@@ -88,7 +88,7 @@ def test_cases_are_fixed_except_in_a_campaign() -> None:
     assert case_for(MERGE, "r0", "1") != case_for(MERGE, "r0", "2")
 
 
-@pytest.mark.parametrize("spec", [MERGE, TYPE_1], ids=lambda spec: spec.family)
+@pytest.mark.parametrize("spec", [MERGE, TYPE_1, SCD2], ids=lambda spec: spec.family)
 def test_the_model_gives_a_lane_alone_the_rows_it_gets_packed(spec) -> None:
     for case_id in case_ids(spec):
         case = case_for(spec, case_id, None)
@@ -97,10 +97,10 @@ def test_the_model_gives_a_lane_alone_the_rows_it_gets_packed(spec) -> None:
         packed = lanes_.batches(lanes, flag=family.flag_in_source, seed=case.seed)
         for lane in lanes:
             target = alone = None
-            for batch in packed:
-                target = family.step(target, batch, ())
+            for run, batch in enumerate(packed, start=1):
+                target = family.step(target, batch, (), run)
                 mine = [row for row in batch if row["lane"] == lane.index]
-                alone = family.step(alone, mine, ())
+                alone = family.step(alone, mine, (), run)
                 assert [r for r in target if r["lane"] == lane.index] == alone
 
 

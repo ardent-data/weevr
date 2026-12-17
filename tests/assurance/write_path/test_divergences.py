@@ -9,9 +9,9 @@ from assurance.covering import Spec
 from assurance.write_path.divergences import DIVERGENCES, of_family
 from assurance.write_path.families import FAMILIES
 from assurance.write_path.sequences import case_for, case_ids
-from assurance.write_path.specs import MERGE, TYPE_1
+from assurance.write_path.specs import MERGE, SCD2, TYPE_1
 
-SPECS = {spec.family: spec for spec in (MERGE, TYPE_1)}
+SPECS = {spec.family: spec for spec in (MERGE, TYPE_1, SCD2)}
 
 
 def test_every_entry_belongs_to_a_family_and_says_what_differs() -> None:
@@ -28,8 +28,9 @@ def _results(spec: Spec, divergences: frozenset[str]) -> list:
         family = FAMILIES[spec.family](case.config)
         lanes = lanes_.pack(case.histories, case.offset, null_keys_match=family.null_keys_match)
         target = None
-        for batch in lanes_.batches(lanes, flag=family.flag_in_source, seed=case.seed):
-            target = family.step(target, batch, divergences)
+        batches = lanes_.batches(lanes, flag=family.flag_in_source, seed=case.seed)
+        for run, batch in enumerate(batches, start=1):
+            target = family.step(target, batch, divergences, run)
             results.append(sorted(target, key=repr))
     return results
 

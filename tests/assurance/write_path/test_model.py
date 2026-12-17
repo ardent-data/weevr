@@ -4,8 +4,23 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from assurance.write_path.divergences import CHANGE_HASH_MISSES, MERGE_KEEPS_SOURCE_FLAG
-from assurance.write_path.model import DimensionOptions, Group, MergeOptions, merge, type_1
+from assurance.write_path.divergences import (
+    CHANGE_HASH_MISSES,
+    DIMENSION_KEEPS_SOURCE_FLAG,
+    FIRST_VERSION_AT_RUN_TIME,
+    MERGE_KEEPS_SOURCE_FLAG,
+)
+from assurance.write_path.model import (
+    DATES_MAX,
+    DATES_MIN,
+    DimensionOptions,
+    Group,
+    MergeOptions,
+    merge,
+    run_stamp,
+    scd2,
+    type_1,
+)
 
 KEYS = ("k",)
 UPSERT = MergeOptions(KEYS)
@@ -162,3 +177,81 @@ def test_the_change_hash_divergence_spares_a_row_brought_back() -> None:
     flagged = type_1(type_1(None, [{"k": "a", "v": None, "w": "c"}], options), [], options)
     back = type_1(flagged, [{"k": "a", "v": "__NULL__", "w": "c"}], options, {CHANGE_HASH_MISSES})
     assert back == [{"k": "a", "v": "__NULL__", "w": "c", "is_deleted": None}]
+
+
+SCD2 = DimensionOptions(("k",), track_history=True)
+
+
+def version(v: str, start: str, end: str = DATES_MAX, *, current: bool = True, **extra) -> dict:
+    return {
+        "k": "a",
+        "v": v,
+        **extra,
+        "_valid_from": start,
+        "_valid_to": end,
+        "_is_current": current,
+    }
+
+
+def test_a_first_version_starts_at_dates_min_and_a_change_versions_at_the_run() -> None:
+    target = scd2(None, [{"k": "a", "v": "1"}], SCD2, run=1)
+    assert target == [version("1", DATES_MIN)]
+    after = scd2(target, [{"k": "a", "v": "2"}], SCD2, run=2)
+    assert after == [
+        version("1", DATES_MIN, run_stamp(2), current=False),
+        version("2", run_stamp(2)),
+    ]
+    assert scd2(None, [{"k": "a", "v": "1"}], SCD2, {FIRST_VERSION_AT_RUN_TIME}, run=1) == [
+        version("1", run_stamp(1))
+    ]
+
+
+def test_overwrite_applies_to_every_version_and_static_never_updates() -> None:
+    groups = (Group("ver", ("v",), "version"), Group("ovr", ("w",), "overwrite"))
+    options = replace(SCD2, groups=groups)
+    two = scd2(
+        scd2(None, [{"k": "a", "v": "1", "w": "o1"}], options, run=1),
+        [{"k": "a", "v": "2", "w": "o1"}],
+        options,
+        run=2,
+    )
+    after = scd2(two, [{"k": "a", "v": "2", "w": "o2"}], options, run=3)
+    assert [row["w"] for row in after] == ["o2", "o2"]
+    assert after[0]["_valid_to"] == run_stamp(2)
+    static = replace(SCD2, groups=(Group("ver", ("v",), "version"), Group("f", ("w",), "static")))
+    one = scd2(None, [{"k": "a", "v": "1", "w": "s1"}], static, run=1)
+    assert scd2(one, [{"k": "a", "v": "1", "w": "s2"}], static, run=2) == one
+
+
+def test_delete_removes_only_the_current_row_and_a_return_follows_history() -> None:
+    options = replace(SCD2, on_no_match_source="delete")
+    two = scd2(
+        scd2(None, [{"k": "a", "v": "1"}], options, run=1), [{"k": "a", "v": "2"}], options, run=2
+    )
+    gone = scd2(two, [], options, run=3)
+    assert gone == [version("1", DATES_MIN, run_stamp(2), current=False)]
+    back = scd2(gone, [{"k": "a", "v": "3"}], options, run=4)
+    assert back[-1] == version("3", run_stamp(4))
+    # A key with no rows left starts over: its new version is a first version.
+    alone = scd2(scd2(None, [{"k": "a", "v": "1"}], options, run=1), [], options, run=2)
+    assert scd2(alone, [{"k": "a", "v": "1"}], options, run=3) == [version("1", DATES_MIN)]
+
+
+def test_soft_delete_flags_the_current_row_and_a_return_closes_it() -> None:
+    options = replace(SCD2, on_no_match_source="soft_delete", soft_delete_column="is_deleted")
+    one = scd2(None, [{"k": "a", "v": "1"}], options, run=1)
+    flagged = scd2(one, [], options, run=2)
+    assert flagged == [version("1", DATES_MIN, is_deleted=True)]
+    back = scd2(flagged, [{"k": "a", "v": "1"}], options, run=3)
+    assert back == [
+        version("1", DATES_MIN, run_stamp(3), current=False, is_deleted=True),
+        version("1", run_stamp(3), is_deleted=None),
+    ]
+
+
+def test_a_dimension_keeps_the_source_flag_only_under_its_divergence() -> None:
+    options = replace(SCD2, on_no_match_source="soft_delete", soft_delete_column="is_deleted")
+    batch = [{"k": "a", "v": "1", "is_deleted": True}]
+    assert scd2(None, batch, options, run=1)[0]["is_deleted"] is None
+    kept = scd2(None, batch, options, {DIMENSION_KEEPS_SOURCE_FLAG}, run=1)
+    assert kept[0]["is_deleted"] is True

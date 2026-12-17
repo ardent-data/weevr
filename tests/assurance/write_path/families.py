@@ -14,15 +14,20 @@ from typing import Any
 import assurance.write_path.lanes as lanes_
 from assurance.covering import Config
 from assurance.write_path.model import (
+    IS_CURRENT,
+    VALID_FROM,
+    VALID_TO,
     DimensionOptions,
     Group,
     MergeOptions,
     Rows,
     merge,
+    scd2,
     type_1,
 )
 
-Step = Callable[[Rows | None, Sequence[Mapping[str, Any]], Collection[str]], Rows]
+# (target, batch, divergences, run number) -> target
+Step = Callable[[Rows | None, Sequence[Mapping[str, Any]], Collection[str], int], Rows]
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,7 @@ class Family:
     surrogate_key: str | None = None
     hashes: tuple[str, ...] = ()
     null_keys_match: bool = False
+    versioned: bool = False
 
 
 def merge_options(config: Mapping[str, Any]) -> MergeOptions:
@@ -52,17 +58,23 @@ def merge_options(config: Mapping[str, Any]) -> MergeOptions:
     )
 
 
-def dimension_options(config: Mapping[str, Any]) -> DimensionOptions:
+GROUPS = {
+    "default": None,
+    "named": (Group("attrs", ("v",), "overwrite"), Group("fixed", ("w",), "static")),
+    "version_overwrite": (Group("ver", ("v",), "version"), Group("ovr", ("w",), "overwrite")),
+    "version_static": (Group("ver", ("v",), "version"), Group("fixed", ("w",), "static")),
+}
+
+
+def dimension_options(config: Mapping[str, Any], *, track_history: bool) -> DimensionOptions:
     """The dimension options a configuration of a dimension spec stands for."""
     soft = config["on_no_match_source"] == "soft_delete"
-    groups = None
-    if config["change_detection"] == "named":
-        groups = (Group("attrs", ("v",), "overwrite"), Group("fixed", ("w",), "static"))
     return DimensionOptions(
         business_key=lanes_.KEYS,
-        groups=groups,
+        groups=GROUPS[config["change_detection"]],
         on_no_match_source=config["on_no_match_source"],
         soft_delete_column=lanes_.FLAG if soft else None,
+        track_history=track_history,
     )
 
 
@@ -78,38 +90,56 @@ def merge_family(config: Config) -> Family:
     if options.flag:
         columns[options.flag] = "boolean"
 
-    def step(target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str]):
+    def step(target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], _: int):
         return merge(target, batch, options, div)
 
     return Family("merge", {"write": options.write_block()}, step, flag, columns)
 
 
-def type_1_family(config: Config) -> Family:
-    """A standard dimension, bound to ``config``."""
-    options = dimension_options(config)
-    columns = _source_columns(False)
+def _dimension_family(config: Config, *, track_history: bool) -> Family:
+    options = dimension_options(config, track_history=track_history)
+    flag = bool(config["flag_in_source"])
+    columns = _source_columns(flag)
     columns[options.surrogate_key] = "string"
     columns.update(dict.fromkeys(options.hash_columns, "string"))
+    if track_history:
+        columns.update({VALID_FROM: "string", VALID_TO: "string", IS_CURRENT: "boolean"})
     if options.flag:
         columns[options.flag] = "boolean"
 
-    def step(target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str]):
+    def step(
+        target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], run: int
+    ) -> Rows:
+        if track_history:
+            return scd2(target, batch, options, div, run=run)
         return type_1(target, batch, options, div)
 
     blocks = {"target": options.target_block(), "write": options.write_block()}
     return Family(
-        "type-1",
+        "scd2" if track_history else "type-1",
         blocks,
         step,
-        False,
+        flag,
         columns,
         surrogate_key=options.surrogate_key,
         hashes=options.hash_columns,
         null_keys_match=True,
+        versioned=track_history,
     )
+
+
+def type_1_family(config: Config) -> Family:
+    """A standard dimension, bound to ``config``."""
+    return _dimension_family(config, track_history=False)
+
+
+def scd2_family(config: Config) -> Family:
+    """A versioned dimension, bound to ``config``."""
+    return _dimension_family(config, track_history=True)
 
 
 FAMILIES: dict[str, Callable[[Config], Family]] = {
     "merge": merge_family,
     "type-1": type_1_family,
+    "scd2": scd2_family,
 }

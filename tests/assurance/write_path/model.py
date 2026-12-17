@@ -11,7 +11,12 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from assurance.write_path.divergences import CHANGE_HASH_MISSES, MERGE_KEEPS_SOURCE_FLAG
+from assurance.write_path.divergences import (
+    CHANGE_HASH_MISSES,
+    DIMENSION_KEEPS_SOURCE_FLAG,
+    FIRST_VERSION_AT_RUN_TIME,
+    MERGE_KEEPS_SOURCE_FLAG,
+)
 
 Row = dict[str, Any]
 Rows = list[Row]
@@ -137,6 +142,7 @@ class DimensionOptions:
     soft_delete_column: str | None = None
     soft_delete_value: bool = True
     soft_delete_active_value: bool | None = None
+    track_history: bool = False
 
     @property
     def flag(self) -> str | None:
@@ -155,7 +161,7 @@ class DimensionOptions:
         block: dict[str, Any] = {
             "business_key": list(self.business_key),
             "surrogate_key": {"name": self.surrogate_key, "columns": list(self.business_key)},
-            "track_history": False,
+            "track_history": self.track_history,
         }
         if self.groups is not None:
             block["change_detection"] = {
@@ -191,7 +197,7 @@ def type_1(
     """
     flag = options.flag
     if target is None:
-        return [_brought_in(row, options) for row in batch]
+        return [_brought_in(row, options, divergences) for row in batch]
     rows = [dict(row) for row in target]
     # dimension-modeling.md § Quick Start: "Keys compare null-safely, so a null business key
     # is a value like any other".
@@ -203,7 +209,7 @@ def type_1(
         if at is None:
             # § track_history: "When false (default), the dimension uses standard merge:
             # match on business key, update on change, insert new."
-            inserted.append(_brought_in(row, options))
+            inserted.append(_brought_in(row, options, divergences))
             continue
         matched.add(at)
         old, new = rows[at], dict(rows[at])
@@ -220,6 +226,8 @@ def type_1(
         # soft_delete_active_value (null when that is unset).
         if returning and flag:
             new[flag] = options.soft_delete_active_value
+        if flag and (returning or new != old) and _keeps_source_flag(row, options, divergences):
+            new[flag] = row[flag]
         rows[at] = new
     kept: Rows = []
     for i, row in enumerate(rows):
@@ -236,23 +244,37 @@ def _business_key(row: Mapping[str, Any], options: DimensionOptions) -> tuple[An
     return tuple(row[name] for name in options.business_key)
 
 
-def _brought_in(row: Mapping[str, Any], options: DimensionOptions) -> Row:
+def _brought_in(
+    row: Mapping[str, Any], options: DimensionOptions, divergences: Collection[str]
+) -> Row:
     """A source row as the dimension inserts it."""
     written = dict(row)
-    if options.flag:
+    if options.flag and not _keeps_source_flag(row, options, divergences):
         # § Write Overrides: the engine "writes soft_delete_active_value on rows it inserts".
         written[options.flag] = options.soft_delete_active_value
     return written
 
 
+def _keeps_source_flag(
+    row: Mapping[str, Any], options: DimensionOptions, divergences: Collection[str]
+) -> bool:
+    return (
+        DIMENSION_KEEPS_SOURCE_FLAG in divergences
+        and options.flag is not None
+        and options.flag in row
+        and options.soft_delete_active_value is None
+    )
+
+
 def _changing(
-    row: Mapping[str, Any], options: DimensionOptions
+    row: Mapping[str, Any], options: DimensionOptions, *, versioned: bool = False
 ) -> list[tuple[tuple[str, ...], str]]:
     """Each group's columns with its on_change; unassigned columns overwrite."""
     data = tuple(name for name in row if name not in (*options.business_key, options.flag))
     if options.groups is None:
-        # § change_detection: omitted → "a single auto group with on_change: overwrite".
-        return [(data, "overwrite")]
+        # § change_detection: omitted → a single auto group, "on_change: version if
+        # track_history, else overwrite".
+        return [(data, "version" if versioned else "overwrite")]
     out = [(group.columns or data, group.on_change) for group in options.groups]
     assigned = {c for group in options.groups for c in (group.columns or data)}
     # § change_detection: "columns that belong to no group also default to overwrite".
@@ -263,3 +285,92 @@ def _changing(
 def _hash_text(row: Mapping[str, Any], columns: Sequence[str]) -> str:
     """The text a change hash is computed from (docs: thread.md § Separator collisions)."""
     return SEPARATOR.join(NULL_TEXT if row[c] is None else str(row[c]) for c in columns)
+
+
+DATES_MIN = "1970-01-01"
+DATES_MAX = "9999-12-31"
+VALID_FROM, VALID_TO, IS_CURRENT = "_valid_from", "_valid_to", "_is_current"
+
+
+def run_stamp(run: int) -> str:
+    """The model's stand-in for the timestamp of run ``run``."""
+    return f"run {run}"
+
+
+def scd2(
+    target: Rows | None,
+    batch: Sequence[Mapping[str, Any]],
+    options: DimensionOptions,
+    divergences: Collection[str] = (),
+    *,
+    run: int,
+) -> Rows:
+    """A versioned dimension after run ``run``; ``target`` is None before it exists.
+
+    Stamps are ``DATES_MIN``, ``DATES_MAX`` or ``run_stamp(n)``.
+    """
+    flag = options.flag
+    now = run_stamp(run)
+    # dimension-modeling.md § SCD Column Customization: dates.min is the "first version
+    # valid_from", dates.max the "current row valid_to".
+    first = now if FIRST_VERSION_AT_RUN_TIME in divergences else DATES_MIN
+
+    def version(row: Mapping[str, Any], valid_from: str) -> Row:
+        written = _brought_in(row, options, divergences)
+        return {**written, VALID_FROM: valid_from, VALID_TO: DATES_MAX, IS_CURRENT: True}
+
+    if target is None:
+        return [version(row, first) for row in batch]
+    rows = [dict(row) for row in target]
+    current = {_business_key(r, options): i for i, r in enumerate(rows) if r[IS_CURRENT]}
+    known = {_business_key(r, options) for r in rows}
+    matched: set[int] = set()
+    inserted: Rows = []
+    for row in batch:
+        key = _business_key(row, options)
+        at = current.get(key)
+        stored = [other for other in rows if _business_key(other, options) == key]
+        # The stored values an incoming row is compared with: its current row, or after a
+        # delete the latest closed one.
+        reference = rows[at] if at is not None else (stored[-1] if stored else None)
+        returning = (
+            at is not None and bool(flag) and rows[at].get(flag) == options.soft_delete_value
+        )
+        versioned = False
+        overwrite: list[str] = []
+        for columns, on_change in _changing(row, options, versioned=True):
+            if reference is None or on_change == "static":
+                continue
+            if all(reference[c] == row[c] for c in columns):
+                continue
+            missed = CHANGE_HASH_MISSES in divergences and at is not None and not returning
+            if missed and _hash_text(reference, columns) == _hash_text(row, columns):
+                continue
+            if on_change == "overwrite":
+                overwrite.extend(columns)
+            else:
+                versioned = True
+        # § change_detection, "How overwrite applies": "Whenever an incoming row's overwrite
+        # values differ from a stored row of the same business key", in place on every
+        # version, current and closed.
+        for other in stored:
+            other.update({c: row[c] for c in overwrite})
+        if at is None:
+            # § Write Overrides: after delete "the new version follows its closed history".
+            inserted.append(version(row, now if key in known else first))
+            continue
+        matched.add(at)
+        if versioned or returning:
+            # § track_history: close the current row, insert a new version; § Write
+            # Overrides: a soft-deleted row "is closed at that run's time".
+            rows[at].update({VALID_TO: now, IS_CURRENT: False})
+            inserted.append(version(row, now))
+    kept: Rows = []
+    for i, row in enumerate(rows):
+        if not row[IS_CURRENT] or i in matched or options.on_no_match_source == "ignore":
+            kept.append(row)
+        elif flag:
+            # § Write Overrides: only the current row is flagged; history is never re-stamped.
+            kept.append({**row, flag: options.soft_delete_value})
+        # delete removes the current row only; closed history stays.
+    return kept + inserted
