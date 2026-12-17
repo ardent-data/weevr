@@ -9,6 +9,9 @@ every family, about 120 runs. Runs per family under ``ci``:
 
 - merge: ``MERGE``'s pairwise array, 10 sequences of 4 runs plus 1 per empty batch (44),
   a rerun check (3) and a lane alone (4): 51 runs, 126 s of test time (measured locally).
+- rejected input (all families): 8 cases of 2 runs, 1 of 1, 1 accepted: ~33 s.
+- type-1: ``TYPE_1``'s pairwise array, 6 sequences of 4 runs plus 1 per empty batch, and a
+  rerun check (3).
 
 ``milestone`` repeats each array with ``FILLS["milestone"]`` value fills; ``campaign`` draws
 ``CAMPAIGN_SEQUENCES`` random configurations and histories per family from the run's seed.
@@ -22,8 +25,8 @@ FILLS = {"ci": 1, "milestone": 5, "dev": 1}
 CAMPAIGN_SEQUENCES = 40
 
 # A lane that has its key in the batch with the values it had last time is "same"; the
-# other steps are defined by ``lanes.classify``.
-MERGE_STEPS: dict[str, tuple[str, ...]] = {
+# other steps are defined by ``lanes.classify``. Merge and both dimension kinds share them.
+KEY_STEPS: dict[str, tuple[str, ...]] = {
     "absent": ("absent", "new"),
     "new": ("same", "changed", "to_null", "piped", "gone"),
     "same": ("same", "changed", "to_null", "piped", "gone"),
@@ -59,6 +62,18 @@ MERGE = Spec(
         {"on_no_match_source": "delete", "flag_in_source": True},
     ),
     start=("absent", "new"),
-    then=MERGE_STEPS,
+    then=KEY_STEPS,
+    runs=4,
+)
+
+TYPE_1 = Spec(
+    family="type-1",
+    factors=(
+        Factor("on_no_match_source", ("ignore", "delete", "soft_delete")),
+        Factor("change_detection", ("default", "named")),
+        Factor("empty_batch", (False, True)),
+    ),
+    start=("absent", "new"),
+    then=KEY_STEPS,
     runs=4,
 )

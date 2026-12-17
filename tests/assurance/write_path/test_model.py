@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from assurance.write_path.divergences import MERGE_KEEPS_SOURCE_FLAG
-from assurance.write_path.model import MergeOptions, merge
+from assurance.write_path.divergences import CHANGE_HASH_MISSES, MERGE_KEEPS_SOURCE_FLAG
+from assurance.write_path.model import DimensionOptions, Group, MergeOptions, merge, type_1
 
 KEYS = ("k",)
 UPSERT = MergeOptions(KEYS)
@@ -101,3 +101,64 @@ def test_the_source_flag_divergence_applies_only_after_the_first_write() -> None
     engine = merge(first, batch, options, divergences={MERGE_KEEPS_SOURCE_FLAG})
     assert documented == [{"k": "a", "is_deleted": False}]
     assert engine == [{"k": "a", "is_deleted": True}]
+
+
+DIM = DimensionOptions(("k",))
+NAMED = DimensionOptions(
+    ("k",), groups=(Group("attrs", ("v",), "overwrite"), Group("fixed", ("w",), "static"))
+)
+
+
+def test_a_type_1_dimension_updates_in_place_and_inserts_new_keys() -> None:
+    target = type_1(None, [{"k": "a", "v": "1", "w": "1"}], DIM)
+    after = type_1(target, [{"k": "a", "v": "2", "w": "1"}, {"k": "b", "v": "1", "w": "1"}], DIM)
+    assert after == [{"k": "a", "v": "2", "w": "1"}, {"k": "b", "v": "1", "w": "1"}]
+
+
+def test_a_null_business_key_matches_itself() -> None:
+    # dimension-modeling.md: "a null business key is a value like any other".
+    target = type_1(None, [{"k": None, "v": "1", "w": "1"}], DIM)
+    assert type_1(target, [{"k": None, "v": "2", "w": "1"}], DIM) == [
+        {"k": None, "v": "2", "w": "1"}
+    ]
+
+
+def test_static_columns_never_change_and_others_overwrite() -> None:
+    target = type_1(None, [{"k": "a", "v": "1", "w": "1"}], NAMED)
+    assert NAMED.hash_columns == ("attrs",)
+    assert type_1(target, [{"k": "a", "v": "2", "w": "2"}], NAMED) == [
+        {"k": "a", "v": "2", "w": "1"}
+    ]
+
+
+def test_delete_drops_and_a_returning_key_is_inserted_again() -> None:
+    options = replace(DIM, on_no_match_source="delete")
+    target = type_1(None, [{"k": "a", "v": "1", "w": "1"}], options)
+    assert type_1(target, [], options) == []
+    assert type_1([], [{"k": "a", "v": "2", "w": "2"}], options) == [{"k": "a", "v": "2", "w": "2"}]
+
+
+def test_soft_delete_flags_and_a_returning_key_is_unflagged_in_place() -> None:
+    options = replace(DIM, on_no_match_source="soft_delete", soft_delete_column="is_deleted")
+    target = type_1(None, [{"k": "a", "v": "1", "w": "1"}], options)
+    assert target == [{"k": "a", "v": "1", "w": "1", "is_deleted": None}]
+    flagged = type_1(target, [], options)
+    assert flagged[0]["is_deleted"] is True
+    back = type_1(flagged, [{"k": "a", "v": "1", "w": "1"}], options)
+    assert back == [{"k": "a", "v": "1", "w": "1", "is_deleted": None}]
+
+
+def test_the_change_hash_divergence_misses_look_alike_changes_only() -> None:
+    target = type_1(None, [{"k": "a", "v": None, "w": "c"}, {"k": "b", "v": "a|b", "w": "c"}], DIM)
+    batch = [{"k": "a", "v": "__NULL__", "w": "c"}, {"k": "b", "v": "a", "w": "b|c"}]
+    assert type_1(target, batch, DIM) == batch
+    assert type_1(target, batch, DIM, {CHANGE_HASH_MISSES}) == target
+    plain = [{"k": "a", "v": "x", "w": "c"}, {"k": "b", "v": "a|b", "w": "d"}]
+    assert type_1(target, plain, DIM, {CHANGE_HASH_MISSES}) == plain
+
+
+def test_the_change_hash_divergence_spares_a_row_brought_back() -> None:
+    options = replace(DIM, on_no_match_source="soft_delete", soft_delete_column="is_deleted")
+    flagged = type_1(type_1(None, [{"k": "a", "v": None, "w": "c"}], options), [], options)
+    back = type_1(flagged, [{"k": "a", "v": "__NULL__", "w": "c"}], options, {CHANGE_HASH_MISSES})
+    assert back == [{"k": "a", "v": "__NULL__", "w": "c", "is_deleted": None}]

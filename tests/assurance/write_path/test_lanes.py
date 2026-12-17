@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 import assurance.write_path.lanes as lanes_
 from assurance.covering import assert_covered, histories
-from assurance.write_path.model import merge
-from assurance.write_path.sequences import case_for, case_ids, merge_options
-from assurance.write_path.specs import MERGE
+from assurance.write_path.families import FAMILIES
+from assurance.write_path.sequences import case_for, case_ids
+from assurance.write_path.specs import MERGE, TYPE_1
 
 MERGE_LANES = lanes_.pack(histories(MERGE))
 
@@ -64,13 +65,21 @@ def test_a_step_that_cant_follow_is_an_error() -> None:
         raise AssertionError("expected a ValueError")
 
 
-def test_the_ci_sequences_together_cover_the_merge_spec() -> None:
-    cases = [case_for(MERGE, case_id, None) for case_id in case_ids(MERGE)]
+@pytest.mark.parametrize("spec", [MERGE, TYPE_1], ids=lambda spec: spec.family)
+def test_the_ci_sequences_together_cover_the_spec(spec) -> None:
+    cases = [case_for(spec, case_id, None) for case_id in case_ids(spec)]
     assert_covered(
-        MERGE,
+        spec,
         [case.config for case in cases],
         [history for case in cases for history in case.histories],
     )
+
+
+def test_only_one_lane_has_an_all_null_key_where_null_keys_match() -> None:
+    lanes = lanes_.pack([("new",)] * 12, null_keys_match=True)
+    assert [lane.shape for lane in lanes].count("all_null") == 1
+    keys = [lane.key for lane in lanes]
+    assert len(set(keys)) == len(keys)
 
 
 def test_cases_are_fixed_except_in_a_campaign() -> None:
@@ -79,18 +88,19 @@ def test_cases_are_fixed_except_in_a_campaign() -> None:
     assert case_for(MERGE, "r0", "1") != case_for(MERGE, "r0", "2")
 
 
-def test_the_model_gives_a_lane_alone_the_rows_it_gets_packed() -> None:
-    for case_id in case_ids(MERGE):
-        case = case_for(MERGE, case_id, None)
-        options = merge_options(case.config)
-        lanes = lanes_.pack(case.histories, case.offset)
-        packed = lanes_.batches(lanes, flag=bool(case.config["flag_in_source"]), seed=case.seed)
+@pytest.mark.parametrize("spec", [MERGE, TYPE_1], ids=lambda spec: spec.family)
+def test_the_model_gives_a_lane_alone_the_rows_it_gets_packed(spec) -> None:
+    for case_id in case_ids(spec):
+        case = case_for(spec, case_id, None)
+        family = FAMILIES[spec.family](case.config)
+        lanes = lanes_.pack(case.histories, case.offset, null_keys_match=family.null_keys_match)
+        packed = lanes_.batches(lanes, flag=family.flag_in_source, seed=case.seed)
         for lane in lanes:
             target = alone = None
             for batch in packed:
-                target = merge(target, batch, options)
+                target = family.step(target, batch, ())
                 mine = [row for row in batch if row["lane"] == lane.index]
-                alone = merge(alone, mine, options)
+                alone = family.step(alone, mine, ())
                 assert [r for r in target if r["lane"] == lane.index] == alone
 
 

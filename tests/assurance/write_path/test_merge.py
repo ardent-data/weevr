@@ -9,13 +9,13 @@ import pytest
 from pyspark.sql import SparkSession
 
 import assurance.write_path.lanes as lanes_
+from assurance.write_path.families import merge_options
 from assurance.write_path.harness import ThreadProject
 from assurance.write_path.sequences import (
     case_for,
     case_ids,
-    merge_options,
     replay_line,
-    run_merge,
+    run_sequence,
     selected_lanes,
 )
 from assurance.write_path.specs import MERGE
@@ -34,7 +34,7 @@ def test_merge_follows_the_documented_rules(
 ) -> None:
     case = case_for(MERGE, case_id, campaign_seed)
     replay = replay_line(request.node.nodeid, campaign_seed)
-    summary = run_merge(spark, tmp_path, case, replay=replay, only=selected_lanes())
+    summary = run_sequence(spark, tmp_path, case, replay=replay, only=selected_lanes())
     record_property("write_path", {"family": "merge", **asdict(summary)})
 
 
@@ -77,4 +77,4 @@ def test_a_lane_alone_gets_the_rows_it_gets_when_packed(
         lane for lane in lanes_.pack(case.histories, case.offset) if lane.shape == "all_null"
     )
     replay = replay_line(request.node.nodeid, None)
-    run_merge(spark, tmp_path, case, replay=replay, only={lane.index})
+    run_sequence(spark, tmp_path, case, replay=replay, only={lane.index})

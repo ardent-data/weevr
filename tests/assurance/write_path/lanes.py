@@ -54,12 +54,21 @@ class Lane:
         return k1, k2
 
 
-def pack(histories: Sequence[Sequence[str]], offset: int = 0) -> list[Lane]:
-    """One lane per history; key shapes rotate from ``offset`` so arrays vary them."""
-    return [
-        Lane(i, tuple(history), SHAPES[(i + offset) % len(SHAPES)])
-        for i, history in enumerate(histories)
-    ]
+def pack(
+    histories: Sequence[Sequence[str]], offset: int = 0, *, null_keys_match: bool = False
+) -> list[Lane]:
+    """One lane per history; key shapes rotate from ``offset`` so arrays vary them.
+
+    Where null keys match (dimensions), two all-null lanes would share a key, so only the
+    first lane keeps that shape and later ones get a null second part instead.
+    """
+    lanes: list[Lane] = []
+    for i, history in enumerate(histories):
+        shape = SHAPES[(i + offset) % len(SHAPES)]
+        if null_keys_match and shape == "all_null" and any(lane.shape == shape for lane in lanes):
+            shape = "k2_null"
+        lanes.append(Lane(i, tuple(history), shape))
+    return lanes
 
 
 def schema(flag: bool) -> StructType:

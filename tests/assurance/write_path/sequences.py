@@ -25,8 +25,9 @@ import assurance.write_path.lanes as lanes_
 from assurance.covering import Config, History, Spec, histories, pairwise, reached_transitions
 from assurance.hypothesis_profiles import DEFAULT_PROFILE, PROFILE_ENV
 from assurance.write_path.divergences import of_family
+from assurance.write_path.families import FAMILIES, Family
 from assurance.write_path.harness import THREAD_FILE, ThreadProject
-from assurance.write_path.model import MergeOptions, Rows, merge
+from assurance.write_path.model import Rows
 from assurance.write_path.specs import CAMPAIGN_SEQUENCES, FILLS
 
 LANE_ENV = "WRITE_PATH_LANE"
@@ -94,19 +95,6 @@ def _config_id(config: Mapping[str, Any]) -> str:
     return ",".join(f"{name}={config[name]!r}" for name in sorted(config))
 
 
-def merge_options(config: Mapping[str, Any]) -> MergeOptions:
-    """The merge options a configuration of the merge spec stands for."""
-    soft = config["on_no_match_source"] == "soft_delete"
-    return MergeOptions(
-        match_keys=lanes_.KEYS,
-        on_match=config["on_match"],
-        on_no_match_target=config["on_no_match_target"],
-        on_no_match_source=config["on_no_match_source"],
-        soft_delete_column=lanes_.FLAG if soft else None,
-        soft_delete_active_value=config["active_value"],
-    )
-
-
 @dataclass
 class Summary:
     """What a sequence covered, for the run's summary line."""
@@ -117,39 +105,45 @@ class Summary:
     divergent: int = 0
 
 
-def run_merge(
+def run_sequence(
     spark: SparkSession, root: Path, case: Case, *, replay: str, only: set[int] | None = None
 ) -> Summary:
-    """Run a merge sequence and compare every lane with the model after every run.
+    """Run a sequence and compare every lane with the model after every run.
 
     Raises:
-        AssertionError: on a failed run, a lane that differs, a history not reached, or an
-            unexpected column.
+        AssertionError: on a failed run, a lane that differs, a history not reached, an
+            unexpected column, or a surrogate key that isn't stable and unique per key.
     """
-    options = merge_options(case.config)
-    flag = bool(case.config["flag_in_source"])
-    every = lanes_.pack(case.histories, case.offset)
+    family = FAMILIES[case.family](case.config)
+    every = lanes_.pack(case.histories, case.offset, null_keys_match=family.null_keys_match)
     lanes = [lane for lane in every if only is None or lane.index in only]
-    stepped = lanes_.batches(lanes, flag=flag, seed=case.seed)
+    stepped = lanes_.batches(lanes, flag=family.flag_in_source, seed=case.seed)
     plan: list[list[lanes_.Row]] = list(stepped)
     if case.config.get("empty_batch") and case.empty_after is not None:
         plan.insert(case.empty_after + 1, [])
-    project = ThreadProject(spark, root, write=options.write_block())
-    _check_config(project, case, options)
+    project = ThreadProject(spark, root, **family.blocks)
+    _check_config(project, family)
     divergences = of_family(case.family)
     expected: Rows | None = None
     documented: Rows | None = None
+    keys: dict[tuple[Any, ...], Any] = {}
     summary = Summary(lanes=len(lanes), runs=len(plan))
     where = f"{case.family} {_config_id(case.config)}"
+    managed = (*([family.surrogate_key] if family.surrogate_key else []), *family.hashes)
     for run, batch in enumerate(plan, start=1):
-        project.write_source(batch, lanes_.schema(flag))
+        project.write_source(batch, lanes_.schema(family.flag_in_source))
         outcome = project.run()
         at = f"{where}: run {run} of {len(plan)}"
         assert outcome.ok, f"{at} failed: {outcome.error}\nreplay: {replay}"
-        expected = merge(expected, batch, options, divergences)
-        documented = merge(documented, batch, options)
-        _check_columns(project, options, flag, at)
-        differ = _differing_lanes(lanes, project.target_rows(), expected)
+        expected = family.step(expected, batch, divergences)
+        documented = family.step(documented, batch, ())
+        got = project.target_types()
+        assert got == family.columns, f"{at}: target columns {got}, expected {family.columns}"
+        rows = project.target_rows()
+        if family.surrogate_key:
+            _check_surrogate_keys(rows, family.surrogate_key, keys, at)
+        rows = [{k: v for k, v in row.items() if k not in managed} for row in rows]
+        differ = _differing_lanes(lanes, rows, expected)
         if differ:
             listed = sorted(divergences)
             raise AssertionError(_report(at, differ, documented, listed, plan, replay))
@@ -163,18 +157,24 @@ def run_merge(
     return summary
 
 
-def _check_config(project: ThreadProject, case: Case, options: MergeOptions) -> None:
-    """The thread file really holds the configuration's write options."""
+def _check_config(project: ThreadProject, family: Family) -> None:
+    """The thread file really holds the family's blocks."""
     thread = yaml.safe_load((project.root / THREAD_FILE).read_text())
-    assert thread["write"] == options.write_block(), f"{case.family}: write block differs"
+    for name, block in family.blocks.items():
+        held = {k: v for k, v in thread[name].items() if not (name == "target" and k == "path")}
+        assert held == block, f"{family.name}: the thread's {name} block differs"
 
 
-def _check_columns(project: ThreadProject, options: MergeOptions, flag: bool, at: str) -> None:
-    want = {field.name: field.dataType.simpleString() for field in lanes_.schema(flag).fields}
-    if options.flag:
-        want[options.flag] = "boolean"
-    got = project.target_types()
-    assert got == want, f"{at}: target columns {got}, expected {want}"
+def _check_surrogate_keys(
+    rows: Sequence[Mapping[str, Any]], column: str, seen: dict[tuple[Any, ...], Any], at: str
+) -> None:
+    """A surrogate key stays the same for a business key and differs between keys."""
+    for row in rows:
+        key = tuple(row[name] for name in lanes_.KEYS)
+        known = seen.setdefault(key, row[column])
+        assert known == row[column], f"{at}: surrogate key of {key} changed"
+    values = list(seen.values())
+    assert len(set(values)) == len(values), f"{at}: two business keys share a surrogate key"
 
 
 def _rows_by_lane(rows: Sequence[Mapping[str, Any]]) -> dict[int, Counter[tuple]]:

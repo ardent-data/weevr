@@ -20,20 +20,21 @@ class Divergence:
     """A documented behaviour, the condition it fails under, and what happens instead."""
 
     name: str
-    family: str
+    families: tuple[str, ...]
     documented: str
     engine: str
     fix: str
 
 
 MERGE_KEEPS_SOURCE_FLAG = "merge-keeps-the-sources-delete-flag"
+CHANGE_HASH_MISSES = "change-hash-misses-ambiguous-values"
 
 DIVERGENCES: dict[str, Divergence] = {
     entry.name: entry
     for entry in (
         Divergence(
             name=MERGE_KEEPS_SOURCE_FLAG,
-            family="merge",
+            families=("merge",),
             documented=(
                 "With on_no_match_source: soft_delete, matched updates and new inserts get "
                 "soft_delete_active_value in the soft-delete column, or null when it is unset."
@@ -44,10 +45,24 @@ DIVERGENCES: dict[str, Divergence] = {
             ),
             fix="Write the active value (or null) on every merge, whatever the source holds.",
         ),
+        Divergence(
+            name=CHANGE_HASH_MISSES,
+            families=("type-1",),
+            documented=(
+                "A dimension updates a row when its values change; change detection maps "
+                "null to a sentinel so that null-to-value changes are seen."
+            ),
+            engine=(
+                "A change to a live row is missed when the old and new values join to the "
+                "same text: null and the text __NULL__, or a | moving between adjacent "
+                "columns. A row brought back from a soft delete gets the new values."
+            ),
+            fix="Hash values so that null, __NULL__ and separators can't collide.",
+        ),
     )
 }
 
 
 def of_family(family: str) -> frozenset[str]:
     """The names of the entries that apply to ``family``."""
-    return frozenset(name for name, entry in DIVERGENCES.items() if entry.family == family)
+    return frozenset(name for name, entry in DIVERGENCES.items() if family in entry.families)
