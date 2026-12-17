@@ -10,8 +10,10 @@ every family, about 120 runs. Runs per family under ``ci``:
 - merge: ``MERGE``'s pairwise array, 10 sequences of 4 runs plus 1 per empty batch (44),
   a rerun check (3) and a lane alone (4): 51 runs, 126 s of test time (measured locally).
 - rejected input (all families): 8 cases of 2 runs, 1 of 1, 1 accepted: ~33 s.
-- type-1: ``TYPE_1``'s pairwise array, 6 sequences of 4 runs plus 1 per empty batch, and a
-  rerun check (3).
+- type-1: ``TYPE_1``'s pairwise array, 7 sequences of 4 runs plus 1 per empty batch, and a
+  rerun check (3): 34 runs, ~73 s.
+- scd2: ``SCD2``'s pairwise array, 10 sequences, and a rerun check: 46 runs, ~168 s.
+- cdc: ``CDC``'s pairwise array; every lane a full key (CDC rejects null keys).
 
 ``milestone`` repeats each array with ``FILLS["milestone"]`` value fills; ``campaign`` draws
 ``CAMPAIGN_SEQUENCES`` random configurations and histories per family from the run's seed.
@@ -97,5 +99,51 @@ SCD2 = Spec(
     forbidden=SOURCE_FLAG_NEEDS_SOFT_DELETE,
     start=("absent", "new"),
     then=KEY_STEPS,
+    runs=4,
+)
+
+# CDC steps name a window's change rows for one key (``changes.classify``); what may follow
+# depends on whether the key is live upstream, deleted, or never held.
+_LIVE_NEXT = ("quiet", "update", "twice", "delete", "replace", "replace_tie", "tie", "stale_insert")
+_GONE_NEXT = ("quiet_gone", "revive", "revive_update")
+CDC_STEPS: dict[str, tuple[str, ...]] = {
+    "absent": ("absent", "insert", "update_new", "delete_new"),
+    "delete_new": ("absent", "insert", "update_new"),
+    **{
+        step: (*_LIVE_NEXT, "replay_live")
+        for step in (
+            "insert",
+            "update_new",
+            "update",
+            "twice",
+            "replace",
+            "replace_tie",
+            "stale_insert",
+            "revive",
+            "revive_update",
+            "replay_live",
+        )
+    },
+    "quiet": _LIVE_NEXT,
+    # A delete for a key already deleted is "replay_gone" (right after the delete).
+    **{step: (*_GONE_NEXT, "replay_gone") for step in ("delete", "tie", "replay_gone")},
+    "quiet_gone": _GONE_NEXT,
+}
+# The docs let the target keep its row where upstream would take an insert's new values
+# (execution-modes.md § CDC: "an insert carrying different values for a key whose row is
+# live is skipped without an error"); the mirror leaves such a lane out from that step on.
+CDC_MIRROR_EXEMPT = ("stale_insert",)
+
+CDC = Spec(
+    family="cdc",
+    factors=(
+        Factor("on_delete", ("hard_delete", "soft_delete")),
+        Factor("active_value", (None, False)),
+        Factor("ordering", ("timestamp", "string")),
+        Factor("empty_batch", (False, True)),
+    ),
+    forbidden=({"on_delete": "hard_delete", "active_value": False},),
+    start=("absent", "insert", "update_new", "delete_new"),
+    then=CDC_STEPS,
     runs=4,
 )

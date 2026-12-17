@@ -27,6 +27,7 @@ from pyspark.sql import SparkSession
 import assurance.write_path.lanes as lanes_
 from assurance.covering import Config, History, Spec, histories, pairwise, reached_transitions
 from assurance.hypothesis_profiles import DEFAULT_PROFILE, PROFILE_ENV
+from assurance.write_path import mirror
 from assurance.write_path.divergences import of_family
 from assurance.write_path.families import FAMILIES, Family
 from assurance.write_path.harness import THREAD_FILE, ThreadProject
@@ -129,12 +130,22 @@ def run_sequence(
             unexpected column, or a surrogate key that isn't stable and unique per key.
     """
     family = FAMILIES[case.family](case.config)
-    every = lanes_.pack(case.histories, case.offset, null_keys_match=family.null_keys_match)
+    every = lanes_.pack(
+        case.histories,
+        case.offset,
+        null_keys_match=family.null_keys_match,
+        shapes=family.shapes,
+    )
     lanes = [lane for lane in every if only is None or lane.index in only]
-    stepped = lanes_.batches(lanes, flag=family.flag_in_source, seed=case.seed)
+    stepped = family.batches(lanes, case.seed)
     plan: list[list[lanes_.Row]] = list(stepped)
+    # The history step each run carries out (None: the extra empty batch).
+    steps: list[int | None] = list(range(len(stepped)))
     if case.config.get("empty_batch") and case.empty_after is not None:
         plan.insert(case.empty_after + 1, [])
+        steps.insert(case.empty_after + 1, None)
+    upstream: dict[tuple[Any, ...], dict[str, Any] | None] = {}
+    exempt: set[int] = set()
     project = ThreadProject(spark, root, **family.blocks)
     _check_config(project, family)
     divergences = of_family(case.family)
@@ -147,7 +158,8 @@ def run_sequence(
     where = f"{case.family} {_config_id(case.config)}"
     managed = (*([family.surrogate_key] if family.surrogate_key else []), *family.hashes)
     for run, batch in enumerate(plan, start=1):
-        project.write_source(batch, lanes_.schema(family.flag_in_source))
+        mode = "append" if family.append and run > 1 else "overwrite"
+        project.write_source(batch, family.schema, mode=mode)
         outcome = project.run()
         at = f"{where}: run {run} of {len(plan)}"
         assert outcome.ok, f"{at} failed: {outcome.error}\nreplay: {replay}"
@@ -168,7 +180,14 @@ def run_sequence(
             listed = sorted(divergences)
             raise AssertionError(_report(at, differ, documented, listed, plan, replay))
         summary.divergent += len(_differing_lanes(lanes, expected, documented))
-    reached = [lanes_.measured(lane.index, stepped) for lane in lanes]
+        if family.mirror_exempt is not None:
+            step = steps[run - 1]
+            if step is not None:
+                exempt |= {
+                    lane.index for lane in lanes if lane.history[step] in family.mirror_exempt
+                }
+            _check_mirror(family, project.target_rows(), batch, upstream, exempt, at, replay)
+    reached = [family.measured(lane.index, stepped) for lane in lanes]
     for lane, history in zip(lanes, reached, strict=True):
         assert history == lane.history, (
             f"{where}: lane {lane.index} declared {lane.history}, batches gave {history}"
@@ -254,6 +273,25 @@ def _order(stamp: Any) -> tuple[int, Any]:
     return (1, stamp)
 
 
+def _check_mirror(
+    family: Family,
+    target: Sequence[Mapping[str, Any]],
+    batch: Sequence[Mapping[str, Any]],
+    upstream: dict[tuple[Any, ...], dict[str, Any] | None],
+    exempt: set[int],
+    at: str,
+    replay: str,
+) -> None:
+    """Every key the window touched holds its upstream state (exempt lanes aside)."""
+    touched = mirror.apply(upstream, batch, family.match_keys)
+    lane_of = {tuple(row[k] for k in family.match_keys): row["lane"] for row in batch}
+    checked = {key for key in touched if lane_of[key] not in exempt}
+    found = mirror.problems(target, upstream, checked, family.match_keys, flag=family.flag)
+    assert not found, f"{at}: the target differs from upstream:\n  " + "\n  ".join(
+        [*found, f"replay: {replay}"]
+    )
+
+
 def _check_config(project: ThreadProject, family: Family) -> None:
     """The thread file really holds the family's blocks."""
     thread = yaml.safe_load((project.root / THREAD_FILE).read_text())
@@ -332,10 +370,14 @@ def _show(rows: Counter[tuple]) -> str:
 
 def _lane_batches(lane: int, plan: Sequence[Sequence[Mapping[str, Any]]]) -> str:
     def one(batch: Sequence[Mapping[str, Any]]) -> str:
-        mine = [row for row in batch if row["lane"] == lane]
+        mine = [
+            {k: v for k, v in row.items() if k != "lane"} for row in batch if row["lane"] == lane
+        ]
         if not batch:
             return "(empty batch)"
-        return repr({k: v for k, v in mine[0].items() if k != "lane"}) if mine else "-"
+        if not mine:
+            return "-"
+        return repr(mine[0]) if len(mine) == 1 else repr(mine)
 
     return " | ".join(one(batch) for batch in plan)
 

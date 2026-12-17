@@ -13,9 +13,11 @@ from assurance.write_path.divergences import (
 from assurance.write_path.model import (
     DATES_MAX,
     DATES_MIN,
+    CdcOptions,
     DimensionOptions,
     Group,
     MergeOptions,
+    cdc,
     merge,
     run_stamp,
     scd2,
@@ -255,3 +257,49 @@ def test_a_dimension_keeps_the_source_flag_only_under_its_divergence() -> None:
     assert scd2(None, batch, options, run=1)[0]["is_deleted"] is None
     kept = scd2(None, batch, options, {DIMENSION_KEEPS_SOURCE_FLAG}, run=1)
     assert kept[0]["is_deleted"] is True
+
+
+HARD = CdcOptions(("k",))
+SOFT_CDC = CdcOptions(("k",), on_delete="soft_delete", soft_delete_column="is_deleted")
+
+
+def change(op: str, v: str, ts: int, k: str = "a") -> dict:
+    return {"k": k, "v": v, "op": op, "ts": ts}
+
+
+def row(v: str, ts: int, k: str = "a", **extra) -> dict:
+    return {"k": k, "v": v, "ts": ts, **extra}
+
+
+def test_cdc_keeps_the_latest_change_per_key_and_deletes_outrank_updates() -> None:
+    # execution-modes.md § CDC: reduced to the latest state per key; a delete outranks an
+    # update at one position.
+    target = cdc(None, [change("I", "1", 1), change("U", "2", 2), change("U", "3", 3)], HARD)
+    assert target == [row("3", 3)]
+    assert cdc(target, [change("U", "4", 4), change("D", "4", 4)], HARD) == []
+
+
+def test_a_delete_then_an_insert_replaces_the_row() -> None:
+    target = cdc(None, [change("I", "1", 1)], HARD)
+    assert cdc(target, [change("D", "1", 2), change("I", "2", 3)], HARD) == [row("2", 3)]
+    assert cdc(target, [change("D", "1", 2), change("I", "2", 2)], HARD) == [row("2", 2)]
+
+
+def test_inserts_and_updates_for_missing_keys_insert_and_deletes_change_nothing() -> None:
+    assert cdc(None, [change("U", "1", 1)], HARD) == [row("1", 1)]
+    assert cdc(None, [change("D", "1", 1)], HARD) == []
+
+
+def test_an_insert_for_a_live_key_is_skipped() -> None:
+    # "an insert carrying different values for a key whose row is live is skipped"
+    target = cdc(None, [change("I", "1", 1)], HARD)
+    assert cdc(target, [change("I", "2", 2)], HARD) == target
+
+
+def test_a_soft_deleted_key_comes_back_with_the_changes_values() -> None:
+    target = cdc(None, [change("I", "1", 1)], SOFT_CDC)
+    deleted = cdc(target, [change("D", "1", 2)], SOFT_CDC)
+    assert deleted == [row("1", 1, is_deleted=True)]
+    assert cdc(deleted, [change("D", "1", 3)], SOFT_CDC) == deleted
+    back = cdc(deleted, [change("I", "5", 4)], SOFT_CDC)
+    assert back == [row("5", 4, is_deleted=None)]

@@ -374,3 +374,121 @@ def scd2(
             kept.append({**row, flag: options.soft_delete_value})
         # delete removes the current row only; closed history stays.
     return kept + inserted
+
+
+OPERATION, ORDERING = "op", "ts"
+
+
+@dataclass(frozen=True)
+class CdcOptions:
+    """An explicit CDC mapping and its merge (docs: concepts/execution-modes.md § CDC)."""
+
+    match_keys: tuple[str, ...]
+    on_delete: str = "hard_delete"
+    soft_delete_column: str | None = None
+    soft_delete_value: bool = True
+    soft_delete_active_value: bool | None = None
+    ordering: str = "timestamp"
+
+    @property
+    def flag(self) -> str | None:
+        """The soft-delete column, when deletes flag rows."""
+        return self.soft_delete_column if self.on_delete == "soft_delete" else None
+
+    def write_block(self) -> dict[str, Any]:
+        """The thread's ``write`` block."""
+        block: dict[str, Any] = {"mode": "merge", "match_keys": list(self.match_keys)}
+        if self.flag:
+            block["soft_delete_column"] = self.flag
+            block["soft_delete_value"] = self.soft_delete_value
+        if self.soft_delete_active_value is not None:
+            block["soft_delete_active_value"] = self.soft_delete_active_value
+        return block
+
+    def load_block(self, string_format: str) -> dict[str, Any]:
+        """The thread's ``load`` block; a string ordering column declares its format."""
+        block: dict[str, Any] = {
+            "mode": "cdc",
+            "cdc": {
+                "operation_column": OPERATION,
+                "insert_value": "I",
+                "update_value": "U",
+                "delete_value": "D",
+                "on_delete": self.on_delete,
+            },
+            "watermark_column": ORDERING,
+            "watermark_type": "timestamp",
+        }
+        if self.ordering == "string":
+            block["watermark_format"] = string_format
+        return block
+
+
+def cdc(
+    target: Rows | None,
+    window: Sequence[Mapping[str, Any]],
+    options: CdcOptions,
+    divergences: Collection[str] = (),
+) -> Rows:
+    """The target after merging one change window; ``target`` is None before it exists."""
+    rows = [dict(row) for row in target or []]
+    flag = options.flag
+    by_key: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
+    for change in window:
+        by_key.setdefault(tuple(change[k] for k in options.match_keys), []).append(change)
+    for key, changes in by_key.items():
+        deleted_before = False
+        for op, change in _resolved(changes):
+            at = next((i for i, row in enumerate(rows) if _match(row, key, options)), None)
+            held = rows[at] if at is not None else None
+            live = held is not None and not (flag and held.get(flag) == options.soft_delete_value)
+            if op == "D":
+                deleted_before = True
+                # § CDC: "A delete for a key the target doesn't hold changes nothing", and
+                # one "for a row that is already soft-deleted leaves it as it is".
+                if live and at is not None:
+                    if flag:
+                        rows[at] = {**rows[at], flag: options.soft_delete_value}
+                    else:
+                        del rows[at]
+                continue
+            if op == "I" and live and not deleted_before:
+                # § CDC: nothing for "an insert for a key whose row is live when no delete
+                # comes before it in the window".
+                continue
+            # § CDC: an insert or update for a key not held inserts; one for a soft-deleted
+            # key "writes the change's values and clears the flag"; a delete then an insert
+            # is a replacement.
+            written = {k: v for k, v in change.items() if k != OPERATION}
+            if flag:
+                written[flag] = options.soft_delete_active_value
+            if at is None:
+                rows.append(written)
+            else:
+                rows[at] = written
+    return rows
+
+
+def _match(row: Mapping[str, Any], key: tuple[Any, ...], options: CdcOptions) -> bool:
+    return tuple(row[k] for k in options.match_keys) == key
+
+
+def _resolved(changes: Sequence[Mapping[str, Any]]) -> list[tuple[str, Mapping[str, Any]]]:
+    """A key's changes in order, one per position.
+
+    § CDC: ties at one position resolve "by operation precedence — a delete outranks an
+    update, which outranks an insert", except that a delete and an insert at one position
+    are a replacement: the delete, then the insert.
+    """
+    positions: dict[Any, list[Mapping[str, Any]]] = {}
+    for change in changes:
+        positions.setdefault(change[ORDERING], []).append(change)
+    out: list[tuple[str, Mapping[str, Any]]] = []
+    for position in sorted(positions):
+        at = {change[OPERATION]: change for change in positions[position]}
+        if "D" in at and "I" in at:
+            out.extend([("D", at["D"]), ("I", at["I"])])
+        else:
+            op = next(op for op in ("D", "U", "I") if op in at)
+            out.append((op, at[op]))
+    return out

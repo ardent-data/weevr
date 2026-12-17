@@ -6,11 +6,12 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+import assurance.write_path.changes as changes_
 import assurance.write_path.lanes as lanes_
 from assurance.covering import assert_covered, histories
 from assurance.write_path.families import FAMILIES
 from assurance.write_path.sequences import case_for, case_ids
-from assurance.write_path.specs import MERGE, SCD2, TYPE_1
+from assurance.write_path.specs import CDC, MERGE, SCD2, TYPE_1
 
 MERGE_LANES = lanes_.pack(histories(MERGE))
 
@@ -65,7 +66,7 @@ def test_a_step_that_cant_follow_is_an_error() -> None:
         raise AssertionError("expected a ValueError")
 
 
-@pytest.mark.parametrize("spec", [MERGE, TYPE_1, SCD2], ids=lambda spec: spec.family)
+@pytest.mark.parametrize("spec", [MERGE, TYPE_1, SCD2, CDC], ids=lambda spec: spec.family)
 def test_the_ci_sequences_together_cover_the_spec(spec) -> None:
     cases = [case_for(spec, case_id, None) for case_id in case_ids(spec)]
     assert_covered(
@@ -88,13 +89,18 @@ def test_cases_are_fixed_except_in_a_campaign() -> None:
     assert case_for(MERGE, "r0", "1") != case_for(MERGE, "r0", "2")
 
 
-@pytest.mark.parametrize("spec", [MERGE, TYPE_1, SCD2], ids=lambda spec: spec.family)
+@pytest.mark.parametrize("spec", [MERGE, TYPE_1, SCD2, CDC], ids=lambda spec: spec.family)
 def test_the_model_gives_a_lane_alone_the_rows_it_gets_packed(spec) -> None:
     for case_id in case_ids(spec):
         case = case_for(spec, case_id, None)
         family = FAMILIES[spec.family](case.config)
-        lanes = lanes_.pack(case.histories, case.offset, null_keys_match=family.null_keys_match)
-        packed = lanes_.batches(lanes, flag=family.flag_in_source, seed=case.seed)
+        lanes = lanes_.pack(
+            case.histories,
+            case.offset,
+            null_keys_match=family.null_keys_match,
+            shapes=family.shapes,
+        )
+        packed = family.batches(lanes, case.seed)
         for lane in lanes:
             target = alone = None
             for run, batch in enumerate(packed, start=1):
@@ -109,3 +115,16 @@ def test_every_walk_a_campaign_can_draw_gets_its_values() -> None:
     lanes = lanes_.pack(walks)
     runs = lanes_.batches(lanes, flag=True, seed="walks")
     assert all(lanes_.measured(lane.index, runs) == lane.history for lane in lanes)
+
+
+@pytest.mark.parametrize("ordering", ["timestamp", "string"])
+def test_every_cdc_walk_gets_the_changes_it_declares(ordering: str) -> None:
+    lanes = lanes_.pack(CDC.walks(), shapes=("full",))
+    windows = changes_.batches(lanes, ordering=ordering, seed="walks")
+    assert all(changes_.measured(lane.index, windows) == lane.history for lane in lanes)
+
+
+def test_cdc_lanes_never_have_a_null_key() -> None:
+    family = FAMILIES["cdc"](case_for(CDC, "c0-f0", None).config)
+    lanes = lanes_.pack([("insert",)] * 12, shapes=family.shapes)
+    assert all(None not in lane.key for lane in lanes)
