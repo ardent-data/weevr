@@ -21,18 +21,35 @@ families:
     paths: ["**"]
     mechanism:
       runs_in: spark-tests
-      command: [pytest, -o, "addopts=", -m, "not install_smoke", -n, "2", -p, no:warnings]
+      command:
+        [pytest, -o, "addopts=", -m, "not install_smoke and not differential", -n, "2", -p,
+         no:warnings]
       version_paths: []
       budget_minutes: 60
 
   # Writers, merge, dimensions and SCD2, CDC, batch keys, hashing, drift, validation and
-  # quarantine, exports, and the Delta helpers they share.
+  # quarantine, exports, and the Delta helpers they share. The executor is included because
+  # the checks run through it: leaving it out would reuse evidence after an executor change.
+  # The mechanism compares write results with a model of the documented rules (and, for
+  # change feeds, with the upstream table); it runs in the targeted matrix on pull requests.
   - name: write-path
     risk_class: data-integrity
     paths:
       - "packages/weevr/src/weevr/operations/**"
       - "packages/weevr/src/weevr/delta.py"
       - "packages/weevr/src/weevr/engine/target_identity.py"
+      - "packages/weevr/src/weevr/engine/executor.py"
+    mechanism:
+      command: [pytest, -o, "addopts=", -m, differential, tests/assurance/write_path, -n, "2"]
+      version_paths:
+        - "tests/assurance/write_path/**"
+        - "tests/assurance/covering.py"
+        - "tests/assurance/frames.py"
+        - "tests/assurance/vacuity.py"
+        - "tests/assurance/hypothesis_profiles.py"
+        - "tests/weevr/conftest.py"
+        - "tests/spark_helpers.py"
+      budget_minutes: 45
 
   # Watermarks and run state, and the executor and runner that sequence reads, writes and
   # state updates.

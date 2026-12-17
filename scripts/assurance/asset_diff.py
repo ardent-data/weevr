@@ -4,7 +4,8 @@
 The assurance assets are the files and lines that decide how strongly the
 tests verify the engine: the guarantee registry, ``guarantee`` markers and
 their ``control=`` text, comparison-mode choices, Hypothesis settings, the
-scope declarations, the gap baseline, anti-vacuity thresholds and strict xfails.
+scope declarations, the gap baseline, anti-vacuity thresholds, strict xfails, and the
+write path's reference model (its rules, mirror, divergence entries, specs and arrays).
 A change to any of them can weaken verification without failing a test, so the
 listing makes it visible in review.
 
@@ -39,6 +40,13 @@ WATCHED_FILES: dict[str, tuple[str, ...]] = {
     "scopes": ("tests/assurance/scopes.yaml", "scripts/assurance_scopes.py"),
     "gap-baseline": ("tests/assurance/gap-baseline.json",),
     "asset-diff": ("scripts/assurance/asset_diff.py",),
+    "reference-model": (
+        "tests/assurance/write_path/model.py",
+        "tests/assurance/write_path/mirror.py",
+        "tests/assurance/write_path/divergences.py",
+        "tests/assurance/write_path/specs.py",
+        "tests/assurance/covering.py",
+    ),
 }
 
 # Line-level patterns, applied to tests/**/*.py only.
@@ -62,6 +70,7 @@ CLASSES = (
     "scopes",
     "gap-baseline",
     "asset-diff",
+    "reference-model",
 )
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")

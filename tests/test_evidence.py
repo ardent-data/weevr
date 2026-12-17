@@ -725,8 +725,8 @@ def test_plan_fails_closed_on_unreadable_declarations(tree: Path) -> None:
     assert json.loads(out["targeted_matrix"]) == []
 
 
-def test_plan_on_the_real_declarations_has_an_empty_matrix() -> None:
-    """Every family but the suite is a stub today, so nothing targeted runs."""
+def test_plan_on_the_real_declarations_runs_only_the_write_path() -> None:
+    """With no record to reuse, the write path is the one targeted family; the rest are stubs."""
     root = Path(__file__).resolve().parents[1]
     with patch("evidence.input_fingerprint.fingerprint", return_value="0" * 64):
         out = plan(
@@ -738,9 +738,9 @@ def test_plan_on_the_real_declarations_has_an_empty_matrix() -> None:
             fetch=_any_fetcher([], []),
             fetch_bytes=_key_zip_fetcher(),
         )
-    assert json.loads(out["targeted_matrix"]) == []
+    assert [entry["family"] for entry in json.loads(out["targeted_matrix"])] == ["write-path"]
     stubs = [d["family"] for d in json.loads(out["decisions"]) if d["decision"] == "stub"]
-    assert {"write-path", "protocol", "core-properties", "mutation"} == set(stubs)
+    assert {"protocol", "core-properties", "mutation"} == set(stubs)
 
 
 def test_plan_output_values_are_single_lines(tree: Path) -> None:
