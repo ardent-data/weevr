@@ -13,7 +13,8 @@ every family, about 120 runs. Runs per family under ``ci``:
 - type-1: ``TYPE_1``'s pairwise array, 7 sequences of 4 runs plus 1 per empty batch, and a
   rerun check (3): 34 runs, ~73 s.
 - scd2: ``SCD2``'s pairwise array, 10 sequences, and a rerun check: 46 runs, ~168 s.
-- cdc: ``CDC``'s pairwise array; every lane a full key (CDC rejects null keys).
+- cdc: ``CDC``'s pairwise array; every lane a full key (CDC rejects null keys): 27 runs, ~125 s.
+- delta-cdf: ``DELTA_CDF``'s pairwise array, 4 runs plus 1 for an empty first run.
 
 ``milestone`` repeats each array with ``FILLS["milestone"]`` value fills; ``campaign`` draws
 ``CAMPAIGN_SEQUENCES`` random configurations and histories per family from the run's seed.
@@ -145,5 +146,21 @@ CDC = Spec(
     forbidden=({"on_delete": "hard_delete", "active_value": False},),
     start=("absent", "insert", "update_new", "delete_new"),
     then=CDC_STEPS,
+    runs=4,
+)
+
+# delta_cdf follows an upstream table through real Delta commits. A lane's values are its
+# upstream row in each window (None: not in the table); the target must match upstream.
+DELTA_CDF = Spec(
+    family="delta-cdf",
+    factors=(
+        Factor("on_delete", ("hard_delete", "soft_delete")),
+        # merge: one MERGE per window; several: a DELETE then two MERGEs; overwrite: the
+        # whole table rewritten (a delete and an insert for every row, at one version).
+        Factor("mutation", ("merge", "several", "overwrite")),
+        Factor("empty_first", (False, True)),
+    ),
+    start=("absent", "new"),
+    then=KEY_STEPS,
     runs=4,
 )
