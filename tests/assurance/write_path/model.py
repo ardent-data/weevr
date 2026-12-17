@@ -348,7 +348,14 @@ def scd2(
                 continue
             if all(reference[c] == row[c] for c in columns):
                 continue
-            missed = CHANGE_HASH_MISSES in divergences and at is not None and not returning
+            # Only version groups are compared through their hash; overwrite columns are
+            # compared value by value, so the divergence can't hide their changes.
+            missed = (
+                CHANGE_HASH_MISSES in divergences
+                and on_change == "version"
+                and at is not None
+                and not returning
+            )
             if missed and _hash_text(reference, columns) == _hash_text(row, columns):
                 continue
             if on_change == "overwrite":

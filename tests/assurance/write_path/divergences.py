@@ -58,7 +58,9 @@ DIVERGENCES: dict[str, Divergence] = {
             engine=(
                 "A change to a live row is missed when the old and new values join to the "
                 "same text: null and the text __NULL__, or a | moving between adjacent "
-                "columns. A row brought back from a soft delete gets the new values."
+                "columns. A row brought back from a soft delete gets the new values. A versioned "
+                "dimension hashes only its version groups; overwrite columns compare value by "
+                "value, so their changes are never missed."
             ),
             fix="Hash values so that null, __NULL__ and separators can't collide.",
         ),
