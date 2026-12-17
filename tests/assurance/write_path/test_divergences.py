@@ -12,12 +12,14 @@ from assurance.write_path.sequences import case_for, case_ids
 from assurance.write_path.specs import CDC, MERGE, SCD2, TYPE_1
 
 SPECS = {spec.family: spec for spec in (MERGE, TYPE_1, SCD2, CDC)}
+# Families checked outside the sequence runner, each by its own test module.
+OTHER_FAMILIES = {"drift"}
 
 
 def test_every_entry_belongs_to_a_family_and_says_what_differs() -> None:
     for name, entry in DIVERGENCES.items():
         assert entry.name == name
-        assert entry.families and set(entry.families) <= set(FAMILIES)
+        assert entry.families and set(entry.families) <= set(FAMILIES) | OTHER_FAMILIES
         assert entry.documented and entry.engine and entry.fix
 
 
