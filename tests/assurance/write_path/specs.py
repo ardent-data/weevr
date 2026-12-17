@@ -5,7 +5,8 @@ from run to run (the step names are defined in ``lanes.py``). Thinning a spec we
 checks built on it.
 
 **Budget.** A run costs 2.3-4.6 s locally; the ``ci`` profile has 5 minutes of test time on
-two workers for every family (the whole family measured 563 worker-seconds, 290 s wall).
+the CI runner (4 vCPUs, four workers) for every family. Measured on 4 pinned CPUs: 262 s
+with four workers, 314 s with two (the runs are CPU-bound, so more workers help little).
 Runs per family under ``ci``:
 
 - merge: ``MERGE``'s pairwise array, 10 sequences of 4 runs plus 1 per empty batch (44),

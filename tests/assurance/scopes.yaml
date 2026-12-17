@@ -40,7 +40,7 @@ families:
       - "packages/weevr/src/weevr/engine/target_identity.py"
       - "packages/weevr/src/weevr/engine/executor.py"
     mechanism:
-      command: [pytest, -o, "addopts=", -m, differential, tests/assurance/write_path, -n, "2"]
+      command: [pytest, -o, "addopts=", -m, differential, tests/assurance/write_path, -n, "4"]
       version_paths:
         - "tests/assurance/write_path/**"
         - "tests/assurance/covering.py"

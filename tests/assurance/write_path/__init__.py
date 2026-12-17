@@ -7,5 +7,5 @@ while its internals change.
 
 The Spark checks carry the ``differential`` marker and run on their own::
 
-    uv run pytest -o addopts= -m differential tests/assurance/write_path -n 2
+    uv run pytest -o addopts= -m differential tests/assurance/write_path -n 4
 """
