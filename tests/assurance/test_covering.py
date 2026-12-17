@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
@@ -123,6 +125,18 @@ def test_spec_errors_name_the_family_and_the_problem(build, fragment: str) -> No
     with pytest.raises(SpecError, match=fragment) as info:
         build()
     assert str(info.value).startswith(("f:", "big:"))
+
+
+def test_only_the_real_walks_count_against_the_limit() -> None:
+    # 14 steps ** 4 runs is over the limit, but the chain allows one walk per start.
+    names = [f"s{n}" for n in range(14)]
+    chain = {step: (after,) for step, after in itertools.pairwise([*names, names[-1]])}
+    chain[names[-1]] = (names[-1],)
+    spec = Spec("chain", (), start=tuple(names), then=chain, runs=4)
+    assert len(spec.walks()) == 14
+    dense = {step: tuple(names) for step in names}
+    with pytest.raises(SpecError, match="chain: over 20000 histories of 4 runs"):
+        Spec("chain", (), start=tuple(names), then=dense, runs=4)
 
 
 def test_none_and_false_are_levels_of_their_own() -> None:

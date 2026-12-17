@@ -106,7 +106,10 @@ class ThreadProject:
             codes = tuple(d.code for d in getattr(exc, "diagnostics", ()))
             error = f"{type(exc).__name__}: {exc}"
             return Outcome("failure", error, codes, started, dt.datetime.now(dt.UTC))
-        return Outcome(result.status, None, (), started, dt.datetime.now(dt.UTC))
+        errors = [d for d in result.diagnostics if d.is_error]
+        error = "; ".join(str(d) for d in errors) or None
+        codes = tuple(d.code for d in errors)
+        return Outcome(result.status, error, codes, started, dt.datetime.now(dt.UTC))
 
     def target_exists(self) -> bool:
         """Return True once a run has created the target table."""
@@ -118,6 +121,13 @@ class ThreadProject:
             return []
         frame = self.spark.read.format("delta").load(self.target_path)
         return [row.asDict() for row in frame.collect()]
+
+    def target_types(self) -> dict[str, str]:
+        """Return the target's column types by name, or none before the first write."""
+        if not self.target_exists():
+            return {}
+        frame = self.spark.read.format("delta").load(self.target_path)
+        return {field.name: field.dataType.simpleString() for field in frame.schema.fields}
 
     def target_version(self) -> int:
         """Return the target's latest Delta version, or -1 before the first write."""

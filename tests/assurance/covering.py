@@ -105,8 +105,8 @@ class Spec:
             )
         if known and (not self.start or self.runs < 2):
             raise SpecError(f"{self.family}: histories need a start step and at least two runs")
-        if known and len(known) ** self.runs > MAX_SPACE:
-            raise SpecError(f"{self.family}: too many histories of {self.runs} runs")
+        if known:
+            self.walks()
 
     def allows(self, config: Mapping[str, Level]) -> bool:
         """Return True unless ``config`` contains a forbidden combination."""
@@ -128,10 +128,16 @@ class Spec:
         return {(step, after) for step, nexts in self.then.items() for after in nexts}
 
     def walks(self) -> list[History]:
-        """Every allowed history of ``runs`` steps."""
+        """Every allowed history of ``runs`` steps.
+
+        Raises:
+            SpecError: when there are more than ``MAX_SPACE`` of them.
+        """
         walks: list[History] = [(step,) for step in self.start]
         for _ in range(self.runs - 1):
             walks = [(*walk, after) for walk in walks for after in self.then[walk[-1]]]
+            if len(walks) > MAX_SPACE:
+                raise SpecError(f"{self.family}: over {MAX_SPACE} histories of {self.runs} runs")
         return walks
 
 
