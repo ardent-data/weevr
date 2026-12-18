@@ -254,6 +254,11 @@ uv run python scripts/evidence.py run write-path
 HYPOTHESIS_PROFILE=milestone uv run python scripts/evidence.py run write-path
 ```
 
+The run ends with a summary per family (sequences, lanes, runs and the lane
+results a known divergence decided). Its hooks live in the directory's own
+`conftest.py`, so a run that doesn't name `tests/assurance/write_path` may not
+print it; the checks themselves run either way.
+
 On the CI runner the `ci` profile takes about 5 minutes on four workers. A
 change that adds runs should stay within that; measure with `--durations=0`.
 

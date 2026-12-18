@@ -67,11 +67,11 @@ Extra and missing columns are handled per `on_drift`:
 New columns are added to the Delta table on append, overwrite, merge,
 CDC merge, and dimension merge
 ([guarantee](../reference/guarantees.md#drift-adaptive-adds-columns-keeps-rows)).
-Evolution is additive only — weevr never drops columns or changes column types — and is scoped to the
-thread's own write; no session configuration changes. Missing columns
-are reported and written as null. When combined with `warp_mode: auto`,
-the auto-generated warp file is updated with the new columns marked
-`discovered: true`.
+Evolution is additive only — weevr never drops columns or changes
+column types — and is scoped to the thread's own write; no session
+configuration changes. Missing columns are reported and written as null.
+When combined with `warp_mode: auto`, the auto-generated warp file is
+updated with the new columns marked `discovered: true`.
 
 ## Configuration
 
