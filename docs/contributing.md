@@ -309,7 +309,8 @@ mirror, the divergences and the specs as `reference-model`.
 
 ### The core property tests
 
-`tests/assurance/core/` checks the Spark-free core with generated inputs:
+`tests/assurance/core/` checks the engine's logic that needs no Spark session
+with generated inputs:
 weave planning (dependency order, cycles, several writers of one target),
 inheritance across project, loom, weave and thread, conditions (the grammar,
 and `${param.x}` references as values), and the duration, pointer and
@@ -335,7 +336,7 @@ prints its seed; pass it back with `--hypothesis-seed=<seed>` and
 **Engine or model?** As with the write-path checks, read the rule in the model
 and the docs section it quotes. Where the docs don't decide a case, the
 generator leaves it out, or the property accepts every reading the docs allow
-(the model's docstring lists these cases). It never copies the engine's choice.
+(each model's docstring lists these cases). It never copies the engine's choice.
 
 **Adding a property.** Write the documented rule into the model with a worked
 example, then the property. Name the cases the property must reach with

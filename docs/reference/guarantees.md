@@ -208,11 +208,14 @@ column types, so adding a column never removes data already in the table.
 
 `condition.params-are-values`
 
-A `${param.x}` reference in a condition is always one value and never part of
-the expression's syntax, whatever the param holds. Inside quotes, the param's
-text becomes part of that string. Outside quotes, a boolean stays a boolean, a
-number stays a number, and other text becomes a string. A param holding quotes,
-operators, or words such as `or` can't change how the condition reads (see
+A `${param.x}` reference inside a condition is always one value and never part
+of the expression's syntax, whatever the param holds. Inside quotes, the
+param's text becomes part of that string. Outside quotes, a boolean stays a
+boolean, a number stays a number, text that spells a number or `true`/`false`
+reads as that value, and any other text becomes a string. A param holding
+quotes, operators, or words such as `or` can't change how the condition reads.
+A condition that is only a reference, `when: "${param.rule}"`, is the exception:
+there the param's value is the whole expression (see
 [Condition expressions](yaml-schema/weave.md#condition-expressions)).
 
 ### The most specific level wins {#inheritance-most-specific-wins}

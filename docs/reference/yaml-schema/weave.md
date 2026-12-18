@@ -83,9 +83,12 @@ expression's syntax, whatever the param holds
 
 - Inside quotes, the param's text becomes part of that string:
   `'${param.env}_sales' == 'prod_sales'`.
-- Outside quotes, the param is one value. A boolean stays a boolean, a
-  number stays a number, and other text becomes a string. So
-  `${param.run_curated} == 'true'` and `${param.threshold} > 100` both work.
+- Outside quotes, the param is one value. A boolean stays a boolean and a
+  number stays a number. Text that spells a number (`150`) or a boolean
+  (`true`, any case) reads as that number or boolean, and any other text
+  becomes a string. So `${param.run_curated} == 'true'` and
+  `${param.threshold} > 100` both work. To compare such text as a string,
+  quote the reference: `'${param.code}' == '007'`.
 
 A condition that is only a reference, `when: "${param.rule}"`, is
 different: the param's value is the whole expression.
