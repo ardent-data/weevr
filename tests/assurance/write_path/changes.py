@@ -129,11 +129,17 @@ def changes_of(lane: lanes_.Lane, *, ordering: str, seed: str) -> list[list[Row]
     state, live, previous = NEVER, None, []
     out: list[list[Row]] = []
     for window, step in enumerate(lane.history, start=1):
-        rows = _rows(step, window, live, previous, rng, ordering)
-        for row in rows:
-            row.update({"k1": k1, "k2": k2, "lane": lane.index})
-        got = classify(state, rows, previous)
-        if got != step:
+        # Fresh values can repeat the window before (a stale insert leaves the live row as
+        # it was), which reads as a replay: draw again until the rows are the step.
+        rows, got = [], ""
+        for _ in range(lanes_.DRAWS):
+            rows = _rows(step, window, live, previous, rng, ordering)
+            for row in rows:
+                row.update({"k1": k1, "k2": k2, "lane": lane.index})
+            got = classify(state, rows, previous)
+            if got == step:
+                break
+        else:
             raise ValueError(f"lane {lane.index}: step {step!r} gave {got!r} (window {window})")
         out.append(rows)
         live = _live_after(step, rows, live)

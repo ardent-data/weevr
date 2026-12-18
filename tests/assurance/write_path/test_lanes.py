@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 import assurance.write_path.changes as changes_
 import assurance.write_path.lanes as lanes_
 from assurance.covering import assert_covered, histories
+from assurance.hypothesis_profiles import PROFILE_ENV
 from assurance.write_path.families import FAMILIES
 from assurance.write_path.sequences import case_for, case_ids
 from assurance.write_path.specs import CDC, DELTA_CDF, MERGE, SCD2, TYPE_1
@@ -65,7 +66,9 @@ def test_a_step_that_cant_follow_is_an_error() -> None:
 @pytest.mark.parametrize(
     "spec", [MERGE, TYPE_1, SCD2, CDC, DELTA_CDF], ids=lambda spec: spec.family
 )
-def test_the_ci_sequences_together_cover_the_spec(spec) -> None:
+def test_the_ci_sequences_together_cover_the_spec(spec, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The declared arrays, whatever profile this run uses: a campaign draws at random.
+    monkeypatch.setenv(PROFILE_ENV, "ci")
     cases = [case_for(spec, case_id, None) for case_id in case_ids(spec)]
     assert_covered(
         spec,
