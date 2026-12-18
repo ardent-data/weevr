@@ -78,7 +78,8 @@ strings. A boolean equals a string that spells it in any case, so
 ordering them (`true > 5`) is an error.
 
 A `${param.x}` reference is always one value and never part of the
-expression's syntax, whatever the param holds:
+expression's syntax, whatever the param holds
+([guarantee](../guarantees.md#condition-params-are-values)):
 
 - Inside quotes, the param's text becomes part of that string:
   `'${param.env}_sales' == 'prod_sales'`.
