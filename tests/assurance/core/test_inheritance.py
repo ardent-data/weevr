@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -179,6 +180,7 @@ def _shared(result: Any, tiers_: list[CascadeTier]) -> list[str]:
     return found
 
 
+@pytest.mark.guarantee("inheritance.most-specific-wins", control="apply the tiers innermost first")
 @requires_cases(
     several_tiers=1,
     naming_inherited=1,

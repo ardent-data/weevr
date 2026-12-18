@@ -204,6 +204,17 @@ by the thread's own write (append, overwrite, merge, CDC merge and dimension
 merge). Evolution is additive only: weevr never drops columns or changes
 column types, so adding a column never removes data already in the table.
 
+### The most specific level wins {#inheritance-most-specific-wins}
+
+`inheritance.most-specific-wins`
+
+A thread's config inherits from four tiers: the project, the loom, the weave,
+and the thread itself. For each `defaults:` key, the nearest tier that sets it
+supplies the whole value, and the thread's own keys beat every tier's. The keys
+the cascade merges (`naming`, audit columns, the target policies, `exports`, and
+connections) follow their own rule in
+[Cascade by key](../guides/config-resolution.md#cascade-by-key).
+
 ### A weave runs each thread after its dependencies {#weave-dependencies-run-first}
 
 `weave.dependencies-run-first`
