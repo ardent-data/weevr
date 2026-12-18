@@ -31,7 +31,7 @@ class SubPipeline(FrozenBase):
     def _remap_from_key(cls, data: Any) -> Any:
         """Remap YAML ``from`` to Python ``from_``."""
         if isinstance(data, dict) and "from" in data and "from_" not in data:
-            data = {**data, "from_": data.pop("from")}
+            data = {**data, "from_": data["from"]}  # a copy: the caller's dict stays as given
         return data
 
     @field_validator("steps", mode="after")

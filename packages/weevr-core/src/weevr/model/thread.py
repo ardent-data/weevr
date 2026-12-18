@@ -125,7 +125,7 @@ class Thread(FrozenBase):
     def _remap_with_key(cls, data: Any) -> Any:
         """Remap YAML ``with`` to Python ``with_``."""
         if isinstance(data, dict) and "with" in data and "with_" not in data:
-            data = {**data, "with_": data.pop("with")}
+            data = {**data, "with_": data["with"]}  # a copy: the caller's dict stays as given
         return data
 
     steps: list[Step] = Field(
