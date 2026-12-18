@@ -234,6 +234,68 @@ drops; raising it weakens the tests and needs a maintainer's approval. The
 Code Quality summary lists changes to the scope declarations and the baseline
 with the other assurance assets.
 
+### The write-path checks
+
+`tests/assurance/write_path/` checks what each write leaves in the target:
+merge, standard and history-tracking dimensions, CDC, a `delta_cdf` change
+feed, adaptive drift, a rewound source, and batches the docs say must fail.
+Each check writes a small project, runs it through the public `Context` API
+and compares the target with a model of the documented rules
+(`model.py`, each rule citing the docs section it comes from). A change feed is
+also compared with the upstream table it follows.
+
+The checks carry the `differential` marker, which the default run and
+`-m spark` leave out. They are the `write-path` assurance family:
+
+```bash
+# The pull-request run (the ci profile)
+uv run python scripts/evidence.py run write-path
+# Five value fills per configuration, as a milestone run uses
+HYPOTHESIS_PROFILE=milestone uv run python scripts/evidence.py run write-path
+```
+
+On the CI runner the `ci` profile takes about 5 minutes on four workers. A
+change that adds runs should stay within that; measure with `--durations=0`.
+
+**Reading a failure.** One test runs one configuration over a few runs, with
+many independent keys ("lanes") packed into each batch. A failure names the
+configuration, the run, and each differing lane with its key, its history
+(the step taken each run, such as `new > changed > to_null`), the expected,
+actual and documented rows, and the batches. Its last line is a replay command:
+
+```bash
+WRITE_PATH_LANE=9 HYPOTHESIS_PROFILE=ci uv run pytest -o addopts= -m differential \
+  'tests/assurance/write_path/test_scd2.py::test_scd2_follows_the_documented_rules[c1-f3]'
+```
+
+It reruns that lane alone (several lanes: `WRITE_PATH_LANE=3,9`). A lane that
+fails alone is the smallest case to debug; one that passes alone but fails
+packed means lanes interact, which is a harness bug.
+
+**Engine or model?** Read the rule the model applies and the docs section it
+cites. If the engine does what the docs say, the model is wrong: fix it and add
+a worked example to `test_model.py`. If the engine differs from the docs, it's
+a defect: report it, and never change the model to agree with the engine.
+
+**Adding a case.** `specs.py` declares each family's factors (table-level
+options, fixed for a configuration) and steps (what happens to one lane's key
+from one run to the next). A covering array picks the configurations and
+histories so every pair of factor values and every allowed step transition
+appears; `test_lanes.py` fails when the array stops reaching one. To add a
+factor value or a step, add it to the spec, teach the model the documented
+rule (with a worked example in `test_model.py`), and teach the lane generator
+in `lanes.py` the values for a new step.
+
+**Known divergences.** `divergences.py` lists documented behavior the engine
+doesn't follow yet, each with the fix it needs. For its families, the model
+expects the engine's behavior, and a failure still shows the documented rows.
+An entry that no case needs fails `test_divergences.py`, and once the engine
+follows the docs the checks fail with a request to remove the entry: the pull
+request that fixes the engine removes it. Adding or widening an entry stops the
+checks from reporting a defect, so it needs a maintainer's approval and an
+issue for the fix. The Code Quality summary lists changes to the model, the
+mirror, the divergences and the specs as `reference-model`.
+
 ## Branching model
 
 Create feature branches from `main`. Never commit directly to `main`.
