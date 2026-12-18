@@ -11,6 +11,9 @@ chain" — consumers "then depend on the *last* writer" — or when "every write
 carries a thread-entry ``condition``" — consumers "depend on *every* writer". Otherwise the
 weave is rejected (D102).
 
+Left open by the docs, so not compared: the order of threads within one group, and
+dependencies through lookups (a separate planning step).
+
 So a thread's dependencies are its declared ones plus the threads whose targets it reads; a
 cycle among them can't be planned; otherwise each thread runs in the earliest group after all
 its dependencies, and threads in one group run together.
