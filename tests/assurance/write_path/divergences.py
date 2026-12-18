@@ -73,9 +73,14 @@ DIVERGENCES: dict[str, Divergence] = {
             ),
             engine=(
                 "With the active value unset and a source column of that name, every insert, "
-                "update and new version keeps the source's value, the first write included."
+                "update and new version keeps the source's value, the first write included. "
+                "Default (auto) change detection hashes that column with the data, so a change "
+                "to it alone updates a row or opens a new version."
             ),
-            fix="Write the active value (or null) whatever the source holds, as for merge.",
+            fix=(
+                "Write the active value (or null) whatever the source holds, as for merge, and "
+                "leave the soft-delete column out of auto change detection."
+            ),
         ),
         Divergence(
             name=FIRST_VERSION_AT_RUN_TIME,

@@ -259,6 +259,31 @@ def test_a_dimension_keeps_the_source_flag_only_under_its_divergence() -> None:
     assert kept[0]["is_deleted"] is True
 
 
+def test_under_the_source_flag_divergence_auto_detection_sees_a_flag_only_change() -> None:
+    soft = {"on_no_match_source": "soft_delete", "soft_delete_column": "is_deleted"}
+    first = [{"k": "a", "v": "1", "is_deleted": None}]
+    flipped = [{"k": "a", "v": "1", "is_deleted": True}]
+    kept = {DIMENSION_KEEPS_SOURCE_FLAG}
+    # Documented: the flag is engine-managed, so nothing changed.
+    options = replace(SCD2, **soft)
+    target = scd2(None, first, options, run=1)
+    assert scd2(target, flipped, options, run=2) == target
+    # Under the divergence: a new version, current and carrying the source's flag.
+    target = scd2(None, first, options, kept, run=1)
+    after = scd2(target, flipped, options, kept, run=2)
+    assert after == [
+        version("1", DATES_MIN, run_stamp(2), current=False, is_deleted=None),
+        version("1", run_stamp(2), is_deleted=True),
+    ]
+    # Type-1 rewrites the row in place.
+    dim = replace(DIM, **soft)
+    assert type_1(type_1(None, first, dim, kept), flipped, dim, kept) == flipped
+    # Explicit groups don't hash the flag.
+    grouped = replace(options, groups=(Group("ver", ("v",), "version"),))
+    target = scd2(None, first, grouped, kept, run=1)
+    assert scd2(target, flipped, grouped, kept, run=2) == target
+
+
 HARD = CdcOptions(("k",))
 SOFT_CDC = CdcOptions(("k",), on_delete="soft_delete", soft_delete_column="is_deleted")
 

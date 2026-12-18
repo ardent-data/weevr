@@ -219,7 +219,7 @@ def type_1(
         matched.add(at)
         old, new = rows[at], dict(rows[at])
         returning = bool(flag) and old.get(flag) == options.soft_delete_value
-        for columns, on_change in _changing(row, options):
+        for columns, on_change in _changing(row, options, divergences):
             # § change_detection: static "Never update, regardless of source".
             if on_change == "static" or all(old[c] == row[c] for c in columns):
                 continue
@@ -272,15 +272,26 @@ def _keeps_source_flag(
 
 
 def _changing(
-    row: Mapping[str, Any], options: DimensionOptions, *, versioned: bool = False
+    row: Mapping[str, Any],
+    options: DimensionOptions,
+    divergences: Collection[str],
+    *,
+    versioned: bool = False,
 ) -> list[tuple[tuple[str, ...], str]]:
     """Each group's columns with its on_change; unassigned columns overwrite."""
     data = tuple(name for name in row if name not in (*options.business_key, options.flag))
+    # Under dimension-keeps-the-sources-delete-flag the source's flag column is data to an
+    # auto group: it is hashed with the payload, so a change to it alone is a change.
+    auto = (
+        (*data, options.flag)
+        if options.flag and _keeps_source_flag(row, options, divergences)
+        else data
+    )
     if options.groups is None:
         # § change_detection: omitted → a single auto group, "on_change: version if
         # track_history, else overwrite".
-        return [(data, "version" if versioned else "overwrite")]
-    out = [(group.columns or data, group.on_change) for group in options.groups]
+        return [(auto, "version" if versioned else "overwrite")]
+    out = [(group.columns or auto, group.on_change) for group in options.groups]
     assigned = {c for group in options.groups for c in (group.columns or data)}
     # § change_detection: "columns that belong to no group also default to overwrite".
     out.extend(((c,), "overwrite") for c in data if c not in assigned)
@@ -343,7 +354,7 @@ def scd2(
         )
         versioned = False
         overwrite: list[str] = []
-        for columns, on_change in _changing(row, options, versioned=True):
+        for columns, on_change in _changing(row, options, divergences, versioned=True):
             if reference is None or on_change == "static":
                 continue
             if all(reference[c] == row[c] for c in columns):
