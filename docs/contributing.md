@@ -259,8 +259,9 @@ results a known divergence decided). Its hooks live in the directory's own
 `conftest.py`, so a run that doesn't name `tests/assurance/write_path` may not
 print it; the checks themselves run either way.
 
-On the CI runner the `ci` profile takes about 5 minutes on four workers. A
-change that adds runs should stay within that; measure with `--durations=0`.
+On the CI runner the `ci` profile takes about 7 minutes on four workers, and
+its budget is 8, so the job ends before the suite job beside it. A change that
+adds runs should stay within that; measure with `--durations=0`.
 
 **Reading a failure.** One test runs one configuration over a few runs, with
 many independent keys ("lanes") packed into each batch. A failure names the
