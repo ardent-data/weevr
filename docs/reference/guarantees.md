@@ -204,6 +204,17 @@ by the thread's own write (append, overwrite, merge, CDC merge and dimension
 merge). Evolution is additive only: weevr never drops columns or changes
 column types, so adding a column never removes data already in the table.
 
+### A param in a condition is one value {#condition-params-are-values}
+
+`condition.params-are-values`
+
+A `${param.x}` reference in a condition is always one value and never part of
+the expression's syntax, whatever the param holds. Inside quotes, the param's
+text becomes part of that string. Outside quotes, a boolean stays a boolean, a
+number stays a number, and other text becomes a string. A param holding quotes,
+operators, or words such as `or` can't change how the condition reads (see
+[Condition expressions](yaml-schema/weave.md#condition-expressions)).
+
 ### The most specific level wins {#inheritance-most-specific-wins}
 
 `inheritance.most-specific-wins`
