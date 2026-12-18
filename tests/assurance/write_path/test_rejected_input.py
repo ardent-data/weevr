@@ -155,7 +155,17 @@ def _write(project: ThreadProject, case: Case, rows: list[Row], *, first: bool) 
     project.write_source(rows, case.schema, mode=mode)
 
 
-@pytest.mark.parametrize("name", list(CASES))
+# Cases that guard a registered guarantee; the control removed the repeated-key checks.
+GUARANTEED = {
+    "merge-repeated-match-key": pytest.mark.guarantee(
+        "merge.batch-match-keys-unique", control="remove the repeated-key checks"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "name", [pytest.param(name, marks=GUARANTEED.get(name, ())) for name in CASES]
+)
 def test_a_rejected_batch_leaves_the_target_as_it_was(
     spark: SparkSession, tmp_path: Path, name: str
 ) -> None:

@@ -29,6 +29,27 @@ from the batch, so it is only allowed with `load.mode: full` (or no `load`
 block). A thread that combines it with an incremental or CDC load fails when
 its config loads, with [C488](diagnostics.md#c488), before any data is read.
 
+### Each merge outcome follows its own option {#merge-options-decide-each-outcome}
+
+`merge.options-decide-each-outcome`
+
+A merge handles each match outcome as its option says, independently of the
+other two: `on_match` updates or ignores matched rows, `on_no_match_target`
+inserts or ignores source rows with no match, and `on_no_match_source`
+deletes, soft deletes or keeps target rows missing from the batch. Match keys
+are compared with standard `=` equality, so a source row with a null match
+key never matches (see
+[Null-safe key handling](../concepts/idempotency.md#null-safe-key-handling)).
+
+### A merge rerun changes nothing {#merge-rerun-changes-nothing}
+
+`merge.rerun-changes-nothing`
+
+Merge is idempotent by match key: rerunning with the same source data
+produces the same target state, because matched rows are updated to the same
+values and unmatched rows are inserted identically. Rows with a null match key
+are the exception: they never match, so each rerun inserts them again.
+
 ### Overwrite replaces the target {#overwrite-replaces-the-target}
 
 `overwrite.replaces-the-target`
@@ -140,6 +161,16 @@ With `track_history: true`, later versions and deletes leave the key's closed
 rows in place: a new version closes only the current row, and
 `on_no_match_source: delete` removes only current rows.
 
+### A change to or from null is a change {#scd2-null-change-is-a-change}
+
+`scd2.null-change-is-a-change`
+
+With `track_history: true`, a versioned column that changes from null to a
+value, or from a value to null, closes the key's current row and inserts a
+new version, like any other change: change detection maps null to the
+`__NULL__` sentinel before hashing. The sentinel is text, so a null replaced by
+the text `__NULL__`, or the reverse, is not seen as a change.
+
 ### Null business keys match in a dimension merge {#dimension-null-business-keys-match}
 
 `dimension.null-business-keys-match`
@@ -147,6 +178,27 @@ rows in place: a new version closes only the current row, and
 A dimension merge compares business keys null-safely: a row whose business
 key is null, or partly null, matches its earlier version and is versioned like
 any other key.
+
+### A standard dimension updates changed rows in place {#dimension-type-1-updates-in-place}
+
+`dimension.type-1-updates-in-place`
+
+A dimension without `track_history` uses standard merge on the business key:
+a row whose values changed is updated in place, a new key is inserted, and
+`static` columns are never updated. Change detection hashes the values joined
+with `|`, with null mapped to the `__NULL__` sentinel, so values that join to
+the same text are not seen as a change: a `|` moving between adjacent columns
+(see [Separator collisions](yaml-schema/thread.md#keyssurrogate_key)), or a
+null replaced by the text `__NULL__`, or the reverse.
+
+### Adaptive drift adds columns and keeps the table's rows {#drift-adaptive-adds-columns-keeps-rows}
+
+`drift.adaptive-adds-columns-keeps-rows`
+
+With `schema_drift: adaptive`, a new output column is added to the Delta table
+by the thread's own write (append, overwrite, merge, CDC merge and dimension
+merge). Evolution is additive only: weevr never drops columns or changes
+column types, so the rows already in the table are kept.
 
 ## Operational preconditions
 

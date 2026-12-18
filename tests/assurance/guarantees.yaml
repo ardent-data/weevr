@@ -14,6 +14,12 @@ entries:
   - name: merge.delete-needs-a-full-batch
     kind: guarantee
     anchor: merge-delete-needs-a-full-batch
+  - name: merge.options-decide-each-outcome
+    kind: guarantee
+    anchor: merge-options-decide-each-outcome
+  - name: merge.rerun-changes-nothing
+    kind: guarantee
+    anchor: merge-rerun-changes-nothing
   - name: overwrite.replaces-the-target
     kind: guarantee
     anchor: overwrite-replaces-the-target
@@ -55,9 +61,18 @@ entries:
   - name: scd2.closed-rows-keep-history
     kind: guarantee
     anchor: scd2-closed-rows-keep-history
+  - name: scd2.null-change-is-a-change
+    kind: guarantee
+    anchor: scd2-null-change-is-a-change
   - name: dimension.null-business-keys-match
     kind: guarantee
     anchor: dimension-null-business-keys-match
+  - name: dimension.type-1-updates-in-place
+    kind: guarantee
+    anchor: dimension-type-1-updates-in-place
+  - name: drift.adaptive-adds-columns-keeps-rows
+    kind: guarantee
+    anchor: drift-adaptive-adds-columns-keeps-rows
   - name: runtime.no-overlapping-runs-of-a-thread
     kind: assumption
     anchor: runtime-no-overlapping-runs-of-a-thread

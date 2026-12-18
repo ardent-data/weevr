@@ -23,6 +23,14 @@ from assurance.write_path.specs import TYPE_1
 pytestmark = pytest.mark.differential
 
 
+@pytest.mark.guarantee(
+    "dimension.type-1-updates-in-place",
+    control="never update a matched row whose values changed",
+)
+@pytest.mark.guarantee(
+    "dimension.null-business-keys-match",
+    control="compare business keys with = instead of <=>",
+)
 @pytest.mark.parametrize("case_id", case_ids(TYPE_1))
 def test_type_1_follows_the_documented_rules(
     spark: SparkSession,

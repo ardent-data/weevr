@@ -23,6 +23,10 @@ from assurance.write_path.specs import MERGE
 pytestmark = pytest.mark.differential
 
 
+@pytest.mark.guarantee(
+    "merge.options-decide-each-outcome",
+    control="update only matched rows whose source value is not null",
+)
 @pytest.mark.parametrize("case_id", case_ids(MERGE))
 def test_merge_follows_the_documented_rules(
     spark: SparkSession,
@@ -38,6 +42,10 @@ def test_merge_follows_the_documented_rules(
     record_property("write_path", {"family": "merge", **asdict(summary)})
 
 
+@pytest.mark.guarantee(
+    "merge.rerun-changes-nothing",
+    control="match no target row, so a rerun inserts every row again",
+)
 def test_a_rerun_over_an_unchanged_source_changes_no_row(
     spark: SparkSession, tmp_path: Path
 ) -> None:

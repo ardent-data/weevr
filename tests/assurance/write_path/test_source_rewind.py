@@ -47,6 +47,10 @@ def values(project: ThreadProject) -> dict[str, str]:
     return {r["k"]: r["v"] for r in project.target_rows()}
 
 
+@pytest.mark.guarantee(
+    "watermark.reruns-do-not-duplicate",
+    control="take the high-water mark from the unfiltered source",
+)
 @pytest.mark.parametrize("rewound", [True, False], ids=["newest-rows-vanish", "no-new-rows"])
 def test_a_rewound_source_never_moves_the_watermark_back(
     spark: SparkSession, tmp_path: Path, rewound: bool

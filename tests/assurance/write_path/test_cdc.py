@@ -20,6 +20,10 @@ from assurance.write_path.specs import CDC
 pytestmark = pytest.mark.differential
 
 
+@pytest.mark.guarantee(
+    "cdc.delete-then-insert-replaces",
+    control="rank a delete above an insert at the same position",
+)
 @pytest.mark.parametrize("case_id", case_ids(CDC))
 def test_cdc_follows_the_documented_rules_and_upstream(
     spark: SparkSession,

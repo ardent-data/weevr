@@ -23,6 +23,14 @@ from assurance.write_path.specs import SCD2
 pytestmark = pytest.mark.differential
 
 
+@pytest.mark.guarantee(
+    "scd2.null-change-is-a-change",
+    control="hash a change-detection group to null when one of its values is null",
+)
+@pytest.mark.guarantee(
+    "scd2.one-current-row-per-key",
+    control="leave the closed row current",
+)
 @pytest.mark.parametrize("case_id", case_ids(SCD2))
 def test_scd2_follows_the_documented_rules(
     spark: SparkSession,
