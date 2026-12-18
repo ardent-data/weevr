@@ -4,9 +4,10 @@ Factors are table-level and fixed for a sequence; steps are what happens to one 
 from run to run (the step names are defined in ``lanes.py``). Thinning a spec weakens the
 checks built on it.
 
-**Budget.** A run costs 2.3-4.6 s locally; the ``ci`` profile has 5 minutes of test time on
-the CI runner (4 vCPUs, four workers) for every family. Measured on 4 pinned CPUs: 262 s
-with four workers, 314 s with two (the runs are CPU-bound, so more workers help little).
+**Budget.** A run costs 2.3-4.6 s locally; the ``ci`` profile has 8 minutes of test time on
+the CI runner (4 vCPUs, four workers) for every family, so the job ends before the suite
+job beside it. Measured: 395 s on the runner; on 4 pinned local CPUs 262 s with four
+workers, 314 s with two (the runs are CPU-bound, so more workers help little).
 Runs per family under ``ci``:
 
 - merge: ``MERGE``'s pairwise array, 10 sequences of 4 runs plus 1 per empty batch (44),
