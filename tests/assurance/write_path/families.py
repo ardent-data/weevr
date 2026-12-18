@@ -53,7 +53,6 @@ class Family:
     name: str
     blocks: dict[str, Any]
     step: Step
-    flag_in_source: bool
     columns: dict[str, str]
     schema: StructType
     batches: Batches
@@ -121,14 +120,15 @@ def merge_family(config: Config) -> Family:
     if options.flag:
         columns[options.flag] = "boolean"
 
-    def step(target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], _: int):
+    def step(
+        target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], _: int
+    ) -> Rows:
         return merge(target, batch, options, div)
 
     return Family(
         "merge",
         {"write": options.write_block()},
         step,
-        flag,
         columns,
         lanes_.schema(flag),
         _value_batches(flag),
@@ -160,7 +160,6 @@ def _dimension_family(config: Config, *, track_history: bool) -> Family:
         "scd2" if track_history else "type-1",
         blocks,
         step,
-        flag,
         columns,
         lanes_.schema(flag),
         _value_batches(flag),
@@ -219,7 +218,6 @@ def cdc_family(config: Config) -> Family:
         "cdc",
         blocks,
         step,
-        False,
         columns,
         log,
         build,

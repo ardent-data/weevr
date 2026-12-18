@@ -58,12 +58,8 @@ def test_values_reach_every_look_alike_in_the_pool() -> None:
 
 def test_a_step_that_cant_follow_is_an_error() -> None:
     lane = lanes_.Lane(0, ("new", "to_null", "to_null"), "full")
-    try:
+    with pytest.raises(ValueError, match="step 'to_null'"):
         lanes_.values_of(lane, flag=False, seed="s")
-    except ValueError as error:
-        assert "step 'to_null'" in str(error)
-    else:
-        raise AssertionError("expected a ValueError")
 
 
 @pytest.mark.parametrize(

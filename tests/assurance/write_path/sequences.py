@@ -25,12 +25,12 @@ import yaml
 from pyspark.sql import SparkSession
 
 import assurance.write_path.lanes as lanes_
-from assurance.covering import Config, History, Spec, histories, pairwise, reached_transitions
+from assurance.covering import Config, History, Spec, histories, pairwise
 from assurance.hypothesis_profiles import DEFAULT_PROFILE, PROFILE_ENV
 from assurance.write_path import mirror
 from assurance.write_path.divergences import of_family
 from assurance.write_path.families import FAMILIES, Family
-from assurance.write_path.harness import THREAD_FILE, ThreadProject
+from assurance.write_path.harness import THREAD_FILE, Outcome, ThreadProject
 from assurance.write_path.model import (
     DATES_MAX,
     DATES_MIN,
@@ -46,6 +46,9 @@ LANE_ENV = "WRITE_PATH_LANE"
 SHOWN_LANES = 5
 # How far a run's stamp may fall outside the harness's clock readings around the run.
 CLOCK_TOLERANCE = dt.timedelta(seconds=5)
+# How far a run's wall-clock span may differ from its monotonic span before the host clock
+# counts as having stepped during that run.
+STEP_SLACK = dt.timedelta(seconds=1)
 STAMPS = (VALID_FROM, VALID_TO)
 
 
@@ -70,12 +73,6 @@ class Case:
     offset: int
     seed: str
     empty_after: int | None = 1
-
-    @property
-    def runs(self) -> int:
-        """Runs in the sequence, an empty batch included."""
-        extra = 1 if self.config.get("empty_batch") else 0
-        return max(len(history) for history in self.histories) + extra
 
 
 def case_ids(spec: Spec) -> list[str]:
@@ -116,7 +113,6 @@ class Summary:
 
     lanes: int = 0
     runs: int = 0
-    transitions: int = 0
     divergent: int = 0
 
 
@@ -152,7 +148,7 @@ def run_sequence(
     expected: Rows | None = None
     documented: Rows | None = None
     keys: dict[tuple[Any, ...], Any] = {}
-    windows: list[tuple[dt.datetime, dt.datetime]] = []
+    windows: list[Outcome] = []
     stamps: dict[str, int] = {}
     summary = Summary(lanes=len(lanes), runs=len(plan))
     where = f"{case.family} {_config_id(case.config)}"
@@ -165,13 +161,13 @@ def run_sequence(
         assert outcome.ok, f"{at} failed: {outcome.error}\nreplay: {replay}"
         expected = family.step(expected, batch, divergences, run)
         documented = family.step(documented, batch, (), run)
-        windows.append((outcome.started, outcome.finished))
+        windows.append(outcome)
         got = project.target_types()
         assert got == family.columns, f"{at}: target columns {got}, expected {family.columns}"
-        rows = project.target_rows()
+        stored = project.target_rows()
         if family.surrogate_key:
-            _check_surrogate_keys(rows, family.surrogate_key, keys, at)
-        rows = [{k: v for k, v in row.items() if k not in managed} for row in rows]
+            _check_surrogate_keys(stored, family.surrogate_key, keys, at)
+        rows = [{k: v for k, v in row.items() if k not in managed} for row in stored]
         if family.versioned:
             rows = _stamped(rows, stamps, windows, f"{at} (replay: {replay})")
             _check_versions(rows, f"{at} (replay: {replay})")
@@ -186,20 +182,19 @@ def run_sequence(
                 exempt |= {
                     lane.index for lane in lanes if lane.history[step] in family.mirror_exempt
                 }
-            _check_mirror(family, project.target_rows(), batch, upstream, exempt, at, replay)
+            _check_mirror(family, stored, batch, upstream, exempt, at, replay)
     reached = [family.measured(lane.index, stepped) for lane in lanes]
     for lane, history in zip(lanes, reached, strict=True):
         assert history == lane.history, (
             f"{where}: lane {lane.index} declared {lane.history}, batches gave {history}"
         )
-    summary.transitions = len(reached_transitions(reached))
     return summary
 
 
 def _stamped(
     rows: Sequence[Mapping[str, Any]],
     seen: dict[str, int],
-    windows: Sequence[tuple[dt.datetime, dt.datetime]],
+    windows: Sequence[Outcome],
     at: str,
 ) -> Rows:
     """Rows with each run's timestamp replaced by ``run_stamp(n)``; dates stay as they are.
@@ -221,7 +216,7 @@ def _stamped(
     assert len(fresh) <= 1, f"{at}: the run wrote several timestamps: {sorted(fresh)}"
     for value in fresh:
         seen[value] = run
-        _check_clock(dt.datetime.fromisoformat(value), windows, at)
+        _check_clock(dt.datetime.fromisoformat(value), windows[-1], at)
     return [
         {
             column: run_stamp(seen[value]) if column in STAMPS and value in seen else value
@@ -231,19 +226,21 @@ def _stamped(
     ]
 
 
-def _check_clock(
-    stamp: dt.datetime, windows: Sequence[tuple[dt.datetime, dt.datetime]], at: str
-) -> None:
-    """A run's stamp falls within its clock window; a host clock that stepped back warns."""
-    start, end = windows[-1]
+def _check_clock(stamp: dt.datetime, window: Outcome, at: str) -> None:
+    """A run's stamp falls within its clock window; a host clock that stepped back warns.
+
+    Only a step during the run that wrote the stamp can move it out of that run's window, so
+    only that run's readings are judged: its wall-clock span against its monotonic span.
+    """
+    start, end = window.started, window.finished
     if start - CLOCK_TOLERANCE <= stamp <= end + CLOCK_TOLERANCE:
         return
-    stepped = any(later[0] < earlier[1] for earlier, later in itertools.pairwise(windows)) or any(
-        begin > finish for begin, finish in windows
-    )
+    wall = (end - start).total_seconds()
+    steady = window.ticks[1] - window.ticks[0]
+    stepped = abs(wall - steady) > STEP_SLACK.total_seconds()
     message = f"{at}: stamp {stamp.isoformat()} is outside the run's window {start}..{end}"
     if stepped:
-        warnings.warn(f"{message}; the host clock stepped back", stacklevel=2)
+        warnings.warn(f"{message}; the host clock stepped during the run", stacklevel=2)
         return
     raise AssertionError(message)
 

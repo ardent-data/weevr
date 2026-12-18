@@ -49,6 +49,12 @@ KEY_STEPS: dict[str, tuple[str, ...]] = {
     "back_changed": ("same", "changed", "gone"),
 }
 
+# A source flag column means something only to a soft delete.
+SOURCE_FLAG_NEEDS_SOFT_DELETE = (
+    {"on_no_match_source": "ignore", "flag_in_source": True},
+    {"on_no_match_source": "delete", "flag_in_source": True},
+)
+
 MERGE = Spec(
     family="merge",
     factors=(
@@ -59,22 +65,15 @@ MERGE = Spec(
         Factor("flag_in_source", (False, True)),
         Factor("empty_batch", (False, True)),
     ),
-    # The active value and a source flag column mean something only to a soft delete.
+    # The active value, like a source flag column, means something only to a soft delete.
     forbidden=(
         {"on_no_match_source": "ignore", "active_value": False},
         {"on_no_match_source": "delete", "active_value": False},
-        {"on_no_match_source": "ignore", "flag_in_source": True},
-        {"on_no_match_source": "delete", "flag_in_source": True},
+        *SOURCE_FLAG_NEEDS_SOFT_DELETE,
     ),
     start=("absent", "new"),
     then=KEY_STEPS,
     runs=4,
-)
-
-# A source flag column means something only to a soft delete.
-SOURCE_FLAG_NEEDS_SOFT_DELETE = (
-    {"on_no_match_source": "ignore", "flag_in_source": True},
-    {"on_no_match_source": "delete", "flag_in_source": True},
 )
 
 TYPE_1 = Spec(
