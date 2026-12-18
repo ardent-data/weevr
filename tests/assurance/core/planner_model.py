@@ -5,6 +5,12 @@ threads must complete before others can start. Dependencies are auto-inferred fr
 source/target relationships (if thread B reads from thread A's target, B depends on A) and can
 be declared explicitly", and "Independent threads within a weave run in parallel".
 
+Several threads may write one target (``docs/guides/engine-internals.md`` § Planning, "Check
+target ownership") only when "explicit dependencies ... fully serialize the writers into a
+chain" — consumers "then depend on the *last* writer" — or when "every writer of the target
+carries a thread-entry ``condition``" — consumers "depend on *every* writer". Otherwise the
+weave is rejected (D102).
+
 So a thread's dependencies are its declared ones plus the threads whose targets it reads; a
 cycle among them can't be planned; otherwise each thread runs in the earliest group after all
 its dependencies, and threads in one group run together.
@@ -73,3 +79,27 @@ def shortest_cycle(edges: Edges) -> int | None:
                         nxt.add(dep)
             frontier = nxt
     return best
+
+
+def upstream(name: str, declared: Mapping[str, Sequence[str]]) -> set[str]:
+    """Every thread ``name`` reaches through declared dependencies, itself excluded."""
+    seen: set[str] = set()
+    stack = list(declared.get(name, ()))
+    while stack:
+        here = stack.pop()
+        if here not in seen:
+            seen.add(here)
+            stack.extend(declared.get(here, ()))
+    return seen
+
+
+def last_of_chain(writers: Sequence[str], declared: Mapping[str, Sequence[str]]) -> str | None:
+    """The last writer when declared dependencies put ``writers`` in one chain, else ``None``."""
+    before = {writer: upstream(writer, declared) for writer in writers}
+    ordered = all(
+        a in before[b] or b in before[a] for i, a in enumerate(writers) for b in writers[i + 1 :]
+    )
+    if not ordered:
+        return None
+    last = [w for w in writers if all(o in before[w] for o in writers if o != w)]
+    return last[0] if len(last) == 1 else None

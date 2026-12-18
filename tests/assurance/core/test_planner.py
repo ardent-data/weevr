@@ -14,7 +14,7 @@ from assurance.vacuity import hit, requires_cases
 from weevr.engine.planner import ExecutionPlan, _topological_sort, build_plan
 from weevr.errors.exceptions import ConfigError
 from weevr.model.thread import Thread
-from weevr.model.weave import ThreadEntry
+from weevr.model.weave import ConditionSpec, ThreadEntry
 
 NAMES = [f"t{i}" for i in range(7)]
 # Building Thread models per example is slower than Hypothesis's default budget expects.
@@ -187,3 +187,98 @@ def test_a_repeated_dependency_entry_still_schedules_every_thread(weave: Weave) 
     expected = model.levels(names, model.dependencies(names, declared, {}))
     assert expected is not None
     assert {name: i for i, group in enumerate(groups) for name in group} == expected
+
+
+# --- several writers of one target ---------------------------------------------------------
+
+SHARED = "tbl.shared"
+Shared = tuple[list[str], list[str], dict[str, list[str]], set[str]]
+
+
+@st.composite
+def shared_targets(draw: st.DrawFn) -> Shared:
+    """Writers of one target, other threads, consumers of it, declared deps and conditions.
+
+    Declared dependencies only point at threads earlier in a drawn order, so they never cycle.
+    """
+    writers = [f"w{i}" for i in range(draw(st.integers(2, 4)))]
+    others = [f"m{i}" for i in range(draw(st.integers(0, 2)))]
+    consumers = [f"c{i}" for i in range(draw(st.integers(1, 2)))]
+    order = draw(st.permutations([*writers, *others]))
+    declared: dict[str, list[str]] = {}
+    for index, name in enumerate(order):
+        earlier = list(order[:index])
+        declared[name] = draw(st.lists(st.sampled_from(earlier), max_size=3)) if earlier else []
+    if draw(st.booleans()):
+        # Often put the writers in one chain, possibly through the other threads.
+        chain = [w for w in order if w in writers]
+        for before, after in zip(chain, chain[1:], strict=False):
+            if not draw(st.booleans()) or after not in declared:
+                declared[after] = [*declared[after], before]
+    if len(writers) >= 3 and draw(st.booleans()):
+        # A diamond: two unordered writers, a third after both, the rest after that one.
+        first, second, joint, *rest = writers
+        declared = {name: [] for name in order}
+        declared[joint] = [first, second]
+        for after in rest:
+            declared[after] = [joint]
+    for consumer in consumers:
+        declared[consumer] = []
+    gated = {w for w in writers if draw(st.booleans())} if draw(st.booleans()) else set(writers)
+    return writers, consumers, declared, gated
+
+
+def _shared_plan(case: Shared) -> ExecutionPlan:
+    writers, consumers, declared, gated = case
+    threads: dict[str, Thread] = {}
+    for name in declared:
+        reads = ["shared"] if name in consumers else []
+        thread = _thread(name, reads).model_dump(by_alias=True, exclude_none=True)
+        if name in writers:
+            thread["target"] = {"alias": SHARED}
+        threads[name] = Thread.model_validate(thread)
+    entries = [
+        ThreadEntry(
+            name=name,
+            dependencies=deps or None,
+            condition=ConditionSpec(when="true") if name in gated else None,
+        )
+        for name, deps in declared.items()
+    ]
+    return build_plan("w", threads, entries)
+
+
+@pytest.mark.guarantee(
+    "weave.dependencies-run-first",
+    control=(
+        "resolve a chained target to its first writer; skip adjacent writers when checking "
+        "the chain; reject writers listed downstream-first"
+    ),
+)
+@requires_cases(chained=1, gated=1, rejected=1, diamond=1)
+@SLOW
+@given(shared_targets())
+def test_a_target_with_several_writers_follows_the_documented_rules(case: Shared) -> None:
+    writers, consumers, declared, gated = case
+    last = model.last_of_chain(writers, declared)
+    all_gated = gated == set(writers)
+    if last is None and not all_gated:
+        hit("rejected")
+        if any(len(set(declared[w]) & set(writers)) >= 2 for w in writers):
+            hit("diamond")
+        with pytest.raises(ConfigError) as info:
+            _shared_plan(case)
+        assert info.value.diagnostics[0].code == "D102"
+        return
+    plan = _shared_plan(case)
+    for consumer in consumers:
+        upstream_writers = set(plan.dependencies[consumer]) & set(writers)
+        if last is not None and all_gated:
+            # The docs give both rules and don't say which wins when both apply.
+            assert upstream_writers in ({last}, set(writers))
+        elif last is not None:
+            hit("chained")
+            assert upstream_writers == {last}, "consumers wait for the last writer"
+        else:
+            hit("gated")
+            assert upstream_writers == set(writers), "consumers wait for every gated writer"
