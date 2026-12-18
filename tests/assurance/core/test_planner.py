@@ -1,0 +1,155 @@
+"""Weave plans against the documented dependency rules, over generated weaves."""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Sequence
+
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from assurance.core import planner_model as model
+from assurance.vacuity import hit, requires_cases
+from weevr.engine.planner import ExecutionPlan, _topological_sort, build_plan
+from weevr.errors.exceptions import ConfigError
+from weevr.model.thread import Thread
+from weevr.model.weave import ThreadEntry
+
+NAMES = [f"t{i}" for i in range(7)]
+# Building Thread models per example is slower than Hypothesis's default budget expects.
+SLOW = settings(suppress_health_check=[HealthCheck.too_slow])
+
+Weave = tuple[list[str], dict[str, list[str]], dict[str, list[str]]]
+
+
+# --- the model, on worked examples ---------------------------------------------------------
+
+
+def test_the_model_puts_each_thread_one_past_its_deepest_dependency() -> None:
+    edges = model.dependencies(["a", "b", "c"], {"c": ["a"]}, {"c": ["b"], "b": ["a"]})
+    assert edges == {"a": set(), "b": {"a"}, "c": {"a", "b"}}
+    assert model.levels(["a", "b", "c"], edges) == {"a": 0, "b": 1, "c": 2}
+
+
+def test_the_model_finds_cycles_including_a_thread_on_itself() -> None:
+    assert model.levels(["a"], {"a": {"a"}}) is None
+    assert model.levels(["a", "b", "c"], {"a": {"c"}, "b": {"a"}, "c": {"b"}}) is None
+    assert model.is_cycle(["a", "c", "b", "a"], {"a": {"c"}, "b": {"a"}, "c": {"b"}})
+    assert not model.is_cycle(["a", "b", "a"], {"a": {"c"}, "b": {"a"}, "c": {"b"}})
+
+
+# --- generated weaves ----------------------------------------------------------------------
+
+
+@st.composite
+def weaves(draw: st.DrawFn, cycles: bool = True) -> Weave:
+    """Thread names, declared dependencies (repeats and self-references allowed) and reads."""
+    names = NAMES[: draw(st.integers(1, len(NAMES)))]
+    declared: dict[str, list[str]] = {}
+    reads: dict[str, list[str]] = {}
+    for index, name in enumerate(names):
+        pool = names if cycles else names[:index]
+        declared[name] = draw(st.lists(st.sampled_from(pool), max_size=4)) if pool else []
+        # Reading your own target is not a dependency, so reads come from the others.
+        others = [other for other in pool if other != name]
+        reads[name] = (
+            draw(st.lists(st.sampled_from(others), max_size=2, unique=True)) if others else []
+        )
+    return names, declared, reads
+
+
+def _thread(name: str, reads: Sequence[str]) -> Thread:
+    sources = {f"s{i}": {"type": "delta", "alias": f"tbl.{other}"} for i, other in enumerate(reads)}
+    return Thread.model_validate(
+        {
+            "name": name,
+            "config_version": "2.0",
+            "sources": sources or {"src": {"type": "delta", "alias": "ext.src"}},
+            "target": {"alias": f"tbl.{name}"},
+        }
+    )
+
+
+def _plan(weave: Weave, order: Sequence[str] | None = None) -> ExecutionPlan:
+    names, declared, reads = weave
+    order = list(order or names)
+    threads = {name: _thread(name, reads[name]) for name in order}
+    entries = [ThreadEntry(name=name, dependencies=declared[name] or None) for name in order]
+    return build_plan("w", threads, entries)
+
+
+def _note_shape(weave: Weave) -> None:
+    names, declared, reads = weave
+    if any(name in declared[name] for name in names):
+        hit("self_loop")
+    if any(len(deps) != len(set(deps)) for deps in declared.values()):
+        hit("repeated_dependency")
+    if any(reads[name] for name in names):
+        hit("inferred")
+
+
+def _check(weave: Weave) -> None:
+    names, declared, reads = weave
+    edges = model.dependencies(names, declared, reads)
+    expected = model.levels(names, edges)
+    if expected is None:
+        hit("cycle")
+        with pytest.raises(ConfigError) as info:
+            _plan(weave)
+        diagnostic = info.value.diagnostics[0]
+        assert diagnostic.code == "D101"
+        assert model.is_cycle(list(diagnostic.expected), edges), diagnostic.expected
+        return
+    hit("acyclic")
+    plan = _plan(weave)
+    groups = plan.execution_order
+    placed = [name for group in groups for name in group]
+    assert sorted(placed) == sorted(names), "every thread runs exactly once"
+    group_of = {name: i for i, group in enumerate(groups) for name in group}
+    for name in names:
+        for dep in edges[name]:
+            assert group_of[dep] < group_of[name], f"{dep} must finish before {name} starts"
+    assert group_of == expected, "each thread runs in the earliest group its dependencies allow"
+    assert {name: set(deps) for name, deps in plan.dependencies.items()} == edges
+    assert all(len(deps) == len(set(deps)) for deps in plan.dependencies.values())
+
+
+@requires_cases(cycle=1, acyclic=1, self_loop=1, repeated_dependency=1, inferred=1)
+@SLOW
+@given(weaves())
+def test_a_weave_plans_each_thread_after_its_dependencies(weave: Weave) -> None:
+    _note_shape(weave)
+    _check(weave)
+
+
+@requires_cases(acyclic=1)
+@SLOW
+@given(weaves(cycles=False))
+def test_an_acyclic_weave_always_plans(weave: Weave) -> None:
+    _check(weave)
+
+
+@SLOW
+@given(weaves(cycles=False), st.randoms(use_true_random=False))
+def test_the_order_of_entries_and_dependency_lists_changes_nothing(
+    weave: Weave, rnd: random.Random
+) -> None:
+    names, declared, reads = weave
+    shuffled = rnd.sample(names, len(names))
+    reordered = {name: rnd.sample(deps, len(deps)) for name, deps in declared.items()}
+    assert (
+        _plan((names, reordered, reads), shuffled).execution_order == _plan(weave).execution_order
+    )
+
+
+@requires_cases(repeated_dependency=1)
+@given(weaves(cycles=False))
+def test_a_repeated_dependency_entry_still_schedules_every_thread(weave: Weave) -> None:
+    names, declared, _ = weave
+    if any(len(deps) != len(set(deps)) for deps in declared.values()):
+        hit("repeated_dependency")
+    groups = _topological_sort(list(names), declared)
+    expected = model.levels(names, model.dependencies(names, declared, {}))
+    assert expected is not None
+    assert {name: i for i, group in enumerate(groups) for name in group} == expected
