@@ -744,7 +744,25 @@ def test_plan_on_the_real_declarations_runs_only_the_write_path() -> None:
     assert matrix[0]["budget"] == 45
     assert matrix[0]["key"]
     stubs = [d["family"] for d in json.loads(out["decisions"]) if d["decision"] == "stub"]
-    assert {"protocol", "core-properties", "mutation"} == set(stubs)
+    assert {"protocol", "mutation"} == set(stubs)
+
+
+def test_a_milestone_on_the_real_declarations_runs_the_core_properties() -> None:
+    """The core properties run in a milestone though pull requests run them elsewhere."""
+    root = Path(__file__).resolve().parents[1]
+    env = {**ENV, "runner_image": "ubuntu24/1"}
+    with patch("evidence.input_fingerprint.fingerprint", return_value="0" * 64):
+        out = assurance_plan(
+            root,
+            env,
+            "o/r",
+            REPO_ID,
+            profile="milestone",
+            fresh=True,
+            fetch=_any_fetcher([], []),
+            fetch_bytes=_key_zip_fetcher(),
+        )
+    assert "core-properties" in [entry["family"] for entry in json.loads(out["matrix"])]
 
 
 def test_plan_output_values_are_single_lines(tree: Path) -> None:
