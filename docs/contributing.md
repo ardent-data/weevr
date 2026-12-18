@@ -261,14 +261,16 @@ change that adds runs should stay within that; measure with `--durations=0`.
 many independent keys ("lanes") packed into each batch. A failure names the
 configuration, the run, and each differing lane with its key, its history
 (the step taken each run, such as `new > changed > to_null`), the expected,
-actual and documented rows, and the batches. Its last line is a replay command:
+actual and documented rows, and the batches. Each differing lane ends with a
+replay command:
 
 ```bash
 WRITE_PATH_LANE=9 HYPOTHESIS_PROFILE=ci uv run pytest -o addopts= -m differential \
   'tests/assurance/write_path/test_scd2.py::test_scd2_follows_the_documented_rules[c1-f3]'
 ```
 
-It reruns that lane alone (several lanes: `WRITE_PATH_LANE=3,9`). A lane that
+It reruns that lane alone (several lanes: `WRITE_PATH_LANE=3,9`); a campaign
+run's command also carries its `--hypothesis-seed`. A lane that
 fails alone is the smallest case to debug; one that passes alone but fails
 packed means lanes interact, which is a harness bug.
 

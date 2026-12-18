@@ -36,9 +36,9 @@ its config loads, with [C488](diagnostics.md#c488), before any data is read.
 A merge handles each match outcome as its option says, independently of the
 other two: `on_match` updates or ignores matched rows, `on_no_match_target`
 inserts or ignores source rows with no match, and `on_no_match_source`
-deletes, soft deletes or keeps target rows missing from the batch. Match keys
-are compared with standard `=` equality, so a source row with a null match
-key never matches (see
+deletes, soft deletes or keeps target rows missing from the batch. A standard
+merge (not a dimension or CDC merge) compares match keys with `=`, so a source
+row with a null match key never matches (see
 [Null-safe key handling](../concepts/idempotency.md#null-safe-key-handling)).
 
 ### A merge rerun changes nothing {#merge-rerun-changes-nothing}
@@ -48,7 +48,8 @@ key never matches (see
 Merge is idempotent by match key: rerunning with the same source data
 produces the same target state, because matched rows are updated to the same
 values and unmatched rows are inserted identically. Rows with a null match key
-are the exception: they never match, so each rerun inserts them again.
+are the exception in a standard merge: they never match, so with
+`on_no_match_target: insert` each rerun inserts them again.
 
 ### Overwrite replaces the target {#overwrite-replaces-the-target}
 
@@ -168,8 +169,9 @@ rows in place: a new version closes only the current row, and
 With `track_history: true`, a versioned column that changes from null to a
 value, or from a value to null, closes the key's current row and inserts a
 new version, like any other change: change detection maps null to the
-`__NULL__` sentinel before hashing. The sentinel is text, so a null replaced by
-the text `__NULL__`, or the reverse, is not seen as a change.
+`__NULL__` sentinel before hashing. One known defect is outside this
+guarantee: because the sentinel is text, a null replaced by the text
+`__NULL__`, or the reverse, is currently not seen as a change.
 
 ### Null business keys match in a dimension merge {#dimension-null-business-keys-match}
 
@@ -186,10 +188,12 @@ any other key.
 A dimension without `track_history` uses standard merge on the business key:
 a row whose values changed is updated in place, a new key is inserted, and
 `static` columns are never updated. Change detection hashes the values joined
-with `|`, with null mapped to the `__NULL__` sentinel, so values that join to
-the same text are not seen as a change: a `|` moving between adjacent columns
-(see [Separator collisions](yaml-schema/thread.md#keyssurrogate_key)), or a
-null replaced by the text `__NULL__`, or the reverse.
+with `|`, so values that join to the same text are not seen as a change: a `|`
+moving between adjacent columns (see
+[Separator collisions](yaml-schema/thread.md#keyssurrogate_key)). One known
+defect is outside this guarantee: null is mapped to the text sentinel
+`__NULL__` before hashing, so a null replaced by the text `__NULL__`, or the
+reverse, is currently not seen as a change.
 
 ### Adaptive drift adds columns and keeps the table's rows {#drift-adaptive-adds-columns-keeps-rows}
 
@@ -198,7 +202,7 @@ null replaced by the text `__NULL__`, or the reverse.
 With `schema_drift: adaptive`, a new output column is added to the Delta table
 by the thread's own write (append, overwrite, merge, CDC merge and dimension
 merge). Evolution is additive only: weevr never drops columns or changes
-column types, so the rows already in the table are kept.
+column types, so adding a column never removes data already in the table.
 
 ## Operational preconditions
 
