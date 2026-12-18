@@ -1,8 +1,9 @@
 """Config inheritance cascade logic."""
 
+import copy
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -186,7 +187,9 @@ def apply_tiers(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) -> 
         thread_config: The thread's config.
 
     Returns:
-        The cascaded config.
+        The cascaded config. It shares no mutable value with the tiers, and
+        ``thread_config`` is left as given, so tiers reused across threads
+        can't carry one thread's changes into another.
 
     Raises:
         InheritanceError: If a ``defaults`` block holds a key the cascade
@@ -194,6 +197,18 @@ def apply_tiers(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) -> 
     """
     for tier in tiers:
         check_defaults_shape(tier.defaults, tier.level)
+    # The merge helpers place tier values into the result and edit the target in
+    # place, so they work on copies.
+    tiers = [
+        replace(
+            tier,
+            defaults=copy.deepcopy(tier.defaults),
+            audit_templates=copy.deepcopy(tier.audit_templates),
+            connections=copy.deepcopy(tier.connections),
+        )
+        for tier in tiers
+    ]
+    thread_config = copy.deepcopy(thread_config)
     defaults = [tier.defaults for tier in tiers if tier.defaults]
 
     result: dict[str, Any] = {}
