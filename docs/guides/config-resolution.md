@@ -218,7 +218,8 @@ A key the removed-key table lists fails with `C111` (removed) or `C112`
 Four tiers contribute to a thread: the **project** (`weevr.yaml`), the
 **loom**, the **weave**, and the thread itself. Each tier's `defaults:` block
 and its named registries cascade down. The nearest tier wins, and a thread's
-own keys beat every tier's `defaults:`.
+own keys beat every tier's `defaults:`
+([guarantee](../reference/guarantees.md#inheritance-most-specific-wins)).
 
 Values (params) and shape (declarations) travel differently. Params bind per
 scope and flow down by name. Declarations such as connections, audit
