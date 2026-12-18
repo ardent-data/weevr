@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import time
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -24,7 +25,9 @@ THREAD_FILE = "target.thread"
 class Outcome:
     """How one run ended, with the harness's clock readings around it.
 
-    ``codes`` are the diagnostic codes of an error the run raised.
+    ``codes`` are the diagnostic codes of an error the run raised. ``started`` and
+    ``finished`` are wall-clock readings (a host clock can step back between them);
+    ``ticks`` are the monotonic readings taken at the same moments.
     """
 
     status: str
@@ -32,6 +35,7 @@ class Outcome:
     codes: tuple[str, ...]
     started: dt.datetime
     finished: dt.datetime
+    ticks: tuple[float, float]
 
     @property
     def ok(self) -> bool:
@@ -99,17 +103,20 @@ class ThreadProject:
 
     def run(self) -> Outcome:
         """Run the thread. A raised error becomes a failed outcome: rejecting is a result."""
-        started = dt.datetime.now(dt.UTC)
+        started, tick = dt.datetime.now(dt.UTC), time.monotonic()
         try:
             result = Context(self.spark, project=self.root).run(THREAD_FILE)
         except Exception as exc:  # a rejected batch or config is what some checks expect
             codes = tuple(d.code for d in getattr(exc, "diagnostics", ()))
             error = f"{type(exc).__name__}: {exc}"
-            return Outcome("failure", error, codes, started, dt.datetime.now(dt.UTC))
-        errors = [d for d in result.diagnostics if d.is_error]
-        error = "; ".join(str(d) for d in errors) or None
-        codes = tuple(d.code for d in errors)
-        return Outcome(result.status, error, codes, started, dt.datetime.now(dt.UTC))
+            status = "failure"
+        else:
+            errors = [d for d in result.diagnostics if d.is_error]
+            error = "; ".join(str(d) for d in errors) or None
+            codes = tuple(d.code for d in errors)
+            status = result.status
+        finished = dt.datetime.now(dt.UTC)
+        return Outcome(status, error, codes, started, finished, (tick, time.monotonic()))
 
     def target_exists(self) -> bool:
         """Return True once a run has created the target table."""

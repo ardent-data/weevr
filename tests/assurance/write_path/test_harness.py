@@ -52,7 +52,8 @@ def test_merge_thread_runs_twice(spark: SparkSession, tmp_path: Path) -> None:
 
     rows = {row["k"]: row["v"] for row in project.target_rows()}
     assert rows == {"a": "y", "b": "x"}
-    assert first.started < first.finished <= second.started
+    # Monotonic readings: the wall clock of a dev container can step back mid-run.
+    assert first.ticks[0] < first.ticks[1] <= second.ticks[0]
 
 
 @pytest.mark.differential
