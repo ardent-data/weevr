@@ -738,7 +738,11 @@ def test_plan_on_the_real_declarations_runs_only_the_write_path() -> None:
             fetch=_any_fetcher([], []),
             fetch_bytes=_key_zip_fetcher(),
         )
-    assert [entry["family"] for entry in json.loads(out["targeted_matrix"])] == ["write-path"]
+    matrix = json.loads(out["targeted_matrix"])
+    assert [entry["family"] for entry in matrix] == ["write-path"]
+    # The targeted job's timeout is the entry's budget, and its record needs the key.
+    assert matrix[0]["budget"] == 45
+    assert matrix[0]["key"]
     stubs = [d["family"] for d in json.loads(out["decisions"]) if d["decision"] == "stub"]
     assert {"protocol", "core-properties", "mutation"} == set(stubs)
 
