@@ -189,3 +189,19 @@ def test_markdown_format(repo: Path) -> None:
 def test_git_error_exits_2(repo: Path) -> None:
     result = _run(repo, "no-such-ref")
     assert result.returncode == 2
+
+
+def test_reference_model(repo: Path) -> None:
+    for name in ("model", "mirror", "divergences", "specs"):
+        _write(repo, f"tests/assurance/write_path/{name}.py", "X = 1\n")
+    _write(repo, "tests/assurance/covering.py", "X = 1\n")
+    _write(repo, "tests/assurance/write_path/harness.py", "X = 1\n")
+    _commit(repo)
+    items = _listing(repo)["reference-model"]
+    assert {i["path"] for i in items} == {
+        "tests/assurance/write_path/model.py",
+        "tests/assurance/write_path/mirror.py",
+        "tests/assurance/write_path/divergences.py",
+        "tests/assurance/write_path/specs.py",
+        "tests/assurance/covering.py",
+    }

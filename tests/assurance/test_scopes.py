@@ -140,7 +140,15 @@ def test_real_declarations_load_and_every_glob_matches_a_tracked_file() -> None:
     assert names[0] == "suite"
     assert {"write-path", "protocol", "core-properties", "mutation"} <= set(names)
     assert scopes.get("suite").whole_tree
-    assert all(f.is_stub for f in scopes.families if f.name != "suite")
+    attached = {f.name for f in scopes.families if not f.is_stub}
+    assert attached == {"suite", "write-path"}
+    write_path = scopes.get("write-path").mechanism
+    assert write_path is not None and write_path.runs_in is None
+    assert "differential" in write_path.command
+    assert "packages/weevr/src/weevr/engine/executor.py" in scopes.get("write-path").paths
+    suite = scopes.get("suite").mechanism
+    assert suite is not None
+    assert "not install_smoke and not differential" in suite.command
     assert unmatched_globs(scopes, tracked_files(REPO)) == []
 
 

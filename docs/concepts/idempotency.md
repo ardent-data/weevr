@@ -96,7 +96,8 @@ mode that prevents reprocessing the same source window. See
 **Merge** is idempotent by match key. The merge operation matches source
 rows to target rows using the declared `match_keys`. Rerunning with the
 same source data produces the same target state because matched rows are
-updated to the same values and unmatched rows are inserted identically.
+updated to the same values and unmatched rows are inserted identically
+([guarantee](../reference/guarantees.md#merge-rerun-changes-nothing)).
 
 ## Watermarks and state
 
@@ -283,7 +284,7 @@ hashing, joins, and dimension merges:
 |---|---|---|
 | **Surrogate keys** | `hash(NULL)` produces inconsistent results | Null → sentinel before hashing; keys always non-null |
 | **Join keys** | `NULL = NULL` → `NULL` (row dropped) | Null-safe `<=>` equality; null keys participate in joins |
-| **Change detection** | `hash(NULL)` masks null↔value changes | Null → `__NULL__` sentinel before hashing |
+| **Change detection** | `hash(NULL)` masks null↔value changes | Null → `__NULL__` sentinel before hashing ([guarantee](../reference/guarantees.md#scd2-null-change-is-a-change)) |
 | **Dimension merge keys** | `NULL = NULL` → no match (row orphaned) | Business keys compared null-safely; null keys match and version correctly ([guarantee](../reference/guarantees.md#dimension-null-business-keys-match)). A batch repeating a key (null included) fails before writing |
 
 These defaults prevent the most common Spark null-related pitfalls without

@@ -42,7 +42,8 @@ history ([one current row](../reference/guarantees.md#scd2-one-current-row-per-k
 [history kept](../reference/guarantees.md#scd2-closed-rows-keep-history)).
 
 When `false` (default), the dimension uses standard merge:
-match on business key, update on change, insert new.
+match on business key, update on change, insert new
+([guarantee](../reference/guarantees.md#dimension-type-1-updates-in-place)).
 
 ### change_detection
 

@@ -229,7 +229,8 @@ that names the key columns and some of the repeated keys. De-duplicate the
 batch on the match keys first, for example with a source `dedup`. Rows
 with a null match key are exempt (see the warning in
 [Idempotency](idempotency.md#null-safe-key-handling)). The behavior for
-each match outcome is independently configurable:
+each match outcome is independently configurable
+([guarantee](../reference/guarantees.md#merge-options-decide-each-outcome)):
 
 | Parameter | Options | Default |
 |---|---|---|
@@ -265,7 +266,8 @@ or `on_no_match_source: ignore`
 ([guarantee](../reference/guarantees.md#merge-delete-needs-a-full-batch)).
 
 Merge is idempotent by match key -- rerunning with the same data produces
-the same target state.
+the same target state
+([guarantee](../reference/guarantees.md#merge-rerun-changes-nothing)).
 
 !!! tip "SCD patterns"
 

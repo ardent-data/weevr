@@ -152,6 +152,12 @@ Each run publishes a report with every family's result and the guarantee gaps ag
 `tests/assurance/gap-baseline.json`; a count above its baseline fails the run. Lower the baseline
 when a count drops; raising it weakens the tests and needs a maintainer's approval.
 
+The write-path checks (`tests/assurance/write_path/`, marker `differential`, left out of the default
+run and `-m spark`) compare each write with a model of the documented rules. Run them with
+`uv run python scripts/evidence.py run write-path`; a failure prints a command that replays the
+failing key alone. How to read a failure, add a case, and when a known divergence may be listed:
+[Contributing guide § The write-path checks](docs/contributing.md#the-write-path-checks).
+
 ### JSON schema check
 
 If your changes touch any model files under
