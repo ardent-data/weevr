@@ -54,3 +54,22 @@ def is_cycle(path: Sequence[str], edges: Edges) -> bool:
     if len(path) < 2 or path[0] != path[-1]:
         return False
     return all(nxt in edges[step] for step, nxt in zip(path, path[1:], strict=False))
+
+
+def shortest_cycle(edges: Edges) -> int | None:
+    """The length of the shortest cycle (1 for a thread on itself), or ``None`` if acyclic."""
+    best: int | None = None
+    for start in sorted(edges):
+        frontier, seen, steps = {start}, set(), 0
+        while frontier and (best is None or steps < best):
+            steps += 1
+            nxt: set[str] = set()
+            for name in frontier:
+                for dep in edges[name]:
+                    if dep == start:
+                        best = steps if best is None else min(best, steps)
+                    elif dep not in seen:
+                        seen.add(dep)
+                        nxt.add(dep)
+            frontier = nxt
+    return best

@@ -32,6 +32,12 @@ def test_the_model_puts_each_thread_one_past_its_deepest_dependency() -> None:
     assert model.levels(["a", "b", "c"], edges) == {"a": 0, "b": 1, "c": 2}
 
 
+def test_the_model_measures_the_shortest_cycle() -> None:
+    assert model.shortest_cycle({"a": {"a"}}) == 1
+    assert model.shortest_cycle({"a": {"b"}, "b": {"c"}, "c": {"a"}}) == 3
+    assert model.shortest_cycle({"a": {"b"}, "b": set()}) is None
+
+
 def test_the_model_finds_cycles_including_a_thread_on_itself() -> None:
     assert model.levels(["a"], {"a": {"a"}}) is None
     assert model.levels(["a", "b", "c"], {"a": {"c"}, "b": {"a"}, "c": {"b"}}) is None
@@ -56,6 +62,21 @@ def weaves(draw: st.DrawFn, cycles: bool = True) -> Weave:
         reads[name] = (
             draw(st.lists(st.sampled_from(others), max_size=2, unique=True)) if others else []
         )
+    return names, declared, reads
+
+
+@st.composite
+def rings(draw: st.DrawFn) -> Weave:
+    """A weave whose only cycle runs through three or more threads, plus acyclic extras."""
+    names, declared, reads = draw(weaves(False))
+    size = draw(st.integers(3, len(NAMES)))
+    names = NAMES[: max(size, len(names))]
+    ring = draw(st.permutations(names))[:size]
+    for name in names:
+        declared.setdefault(name, [])
+        reads.setdefault(name, [])
+    for here, there in zip(ring, ring[1:] + ring[:1], strict=True):
+        declared[here] = [*declared[here], there]
     return names, declared, reads
 
 
@@ -95,6 +116,9 @@ def _check(weave: Weave) -> None:
     expected = model.levels(names, edges)
     if expected is None:
         hit("cycle")
+        shortest = model.shortest_cycle(edges)
+        if shortest is not None and shortest >= 3:
+            hit("long_cycle")
         with pytest.raises(ConfigError) as info:
             _plan(weave)
         diagnostic = info.value.diagnostics[0]
@@ -115,23 +139,30 @@ def _check(weave: Weave) -> None:
     assert all(len(deps) == len(set(deps)) for deps in plan.dependencies.values())
 
 
-@requires_cases(cycle=1, acyclic=1, self_loop=1, repeated_dependency=1, inferred=1)
+@pytest.mark.guarantee(
+    "weave.dependencies-run-first",
+    control="release a thread while a dependency is pending; miss cycles of three or more threads",
+)
+@requires_cases(cycle=1, long_cycle=1, acyclic=1, self_loop=1, repeated_dependency=1, inferred=1)
 @SLOW
-@given(weaves())
+@given(st.one_of(weaves(), rings()))
 def test_a_weave_plans_each_thread_after_its_dependencies(weave: Weave) -> None:
     _note_shape(weave)
     _check(weave)
 
 
+@pytest.mark.guarantee(
+    "weave.dependencies-run-first", control="schedule only the first ready thread of each group"
+)
 @requires_cases(acyclic=1)
 @SLOW
-@given(weaves(cycles=False))
+@given(weaves(False))
 def test_an_acyclic_weave_always_plans(weave: Weave) -> None:
     _check(weave)
 
 
 @SLOW
-@given(weaves(cycles=False), st.randoms(use_true_random=False))
+@given(weaves(False), st.randoms(use_true_random=False))
 def test_the_order_of_entries_and_dependency_lists_changes_nothing(
     weave: Weave, rnd: random.Random
 ) -> None:
@@ -143,8 +174,11 @@ def test_the_order_of_entries_and_dependency_lists_changes_nothing(
     )
 
 
+@pytest.mark.guarantee(
+    "weave.dependencies-run-first", control="count a repeated dependency entry twice"
+)
 @requires_cases(repeated_dependency=1)
-@given(weaves(cycles=False))
+@given(weaves(False))
 def test_a_repeated_dependency_entry_still_schedules_every_thread(weave: Weave) -> None:
     names, declared, _ = weave
     if any(len(deps) != len(set(deps)) for deps in declared.values()):

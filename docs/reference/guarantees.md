@@ -204,6 +204,17 @@ by the thread's own write (append, overwrite, merge, CDC merge and dimension
 merge). Evolution is additive only: weevr never drops columns or changes
 column types, so adding a column never removes data already in the table.
 
+### A weave runs each thread after its dependencies {#weave-dependencies-run-first}
+
+`weave.dependencies-run-first`
+
+A weave's dependency graph defines which threads must complete before others
+can start. A thread depends on the threads declared in its entry's
+`dependencies` and on any thread whose target it reads as a source. It starts
+only after all of them have completed; threads with no dependency between them
+can run in parallel. Dependencies that form a cycle fail with
+[D101](diagnostics.md#d101) before any thread runs.
+
 ## Operational preconditions
 
 The guarantees above assume you run weevr this way. weevr does not enforce
