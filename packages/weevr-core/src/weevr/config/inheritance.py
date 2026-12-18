@@ -214,7 +214,7 @@ def apply_tiers(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) -> 
     result: dict[str, Any] = {}
     for block in defaults:
         result = cascade(result, block)
-    result = cascade(result, thread_config) if result else thread_config.copy()
+    result = cascade(result, thread_config) if result else thread_config
 
     _cascade_naming(defaults, result)
     _cascade_audit(tiers, result)

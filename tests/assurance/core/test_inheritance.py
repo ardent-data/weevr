@@ -77,6 +77,12 @@ EXPORTS = st.lists(
     max_size=3,
     unique_by=lambda entry: entry["name"],
 )
+# Templates as audit-templates.md writes them: flat, or nested under ``columns``.
+TEMPLATES = st.dictionaries(
+    st.sampled_from(["lineage", "stamp"]),
+    st.one_of(COLUMNS, COLUMNS.map(lambda columns: {"columns": columns})),
+    max_size=2,
+)
 CONNECTIONS = st.dictionaries(
     st.sampled_from(["k1", "k2"]), st.fixed_dictionaries({"ws": SMALL}), max_size=2
 )
@@ -103,12 +109,29 @@ def tier_defaults(draw: st.DrawFn) -> dict[str, Any] | None:
 @st.composite
 def tiers(draw: st.DrawFn) -> list[CascadeTier]:
     count = draw(st.integers(0, len(LEVELS)))
-    return [
-        CascadeTier(
-            LEVELS[i], defaults=draw(tier_defaults()), connections=draw(CONNECTIONS) or None
+    chain = []
+    for i in range(count):
+        defaults = draw(tier_defaults())
+        templates = draw(TEMPLATES) or None
+        if templates and draw(st.booleans()):
+            # Reference one of the tier's own templates, so its columns reach the result.
+            defaults = dict(defaults or {})
+            target = dict(defaults.get("target") or {})
+            target["audit_template"] = draw(st.sampled_from(sorted(templates)))
+            defaults["target"] = target
+        chain.append(
+            CascadeTier(
+                LEVELS[i],
+                defaults=defaults,
+                audit_templates=templates,
+                connections=draw(CONNECTIONS) or None,
+            )
         )
-        for i in range(count)
-    ]
+    return chain
+
+
+def _references_a_template(chain: list[CascadeTier]) -> bool:
+    return any(((tier.defaults or {}).get("target") or {}).get("audit_template") for tier in chain)
 
 
 @st.composite
@@ -165,6 +188,7 @@ def _shared(result: Any, tiers_: list[CascadeTier]) -> list[str]:
 
     for tier in tiers_:
         collect(tier.defaults)
+        collect(tier.audit_templates)
         collect(tier.connections)
     found: list[str] = []
 
@@ -195,23 +219,35 @@ def test_a_thread_inherits_as_the_table_says(chain: list[CascadeTier], thread: d
     expected = model.inherit(
         [tier.defaults for tier in chain], [tier.connections for tier in chain], thread
     )
-    got = apply_tiers(chain, copy.deepcopy(thread))
-    assert model.documented(got) == model.documented(expected)
+    got = model.documented(apply_tiers(chain, copy.deepcopy(thread)))
+    want = model.documented(expected)
+    if _references_a_template(chain):
+        # The model leaves out template merging (where template columns fall among inline
+        # ones); the sharing and mutation properties below still cover referenced templates.
+        for side in (got, want):
+            side["target"].pop("audit_columns", None)
+    assert got == want
 
 
 @given(tiers(), threads())
 def test_inheriting_changes_neither_the_tiers_nor_the_thread(
     chain: list[CascadeTier], thread: dict
 ) -> None:
-    before = (copy.deepcopy([(t.defaults, t.connections) for t in chain]), copy.deepcopy(thread))
+    def state() -> list:
+        return [(t.defaults, t.audit_templates, t.connections) for t in chain]
+
+    before = (copy.deepcopy(state()), copy.deepcopy(thread))
     apply_tiers(chain, thread)
-    assert ([(t.defaults, t.connections) for t in chain], thread) == before
+    assert (state(), thread) == before
 
 
+@requires_cases(referenced_template=1)
 @given(tiers(), threads())
 def test_a_result_shares_no_mutable_value_with_a_tier(
     chain: list[CascadeTier], thread: dict
 ) -> None:
+    if _references_a_template(chain):
+        hit("referenced_template")
     assert _shared(apply_tiers(chain, copy.deepcopy(thread)), chain) == []
 
 
