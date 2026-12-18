@@ -119,7 +119,8 @@ Key responsibilities:
 - **Dependency DAG** -- Defines which threads must complete before others
   can start. Dependencies are auto-inferred from source/target relationships
   (if thread B reads from thread A's target, B depends on A) and can be
-  declared explicitly when the relationship is not data-based.
+  declared explicitly when the relationship is not data-based
+  ([guarantee](../reference/guarantees.md#weave-dependencies-run-first)).
 - **Parallel execution** -- Independent threads within a weave run in
   parallel on a shared SparkSession.
 - **Conditional execution** -- Weaves can define conditions that control
