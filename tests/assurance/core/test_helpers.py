@@ -73,10 +73,21 @@ def test_a_pointer_reads_back_its_segments(segments: list[str | int]) -> None:
     assert parse_pointer(json_pointer(segments)) == tuple(segments)
 
 
-@given(st.text(max_size=12).map(lambda text: "/" + text))
-def test_any_pointer_text_splits_into_segments(pointer: str) -> None:
-    segments = parse_pointer(pointer)
-    assert all(isinstance(segment, str | int) for segment in segments)
+def _segments(pointer: str) -> tuple[str | int, ...]:
+    """A pointer's segments as the pointer standard reads them: split on "/", "~1" then "~0"
+    unescaped, and (the docstring's rule) an ASCII-digit segment as an index."""
+    if pointer == "":
+        return ()
+    out: list[str | int] = []
+    for part in pointer[1:].split("/"):
+        text = part.replace("~1", "/").replace("~0", "~")
+        out.append(int(text) if text and all("0" <= ch <= "9" for ch in text) else text)
+    return tuple(out)
+
+
+@given(st.one_of(st.just(""), st.text(alphabet="ab/~01²٣ ", max_size=12).map("/".__add__)))
+def test_any_pointer_text_splits_into_its_segments(pointer: str) -> None:
+    assert parse_pointer(pointer) == _segments(pointer)
 
 
 # --- table names: dot-separated parts, each backtick-quoted -------------------------------
@@ -95,10 +106,21 @@ def test_a_quoted_table_name_splits_back_into_its_parts(parts: list[str]) -> Non
     assert _split_table_ref(quoted) == parts
 
 
-@given(st.lists(st.text(alphabet="abc_", min_size=1, max_size=4), min_size=1, max_size=3))
-def test_quoting_a_plain_table_name_keeps_its_parts(parts: list[str]) -> None:
-    name = ".".join(parts)
-    assert _split_table_ref(_quote_table_ref(name)) == parts
+# Any non-empty name; the empty name is outside the domain (it names no table).
+NAMES = st.text(alphabet="ab.` ", min_size=1, max_size=8)
+
+
+@requires_cases(splittable=1, unsplittable=1)
+@given(NAMES)
+def test_quoting_a_table_name_keeps_its_parts_or_quotes_it_whole(name: str) -> None:
+    parts = _split_table_ref(name)
+    quoted = _quote_table_ref(name)
+    if parts is None:
+        hit("unsplittable")
+        assert quoted == "`" + name.replace("`", "``") + "`"
+    else:
+        hit("splittable")
+        assert _split_table_ref(quoted) == parts
 
 
 @pytest.mark.parametrize("name", ["", "a..b", "`a", "`a`b"])

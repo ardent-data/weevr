@@ -210,6 +210,22 @@ def test_a_condition_evaluates_as_the_grammar_says(node: Node, spelling: Callabl
     assert engine(text) in expected, text
 
 
+def _plain(node: Node) -> Node:
+    """``node`` with the quote character kept only where it means something: on strings."""
+    if isinstance(node, Lit):
+        return node if isinstance(node.value, str) else replace(node, quote="'")
+    if isinstance(node, Compare):
+        return replace(node, left=_plain(node.left), right=_plain(node.right))
+    if isinstance(node, Not):
+        return Not(_plain(node.operand))
+    return replace(node, operands=tuple(_plain(o) for o in node.operands))
+
+
+@given(conditions(), SPELLINGS)
+def test_the_models_text_reads_back_as_the_same_tree(node: Node, spelling: Callable) -> None:
+    assert model.parse(model.render(node, spelling)) == _plain(node)
+
+
 # --- params are values ---------------------------------------------------------------------
 
 
@@ -230,8 +246,10 @@ def with_a_reference(draw: st.DrawFn) -> tuple[Node, Node, dict[str, model.Value
         not model.plainly_text(target.value) or draw(st.booleans())
     ):
         text = target.value
-        start = draw(st.integers(0, len(text)))
-        end = draw(st.integers(start, len(text)))
+        # Often the whole string, so a hostile value reaches the param intact.
+        whole = draw(st.booleans())
+        start = 0 if whole else draw(st.integers(0, len(text)))
+        end = len(text) if whole else draw(st.integers(start, len(text)))
         reference = replace(target, param="p", around=(text[:start], text[end:]))
         value: model.Value = text[start:end]
     else:

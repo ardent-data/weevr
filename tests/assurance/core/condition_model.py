@@ -202,3 +202,96 @@ def _render_lit(lit: Lit, spelling: Callable[[str], str]) -> str:
         return repr(lit.value)
     q = lit.quote
     return q + lit.value.replace(q, q + q) + q
+
+
+_OPS = ("==", "!=", "<=", ">=", "<", ">")
+
+
+def _tokens(text: str) -> list[tuple[str, Any]]:
+    """Strings, numbers, words and comparison operators, per the documented parts."""
+    out: list[tuple[str, Any]] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+        elif ch in "'\"":
+            chars, i = [], i + 1
+            while True:
+                if i >= len(text):
+                    raise ModelError("unterminated string")
+                if text[i] == ch:
+                    if text.startswith(ch, i + 1):  # a doubled quote is one quote
+                        chars.append(ch)
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                chars.append(text[i])
+                i += 1
+            out.append(("string", ("".join(chars), ch)))
+        elif op := next((op for op in _OPS if text.startswith(op, i)), None):
+            out.append(("op", op))
+            i += len(op)
+        elif number := NUMBER.match(text, i):
+            word = number.group()
+            out.append(("number", float(word) if "." in word else int(word)))
+            i = number.end()
+        else:
+            end = i
+            while end < len(text) and not text[end].isspace():
+                end += 1
+            out.append(("word", text[i:end].lower()))
+            i = end
+    return out
+
+
+def parse(text: str) -> Node:
+    """A condition's tree: ``or`` over ``and`` over ``not`` over a comparison or a value."""
+    tokens = _tokens(text)
+    pos = 0
+
+    def peek_word() -> str | None:
+        return tokens[pos][1] if pos < len(tokens) and tokens[pos][0] == "word" else None
+
+    def atom() -> Lit:
+        nonlocal pos
+        kind_, value = tokens[pos]
+        pos += 1
+        if kind_ == "string":
+            content, quote = value
+            return Lit(content, quote=quote)
+        if kind_ == "number":
+            return Lit(value)
+        if kind_ == "word" and value in ("true", "false"):
+            return Lit(value == "true")
+        raise ModelError(f"unexpected {value!r}")
+
+    def comparison() -> Node:
+        nonlocal pos
+        left = atom()
+        if pos < len(tokens) and tokens[pos][0] == "op":
+            op = str(tokens[pos][1])
+            pos += 1
+            return Compare(op, left, atom())
+        return left
+
+    def negation() -> Node:
+        nonlocal pos
+        if peek_word() == "not":
+            pos += 1
+            return Not(negation())
+        return comparison()
+
+    def chain(op: str, part: Callable[[], Node]) -> Node:
+        nonlocal pos
+        parts = [part()]
+        while peek_word() == op:
+            pos += 1
+            parts.append(part())
+        return parts[0] if len(parts) == 1 else Logic(op, tuple(parts))
+
+    tree = chain("or", lambda: chain("and", negation))
+    if pos != len(tokens):
+        raise ModelError("text after the condition")
+    return tree

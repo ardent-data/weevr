@@ -201,7 +201,8 @@ def shared_targets(draw: st.DrawFn) -> Shared:
 
     Declared dependencies only point at threads earlier in a drawn order, so they never cycle.
     """
-    writers = [f"w{i}" for i in range(draw(st.integers(2, 4)))]
+    diamond = draw(st.booleans())
+    writers = [f"w{i}" for i in range(draw(st.integers(3 if diamond else 2, 4)))]
     others = [f"m{i}" for i in range(draw(st.integers(0, 2)))]
     consumers = [f"c{i}" for i in range(draw(st.integers(1, 2)))]
     order = draw(st.permutations([*writers, *others]))
@@ -215,7 +216,7 @@ def shared_targets(draw: st.DrawFn) -> Shared:
         for before, after in zip(chain, chain[1:], strict=False):
             if not draw(st.booleans()) or after not in declared:
                 declared[after] = [*declared[after], before]
-    if len(writers) >= 3 and draw(st.booleans()):
+    if diamond:
         # A diamond: two unordered writers, a third after both, the rest after that one.
         first, second, joint, *rest = writers
         declared = {name: [] for name in order}
@@ -224,7 +225,12 @@ def shared_targets(draw: st.DrawFn) -> Shared:
             declared[after] = [joint]
     for consumer in consumers:
         declared[consumer] = []
-    gated = {w for w in writers if draw(st.booleans())} if draw(st.booleans()) else set(writers)
+    gating = draw(st.sampled_from(["none", "some", "all"]))
+    gated = {
+        "none": set(),
+        "some": {w for w in writers if draw(st.booleans())},
+        "all": set(writers),
+    }[gating]
     return writers, consumers, declared, gated
 
 
