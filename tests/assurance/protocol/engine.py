@@ -9,12 +9,14 @@ names only, so the executor's own order of steps is what runs.
 from __future__ import annotations
 
 import contextlib
+import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from pyspark.sql import SparkSession
 
 import weevr.engine.executor as executor
@@ -122,6 +124,31 @@ def stopped() -> Iterator[None]:
             raise
         return
     raise AssertionError("the run didn't stop at the injected step")
+
+
+STEP_SLACK = 1.0  # seconds the wall clock may lag the monotonic one before it counts as a step
+
+
+@contextlib.contextmanager
+def comparable_clocks() -> Iterator[None]:
+    """Fail as usual, unless the host clock stepped back while the block ran.
+
+    Stamp recovery compares the commit's storage time with the store's driver time, so it holds
+    only under ``runtime.comparable-clocks``. A host whose wall clock steps back breaks that
+    assumption, not the protocol: a failing check is then an expected failure that says so.
+    Without an observed step, a failure stays a failure.
+    """
+    wall, steady = time.time(), time.monotonic()
+    try:
+        yield
+    except AssertionError:
+        lag = (time.monotonic() - steady) - (time.time() - wall)
+        if lag > STEP_SLACK:
+            pytest.xfail(
+                f"the host clock stepped back {lag:.1f} s during the check, so "
+                "runtime.comparable-clocks didn't hold (recovery compares wall-clock times)"
+            )
+        raise
 
 
 POINTS = ("after-capture", "in-write", "after-write", "after-save")

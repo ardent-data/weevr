@@ -18,6 +18,7 @@ import weevr.engine.executor as executor
 from assurance.protocol.engine import (
     Run,
     commit_after_capture,
+    comparable_clocks,
     driver_clock_ahead,
     during,
     stop_at,
@@ -156,13 +157,14 @@ def test_a_failed_export_is_not_retried(spark: SparkSession, tmp_path: Path) -> 
 def test_a_failed_save_skips_the_runs_exports(spark: SparkSession, tmp_path: Path) -> None:
     # The run stops before its exports; the next run recovers the HWM from the commit and moves
     # past row 2, so no export ever delivers it (docs/guides/exports.md).
-    run = Run(spark, tmp_path, exports=True)
-    run.add((1, 10))
-    assert run.run() == "success"
-    run.add((2, 20))
-    with stop_at("after-write"), stopped():
-        run.run()
-    run.add((3, 30))
-    assert run.run() == "success"
-    assert run.ids() == [1, 2, 3]
-    assert run.exported() == [1, 3]
+    with comparable_clocks():
+        run = Run(spark, tmp_path, exports=True)
+        run.add((1, 10))
+        assert run.run() == "success"
+        run.add((2, 20))
+        with stop_at("after-write"), stopped():
+            run.run()
+        run.add((3, 30))
+        assert run.run() == "success"
+        assert run.ids() == [1, 2, 3]
+        assert run.exported() == [1, 3]

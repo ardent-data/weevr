@@ -7,7 +7,14 @@ from pathlib import Path
 import pytest
 from pyspark.sql import SparkSession
 
-from assurance.protocol.engine import POINTS, Run, commit_after_capture, stop_at, stopped
+from assurance.protocol.engine import (
+    POINTS,
+    Run,
+    commit_after_capture,
+    comparable_clocks,
+    stop_at,
+    stopped,
+)
 
 pytestmark = pytest.mark.spark
 
@@ -24,20 +31,21 @@ pytestmark = pytest.mark.spark
 def test_a_stopped_run_recovers_without_duplicates_or_gaps(
     spark: SparkSession, tmp_path: Path, point: str, commit: bool, write: str
 ) -> None:
-    run = Run(spark, tmp_path, write=write)
-    run.add((1, 10))
-    assert run.run() == "success"
-    run.add((2, 20))
-    with stop_at(point), stopped():
-        if commit and point != "after-capture":
-            with commit_after_capture(run, (3, 30)):
+    with comparable_clocks():
+        run = Run(spark, tmp_path, write=write)
+        run.add((1, 10))
+        assert run.run() == "success"
+        run.add((2, 20))
+        with stop_at(point), stopped():
+            if commit and point != "after-capture":
+                with commit_after_capture(run, (3, 30)):
+                    run.run()
+            else:
                 run.run()
-        else:
-            run.run()
-    if commit and point == "after-capture":
-        run.add((3, 30))
-    assert run.run() == "success"  # recovery
-    run.add((4, 40))
-    assert run.run() == "success"  # and a later run
-    assert run.ids() == run.source_ids(), "each source row exactly once"
-    assert run.stored() == "40"
+        if commit and point == "after-capture":
+            run.add((3, 30))
+        assert run.run() == "success"  # recovery
+        run.add((4, 40))
+        assert run.run() == "success"  # and a later run
+        assert run.ids() == run.source_ids(), "each source row exactly once"
+        assert run.stored() == "40"
