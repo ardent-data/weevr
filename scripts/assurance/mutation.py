@@ -208,6 +208,11 @@ def plan_legs(
 
 FLOOR_PATH = mutant_library.MUTANTS_DIR / "mutmut-floor.json"
 MUTMUT_LEG = "mutmut"
+# Address-space cap for mutmut and every test process it forks. Some mutants allocate
+# without bound (a loop that never ends while growing a list); mutmut's timeouts are
+# CPU-time based and don't stop them before the machine runs out of memory. Under the cap
+# such a mutant fails with MemoryError, which counts as killed.
+MUTMUT_MEMORY_BYTES = 3 * 1024**3
 MUTMUT_BUDGET_MINUTES = 60
 FLOOR_VERSION = 1
 # The example suite only: property tests re-run once per mutant are slow, and under
@@ -323,6 +328,12 @@ def module_scores(dest: Path, modules: list[str]) -> dict[str, dict[str, Any]]:
     return scores
 
 
+def _cap_memory() -> None:
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_AS, (MUTMUT_MEMORY_BYTES, MUTMUT_MEMORY_BYTES))
+
+
 def run_mutmut(root: Path, floors: dict[str, float], work: Path, children: int) -> dict[str, Any]:
     """Run mutmut on the floor file's modules and compare each score with its floor."""
     modules = sorted(floors)
@@ -333,6 +344,7 @@ def run_mutmut(root: Path, floors: dict[str, float], work: Path, children: int) 
         [sys.executable, "-m", "mutmut", "run", "--max-children", str(children)],
         cwd=work,
         env=env,
+        preexec_fn=_cap_memory,
     )
     seconds = round(time.monotonic() - started, 1)
     body: dict[str, Any] = {"version": RESULT_VERSION, "mutant": "mutmut", "seconds": seconds}
@@ -370,7 +382,13 @@ def recheck_command(command: list[str], nodeids: list[str]) -> list[str]:
 
 
 def _run(root: Path, argv: list[str], outcomes: Path) -> tuple[int, dict[str, bool]]:
-    env = dict(os.environ)
+    # A scorer started from inside a pytest-xdist worker must not pass that on: the
+    # outcomes plugin would take the child run for a worker and record nothing.
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("PYTEST_XDIST") and k != "PYTEST_CURRENT_TEST"
+    }
     env[mutation_outcomes.ENV] = str(outcomes)
     # A fresh bytecode cache per run: a same-size edit within the same second would
     # otherwise reuse bytecode compiled from the other version of the file.

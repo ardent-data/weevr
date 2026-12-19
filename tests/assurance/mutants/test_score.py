@@ -176,3 +176,11 @@ def test_recheck_keeps_only_the_pytest_launcher(command: list[str], prefix: list
         "no:cacheprovider",
         "t::a",
     ]
+
+
+def test_scoring_from_inside_an_xdist_worker_still_records_outcomes(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    result = _score(toy, tmp_path, "killed", KILLED)
+    assert result.verdict == "killed"
