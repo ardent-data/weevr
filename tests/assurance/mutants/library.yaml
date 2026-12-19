@@ -1,0 +1,92 @@
+# Curated mutants: deliberate, plausible bugs that a test must kill.
+#
+# Each entry's patch is a git diff against the repo root. An entry enters only once a test
+# kills it; a curated mutant that survives a milestone run, or whose patch no longer
+# applies, fails the run. Rebase a patch when its code moves; retire it when it is
+# equivalent or subsumed (retiring one that still breaks its guarantee weakens
+# verification). Schema and checks: scripts/assurance/mutant_library.py.
+#
+# provenance: re-injected-regression (a fixed defect put back), concern-directed (written
+# to break a guarantee), held-out-survivor (a held-out mutant that earned a test).
+version: 1
+mutants:
+  - id: cdc-unmatched-update-dropped
+    patch: patches/cdc-unmatched-update-dropped.patch
+    guarantee: cdc.latest-change-per-key-wins
+    risk_class: data-integrity
+    provenance: re-injected-regression
+  - id: scd2-overwrite-columns-not-updated
+    patch: patches/scd2-overwrite-columns-not-updated.patch
+    guarantee: scd2.overwrite-columns-update-every-version
+    risk_class: data-integrity
+    provenance: re-injected-regression
+  - id: hwm-timestamp-read-as-driver-local-text
+    patch: patches/hwm-timestamp-read-as-driver-local-text.patch
+    guarantee: watermark.reruns-do-not-duplicate
+    risk_class: data-integrity
+    provenance: re-injected-regression
+  - id: unseeded-append-target-guard-removed
+    patch: patches/unseeded-append-target-guard-removed.patch
+    guarantee: watermark.unseeded-append-target-fails
+    risk_class: data-integrity
+    provenance: re-injected-regression
+  - id: hwm-persisted-before-write
+    patch: patches/hwm-persisted-before-write.patch
+    guarantee: watermark.failed-save-recovers-from-commit
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: hwm-taken-before-the-window-filter
+    patch: patches/hwm-taken-before-the-window-filter.patch
+    guarantee: watermark.reruns-do-not-duplicate
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: watermark-boundary-flipped
+    patch: patches/watermark-boundary-flipped.patch
+    guarantee: watermark.reruns-do-not-duplicate
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: dimension-merge-key-not-null-safe
+    patch: patches/dimension-merge-key-not-null-safe.patch
+    guarantee: dimension.null-business-keys-match
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: cdc-hard-delete-ignored
+    patch: patches/cdc-hard-delete-ignored.patch
+    guarantee: cdc.latest-change-per-key-wins
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: cdc-operation-precedence-reversed
+    patch: patches/cdc-operation-precedence-reversed.patch
+    guarantee: cdc.latest-change-per-key-wins
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: scd2-close-only-with-previous-columns
+    patch: patches/scd2-close-only-with-previous-columns.patch
+    guarantee: scd2.one-current-row-per-key
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: validation-error-rules-not-split
+    patch: patches/validation-error-rules-not-split.patch
+    guarantee: validation.error-rows-quarantined
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: quarantined-rows-kept-in-clean-output
+    patch: patches/quarantined-rows-kept-in-clean-output.patch
+    guarantee: validation.error-rows-quarantined
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: hash-null-sentinel-empty
+    patch: patches/hash-null-sentinel-empty.patch
+    guarantee: scd2.null-change-is-a-change
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: adaptive-drift-append-overwrites
+    patch: patches/adaptive-drift-append-overwrites.patch
+    guarantee: drift.adaptive-adds-columns-keeps-rows
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: merge-on-match-ignore-updates
+    patch: patches/merge-on-match-ignore-updates.patch
+    guarantee: merge.options-decide-each-outcome
+    risk_class: data-integrity
+    provenance: concern-directed

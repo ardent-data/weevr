@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/writers.py b/packages/weevr/src/weevr/operations/writers.py
+index 090b856e..b52225ab 100644
+--- a/packages/weevr/src/weevr/operations/writers.py
++++ b/packages/weevr/src/weevr/operations/writers.py
+@@ -847,7 +847,7 @@ def execute_cdc_merge(
+ 
+         if delete_val:
+             escaped_del = delete_val.replace("'", "''")
+-            if cdc_config.on_delete == "hard_delete":
++            if cdc_config.on_delete == "delete":
+                 merger = merger.whenMatchedDelete(condition=f"source.{quoted_op} = '{escaped_del}'")
+             elif cdc_config.on_delete == "soft_delete":
+                 if not write_config.soft_delete_column:

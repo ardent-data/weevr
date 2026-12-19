@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/engine/executor.py b/packages/weevr/src/weevr/engine/executor.py
+index 01aa080b..c1dc0a88 100644
+--- a/packages/weevr/src/weevr/engine/executor.py
++++ b/packages/weevr/src/weevr/engine/executor.py
+@@ -2146,7 +2146,7 @@ def _reconcile_stamped_hwm(
+                 last_updated=as_utc(committed_at),
+             )
+         return prior_state
+-    if prior_state is None and _target_has_rows(spark, target_path):
++    if False and prior_state is None and _target_has_rows(spark, target_path):
+         history_note = (
+             " Its commit history can't be read, so a stamped watermark may exist; retry "
+             "once the history is readable. Otherwise:"

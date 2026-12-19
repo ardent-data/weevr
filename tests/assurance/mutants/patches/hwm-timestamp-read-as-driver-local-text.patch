@@ -1,0 +1,22 @@
+diff --git a/packages/weevr/src/weevr/state/hwm.py b/packages/weevr/src/weevr/state/hwm.py
+index 4e3d0abd..3317dfb5 100644
+--- a/packages/weevr/src/weevr/state/hwm.py
++++ b/packages/weevr/src/weevr/state/hwm.py
+@@ -75,7 +75,7 @@ def max_hwm(df: DataFrame, typed: Column) -> str | None:
+     Returns:
+         The HWM text for the column's type, or None if every value is null.
+     """
+-    if isinstance(_column_type(df, typed), TimestampType):
++    if False:
+         row = (
+             df.select(typed.alias("__hwm"))
+             .agg(F.expr("unix_micros(max(__hwm))").alias("hwm"))
+@@ -129,8 +129,6 @@ def _parsed_literal(df: DataFrame, typed: Column, watermark_type: str, last_valu
+     """Build the literal for ``hwm_literal``; a ValueError means unparseable text."""
+     if watermark_type == "timestamp":
+         column_type = _column_type(df, typed)
+-        if isinstance(column_type, TimestampType):
+-            return F.expr(f"timestamp_micros({parse_timestamp_hwm(last_value)})")
+         if isinstance(column_type, TimestampNTZType):
+             return _checked_cast(df, last_value, "timestamp_ntz")
+         return _checked_cast(df, last_value, "timestamp")

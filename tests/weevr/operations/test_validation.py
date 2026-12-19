@@ -49,6 +49,10 @@ class TestValidateDataframeSingleRule:
         assert outcome.validation_results[0].rows_passed == 2
         assert outcome.validation_results[0].rows_failed == 0
 
+    @pytest.mark.guarantee(
+        "validation.error-rows-quarantined",
+        control="keep failing rows in the clean output",
+    )
     def test_some_fail_error(self, sample_df):
         rules = [ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive")]
         outcome = validate_dataframe(sample_df, rules)

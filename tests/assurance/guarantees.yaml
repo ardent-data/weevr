@@ -64,6 +64,9 @@ entries:
   - name: scd2.null-change-is-a-change
     kind: guarantee
     anchor: scd2-null-change-is-a-change
+  - name: scd2.overwrite-columns-update-every-version
+    kind: guarantee
+    anchor: scd2-overwrite-columns-update-every-version
   - name: dimension.null-business-keys-match
     kind: guarantee
     anchor: dimension-null-business-keys-match
@@ -73,6 +76,9 @@ entries:
   - name: drift.adaptive-adds-columns-keeps-rows
     kind: guarantee
     anchor: drift-adaptive-adds-columns-keeps-rows
+  - name: validation.error-rows-quarantined
+    kind: guarantee
+    anchor: validation-error-rows-quarantined
   - name: condition.params-are-values
     kind: guarantee
     anchor: condition-params-are-values

@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/dimension.py b/packages/weevr/src/weevr/operations/dimension.py
+index 8ed6506d..c782a9d4 100644
+--- a/packages/weevr/src/weevr/operations/dimension.py
++++ b/packages/weevr/src/weevr/operations/dimension.py
+@@ -652,7 +652,7 @@ def _execute_standard_merge(
+     bk_cols = config.business_key
+ 
+     merge_cond = " AND ".join(
+-        f"target.{quote_identifier(c)} <=> source.{quote_identifier(c)}" for c in bk_cols
++        f"target.{quote_identifier(c)} = source.{quote_identifier(c)}" for c in bk_cols
+     )
+ 
+     delta_table = resolve_delta_table(spark, target_path)

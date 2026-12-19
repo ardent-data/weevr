@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/writers.py b/packages/weevr/src/weevr/operations/writers.py
+index 090b856e..89cae343 100644
+--- a/packages/weevr/src/weevr/operations/writers.py
++++ b/packages/weevr/src/weevr/operations/writers.py
+@@ -684,7 +684,7 @@ def execute_cdc_merge(
+     # (insert < update < delete) breaks same-position ties, except that a
+     # delete followed by an insert — at the same position or an earlier
+     # one — is a replacement: the key ends with the insert's values.
+-    op_precedence = [v for v in (insert_val, update_val, delete_val) if v]
++    op_precedence = [v for v in (delete_val, update_val, insert_val) if v]
+     if cdc_config.preset == "delta_cdf":
+         if "_commit_version" not in df.columns:
+             raise ExecutionError(
