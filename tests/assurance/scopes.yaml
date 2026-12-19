@@ -22,8 +22,8 @@ families:
     mechanism:
       runs_in: spark-tests
       command:
-        [pytest, -o, "addopts=", -m, "not install_smoke and not differential", -n, "2", -p,
-         no:warnings]
+        [pytest, -o, "addopts=", -m, "not install_smoke and not differential and not tla",
+         -n, "2", -p, no:warnings]
       version_paths: []
       budget_minutes: 60
 

@@ -158,7 +158,7 @@ def test_real_declarations_load_and_every_glob_matches_a_tracked_file() -> None:
     assert "packages/weevr/src/weevr/engine/executor.py" in scopes.get("write-path").paths
     suite = scopes.get("suite").mechanism
     assert suite is not None
-    assert "not install_smoke and not differential" in suite.command
+    assert "not install_smoke and not differential and not tla" in suite.command
     assert unmatched_globs(scopes, tracked_files(REPO)) == []
 
 
