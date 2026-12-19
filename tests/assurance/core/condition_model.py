@@ -256,6 +256,8 @@ def parse(text: str) -> Node:
 
     def atom() -> Lit:
         nonlocal pos
+        if pos >= len(tokens):
+            raise ModelError("unexpected end of condition")
         kind_, value = tokens[pos]
         pos += 1
         if kind_ == "string":

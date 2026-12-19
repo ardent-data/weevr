@@ -63,6 +63,12 @@ def test_the_model_says_ordering_two_kinds_is_an_error() -> None:
         model.evaluate(Compare(">", Lit(True), Lit(5)))
 
 
+@pytest.mark.parametrize("text", ["", "'a' ==", "true and", "not"])
+def test_the_model_rejects_a_truncated_condition(text: str) -> None:
+    with pytest.raises(model.ModelError):
+        model.parse(text)
+
+
 def test_the_model_renders_doubled_quotes_and_references() -> None:
     assert model.render(Compare("==", Lit("it's"), Lit('a "b"', quote='"'))) == (
         '\'it\'\'s\' == "a ""b"""'
