@@ -28,6 +28,7 @@ URL = f"https://github.com/tlaplus/tlaplus/releases/download/v{VERSION}/tla2tool
 SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 CACHE_ENV = "WEEVR_TLC_CACHE"
 DOWNLOAD_TIMEOUT = 60
+CHECK_TIMEOUT = 600  # seconds for one scenario; the whole sweep takes well under a minute
 
 _VIOLATED = re.compile(r"^Error: Invariant (\w+) is violated\.", re.M)
 _DISTINCT = re.compile(r"(\d[\d,]*) distinct states found")
@@ -63,21 +64,32 @@ def _sha256(path: Path) -> str:
 
 
 def jar() -> Path:
-    """The verified jar, downloading it first when the cache doesn't hold it."""
+    """The verified jar, downloading it first when the cache doesn't hold a valid one.
+
+    Each caller downloads into a file of its own and checks it before an atomic replace, so
+    test workers starting together on a cold cache never see each other's partial files.
+    """
     path = cache_dir() / f"tla2tools-{VERSION}.jar"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_suffix(".partial")
-        try:
-            with urllib.request.urlopen(URL, timeout=DOWNLOAD_TIMEOUT) as response:
-                partial.write_bytes(response.read())
-        except OSError as error:
-            raise TlcError(f"can't download TLC {VERSION} from {URL}: {error}") from error
-        partial.replace(path)
-    digest = _sha256(path)
-    if digest != SHA256:
-        path.unlink()
-        raise TlcError(f"TLC jar checksum mismatch: got {digest}, pinned {SHA256}; jar removed")
+    if path.exists():
+        if _sha256(path) == SHA256:
+            return path
+        path.unlink(missing_ok=True)  # a corrupt cache entry, never run
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=path.parent, suffix=".partial")
+    partial = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            try:
+                with urllib.request.urlopen(URL, timeout=DOWNLOAD_TIMEOUT) as response:
+                    out.write(response.read())
+            except OSError as error:
+                raise TlcError(f"can't download TLC {VERSION} from {URL}: {error}") from error
+        digest = _sha256(partial)
+        if digest != SHA256:
+            raise TlcError(f"TLC jar checksum mismatch: got {digest}, pinned {SHA256}; not used")
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
     return path
 
 
@@ -89,7 +101,7 @@ def java() -> str:
     return found
 
 
-def parse(output: str) -> Result:
+def parse(output: str, returncode: int = 0) -> Result:
     """Read TLC's output: clean, a violated invariant, or an error."""
     distinct = _DISTINCT.findall(output)
     states = int(distinct[-1].replace(",", "")) if distinct else None
@@ -98,7 +110,7 @@ def parse(output: str) -> Result:
         return Result("violated", violated.group(1), states, output)
     if _CLEAN in output:
         return Result("clean", None, states, output)
-    raise TlcError(f"TLC ended without a result:\n{output[-2000:]}")
+    raise TlcError(f"TLC ended without a result (exit {returncode}):\n{output[-4000:]}")
 
 
 def check(spec: Path, config: str, *, workers: int = 2) -> Result:
@@ -125,5 +137,10 @@ def check(spec: Path, config: str, *, workers: int = 2) -> Result:
             f"{spec.stem}.cfg",
             spec.name,
         ]
-        done = subprocess.run(command, capture_output=True, text=True, cwd=here)
-    return parse(done.stdout + done.stderr)
+        try:
+            done = subprocess.run(
+                command, capture_output=True, text=True, cwd=here, timeout=CHECK_TIMEOUT
+            )
+        except subprocess.TimeoutExpired as error:
+            raise TlcError(f"TLC didn't finish within {CHECK_TIMEOUT} s") from error
+    return parse(done.stdout + done.stderr, done.returncode)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -34,20 +36,62 @@ def test_a_violation_names_its_invariant() -> None:
     )
 
 
-def test_output_without_a_result_is_an_error() -> None:
-    with pytest.raises(tlc.TlcError, match="without a result"):
-        tlc.parse("Error: Parsing or semantic analysis failed.\n")
+def test_output_without_a_result_is_an_error_with_the_exit_code() -> None:
+    with pytest.raises(tlc.TlcError, match=r"without a result \(exit 150\)"):
+        tlc.parse("Error: Parsing or semantic analysis failed.\n", 150)
 
 
-def test_a_jar_with_the_wrong_checksum_is_removed_and_refused(
+class _Download:
+    """A stand-in for the release download, serving ``body``."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __call__(self, *args: object, **kwargs: object) -> _Download:
+        return self
+
+    def __enter__(self) -> _Download:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.body
+
+
+def test_a_cached_jar_with_the_wrong_checksum_is_replaced_by_a_verified_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(tlc.CACHE_ENV, str(tmp_path))
-    jar = tmp_path / f"tla2tools-{tlc.VERSION}.jar"
-    jar.write_bytes(b"not the release")
+    body = b"the release"
+    monkeypatch.setattr(tlc, "SHA256", hashlib.sha256(body).hexdigest())
+    monkeypatch.setattr(tlc.urllib.request, "urlopen", _Download(body))
+    (tmp_path / f"tla2tools-{tlc.VERSION}.jar").write_bytes(b"corrupt")
+    assert tlc.jar().read_bytes() == body
+
+
+def test_a_download_with_the_wrong_checksum_is_refused_and_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(tlc.CACHE_ENV, str(tmp_path))
+    monkeypatch.setattr(tlc.urllib.request, "urlopen", _Download(b"not the release"))
     with pytest.raises(tlc.TlcError, match="checksum mismatch"):
         tlc.jar()
-    assert not jar.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_workers_downloading_together_each_get_the_verified_jar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(tlc.CACHE_ENV, str(tmp_path))
+    body = b"the release" * 10_000
+    monkeypatch.setattr(tlc, "SHA256", hashlib.sha256(body).hexdigest())
+    monkeypatch.setattr(tlc.urllib.request, "urlopen", _Download(body))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        jars = list(pool.map(lambda _: tlc.jar(), range(16)))
+    assert {jar.read_bytes() for jar in jars} == {body}
+    assert [p.name for p in tmp_path.iterdir()] == [f"tla2tools-{tlc.VERSION}.jar"]
 
 
 def test_a_failed_download_says_what_is_missing(
