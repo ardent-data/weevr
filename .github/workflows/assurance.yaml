@@ -310,11 +310,14 @@ jobs:
           FRESH: ${{ inputs.fresh }}
           SEED: ${{ needs.plan.outputs.seed }}
           DECISIONS: ${{ needs.plan.outputs.decisions }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
         run: |
           mkdir -p results
           uv run python scripts/assurance/guarantee_index.py --json > index.json
           echo "${DECISIONS:-[]}" > decisions.json
+          echo "${MATRIX:-[]}" > matrix.json
           args=(--index index.json --decisions decisions.json --results-dir results
+                --matrix matrix.json
                 --profile "$PROFILE" --json-out assurance-report.json --markdown-out summary.md)
           if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
           if [ -n "$SEED" ]; then args+=(--seed "$SEED"); fi
