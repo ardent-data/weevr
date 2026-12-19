@@ -20,7 +20,6 @@ import pytest
 from pyspark.sql import SparkSession
 
 import weevr.engine.executor as executor
-from weevr.engine.executor import execute_thread
 from weevr.model.thread import Thread
 from weevr.operations import readers
 from weevr.state.metadata_table import MetadataTableStore
@@ -84,7 +83,7 @@ class Run:
 
     def run(self) -> str:
         """Run the thread once; its status."""
-        return execute_thread(self.spark, self.thread).status
+        return executor.execute_thread(self.spark, self.thread).status
 
     def ids(self, path: str | None = None) -> list[int]:
         """The ids in the target (or another Delta table), sorted, repeats kept."""

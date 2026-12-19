@@ -63,6 +63,14 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _verified(path: Path) -> bool:
+    """``path`` holds the pinned jar (a missing file, even one removed meanwhile, doesn't)."""
+    try:
+        return _sha256(path) == SHA256
+    except FileNotFoundError:
+        return False
+
+
 def jar() -> Path:
     """The verified jar, downloading it first when the cache doesn't hold a valid one.
 
@@ -70,11 +78,8 @@ def jar() -> Path:
     test workers starting together on a cold cache never see each other's partial files.
     """
     path = cache_dir() / f"tla2tools-{VERSION}.jar"
-    try:
-        if _sha256(path) == SHA256:
-            return path
-    except FileNotFoundError:
-        pass
+    if _verified(path):
+        return path
     # Not cached, or corrupt: a verified download replaces it atomically (a corrupt entry is
     # never run, and never deleted under another caller).
     path.parent.mkdir(parents=True, exist_ok=True)
