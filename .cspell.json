@@ -58,6 +58,7 @@
     "mkdocs",
     "mkdocstrings",
     "mssparkutils",
+    "mutmut",
     "notebookutils",
     "nullable",
     "Okafor",
