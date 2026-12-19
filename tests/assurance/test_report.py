@@ -348,3 +348,62 @@ def test_mutmut_below_its_floor_fails_the_run(tmp_path: Path) -> None:
     )
     assert proc.returncode == 1
     assert report["not_killed"] == ["mutmut"]
+
+
+FRESH_DECISIONS = [{"family": "mutation", "decision": "ran", "reason": "fresh mutants"}]
+FRESH_MATRIX = [
+    {"family": "mutation", "mutant": "a", "fresh": True},
+    {"family": "mutation", "mutant": "b", "fresh": True},
+    {"family": "mutation", "mutant": "c", "fresh": True},
+    {"family": "mutation", "mutant": "d", "fresh": True},
+]
+
+
+def _run_fresh(tmp_path: Path, mutants: list[dict[str, Any]]):
+    results_dir = tmp_path / "results"
+    results_dir.mkdir(exist_ok=True)
+    for body in mutants:
+        (results_dir / f"mutant-{body['mutant']}.json").write_text(json.dumps(body))
+    (tmp_path / "matrix.json").write_text(json.dumps(FRESH_MATRIX))
+    return _run(
+        tmp_path,
+        "--profile",
+        "milestone",
+        "--matrix",
+        str(tmp_path / "matrix.json"),
+        "--mutants",
+        "fresh",
+        decisions=FRESH_DECISIONS,
+        results=(),
+    )
+
+
+def test_a_fresh_run_reports_a_kill_rate_and_survivors_do_not_fail_it(tmp_path: Path) -> None:
+    proc, report = _run_fresh(
+        tmp_path,
+        [
+            _mutant("a", "killed"),
+            _mutant("b", "killed"),
+            _mutant("c", "survived"),
+            _mutant("d", "does-not-apply"),
+        ],
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    # A patch that doesn't apply isn't scored.
+    assert report["held_out"] == {
+        "scored": 3,
+        "killed": 2,
+        "kill_rate": 0.6667,
+        "survivors": ["c"],
+        "not_applied": ["d"],
+        "by_guarantee": {"merge.rerun-changes-nothing": {"scored": 3, "killed": 2}},
+    }
+    assert "Held-out kill rate: 2 of 3" in proc.stdout
+
+
+def test_a_fresh_leg_that_errors_or_is_missing_fails_the_run(tmp_path: Path) -> None:
+    proc, report = _run_fresh(
+        tmp_path, [_mutant("a", "killed"), _mutant("b", "error"), _mutant("c", "killed")]
+    )
+    assert proc.returncode == 1
+    assert report["not_killed"] == ["b", "d"]

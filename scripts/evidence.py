@@ -39,6 +39,7 @@ Usage (global options ``--root DIR`` and ``--scopes FILE`` go before the subcomm
         --event EVENT [--java V] [--runner-image I] [--extra NAME=VALUE ...] [--parts JSON]
     python scripts/evidence.py plan [--java V] [--fresh]
     python scripts/evidence.py assurance-plan --profile milestone|campaign
+        [--mutants curated|fresh]
         [--java V] [--runner-image I] [--fresh]
     python scripts/evidence.py run FAMILY [-- EXTRA_ARGS ...]
 
@@ -570,6 +571,7 @@ def assurance_plan(
     fetch: Fetch,
     fetch_bytes: FetchBytes,
     scopes_path: Path | None = None,
+    mutants: str = "curated",
 ) -> dict[str, str]:
     """Decide which families a milestone or campaign run runs.
 
@@ -579,9 +581,23 @@ def assurance_plan(
     scoring) takes part in milestone runs only, fanned out into one matrix entry per
     mutant; reuse is decided for the family as a whole. Raises when the declarations
     can't be read: the run can't decide what to check.
+
+    With ``mutants="fresh"`` the run scores only the held-out mutants committed to a
+    temporary branch (``tests/assurance/mutants/fresh/fresh.yaml``), one leg each: no
+    other family runs, and nothing is looked up or recorded.
     """
     if profile not in ("milestone", "campaign"):
         raise ValueError(f"unknown assurance profile {profile!r}")
+    if mutants not in ("curated", "fresh"):
+        raise ValueError(f"unknown mutant set {mutants!r}")
+    if mutants == "fresh":
+        module = mutation_module()
+        legs = module.plan_legs(library_path=module.mutant_library.FRESH_PATH, curated=False)
+        matrix = [
+            {"family": "mutation", "key": "", "parts": None, "fresh": True, **leg} for leg in legs
+        ]
+        decisions = [{"family": "mutation", "decision": "ran", "reason": "fresh mutants"}]
+        return {"matrix": _json(matrix), "decisions": _json(decisions)}
     module = scopes_module()
     families = module.load_scopes(scopes_path or module.SCOPES_PATH).families
     matrix: list[dict[str, Any]] = []
@@ -705,6 +721,12 @@ def _parser() -> argparse.ArgumentParser:
     assure.add_argument("--java", default="17", help="Java version the workflow sets up")
     assure.add_argument("--runner-image", help="runner image (part of milestone keys)")
     assure.add_argument("--fresh", action="store_true", help="skip lookups; run everything")
+    assure.add_argument(
+        "--mutants",
+        choices=("curated", "fresh"),
+        default="curated",
+        help="fresh: score only the held-out mutants on this branch",
+    )
     run = sub.add_parser("run", help="run a declared family's command")
     run.add_argument("family")
     run.add_argument("extra", nargs=argparse.REMAINDER, help="arguments appended after --")
@@ -750,6 +772,7 @@ def main(argv: list[str] | None = None) -> int:
             fetch=_gh_fetch,
             fetch_bytes=_gh_fetch_bytes,
             scopes_path=args.scopes,
+            mutants=args.mutants,
         )
         for name, value in decided.items():
             print(f"{name}={value}")

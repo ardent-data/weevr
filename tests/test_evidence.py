@@ -948,3 +948,30 @@ def test_matrix_entries_carry_their_key_parts(tree: Path) -> None:
     suite = json.loads(_assure(tree, "milestone")["matrix"])[0]
     assert suite["parts"]["profile"] == "milestone"
     assert suite["parts"]["environment"]["runner_image"] == "ubuntu24/1"
+
+
+def test_a_fresh_mutant_plan_scores_only_the_fresh_mutants(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    legs = [{"mutant": "held-out", "commands": [["uv", "run", "pytest"]], "budget": 70}]
+    with patch("evidence.mutation_module") as module:
+        module.return_value.plan_legs.return_value = legs
+        module.return_value.mutant_library.FRESH_PATH = tmp_path / "fresh.yaml"
+        out = assurance_plan(
+            root,
+            {**ENV, "runner_image": "ubuntu24/1"},
+            "o/r",
+            REPO_ID,
+            profile="milestone",
+            fresh=False,
+            fetch=_any_fetcher([], []),
+            fetch_bytes=_key_zip_fetcher(),
+            mutants="fresh",
+        )
+    matrix = json.loads(out["matrix"])
+    assert matrix == [{"family": "mutation", "key": "", "parts": None, "fresh": True, **legs[0]}]
+    assert json.loads(out["decisions"]) == [
+        {"family": "mutation", "decision": "ran", "reason": "fresh mutants"}
+    ]
+    module.return_value.plan_legs.assert_called_once_with(
+        library_path=tmp_path / "fresh.yaml", curated=False
+    )

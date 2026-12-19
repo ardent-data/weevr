@@ -10,6 +10,11 @@ name: Assurance
 # - campaign: the same families with Hypothesis randomized under a recorded
 #   seed, hunting new counterexamples. Never reused, never recorded.
 #
+# A milestone run also scores the curated mutants (one leg each) and mutmut on the
+# Spark-free core; the report's kill matrix fails on any survivor. With mutants=fresh
+# the run instead scores only the held-out mutants committed to this branch, reports
+# a held-out kill rate, and records no evidence.
+#
 # Both publish a report: per family decision, result and wall time, and the
 # guarantee gaps against tests/assurance/gap-baseline.json. A gap count above
 # its baseline fails the run. Families and their commands come from
@@ -28,9 +33,19 @@ on:
         description: Ignore milestone evidence and run every family (release cut)
         type: boolean
         default: false
+      mutants:
+        description: >-
+          Which mutants to score. curated runs the profile's families with the
+          curated library; fresh scores only the held-out mutants committed to
+          this branch (tests/assurance/mutants/fresh/) and records nothing
+        type: choice
+        options:
+          - curated
+          - fresh
+        default: curated
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.profile }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.profile }}-${{ inputs.mutants }}
   cancel-in-progress: false
 
 permissions:
@@ -70,8 +85,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROFILE: ${{ inputs.profile }}
           FRESH: ${{ inputs.fresh }}
+          MUTANTS: ${{ inputs.mutants }}
         run: |
-          args=(--profile "$PROFILE" --java 17 --runner-image "$ImageOS/$ImageVersion")
+          args=(--profile "$PROFILE" --java 17 --runner-image "$ImageOS/$ImageVersion"
+                --mutants "$MUTANTS")
           if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
           # pyyaml: match uv.lock (tests/test_workflow_pins.py checks it).
           uv run --no-project --with pyyaml==6.0.4 \
@@ -165,9 +182,16 @@ jobs:
           COMMANDS: ${{ toJSON(matrix.target.commands) }}
           HYPOTHESIS_PROFILE: ${{ inputs.profile }}
           MUTMUT: ${{ matrix.target.mutmut }}
+          FRESH_MUTANT: ${{ matrix.target.fresh }}
         run: |
           export RUNNER_IMAGE="$ImageOS/$ImageVersion"
-          if [ "$MUTMUT" = "true" ]; then
+          if [ "$FRESH_MUTANT" = "true" ]; then
+            # A held-out mutant: its branch holds tests/assurance/mutants/fresh/ by design.
+            export WEEVR_FRESH_MUTANTS=1
+            uv run python scripts/assurance/mutation.py --fresh \
+              --library tests/assurance/mutants/fresh/fresh.yaml \
+              score "$MUTANT" --commands "$COMMANDS" --out "mutant-$MUTANT.json"
+          elif [ "$MUTMUT" = "true" ]; then
             # mutmut on the Spark-free core, held to tests/assurance/mutants/mutmut-floor.json
             uv run python scripts/assurance/mutation.py mutmut --out "mutant-$MUTANT.json"
           else
@@ -283,7 +307,7 @@ jobs:
       # the others. A failed run's record is never trusted anyway (evidence.py).
       - name: Record mutation evidence
         id: mutation-record
-        if: inputs.profile == 'milestone'
+        if: inputs.profile == 'milestone' && inputs.mutants != 'fresh'
         env:
           MATRIX: ${{ needs.plan.outputs.matrix }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -317,13 +341,14 @@ jobs:
           SEED: ${{ needs.plan.outputs.seed }}
           DECISIONS: ${{ needs.plan.outputs.decisions }}
           MATRIX: ${{ needs.plan.outputs.matrix }}
+          MUTANTS: ${{ inputs.mutants }}
         run: |
           mkdir -p results
           uv run python scripts/assurance/guarantee_index.py --json > index.json
           echo "${DECISIONS:-[]}" > decisions.json
           echo "${MATRIX:-[]}" > matrix.json
           args=(--index index.json --decisions decisions.json --results-dir results
-                --matrix matrix.json
+                --matrix matrix.json --mutants "$MUTANTS"
                 --profile "$PROFILE" --json-out assurance-report.json --markdown-out summary.md)
           if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
           if [ -n "$SEED" ]; then args+=(--seed "$SEED"); fi

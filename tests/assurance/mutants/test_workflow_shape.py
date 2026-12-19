@@ -41,3 +41,13 @@ def test_mutation_evidence_is_recorded_once_after_every_leg() -> None:
     download = steps["Download the mutant results"]
     assert download["with"]["pattern"] == "mutant-*"
     assert download["with"]["path"] == steps["Download the family results"]["with"]["path"]
+
+
+def test_a_fresh_run_scores_the_branchs_manifest_and_records_nothing() -> None:
+    steps = _steps("run")
+    run = steps["Score the mutant"]["run"]
+    assert "--fresh" in run
+    assert "tests/assurance/mutants/fresh/fresh.yaml" in run
+    assert "WEEVR_FRESH_MUTANTS=1" in run
+    record = _steps("report")["Record mutation evidence"]
+    assert "inputs.mutants != 'fresh'" in record["if"]

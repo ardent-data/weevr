@@ -123,6 +123,7 @@ def merge_results(
     decisions: list[dict[str, Any]],
     results: list[dict[str, Any]],
     mutants: list[dict[str, Any]] | None = None,
+    held_out: bool = False,
 ) -> list[dict[str, Any]]:
     """One row per non-stub family: its result file, or ``reused`` / ``missing`` without one.
 
@@ -142,7 +143,8 @@ def merge_results(
             )
             continue
         if family == FAN_OUT_FAMILY and verdict == "ran" and mutants is not None:
-            passed = bool(mutants) and all(m["verdict"] in PASSING for m in mutants)
+            ok = PASSING if not held_out else ("killed", "survived", "does-not-apply")
+            passed = bool(mutants) and all(m["verdict"] in ok for m in mutants)
             rows.append(
                 {
                     "family": family,
@@ -194,9 +196,16 @@ def build_report(
     index: dict[str, Any],
     baseline: dict[str, int],
     mutants: list[dict[str, Any]] | None = None,
+    held_out: bool = False,
 ) -> dict[str, Any]:
-    """Assemble the JSON report; ``over_baseline`` lists the gap classes above it."""
+    """Assemble the JSON report; ``over_baseline`` lists the gap classes above it.
+
+    With ``held_out`` the mutants are fresh ones: a survivor or a patch that doesn't
+    apply is a finding, not a failure, and the report gives the held-out kill rate.
+    Only a leg that errored or left no result fails the run.
+    """
     mutants = mutants or []
+    failing = ("error", "missing") if held_out else None
     found = gaps(index)
     gap_report = {
         name: {"count": len(found[name]), "baseline": baseline[name], "names": found[name]}
@@ -226,9 +235,33 @@ def build_report(
             if f.get("result") not in ("pass", "reused", "skipped")
         ],
         "mutants": mutants,
-        "not_killed": [m["mutant"] for m in mutants if m["verdict"] not in PASSING],
+        "not_killed": [
+            m["mutant"]
+            for m in mutants
+            if (m["verdict"] in failing if failing else m["verdict"] not in PASSING)
+        ],
+        "held_out": _held_out(mutants) if held_out else None,
         "mutmut": next((m["modules"] for m in mutants if "modules" in m), {}),
         "flaky": sorted({nodeid for m in mutants for nodeid in m["flaky"]}),
+    }
+
+
+def _held_out(mutants: list[dict[str, Any]]) -> dict[str, Any]:
+    """The held-out kill rate: killed over scored (a patch that didn't apply isn't scored)."""
+    scored = [m for m in mutants if m["verdict"] in ("killed", "survived")]
+    killed = [m for m in scored if m["verdict"] == "killed"]
+    by_guarantee: dict[str, dict[str, int]] = {}
+    for m in scored:
+        entry = by_guarantee.setdefault(m["guarantee"], {"scored": 0, "killed": 0})
+        entry["scored"] += 1
+        entry["killed"] += m["verdict"] == "killed"
+    return {
+        "scored": len(scored),
+        "killed": len(killed),
+        "kill_rate": round(len(killed) / len(scored), 4) if scored else None,
+        "survivors": [m["mutant"] for m in scored if m["verdict"] == "survived"],
+        "not_applied": [m["mutant"] for m in mutants if m["verdict"] == "does-not-apply"],
+        "by_guarantee": dict(sorted(by_guarantee.items())),
     }
 
 
@@ -271,8 +304,19 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| {m['mutant']} | {m['guarantee']} | {m['verdict']} | "
                 f"{len(m['killers'])} | {m['seconds']} |"
             )
+    held = report.get("held_out")
+    if held:
+        lines += ["", f"Held-out kill rate: {held['killed']} of {held['scored']}"]
+        lines += ["", "| guarantee | scored | killed |", "|---|---|---|"]
+        for name, counts in held["by_guarantee"].items():
+            lines.append(f"| {name} | {counts['scored']} | {counts['killed']} |")
+        if held["survivors"]:
+            lines += ["", f"Survived (each needs a disposition): {', '.join(held['survivors'])}"]
+        if held["not_applied"]:
+            lines += ["", f"Did not apply: {', '.join(held['not_applied'])}"]
     if report["not_killed"]:
-        lines += ["", f"**Not killed:** {', '.join(report['not_killed'])}"]
+        label = "Errored or missing" if held else "Not killed"
+        lines += ["", f"**{label}:** {', '.join(report['not_killed'])}"]
     if report["flaky"]:
         lines += ["", "Failed on clean code too (flaky, not counted as kills):"]
         lines += [f"- {nodeid}" for nodeid in report["flaky"]]
@@ -308,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json-out", type=Path)
     parser.add_argument("--markdown-out", type=Path)
     parser.add_argument("--matrix", type=Path, help="the plan's matrix (mutant legs)")
+    parser.add_argument(
+        "--mutants", choices=("curated", "fresh"), default="curated", help="which mutants ran"
+    )
     args = parser.parse_args(argv)
     try:
         matrix = _read_json(args.matrix, list) if args.matrix else []
@@ -320,10 +367,12 @@ def main(argv: list[str] | None = None) -> int:
                 _read_json(args.decisions, list),
                 _read_results(args.results_dir, "result"),
                 mutants if any(e.get("mutant") for e in matrix) else None,
+                held_out=args.mutants == "fresh",
             ),
             index=_read_json(args.index),
             baseline=load_baseline(args.baseline),
             mutants=mutants,
+            held_out=args.mutants == "fresh",
         )
     except (ReportError, KeyError, TypeError) as exc:
         print(f"report: {exc}", file=sys.stderr)
