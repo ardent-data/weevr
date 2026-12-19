@@ -17,15 +17,17 @@ post-write assertions.
     Because the watermark is saved before exports run, an export with
     `on_failure: abort` that fails leaves the watermark advanced: the next
     run reads only newer rows, and the failed batch is never exported.
-    The same happens when saving the watermark fails after the target
-    write: the run stops before its exports, and the next run continues
-    from the watermark recorded in the target's commit
+    On an append target the same happens when saving the watermark fails
+    after the write: the run stops before its exports, and the next run
+    continues from the watermark recorded in the target's commit
     ([Recovery after a failed state save](../concepts/idempotency.md#recovery-after-a-failed-state-save)),
     so that run's rows are never exported either.
-    To recover, re-run the export against the target, or reset the
+    In both cases the rows are already in the target. To recover, re-run the
+    export against the target. On a merge target you can instead reset the
     watermark to its previous value
     ([Seed or reset a watermark](../concepts/idempotency.md#seed-or-reset-a-watermark))
-    and re-run the thread.
+    and re-run the thread; on an append target that would write the rows a
+    second time.
 
 ## Configuration
 

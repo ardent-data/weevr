@@ -355,8 +355,9 @@ recovers when one of those steps fails. Two parts check it:
 - `IncrementalProtocol.tla` is a TLA+ model of one thread. The TLC model checker
   explores every interleaving of runs, source commits, other writers and
   failures within small bounds. `scenarios.yaml` lists one scenario per
-  assumption, such as overlapping runs, clock skew or watermark ties, with the
-  outcome TLC must find: clean, or the invariant it breaks.
+  assumption or documented trade-off, such as overlapping runs, clock skew or
+  watermark ties, with the outcome TLC must find: clean, or the invariant it
+  breaks.
 - The tests beside it drive the real executor. `test_crash_points.py` stops a
   run at each step and checks the next runs recover. `test_interleavings.py`
   replays every scenario TLC finds a violation in, and asserts the engine
