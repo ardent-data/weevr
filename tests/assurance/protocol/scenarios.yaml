@@ -53,6 +53,7 @@ scenarios:
     expect: clean
   skew-at-the-gap:
     Skew: 3
+    assumption: runtime.comparable-clocks
     expect: NoDuplicate
     replay: test_interleavings.py::test_a_storage_clock_behind_the_driver_re_appends
 
@@ -60,6 +61,7 @@ scenarios:
   history-window-exceeded:
     HistoryLimit: 1
     MaxForeign: 1
+    assumption: state.stamp-within-history-window
     expect: NoDuplicate
     replay: test_interleavings.py::test_a_stamp_beyond_the_history_window_is_not_found
 
@@ -68,6 +70,7 @@ scenarios:
     Instances: 2
     MaxCommits: 2
     MaxRuns: 2
+    assumption: runtime.no-overlapping-runs-of-a-thread
     expect: NoDuplicate
     replay: test_interleavings.py::test_overlapping_runs_append_the_same_rows
 

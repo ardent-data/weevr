@@ -17,12 +17,14 @@ INVARIANTS = ("NoDuplicate", "NoSkip", "ExportsComplete")
 
 @dataclass(frozen=True)
 class Scenario:
-    """One assumption set: the model's constants, the expected outcome, its replay test."""
+    """One assumption set: the model's constants, the expected outcome, its replay test, and
+    the registered assumption it relaxes (if any)."""
 
     name: str
     constants: dict[str, Any]
     expect: str
     replay: str | None
+    assumption: str | None = None
 
 
 def constants() -> list[str]:
@@ -39,7 +41,8 @@ def scenarios() -> list[Scenario]:
         body = dict(body)
         expect = body.pop("expect")
         replay = body.pop("replay", None)
-        out.append(Scenario(name, {**raw["defaults"], **body}, expect, replay))
+        assumption = body.pop("assumption", None)
+        out.append(Scenario(name, {**raw["defaults"], **body}, expect, replay, assumption))
     return out
 
 

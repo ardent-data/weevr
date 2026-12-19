@@ -166,7 +166,7 @@ def driver_clock_ahead(seconds: int) -> Iterator[None]:
         yield
 
 
-def during(capture_hook: Callable[[], None]) -> contextlib.AbstractContextManager[Any]:
+def during(capture_hook: Callable[[], object]) -> contextlib.AbstractContextManager[Any]:
     """Call ``capture_hook`` once, right after the first capture of the run."""
     real = readers.read_source_incremental
     left = [1]
