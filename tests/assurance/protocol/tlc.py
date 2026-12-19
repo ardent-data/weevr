@@ -70,10 +70,13 @@ def jar() -> Path:
     test workers starting together on a cold cache never see each other's partial files.
     """
     path = cache_dir() / f"tla2tools-{VERSION}.jar"
-    if path.exists():
+    try:
         if _sha256(path) == SHA256:
             return path
-        path.unlink(missing_ok=True)  # a corrupt cache entry, never run
+    except FileNotFoundError:
+        pass
+    # Not cached, or corrupt: a verified download replaces it atomically (a corrupt entry is
+    # never run, and never deleted under another caller).
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(dir=path.parent, suffix=".partial")
     partial = Path(name)
