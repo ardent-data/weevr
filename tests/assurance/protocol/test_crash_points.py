@@ -31,8 +31,13 @@ pytestmark = pytest.mark.spark
 def test_a_stopped_run_recovers_without_duplicates_or_gaps(
     spark: SparkSession, tmp_path: Path, point: str, commit: bool, write: str
 ) -> None:
-    with comparable_clocks():
-        run = Run(spark, tmp_path, write=write)
+    run = Run(spark, tmp_path, write=write)
+
+    def reappended() -> bool:
+        # A stale-store recovery appends the stopped run's row (id 2) a second time.
+        return write == "append" and run.ids() == sorted([*run.source_ids(), 2])
+
+    with comparable_clocks(reappended):
         run.add((1, 10))
         assert run.run() == "success"
         run.add((2, 20))

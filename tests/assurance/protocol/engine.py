@@ -130,23 +130,26 @@ STEP_SLACK = 1.0  # seconds the wall clock may lag the monotonic one before it c
 
 
 @contextlib.contextmanager
-def comparable_clocks() -> Iterator[None]:
-    """Fail as usual, unless the host clock stepped back while the block ran.
+def comparable_clocks(excused: Callable[[], bool]) -> Iterator[None]:
+    """Fail as usual, unless the host clock stepped back and the outcome is the one it causes.
 
     Stamp recovery compares the commit's storage time with the store's driver time, so it holds
     only under ``runtime.comparable-clocks``. A host whose wall clock steps back breaks that
-    assumption, not the protocol: a failing check is then an expected failure that says so.
-    Without an observed step, a failure stays a failure.
+    assumption: the stamp looks stale and the stopped run's rows are appended once more.
+    ``excused`` says whether the target holds exactly that outcome. A failing check becomes an
+    expected failure only when a backward step was observed **and** ``excused()`` is true; any
+    other failure, or the same failure without a step, stays a failure.
     """
     wall, steady = time.time(), time.monotonic()
     try:
         yield
     except AssertionError:
         lag = (time.monotonic() - steady) - (time.time() - wall)
-        if lag > STEP_SLACK:
+        if lag > STEP_SLACK and excused():
             pytest.xfail(
                 f"the host clock stepped back {lag:.1f} s during the check, so "
-                "runtime.comparable-clocks didn't hold (recovery compares wall-clock times)"
+                "runtime.comparable-clocks didn't hold: the stopped run's rows were re-appended "
+                "because recovery compares wall-clock times"
             )
         raise
 
