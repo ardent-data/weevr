@@ -198,12 +198,12 @@ def apply_tiers(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) -> 
     for tier in tiers:
         check_defaults_shape(tier.defaults, tier.level)
     # The merge helpers place tier values into the result and edit the target in
-    # place, so they work on copies.
+    # place, so they work on copies. Audit templates are only read (their columns
+    # are copied into new dicts), so they need none.
     tiers = [
         replace(
             tier,
             defaults=copy.deepcopy(tier.defaults),
-            audit_templates=copy.deepcopy(tier.audit_templates),
             connections=copy.deepcopy(tier.connections),
         )
         for tier in tiers
