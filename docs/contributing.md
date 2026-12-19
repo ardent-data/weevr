@@ -346,6 +346,43 @@ breaks the rule, and watch the property fail. If it doesn't, the generator
 misses the case: add it, required. Revert the break and record it as
 `control=` on the guarantee the property cites.
 
+### The protocol model
+
+`tests/assurance/protocol/` checks the incremental watermark protocol: how a
+run captures, writes, saves its watermark and exports, and how the next run
+recovers when one of those steps fails. Two parts check it:
+
+- `IncrementalProtocol.tla` is a TLA+ model of one thread. The TLC model checker
+  explores every interleaving of runs, source commits, other writers and
+  failures within small bounds. `scenarios.yaml` lists one scenario per
+  assumption, such as overlapping runs, clock skew or watermark ties, with the
+  outcome TLC must find: clean, or the invariant it breaks.
+- The tests beside it drive the real executor. `test_crash_points.py` stops a
+  run at each step and checks the next runs recover. `test_interleavings.py`
+  replays every scenario TLC finds a violation in, and asserts the engine
+  behaves the same way.
+
+The model tests carry the `tla` marker and need Java 17, the same Java the
+Spark tests use. They download the pinned TLC release once and check its
+checksum (`tlc.py`); `WEEVR_TLC_CACHE` chooses where it's kept. The engine
+tests are Spark tests. Run both as the `protocol` family:
+
+```bash
+uv run pytest -o addopts= -m tla tests/assurance/protocol
+uv run python scripts/evidence.py run protocol
+```
+
+**Reading a failure.** A scenario that ends differently from what it declares
+prints TLC's trace: the states from the start to the one that breaks the
+invariant, each labeled with the step that led to it. A failing engine test
+prints the target's rows and the exports.
+
+**Changing the protocol.** Change the model first and run the scenarios. If an
+outcome changes, decide whether the change is intended, update `scenarios.yaml`,
+and then the engine and its replays. A new scenario that TLC finds a violation
+in needs a replay test (`replay:` in `scenarios.yaml`). If it relaxes a
+registered trusted assumption, it names that assumption (`assumption:`).
+
 ## Branching model
 
 Create feature branches from `main`. Never commit directly to `main`.
