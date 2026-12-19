@@ -88,6 +88,14 @@ re-appending the whole source. Seed the watermark or truncate the target (see
 [Seed or reset a watermark](../concepts/idempotency.md#seed-or-reset-a-watermark)).
 Merge targets are not affected.
 
+### Threads sharing a new watermark store all start {#watermark-shared-store-first-use-succeeds}
+
+`watermark.shared-store-first-use-succeeds`
+
+Parallel threads that share a new `metadata_table` watermark store all succeed
+on first use: the store's table is created once, and a thread that loses the
+race to create it waits for the other thread's commit instead of failing.
+
 ### A CDC window merges each key's latest change {#cdc-latest-change-per-key-wins}
 
 `cdc.latest-change-per-key-wins`
