@@ -101,9 +101,16 @@ def parse(output: str) -> Result:
     raise TlcError(f"TLC ended without a result:\n{output[-2000:]}")
 
 
-def check(spec: Path, config: Path, *, workers: int = 2) -> Result:
-    """Run TLC on ``spec`` with ``config`` and return how it ended."""
-    with tempfile.TemporaryDirectory() as states:
+def check(spec: Path, config: str, *, workers: int = 2) -> Result:
+    """Run TLC on ``spec`` with the config text ``config`` and return how it ended.
+
+    TLC reads the config by name beside the spec, so both are written to a working
+    directory of their own.
+    """
+    with tempfile.TemporaryDirectory() as work:
+        here = Path(work)
+        shutil.copy(spec, here / spec.name)
+        (here / f"{spec.stem}.cfg").write_text(config)
         command = [
             java(),
             "-XX:+UseParallelGC",
@@ -113,10 +120,10 @@ def check(spec: Path, config: Path, *, workers: int = 2) -> Result:
             "-workers",
             str(workers),
             "-metadir",
-            states,
+            str(here / "states"),
             "-config",
-            str(config),
-            str(spec),
+            f"{spec.stem}.cfg",
+            spec.name,
         ]
-        done = subprocess.run(command, capture_output=True, text=True, cwd=spec.parent)
+        done = subprocess.run(command, capture_output=True, text=True, cwd=here)
     return parse(done.stdout + done.stderr)

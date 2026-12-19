@@ -1,0 +1,29 @@
+# Model scenarios: one assumption set each, and the outcome TLC must find.
+#
+# `defaults` is today's engine and its registered assumptions: reads pinned to one Delta
+# version, the HWM stamped in append commits and recovered, comparable clocks, the stamp
+# within the recovery's history window, one run of the thread at a time. A scenario overrides
+# what it relaxes. `expect` is `clean` or the invariant TLC must report violated; a violated
+# scenario names the engine test that replays its counterexample (`replay`).
+defaults:
+  Pinned: true
+  Ordering: strict
+  Inclusive: false
+  WriteMode: append
+  StampRecovery: true
+  Skew: 0
+  HistoryLimit: 100
+  MaxForeign: 0
+  Instances: 1
+  MaxCommits: 3
+  MaxRuns: 3
+  CrashPoints: [loaded, captured, written, saved]
+  CheckExports: false
+
+scenarios:
+  baseline:
+    expect: clean
+  baseline-more-runs:
+    MaxCommits: 4
+    MaxRuns: 4
+    expect: clean
