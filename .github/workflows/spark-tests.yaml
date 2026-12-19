@@ -252,8 +252,16 @@ jobs:
           from pyspark.sql import SparkSession;
           configure_spark_with_delta_pip(SparkSession.builder.master('local[1]')).getOrCreate().stop()"
 
+      - name: Cache TLC (TLA+ tools)
+        if: matrix.target.family == 'protocol'
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/tlc
+          key: tlc-${{ hashFiles('tests/assurance/protocol/tlc.py') }}
+
       - name: Run the family's checks
         env:
+          WEEVR_TLC_CACHE: ${{ runner.temp }}/tlc
           FAMILY: ${{ matrix.target.family }}
           HYPOTHESIS_PROFILE: ci
         run: uv run python scripts/evidence.py run "$FAMILY"

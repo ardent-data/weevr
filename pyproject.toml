@@ -70,11 +70,12 @@ extraPaths = ["packages/weevr-core/src", "packages/weevr/src", "scripts"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["scripts"]  # test_examples.py shares discovery with validate_examples_core.py
-addopts = "-q -m 'not spark and not install_smoke and not differential'"
+addopts = "-q -m 'not spark and not install_smoke and not differential and not tla'"
 markers = [
     "spark: marks tests that require PySpark and Delta Lake (deselected by default)",
     "install_smoke: builds wheels and installs into isolated venvs (deselected by default)",
     "differential: compares Spark runs with a model of the docs; run on its own (deselected by default)",
+    "tla: runs the TLA+ model checker; needs Java and the pinned TLC jar (deselected by default)",
     "default_sinks: runs keep the invocation's default telemetry sinks (off in other tests)",
     "guarantee(*names, control=None): cites the registered guarantees a test guards (tests/assurance)",
 ]

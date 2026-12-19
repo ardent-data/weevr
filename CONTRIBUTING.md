@@ -164,6 +164,11 @@ helpers against reference models of the docs, with generated inputs. They run in
 more examples. How to replay a failure and add a property:
 [Contributing guide § The core property tests](docs/contributing.md#the-core-property-tests).
 
+The protocol model (`tests/assurance/protocol/`) checks the incremental watermark protocol with a
+TLA+ model and replays its counterexamples against the engine. The model tests (`-m tla`) need Java
+17; `uv run python scripts/evidence.py run protocol` runs everything. How to read a trace and change
+the protocol: [Contributing guide § The protocol model](docs/contributing.md#the-protocol-model).
+
 ### JSON schema check
 
 If your changes touch any model files under
