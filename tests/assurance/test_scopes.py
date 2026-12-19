@@ -148,7 +148,7 @@ def test_real_declarations_load_and_every_glob_matches_a_tracked_file() -> None:
     assert {"write-path", "protocol", "core-properties", "mutation"} <= set(names)
     assert scopes.get("suite").whole_tree
     attached = {f.name for f in scopes.families if not f.is_stub}
-    assert attached == {"suite", "write-path", "core-properties"}
+    assert attached == {"suite", "write-path", "core-properties", "protocol"}
     core = scopes.get("core-properties").mechanism
     assert core is not None and core.runs_in == "code-quality"
     assert "tests/assurance/core" in core.command

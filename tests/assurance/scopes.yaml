@@ -52,7 +52,8 @@ families:
       budget_minutes: 45
 
   # Watermarks and run state, and the executor and runner that sequence reads, writes and
-  # state updates.
+  # state updates. The mechanism checks a TLA+ model of the incremental protocol (TLC, Java)
+  # and replays its counterexamples, with crash points, against the engine.
   - name: protocol
     risk_class: data-integrity
     paths:
@@ -60,6 +61,12 @@ families:
       - "packages/weevr-core/src/weevr/config/run_store.py"
       - "packages/weevr/src/weevr/engine/executor.py"
       - "packages/weevr/src/weevr/engine/runner.py"
+    mechanism:
+      command: [pytest, -o, "addopts=", -m, "tla or spark", tests/assurance/protocol, -n, "2"]
+      version_paths:
+        - "tests/assurance/protocol/**"
+        - "tests/spark_helpers.py"
+      budget_minutes: 20
 
   # Spark-free semantics: config resolution and cascade, interpolation, the object model
   # (keys included), the planner, and conditions. The properties live in the default suite,
