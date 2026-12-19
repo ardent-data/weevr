@@ -53,6 +53,8 @@ BASELINE_PATH = ROOT / "tests" / "assurance" / "gap-baseline.json"
 INDEX_VERSION = 1
 MUTANT_RESULT_VERSION = 1
 FAN_OUT_FAMILY = "mutation"
+# A leg passed: a curated mutant was killed, or mutmut met every floor.
+PASSING = ("killed", "pass")
 BASELINE_VERSION = 1
 GAP_CLASSES = ("no-mechanism", "uncontrolled", "unverified-assumption")
 
@@ -111,6 +113,7 @@ def merge_mutants(
                 "killers": list(result.get("killers", [])),
                 "flaky": list(result.get("flaky", [])),
                 "seconds": result.get("seconds"),
+                **({"modules": result["modules"]} if "modules" in result else {}),
             }
         )
     return rows
@@ -139,7 +142,7 @@ def merge_results(
             )
             continue
         if family == FAN_OUT_FAMILY and verdict == "ran" and mutants is not None:
-            passed = bool(mutants) and all(m["verdict"] == "killed" for m in mutants)
+            passed = bool(mutants) and all(m["verdict"] in PASSING for m in mutants)
             rows.append(
                 {
                     "family": family,
@@ -223,7 +226,8 @@ def build_report(
             if f.get("result") not in ("pass", "reused", "skipped")
         ],
         "mutants": mutants,
-        "not_killed": [m["mutant"] for m in mutants if m["verdict"] != "killed"],
+        "not_killed": [m["mutant"] for m in mutants if m["verdict"] not in PASSING],
+        "mutmut": next((m["modules"] for m in mutants if "modules" in m), {}),
         "flaky": sorted({nodeid for m in mutants for nodeid in m["flaky"]}),
     }
 
@@ -247,11 +251,22 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += ["", f"**Did not pass:** {', '.join(report['not_passed'])}"]
     for name in report["under_baseline"]:
         lines += ["", f"{name} is below its baseline: the baseline can be lowered."]
-    if report["mutants"]:
+    if report["mutmut"]:
+        lines += ["", "#### mutmut", "", "| module | score | floor | killed | survived |"]
+        lines += ["|---|---|---|---|---|"]
+        for module, m in report["mutmut"].items():
+            lines.append(
+                f"| {module} | {m['score']} | {m['floor']} | {m['killed']} | {m['survived']} |"
+            )
+        rising = [module for module, m in report["mutmut"].items() if m["score"] > m["floor"]]
+        if rising:
+            lines += ["", f"Above its floor (the floor can rise): {', '.join(rising)}"]
+    curated = [m for m in report["mutants"] if "modules" not in m]
+    if curated:
         lines += ["", "#### Kill matrix", ""]
         lines += ["| mutant | guarantee | verdict | killing tests | seconds |"]
         lines += ["|---|---|---|---|---|"]
-        for m in report["mutants"]:
+        for m in curated:
             lines.append(
                 f"| {m['mutant']} | {m['guarantee']} | {m['verdict']} | "
                 f"{len(m['killers'])} | {m['seconds']} |"

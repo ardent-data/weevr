@@ -164,10 +164,16 @@ jobs:
           MUTANT: ${{ matrix.target.mutant }}
           COMMANDS: ${{ toJSON(matrix.target.commands) }}
           HYPOTHESIS_PROFILE: ${{ inputs.profile }}
+          MUTMUT: ${{ matrix.target.mutmut }}
         run: |
           export RUNNER_IMAGE="$ImageOS/$ImageVersion"
-          uv run python scripts/assurance/mutation.py score "$MUTANT" \
-            --commands "$COMMANDS" --out "mutant-$MUTANT.json"
+          if [ "$MUTMUT" = "true" ]; then
+            # mutmut on the Spark-free core, held to tests/assurance/mutants/mutmut-floor.json
+            uv run python scripts/assurance/mutation.py mutmut --out "mutant-$MUTANT.json"
+          else
+            uv run python scripts/assurance/mutation.py score "$MUTANT" \
+              --commands "$COMMANDS" --out "mutant-$MUTANT.json"
+          fi
 
       - name: Upload the mutant result
         if: ${{ !cancelled() && matrix.target.mutant }}

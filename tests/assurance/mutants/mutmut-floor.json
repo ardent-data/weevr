@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "modules": {
+    "packages/weevr-core/src/weevr/config/conditions.py": 0.0,
+    "packages/weevr-core/src/weevr/config/inheritance.py": 0.0,
+    "packages/weevr-core/src/weevr/config/interpolation.py": 0.0,
+    "packages/weevr-core/src/weevr/config/params.py": 0.0,
+    "packages/weevr-core/src/weevr/config/resolver.py": 0.0,
+    "packages/weevr-core/src/weevr/engine/planner.py": 0.0
+  }
+}

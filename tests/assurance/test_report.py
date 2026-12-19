@@ -300,3 +300,51 @@ def test_a_family_skipped_in_a_campaign_is_not_a_failure(tmp_path: Path) -> None
     proc, report = _run(tmp_path, "--profile", "campaign", decisions=decisions)
     assert proc.returncode == 0, proc.stdout
     assert {f["family"]: f for f in report["families"]}["mutation"]["result"] == "skipped"
+
+
+def _mutmut(verdict: str, score: float, floor: float) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "mutant": "mutmut",
+        "verdict": verdict,
+        "seconds": 1200.0,
+        "detail": "",
+        "modules": {
+            "packages/weevr-core/src/weevr/engine/planner.py": {
+                "score": score,
+                "floor": floor,
+                "killed": 80,
+                "survived": 20,
+                "timeout": 0,
+                "survivors": ["x__mutmut_1"],
+            }
+        },
+    }
+
+
+MUTMUT_MATRIX = [
+    {"family": "suite", "key": "s"},
+    {"family": "mutation", "mutant": "mutmut", "mutmut": True, "key": "m"},
+    {"family": "mutation", "mutant": "drop-update", "key": "m"},
+]
+
+
+def test_mutmut_at_its_floor_passes_and_says_when_the_floor_can_rise(tmp_path: Path) -> None:
+    proc, report = _run_mutation(
+        tmp_path, [_mutmut("pass", 0.83, 0.8), _mutant("drop-update", "killed")], MUTMUT_MATRIX
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert report["mutmut"]["packages/weevr-core/src/weevr/engine/planner.py"]["score"] == 0.83
+    assert (
+        "| packages/weevr-core/src/weevr/engine/planner.py | 0.83 | 0.8 | 80 | 20 |" in proc.stdout
+    )
+    assert "floor can rise" in proc.stdout
+    assert {f["family"]: f for f in report["families"]}["mutation"]["result"] == "pass"
+
+
+def test_mutmut_below_its_floor_fails_the_run(tmp_path: Path) -> None:
+    proc, report = _run_mutation(
+        tmp_path, [_mutmut("fail", 0.7, 0.8), _mutant("drop-update", "killed")], MUTMUT_MATRIX
+    )
+    assert proc.returncode == 1
+    assert report["not_killed"] == ["mutmut"]

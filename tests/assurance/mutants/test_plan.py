@@ -119,8 +119,13 @@ def test_a_legs_budget_is_its_commands_budgets_plus_setup(declared: tuple[Path, 
 def test_the_real_library_plans_one_leg_per_curated_mutant() -> None:
     library = mutant_library.load_library()
     legs = mutation.plan_legs()
-    assert [leg["mutant"] for leg in legs] == [m.id for m in library.mutants]
-    assert all(leg["commands"][0][:3] == ["uv", "run", "pytest"] for leg in legs)
+    assert legs[0] == {
+        "mutant": "mutmut",
+        "mutmut": True,
+        "budget": mutation.MUTMUT_BUDGET_MINUTES,
+    }
+    assert [leg["mutant"] for leg in legs[1:]] == [m.id for m in library.mutants]
+    assert all(leg["commands"][0][:3] == ["uv", "run", "pytest"] for leg in legs[1:])
 
 
 # Mutation evidence: recorded once, only when every leg passed on the planned image.

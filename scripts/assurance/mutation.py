@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -170,6 +171,8 @@ def plan_legs(
     mechanism whose scope covers a file the patch touches, in declaration order. Stubs,
     the whole-tree suite (already first) and families that run only in the assurance
     workflow (the mutation family itself) are skipped. Commands run under ``uv run``.
+    A curated plan also has one mutmut leg (``{"mutant": "mutmut", "mutmut": true}``),
+    first, since it is the longest.
     """
     module = mutant_library.scopes_module()
     scopes = module.load_scopes(scopes_path or module.SCOPES_PATH)
@@ -185,6 +188,8 @@ def plan_legs(
         and family.mechanism.runs_in != "assurance"
     ]
     legs: list[dict[str, object]] = []
+    if curated and FLOOR_PATH.is_file():
+        legs.append({"mutant": MUTMUT_LEG, "mutmut": True, "budget": MUTMUT_BUDGET_MINUTES})
     for mutant in library.mutants:
         files = mutant.files()
         chosen = [suite, *(f for f in covering if any(f.matches(path) for path in files))]
@@ -197,6 +202,156 @@ def plan_legs(
             }
         )
     return legs
+
+
+# mutmut: Spark-free core modules, scored on a merged copy of both packages.
+
+FLOOR_PATH = mutant_library.MUTANTS_DIR / "mutmut-floor.json"
+MUTMUT_LEG = "mutmut"
+MUTMUT_BUDGET_MINUTES = 60
+FLOOR_VERSION = 1
+# The example suite only: property tests re-run once per mutant are slow, and under
+# mutmut's in-process runner they miss their anti-vacuity floors.
+MUTMUT_SELECTION = ["tests/weevr/"]
+MUTMUT_ALSO_COPY = ["scripts/", "examples/", "docs/"]
+# Tests deselected in the merged copy, each with why it can't run there. They check the
+# two-wheel layout itself (packages/*/src scans, a core-only install), which the copy
+# flattens; they run everywhere else. A test that passes once per process but not when
+# mutmut re-runs it in the same one belongs here too, with that reason.
+MUTMUT_DESELECT: dict[str, str] = {
+    "tests/weevr/config/test_no_magic_keys.py::test_sources_found": "scans packages/*/src",
+    "tests/weevr/config/test_registry_cascade.py::test_one_registry_merge": (
+        "scans packages/*/src"
+    ),
+    "tests/weevr/test_registry_invariants.py::test_sources_found": "scans packages/*/src",
+    "tests/weevr/telemetry/test_library_posture.py::TestCoreOnlyInstall": (
+        "checks a core-only install"
+    ),
+    "tests/weevr/telemetry/test_tree.py::test_stored_run_renders_without_engine_wheel": (
+        "checks a core-only install"
+    ),
+}
+_KILLED = ("killed", "timeout", "caught by type check", "segfault")
+_SURVIVED = ("survived", "no tests", "suspicious")
+
+
+def load_floors(path: Path = FLOOR_PATH) -> dict[str, float]:
+    """Read the module list and each module's kill-score floor."""
+    raw = json.loads(path.read_text())
+    if raw.get("version") != FLOOR_VERSION:
+        raise ValueError(f"{path}: unknown version {raw.get('version')!r}")
+    modules = raw.get("modules")
+    if not isinstance(modules, dict) or not modules:
+        raise ValueError(f"{path}: modules must be a non-empty mapping")
+    for module, floor in modules.items():
+        if not isinstance(floor, int | float) or not 0 <= floor <= 1:
+            raise ValueError(f"{path}: {module}: floor must be between 0 and 1")
+    return {module: float(floor) for module, floor in modules.items()}
+
+
+def merged_path(module: str) -> str:
+    """Map ``packages/<wheel>/src/weevr/...`` to its path in the merged copy, ``src/weevr/...``."""
+    parts = Path(module).parts
+    if len(parts) < 4 or parts[0] != "packages" or parts[2] != "src":
+        raise ValueError(f"{module}: not a module under packages/<wheel>/src/")
+    return str(Path("src", *parts[3:]))
+
+
+def build_merged_copy(root: Path, dest: Path, modules: list[str]) -> None:
+    """Copy both packages into one ``src/weevr`` tree under ``dest``, with mutmut's config.
+
+    mutmut can't mutate a namespace package split across two source roots, so it runs on
+    this copy; the checkout is never touched.
+    """
+    src = dest / "src" / "weevr"
+    for wheel in ("weevr-core", "weevr"):
+        shutil.copytree(root / "packages" / wheel / "src" / "weevr", src, dirs_exist_ok=True)
+    for name in ("tests", *(p.rstrip("/") for p in MUTMUT_ALSO_COPY)):
+        shutil.copytree(root / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
+    config = {
+        "source_paths": ["src/"],
+        "only_mutate": [f"*{merged_path(m).removeprefix('src/')}" for m in modules],
+        "also_copy": MUTMUT_ALSO_COPY,
+        "pytest_add_cli_args_test_selection": MUTMUT_SELECTION,
+        "pytest_add_cli_args": [
+            *(arg for nodeid in MUTMUT_DESELECT for arg in ("--deselect", nodeid)),
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:xdist",
+            "-W",
+            "ignore::DeprecationWarning",
+        ],
+    }
+    lines = ["", "[tool.mutmut]"]
+    lines += [f"{key} = {json.dumps(value)}" for key, value in config.items()]
+    text = (root / "pyproject.toml").read_text() + "\n".join(lines) + "\n"
+    (dest / "pyproject.toml").write_text(text)
+
+
+def module_scores(dest: Path, modules: list[str]) -> dict[str, dict[str, Any]]:
+    """Read mutmut's per-file results from the merged copy and score each module.
+
+    Score = killed / (killed + survived); a timeout, a type-check catch or a crash counts as
+    killed, a mutant no test reaches (``no tests``) as survived. Skipped mutants don't count.
+
+    Raises:
+        ValueError: A module has no results, or some of its mutants were never checked.
+    """
+    from mutmut.stats import status_by_exit_code  # mutmut is a dev dependency, not the CLI's
+
+    scores: dict[str, dict[str, Any]] = {}
+    for module in modules:
+        meta = dest / "mutants" / f"{merged_path(module)}.meta"
+        if not meta.is_file():
+            raise ValueError(f"{module}: no mutmut results ({meta.name} missing)")
+        by_key = json.loads(meta.read_text()).get("exit_code_by_key", {})
+        statuses = {key: status_by_exit_code[code] for key, code in by_key.items()}
+        unchecked = sorted(k for k, status in statuses.items() if status == "not checked")
+        if unchecked:
+            raise ValueError(f"{module}: {len(unchecked)} mutants were not checked")
+        killed = sum(status in _KILLED for status in statuses.values())
+        survivors = sorted(k for k, status in statuses.items() if status in _SURVIVED)
+        scored = killed + len(survivors)
+        scores[module] = {
+            "score": round(killed / scored, 4) if scored else 1.0,
+            "killed": killed,
+            "survived": len(survivors),
+            "timeout": sum(status == "timeout" for status in statuses.values()),
+            "survivors": survivors,
+        }
+    return scores
+
+
+def run_mutmut(root: Path, floors: dict[str, float], work: Path, children: int) -> dict[str, Any]:
+    """Run mutmut on the floor file's modules and compare each score with its floor."""
+    modules = sorted(floors)
+    build_merged_copy(root, work, modules)
+    started = time.monotonic()
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    run = subprocess.run(
+        [sys.executable, "-m", "mutmut", "run", "--max-children", str(children)],
+        cwd=work,
+        env=env,
+    )
+    seconds = round(time.monotonic() - started, 1)
+    body: dict[str, Any] = {"version": RESULT_VERSION, "mutant": "mutmut", "seconds": seconds}
+    if run.returncode != 0:
+        return {**body, "verdict": "error", "detail": f"mutmut exited {run.returncode}"}
+    try:
+        scores = module_scores(work, modules)
+    except ValueError as exc:
+        return {**body, "verdict": "error", "detail": str(exc)}
+    for module, entry in scores.items():
+        entry["floor"] = floors[module]
+    below = sorted(m for m, e in scores.items() if e["score"] < e["floor"])
+    return {
+        **body,
+        "verdict": "fail" if below else "pass",
+        "detail": f"below floor: {', '.join(below)}" if below else "",
+        "modules": scores,
+        "runner_image": _runner_image(),
+    }
 
 
 def _tracked_changes(root: Path) -> str:
@@ -311,6 +466,11 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check-apply", help="check that every patch applies")
     sub.add_parser("plan", help="print each mutant's leg (commands, budget) as JSON")
+    mutmut = sub.add_parser("mutmut", help="score the floor file's modules with mutmut")
+    mutmut.add_argument("--out", type=Path, required=True)
+    mutmut.add_argument("--floors", type=Path, default=FLOOR_PATH)
+    mutmut.add_argument("--children", type=int, default=os.cpu_count() or 2)
+    mutmut.add_argument("--work", type=Path, help="keep the merged copy here (default: temp)")
     record = sub.add_parser(
         "family-evidence", help="print the family's key parts if every leg passed"
     )
@@ -326,6 +486,16 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Run one subcommand and return its exit status."""
     args = _parser().parse_args(argv)
+    if args.command == "mutmut":
+        floors = load_floors(args.floors)
+        if args.work:
+            body = run_mutmut(args.root, floors, args.work, args.children)
+        else:
+            with tempfile.TemporaryDirectory() as work:
+                body = run_mutmut(args.root, floors, Path(work), args.children)
+        args.out.write_text(json.dumps(body, indent=2) + "\n")
+        print(f"mutmut: {body['verdict']} {body.get('detail', '')}".rstrip())
+        return 0 if body["verdict"] == "pass" else 1
     if args.command == "family-evidence":
         parts, reason = family_evidence(json.loads(args.matrix.read_text()), args.results_dir)
         print(reason, file=sys.stderr)

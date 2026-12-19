@@ -770,11 +770,11 @@ def test_a_milestone_fans_mutation_out_into_one_leg_per_curated_mutant() -> None
     out = _real_assurance_plan("milestone")
     legs = [e for e in json.loads(out["matrix"]) if e["family"] == "mutation"]
     library = mutation_module().mutant_library.load_library()
-    assert [leg["mutant"] for leg in legs] == [m.id for m in library.mutants]
+    assert [leg["mutant"] for leg in legs] == ["mutmut", *(m.id for m in library.mutants)]
     # Every leg carries the family's key and parts, so the report can record evidence once.
     assert len({leg["key"] for leg in legs}) == 1
     assert all(leg["parts"]["family"] == "mutation" for leg in legs)
-    assert all(leg["commands"] and leg["budget"] > 60 for leg in legs)
+    assert all(leg["commands"] and leg["budget"] > 60 for leg in legs[1:])
     row = [d for d in json.loads(out["decisions"]) if d["family"] == "mutation"]
     assert row == [{"family": "mutation", "decision": "ran", "reason": "forced"}]
 
