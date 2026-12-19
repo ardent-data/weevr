@@ -86,7 +86,7 @@ jobs:
       fail-fast: false
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    name: run (${{ matrix.target.family }})
+    name: run (${{ matrix.target.mutant && format('mutant {0}', matrix.target.mutant) || matrix.target.family }})
 
     steps:
       - uses: actions/checkout@v7
@@ -127,7 +127,7 @@ jobs:
           configure_spark_with_delta_pip(SparkSession.builder.master('local[1]')).getOrCreate().stop()"
 
       - name: Cache TLC (TLA+ tools)
-        if: matrix.target.family == 'protocol'
+        if: matrix.target.family == 'protocol' || matrix.target.mutant
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/tlc
@@ -135,6 +135,7 @@ jobs:
 
       - name: Run the family's checks
         id: checks
+        if: ${{ !matrix.target.mutant }}
         env:
           WEEVR_TLC_CACHE: ${{ runner.temp }}/tlc
           FAMILY: ${{ matrix.target.family }}
@@ -151,13 +152,39 @@ jobs:
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
           exit "$status"
 
+      # A mutation leg scores one mutant: the suite and the families covering its
+      # patch run with the patch applied, then the failing tests are re-run on clean
+      # code (scripts/assurance/mutation.py). It records no evidence of its own: the
+      # report job records the family once every leg passed.
+      - name: Score the mutant
+        id: score
+        if: ${{ matrix.target.mutant }}
+        env:
+          WEEVR_TLC_CACHE: ${{ runner.temp }}/tlc
+          MUTANT: ${{ matrix.target.mutant }}
+          COMMANDS: ${{ toJSON(matrix.target.commands) }}
+          HYPOTHESIS_PROFILE: ${{ inputs.profile }}
+        run: |
+          export RUNNER_IMAGE="$ImageOS/$ImageVersion"
+          uv run python scripts/assurance/mutation.py score "$MUTANT" \
+            --commands "$COMMANDS" --out "mutant-$MUTANT.json"
+
+      - name: Upload the mutant result
+        if: ${{ !cancelled() && matrix.target.mutant }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutant-${{ matrix.target.mutant }}
+          path: mutant-${{ matrix.target.mutant }}.json
+          if-no-files-found: ignore
+          retention-days: 90
+
       # Milestone passes only. The record holds the key parts the plan
       # computed (this checkout now has files the run created). The plan job
       # keyed the runner image it ran on; if this leg landed on another image,
       # nothing is recorded (a warning: the checks themselves passed).
       - name: Write the evidence record
         id: record
-        if: inputs.profile == 'milestone'
+        if: inputs.profile == 'milestone' && !matrix.target.mutant
         env:
           FAMILY: ${{ matrix.target.family }}
           PARTS: ${{ toJSON(matrix.target.parts) }}
@@ -183,7 +210,7 @@ jobs:
           retention-days: 90
 
       - name: Write the family result
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !matrix.target.mutant }}
         env:
           FAMILY: ${{ matrix.target.family }}
           OUTCOME: ${{ steps.checks.outcome }}
@@ -198,7 +225,7 @@ jobs:
             > "result-$FAMILY.json"
 
       - name: Upload the family result
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !matrix.target.mutant }}
         uses: actions/upload-artifact@v7
         with:
           name: result-${{ matrix.target.family }}
@@ -237,6 +264,42 @@ jobs:
           pattern: result-*
           merge-multiple: true
           path: results
+
+      - name: Download the mutant results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mutant-*
+          merge-multiple: true
+          path: results
+
+      # Mutation evidence is recorded here, once, and only when every planned leg
+      # passed on the runner image the plan keyed: one passing leg never vouches for
+      # the others. A failed run's record is never trusted anyway (evidence.py).
+      - name: Record mutation evidence
+        id: mutation-record
+        if: inputs.profile == 'milestone'
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          mkdir -p results
+          echo "$MATRIX" > matrix.json
+          if parts=$(uv run python scripts/assurance/mutation.py family-evidence \
+              --matrix matrix.json --results-dir results); then
+            python3 scripts/evidence.py record evidence.json mutation \
+              --profile milestone --parts "$parts" --run-url "$RUN_URL" --sha "$SHA" \
+              --event "$EVENT" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the mutation evidence record
+        if: steps.mutation-record.outputs.name != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.mutation-record.outputs.name }}
+          path: evidence.json
+          retention-days: 90
 
       # The report merges the plan's decisions with the result files: a reused
       # family has none and is reported as reused; a family that ran but left

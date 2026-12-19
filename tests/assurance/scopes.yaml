@@ -93,6 +93,12 @@ families:
       budget_minutes: 20
 
   # Mutation scoring covers the data-integrity code: the union of those families' globs.
+  # It runs only in milestone runs of the assurance workflow, never on pull requests: the
+  # plan fans it out into one leg per curated mutant (tests/assurance/mutants/library.yaml),
+  # each running the suite plus every family covering the patched files
+  # (scripts/assurance/mutation.py). Its evidence is recorded only when every leg passed.
+  # The mechanism version hashes all tests: a test change can lose a kill. The command
+  # is the patch check `evidence.py run mutation` performs.
   - name: mutation
     risk_class: data-integrity
     paths:
@@ -103,3 +109,12 @@ families:
       - "packages/weevr-core/src/weevr/config/run_store.py"
       - "packages/weevr/src/weevr/engine/executor.py"
       - "packages/weevr/src/weevr/engine/runner.py"
+    mechanism:
+      runs_in: assurance
+      command: [python, scripts/assurance/mutation.py, check-apply]
+      version_paths:
+        - "tests/**"
+        - "scripts/assurance/mutation.py"
+        - "scripts/assurance/mutant_library.py"
+        - "scripts/assurance/mutation_outcomes.py"
+      budget_minutes: 10

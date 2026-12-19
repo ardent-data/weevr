@@ -31,7 +31,7 @@ SCOPES_PATH = Path(__file__).resolve().parents[1] / "tests" / "assurance" / "sco
 
 SUPPORTED_VERSION = 1
 RISK_CLASSES = ("data-integrity", "semantic", "other")
-RUNS_IN = ("spark-tests", "code-quality")
+RUNS_IN = ("spark-tests", "code-quality", "assurance")
 WHOLE_TREE = ("**",)
 
 _NAME = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -78,7 +78,9 @@ class Mechanism:
 
     ``runs_in`` names a workflow whose own jobs run the family on pull requests: Spark Tests
     for the whole-tree suite, Code Quality for checks that live in the default suite.
-    Families without it run in the targeted matrix.
+    ``assurance`` means the family never runs on pull requests, only in the assurance
+    workflow (mutation scoring, one leg per mutant). Families without it run in the
+    targeted matrix.
     """
 
     command: tuple[str, ...]

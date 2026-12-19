@@ -26,6 +26,7 @@ from evidence import (
     key_parts,
     lookup,
     make_body,
+    mutation_module,
     parts_from_json,
     plan,
     read_record_body,
@@ -726,7 +727,7 @@ def test_plan_fails_closed_on_unreadable_declarations(tree: Path) -> None:
 
 
 def test_plan_on_the_real_declarations_runs_the_targeted_families() -> None:
-    """With no record to reuse, the write path and the protocol run targeted; mutation is a stub."""
+    """With no record to reuse, the write path and the protocol run targeted; mutation never."""
     root = Path(__file__).resolve().parents[1]
     with patch("evidence.input_fingerprint.fingerprint", return_value="0" * 64):
         out = plan(
@@ -744,7 +745,45 @@ def test_plan_on_the_real_declarations_runs_the_targeted_families() -> None:
     assert matrix[0]["budget"] == 45
     assert matrix[0]["key"]
     stubs = [d["family"] for d in json.loads(out["decisions"]) if d["decision"] == "stub"]
-    assert {"mutation"} == set(stubs)
+    assert stubs == []
+    # Mutation scoring runs only in the assurance workflow: never on a pull request.
+    assert "mutation" not in [d["family"] for d in json.loads(out["decisions"])]
+
+
+def _real_assurance_plan(profile: str) -> dict[str, str]:
+    root = Path(__file__).resolve().parents[1]
+    env = {**ENV, "runner_image": "ubuntu24/1"}
+    with patch("evidence.input_fingerprint.fingerprint", return_value="0" * 64):
+        return assurance_plan(
+            root,
+            env,
+            "o/r",
+            REPO_ID,
+            profile=profile,
+            fresh=True,
+            fetch=_any_fetcher([], []),
+            fetch_bytes=_key_zip_fetcher(),
+        )
+
+
+def test_a_milestone_fans_mutation_out_into_one_leg_per_curated_mutant() -> None:
+    out = _real_assurance_plan("milestone")
+    legs = [e for e in json.loads(out["matrix"]) if e["family"] == "mutation"]
+    library = mutation_module().mutant_library.load_library()
+    assert [leg["mutant"] for leg in legs] == [m.id for m in library.mutants]
+    # Every leg carries the family's key and parts, so the report can record evidence once.
+    assert len({leg["key"] for leg in legs}) == 1
+    assert all(leg["parts"]["family"] == "mutation" for leg in legs)
+    assert all(leg["commands"] and leg["budget"] > 60 for leg in legs)
+    row = [d for d in json.loads(out["decisions"]) if d["family"] == "mutation"]
+    assert row == [{"family": "mutation", "decision": "ran", "reason": "forced"}]
+
+
+def test_a_campaign_skips_mutation() -> None:
+    out = _real_assurance_plan("campaign")
+    assert "mutation" not in [e["family"] for e in json.loads(out["matrix"])]
+    row = [d for d in json.loads(out["decisions"]) if d["family"] == "mutation"]
+    assert row == [{"family": "mutation", "decision": "skipped", "reason": "milestone only"}]
 
 
 def test_a_milestone_on_the_real_declarations_runs_the_core_properties() -> None:

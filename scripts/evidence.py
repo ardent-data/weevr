@@ -123,6 +123,14 @@ FetchBytes = Callable[[str], bytes]
 SCRIPTS = Path(__file__).resolve().parent
 
 
+def mutation_module() -> ModuleType:
+    """Import the mutant scorer (``scripts/assurance/mutation.py``; needs PyYAML)."""
+    assurance = SCRIPTS / "assurance"
+    if str(assurance) not in sys.path:
+        sys.path.insert(0, str(assurance))
+    return importlib.import_module("mutation")
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -567,8 +575,10 @@ def assurance_plan(
 
     Every family with a mechanism takes part. A milestone run reuses a trusted milestone
     record unless ``fresh``; a campaign run hunts for new counterexamples and never
-    reuses or records. Raises when the declarations can't be read: the run can't decide
-    what to check.
+    reuses or records. A family that runs only here (``runs_in: assurance``, mutation
+    scoring) takes part in milestone runs only, fanned out into one matrix entry per
+    mutant; reuse is decided for the family as a whole. Raises when the declarations
+    can't be read: the run can't decide what to check.
     """
     if profile not in ("milestone", "campaign"):
         raise ValueError(f"unknown assurance profile {profile!r}")
@@ -579,6 +589,12 @@ def assurance_plan(
     for family in families:
         if family.mechanism is None:
             decisions.append(_stub_row(family))
+            continue
+        fan_out = family.mechanism.runs_in == "assurance"
+        if fan_out and profile == "campaign":
+            decisions.append(
+                {"family": family.name, "decision": "skipped", "reason": "milestone only"}
+            )
             continue
         if profile == "campaign":
             matrix.append(
@@ -597,7 +613,10 @@ def assurance_plan(
             fetch_bytes=fetch_bytes,
         )
         entry, row = _decide(family, parts, found)
-        if entry is not None:
+        if entry is not None and fan_out:
+            legs = mutation_module().plan_legs(scopes_path=scopes_path)
+            matrix.extend({**entry, **leg} for leg in legs)
+        elif entry is not None:
             matrix.append(entry)
         decisions.append(row)
     return {"matrix": _json(matrix), "decisions": _json(decisions)}
