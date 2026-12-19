@@ -27,3 +27,87 @@ scenarios:
     MaxCommits: 4
     MaxRuns: 4
     expect: clean
+
+  # Reads not pinned to one version: a source commit between capture and write is written
+  # twice by an append, with no crash needed; merge absorbs it. The engine pins (replay).
+  unpinned-append:
+    Pinned: false
+    CrashPoints: []
+    expect: NoDuplicate
+    replay: test_interleavings.py::test_a_commit_between_capture_and_write_is_not_written_twice
+  unpinned-merge:
+    Pinned: false
+    WriteMode: merge
+    expect: clean
+
+  # Without the commit stamp, a failed save after the write re-appends the rows.
+  no-stamp-recovery:
+    StampRecovery: false
+    expect: NoDuplicate
+    replay: test_interleavings.py::test_without_stamp_recovery_a_failed_save_re_appends
+
+  # runtime.comparable-clocks: a storage clock behind the driver by at least the time between a
+  # save and the next commit hides the stamp; less than that is harmless.
+  skew-below-the-gap:
+    Skew: 2
+    expect: clean
+  skew-at-the-gap:
+    Skew: 3
+    expect: NoDuplicate
+    replay: test_interleavings.py::test_a_storage_clock_behind_the_driver_re_appends
+
+  # state.stamp-within-history-window: other commits push the stamp out of the scanned window.
+  history-window-exceeded:
+    HistoryLimit: 1
+    MaxForeign: 1
+    expect: NoDuplicate
+    replay: test_interleavings.py::test_a_stamp_beyond_the_history_window_is_not_found
+
+  # runtime.no-overlapping-runs-of-a-thread: two runs load the same state and append the same rows.
+  overlapping-runs:
+    Instances: 2
+    MaxCommits: 2
+    MaxRuns: 2
+    expect: NoDuplicate
+    replay: test_interleavings.py::test_overlapping_runs_append_the_same_rows
+
+  # Watermark ties (idempotency.md, inclusive watermarks): exclusive skips a tied row; inclusive
+  # append re-appends the row at the HWM; inclusive merge is the documented remedy.
+  ties-exclusive:
+    Ordering: ties
+    expect: NoSkip
+    replay: test_interleavings.py::test_a_tied_row_after_a_run_is_skipped_when_exclusive
+  ties-inclusive-append:
+    Ordering: ties
+    Inclusive: true
+    expect: NoDuplicate
+    replay: test_interleavings.py::test_inclusive_append_reads_the_row_at_the_hwm_again
+  ties-inclusive-merge:
+    Ordering: ties
+    Inclusive: true
+    WriteMode: merge
+    expect: clean
+
+  # A row arriving below the stored HWM is never read (execution-modes.md § Incremental watermark).
+  late-data:
+    Ordering: late
+    WriteMode: merge
+    expect: NoSkip
+    replay: test_interleavings.py::test_a_row_below_the_stored_hwm_is_never_read
+
+  # Exports run after the save (exports.md): a failed export, or a failed save followed by a
+  # recovered run, leaves the run's rows never exported.
+  exports-without-failures:
+    CheckExports: true
+    CrashPoints: []
+    expect: clean
+  export-fails:
+    CheckExports: true
+    CrashPoints: [saved]
+    expect: ExportsComplete
+    replay: test_interleavings.py::test_a_failed_export_is_not_retried
+  save-fails:
+    CheckExports: true
+    CrashPoints: [written]
+    expect: ExportsComplete
+    replay: test_interleavings.py::test_a_failed_save_skips_the_runs_exports
