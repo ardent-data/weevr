@@ -143,7 +143,7 @@ def _check(weave: Weave) -> None:
     "weave.dependencies-run-first",
     control="release a thread while a dependency is pending; miss cycles of three or more threads",
 )
-@requires_cases(cycle=1, long_cycle=1, acyclic=1, self_loop=1, repeated_dependency=1, inferred=1)
+@requires_cases(cycle=14, long_cycle=3, acyclic=2, self_loop=7, repeated_dependency=12, inferred=13)
 @SLOW
 @given(st.one_of(weaves(), rings()))
 def test_a_weave_plans_each_thread_after_its_dependencies(weave: Weave) -> None:
@@ -154,7 +154,7 @@ def test_a_weave_plans_each_thread_after_its_dependencies(weave: Weave) -> None:
 @pytest.mark.guarantee(
     "weave.dependencies-run-first", control="schedule only the first ready thread of each group"
 )
-@requires_cases(acyclic=1)
+@requires_cases(acyclic=16)
 @SLOW
 @given(weaves(False))
 def test_an_acyclic_weave_always_plans(weave: Weave) -> None:
@@ -177,7 +177,7 @@ def test_the_order_of_entries_and_dependency_lists_changes_nothing(
 @pytest.mark.guarantee(
     "weave.dependencies-run-first", control="count a repeated dependency entry twice"
 )
-@requires_cases(repeated_dependency=1)
+@requires_cases(repeated_dependency=11)
 @given(weaves(False))
 def test_a_repeated_dependency_entry_still_schedules_every_thread(weave: Weave) -> None:
     names, declared, _ = weave
@@ -261,7 +261,7 @@ def _shared_plan(case: Shared) -> ExecutionPlan:
         "the chain; reject writers listed downstream-first"
     ),
 )
-@requires_cases(chained=1, gated=1, rejected=1, diamond=1)
+@requires_cases(chained=5, gated=3, rejected=10, diamond=5)
 @SLOW
 @given(shared_targets())
 def test_a_target_with_several_writers_follows_the_documented_rules(case: Shared) -> None:

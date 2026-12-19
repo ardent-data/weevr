@@ -182,13 +182,13 @@ def _compares(node: Node) -> list[Compare]:
 
 
 @requires_cases(
-    syntax_in_string=1,
-    quote_in_string=1,
-    keyword_case=1,
-    and_under_or=1,
-    error=1,
-    cross_kind=1,
-    boolean_against_its_word=1,
+    syntax_in_string=9,
+    quote_in_string=6,
+    keyword_case=10,
+    and_under_or=7,
+    error=2,
+    cross_kind=9,
+    boolean_against_its_word=3,
 )
 @given(conditions(), SPELLINGS)
 def test_a_condition_evaluates_as_the_grammar_says(node: Node, spelling: Callable) -> None:
@@ -273,7 +273,7 @@ def _swap(node: Node, old: Lit, new: Lit) -> Node:
 @pytest.mark.guarantee(
     "condition.params-are-values", control="write the param's text into the expression unquoted"
 )
-@requires_cases(quoted_reference=1, unquoted_reference=1, hostile_value=1, hostile_unquoted=1)
+@requires_cases(quoted_reference=9, unquoted_reference=7, hostile_value=2, hostile_unquoted=1)
 @given(with_a_reference(), SPELLINGS)
 def test_a_reference_is_one_value_whatever_the_param_holds(
     case: tuple[Node, Node, dict[str, model.Value]], spelling: Callable

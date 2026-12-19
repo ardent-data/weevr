@@ -21,7 +21,7 @@ DURATION_TEXT = st.one_of(
 )
 
 
-@requires_cases(valid=1, invalid=1, too_large=1)
+@requires_cases(valid=11, invalid=3, too_large=1)
 @given(DURATION_TEXT)
 def test_a_duration_string_parses_or_raises_value_error(text: str) -> None:
     try:
@@ -58,7 +58,7 @@ KEYS = st.one_of(
 ).filter(lambda key: not (key.isascii() and key.isdigit()))
 
 
-@requires_cases(escaped=1, literal_escape=1, unicode_digit=1, index=1)
+@requires_cases(escaped=9, literal_escape=9, unicode_digit=4, index=10)
 @given(st.lists(st.one_of(KEYS, st.integers(0, 50)), max_size=4))
 def test_a_pointer_reads_back_its_segments(segments: list[str | int]) -> None:
     for segment in segments:
@@ -95,7 +95,7 @@ def test_any_pointer_text_splits_into_its_segments(pointer: str) -> None:
 PARTS = st.lists(st.text(alphabet="ab.` ", min_size=1, max_size=4), min_size=1, max_size=3)
 
 
-@requires_cases(dotted_part=1, backtick_in_part=1)
+@requires_cases(dotted_part=8, backtick_in_part=8)
 @given(PARTS)
 def test_a_quoted_table_name_splits_back_into_its_parts(parts: list[str]) -> None:
     if any("." in part for part in parts):
@@ -110,7 +110,7 @@ def test_a_quoted_table_name_splits_back_into_its_parts(parts: list[str]) -> Non
 NAMES = st.text(alphabet="ab.` ", min_size=1, max_size=8)
 
 
-@requires_cases(splittable=1, unsplittable=1)
+@requires_cases(splittable=5, unsplittable=11)
 @given(NAMES)
 def test_quoting_a_table_name_keeps_its_parts_or_quotes_it_whole(name: str) -> None:
     parts = _split_table_ref(name)

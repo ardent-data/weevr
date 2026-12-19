@@ -206,12 +206,12 @@ def _shared(result: Any, tiers_: list[CascadeTier]) -> list[str]:
 
 @pytest.mark.guarantee("inheritance.most-specific-wins", control="apply the tiers innermost first")
 @requires_cases(
-    several_tiers=1,
-    naming_inherited=1,
-    policy_inherited=1,
+    several_tiers=10,
+    naming_inherited=6,
+    policy_inherited=5,
     inherit_off=1,
-    excluded=1,
-    export_disabled=1,
+    excluded=3,
+    export_disabled=6,
 )
 @given(tiers(), threads())
 def test_a_thread_inherits_as_the_table_says(chain: list[CascadeTier], thread: dict) -> None:
@@ -241,7 +241,7 @@ def test_inheriting_changes_neither_the_tiers_nor_the_thread(
     assert (state(), thread) == before
 
 
-@requires_cases(referenced_template=1)
+@requires_cases(referenced_template=4)
 @given(tiers(), threads())
 def test_a_result_shares_no_mutable_value_with_a_tier(
     chain: list[CascadeTier], thread: dict
