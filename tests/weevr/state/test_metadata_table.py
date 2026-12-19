@@ -34,6 +34,10 @@ class TestCreateRaceRecovery:
         spark.sql.side_effect = RuntimeError(error)
         return MetadataTableStore("/lakehouse/tables/watermarks"), spark
 
+    @pytest.mark.guarantee(
+        "watermark.shared-store-first-use-succeeds",
+        control="check once after a lost create race instead of waiting",
+    )
     def test_waits_for_the_winner_to_commit(self) -> None:
         store, spark = self._store_failing_create(self.RACE_ERROR)
         with patch.object(store, "_table_exists", side_effect=[False, False, True]) as exists:

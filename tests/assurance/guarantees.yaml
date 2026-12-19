@@ -34,6 +34,9 @@ entries:
   - name: watermark.unseeded-append-target-fails
     kind: guarantee
     anchor: watermark-unseeded-append-target-fails
+  - name: watermark.shared-store-first-use-succeeds
+    kind: guarantee
+    anchor: watermark-shared-store-first-use-succeeds
   - name: cdc.latest-change-per-key-wins
     kind: guarantee
     anchor: cdc-latest-change-per-key-wins

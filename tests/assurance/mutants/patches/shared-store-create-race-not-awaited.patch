@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/state/metadata_table.py b/packages/weevr/src/weevr/state/metadata_table.py
+index 290214db..5ea51233 100644
+--- a/packages/weevr/src/weevr/state/metadata_table.py
++++ b/packages/weevr/src/weevr/state/metadata_table.py
+@@ -83,7 +83,7 @@ class MetadataTableStore(WatermarkStore):
+             """)
+         except Exception as exc:
+             lost_race = _CREATE_RACE_ERROR in str(exc)
+-            if not self._table_appears(spark, wait=lost_race):
++            if not self._table_appears(spark, wait=False):
+                 detail = "; the location is not empty and isn't a Delta table" if lost_race else ""
+                 raise StateError(
+                     f"Failed to create the watermark table at '{self._table_path}'{detail}",

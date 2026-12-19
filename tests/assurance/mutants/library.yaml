@@ -30,6 +30,11 @@ mutants:
     guarantee: watermark.unseeded-append-target-fails
     risk_class: data-integrity
     provenance: re-injected-regression
+  - id: shared-store-create-race-not-awaited
+    patch: patches/shared-store-create-race-not-awaited.patch
+    guarantee: watermark.shared-store-first-use-succeeds
+    risk_class: data-integrity
+    provenance: re-injected-regression
   - id: hwm-persisted-before-write
     patch: patches/hwm-persisted-before-write.patch
     guarantee: watermark.failed-save-recovers-from-commit
