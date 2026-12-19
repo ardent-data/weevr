@@ -62,7 +62,9 @@ families:
       - "packages/weevr/src/weevr/engine/runner.py"
 
   # Spark-free semantics: config resolution and cascade, interpolation, the object model
-  # (keys included), the planner, and conditions.
+  # (keys included), the planner, and conditions. The properties live in the default suite,
+  # so Code Quality runs them on every pull request; milestone and campaign runs use the
+  # command below under their Hypothesis profile.
   - name: core-properties
     risk_class: semantic
     paths:
@@ -70,8 +72,18 @@ families:
       - "packages/weevr-core/src/weevr/model/**"
       - "packages/weevr-core/src/weevr/engine/planner.py"
       - "packages/weevr/src/weevr/engine/conditions.py"
+      - "packages/weevr-core/src/weevr/duration.py"
+      - "packages/weevr-core/src/weevr/diagnostics/positions.py"
     exclude:
       - "packages/weevr-core/src/weevr/config/run_store.py"
+    mechanism:
+      runs_in: code-quality
+      command: [pytest, -o, "addopts=", tests/assurance/core, --hypothesis-show-statistics]
+      version_paths:
+        - "tests/assurance/core/**"
+        - "tests/assurance/hypothesis_profiles.py"
+        - "tests/assurance/vacuity.py"
+      budget_minutes: 20
 
   # Mutation scoring covers the data-integrity code: the union of those families' globs.
   - name: mutation

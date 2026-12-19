@@ -158,6 +158,12 @@ run and `-m spark`) compare each write with a model of the documented rules. Run
 failing key alone. How to read a failure, add a case, and when a known divergence may be listed:
 [Contributing guide § The write-path checks](docs/contributing.md#the-write-path-checks).
 
+The core property tests (`tests/assurance/core/`) check planning, inheritance, conditions and a few
+helpers against reference models of the docs, with generated inputs. They run in the default suite;
+`HYPOTHESIS_PROFILE=milestone uv run python scripts/evidence.py run core-properties` runs them with
+more examples. How to replay a failure and add a property:
+[Contributing guide § The core property tests](docs/contributing.md#the-core-property-tests).
+
 ### JSON schema check
 
 If your changes touch any model files under

@@ -116,6 +116,13 @@ def test_schema_errors_name_the_family_and_field(tmp_path: Path, body: str, frag
     assert fragment in message
 
 
+def test_a_family_can_run_in_code_quality(tmp_path: Path) -> None:
+    body = SUITE.replace("runs_in: spark-tests", "runs_in: code-quality")
+    family = load_scopes(_write(tmp_path, body)).families[0]
+    assert family.mechanism is not None
+    assert family.mechanism.runs_in == "code-quality"
+
+
 def test_unknown_version_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(ScopesError, match="version"):
         load_scopes(_write(tmp_path, SUITE, version=2))
@@ -141,7 +148,10 @@ def test_real_declarations_load_and_every_glob_matches_a_tracked_file() -> None:
     assert {"write-path", "protocol", "core-properties", "mutation"} <= set(names)
     assert scopes.get("suite").whole_tree
     attached = {f.name for f in scopes.families if not f.is_stub}
-    assert attached == {"suite", "write-path"}
+    assert attached == {"suite", "write-path", "core-properties"}
+    core = scopes.get("core-properties").mechanism
+    assert core is not None and core.runs_in == "code-quality"
+    assert "tests/assurance/core" in core.command
     write_path = scopes.get("write-path").mechanism
     assert write_path is not None and write_path.runs_in is None
     assert "differential" in write_path.command

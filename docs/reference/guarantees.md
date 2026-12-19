@@ -204,6 +204,42 @@ by the thread's own write (append, overwrite, merge, CDC merge and dimension
 merge). Evolution is additive only: weevr never drops columns or changes
 column types, so adding a column never removes data already in the table.
 
+### A param in a condition is one value {#condition-params-are-values}
+
+`condition.params-are-values`
+
+A `${param.x}` reference inside a condition is always one value and never part
+of the expression's syntax, whatever the param holds. Inside quotes, the
+param's text becomes part of that string. Outside quotes, a boolean stays a
+boolean, a number stays a number, text that spells a number or `true`/`false`
+reads as that value, and any other text becomes a string. A param holding
+quotes, operators, or words such as `or` can't change how the condition reads.
+A condition that is only a reference, `when: "${param.rule}"`, is the exception:
+there the param's value is the whole expression (see
+[Condition expressions](yaml-schema/weave.md#condition-expressions)).
+
+### The most specific level wins {#inheritance-most-specific-wins}
+
+`inheritance.most-specific-wins`
+
+A thread's config inherits from four tiers: the project, the loom, the weave,
+and the thread itself. For each `defaults:` key, the nearest tier that sets it
+supplies the whole value, and the thread's own keys beat every tier's. The keys
+the cascade merges (`naming`, audit columns, the target policies, `exports`, and
+connections) follow their own rule in
+[Cascade by key](../guides/config-resolution.md#cascade-by-key).
+
+### A weave runs each thread after its dependencies {#weave-dependencies-run-first}
+
+`weave.dependencies-run-first`
+
+A weave's dependency graph defines which threads must complete before others
+can start. A thread depends on the threads declared in its entry's
+`dependencies` and on any thread whose target it reads as a source. It starts
+only after all of them have completed; threads with no dependency between them
+can run in parallel. Dependencies that form a cycle fail with
+[D101](diagnostics.md#d101) before any thread runs.
+
 ## Operational preconditions
 
 The guarantees above assume you run weevr this way. weevr does not enforce

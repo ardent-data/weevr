@@ -539,10 +539,11 @@ def _topological_sort(
     Returns:
         A list of groups, each group being a list of thread names.
     """
-    in_degree: dict[str, int] = {name: 0 for name in thread_names}
-    for name in thread_names:
-        for _dep in dependencies.get(name, []):
-            in_degree[name] += 1
+    # Count each distinct dependency once: the release loop below decrements once per
+    # upstream thread, so a repeated entry would leave its thread waiting forever.
+    in_degree: dict[str, int] = {
+        name: len(set(dependencies.get(name, []))) for name in thread_names
+    }
 
     queue: deque[str] = deque(name for name in thread_names if in_degree[name] == 0)
     # Deterministic ordering within each level — sort for reproducibility

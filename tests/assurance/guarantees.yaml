@@ -73,6 +73,15 @@ entries:
   - name: drift.adaptive-adds-columns-keeps-rows
     kind: guarantee
     anchor: drift-adaptive-adds-columns-keeps-rows
+  - name: condition.params-are-values
+    kind: guarantee
+    anchor: condition-params-are-values
+  - name: inheritance.most-specific-wins
+    kind: guarantee
+    anchor: inheritance-most-specific-wins
+  - name: weave.dependencies-run-first
+    kind: guarantee
+    anchor: weave-dependencies-run-first
   - name: runtime.no-overlapping-runs-of-a-thread
     kind: assumption
     anchor: runtime-no-overlapping-runs-of-a-thread

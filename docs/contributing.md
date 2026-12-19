@@ -208,8 +208,11 @@ file, so a typo can't quietly narrow a scope.
 
 On a pull request, each family with a mechanism runs in the `targeted` job of
 Spark Tests when its own evidence misses (its files, its mechanism or the
-environment changed since a passing run) and is reused otherwise. To see which
-families and which risk class a change touches:
+environment changed since a passing run) and is reused otherwise. A family
+whose checks already run in another job of every pull request names that job
+in `runs_in` and is left out of the `targeted` job: the suite runs in Spark
+Tests' own jobs, and the core properties in the default suite (Code Quality).
+To see which families and which risk class a change touches:
 
 ```bash
 uv run python scripts/assurance/classify.py --diff origin/main
@@ -303,6 +306,45 @@ request that fixes the engine removes it. Adding or widening an entry stops the
 checks from reporting a defect, so it needs a maintainer's approval and an
 issue for the fix. The Code Quality summary lists changes to the model, the
 mirror, the divergences and the specs as `reference-model`.
+
+### The core property tests
+
+`tests/assurance/core/` checks the engine's logic that needs no Spark session
+with generated inputs:
+weave planning (dependency order, cycles, several writers of one target),
+inheritance across project, loom, weave and thread, conditions (the grammar,
+and `${param.x}` references as values), and the duration, pointer and
+table-name helpers. Each area has a reference model written from the docs, a
+`*_model.py` file whose rules quote the section they come from, and the
+properties compare the engine with it.
+
+The properties are plain tests, so the default run includes them under the
+derandomized `ci` profile (50 examples each). Milestone and campaign runs use
+them as the `core-properties` family with more examples, or random seeds:
+
+```bash
+uv run pytest tests/assurance/core
+HYPOTHESIS_PROFILE=milestone uv run python scripts/evidence.py run core-properties
+```
+
+**Reading a failure.** Hypothesis prints the smallest input it found
+("Falsifying example") and the assertion that broke. Under `ci` the run is
+derandomized, so rerunning the same test reproduces it. A campaign failure
+prints its seed; pass it back with `--hypothesis-seed=<seed>` and
+`HYPOTHESIS_PROFILE=campaign`.
+
+**Engine or model?** As with the write-path checks, read the rule in the model
+and the docs section it quotes. Where the docs don't decide a case, the
+generator leaves it out, or the property accepts every reading the docs allow
+(each model's docstring lists these cases). It never copies the engine's choice.
+
+**Adding a property.** Write the documented rule into the model with a worked
+example, then the property. Name the cases the property must reach with
+`@requires_cases` and count them with `hit()`, so it can't pass by never
+generating them. Then break the engine on purpose, the smallest change that
+breaks the rule, and watch the property fail. If it doesn't, the generator
+misses the case: add it, required. Revert the break and record it as
+`control=` on the guarantee the property cites.
 
 ## Branching model
 
