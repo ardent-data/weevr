@@ -188,9 +188,14 @@ jobs:
           if [ "$FRESH_MUTANT" = "true" ]; then
             # A held-out mutant: its branch holds tests/assurance/mutants/fresh/ by design.
             export WEEVR_FRESH_MUTANTS=1
+            # A held-out survivor is a finding for the report, not a failed job: only
+            # does-not-apply and errors (exit 2) fail the leg.
+            status=0
             uv run python scripts/assurance/mutation.py --fresh \
               --library tests/assurance/mutants/fresh/fresh.yaml \
-              score "$MUTANT" --commands "$COMMANDS" --out "mutant-$MUTANT.json"
+              score "$MUTANT" --commands "$COMMANDS" --out "mutant-$MUTANT.json" || status=$?
+            if [ "$status" -eq 1 ]; then status=0; fi
+            exit "$status"
           elif [ "$MUTMUT" = "true" ]; then
             # mutmut on the Spark-free core, held to tests/assurance/mutants/mutmut-floor.json
             uv run python scripts/assurance/mutation.py mutmut --out "mutant-$MUTANT.json"

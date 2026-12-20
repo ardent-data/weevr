@@ -51,3 +51,9 @@ def test_a_fresh_run_scores_the_branchs_manifest_and_records_nothing() -> None:
     assert "WEEVR_FRESH_MUTANTS=1" in run
     record = _steps("report")["Record mutation evidence"]
     assert "inputs.mutants != 'fresh'" in record["if"]
+
+
+def test_a_held_out_survivor_does_not_fail_its_leg() -> None:
+    run = _steps("run")["Score the mutant"]["run"]
+    fresh = run.split('if [ "$FRESH_MUTANT" = "true" ]', 1)[1].split("elif", 1)[0]
+    assert 'if [ "$status" -eq 1 ]; then status=0; fi' in fresh
