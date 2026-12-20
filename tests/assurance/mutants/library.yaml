@@ -95,3 +95,8 @@ mutants:
     guarantee: merge.options-decide-each-outcome
     risk_class: data-integrity
     provenance: concern-directed
+  - id: validation-row-passing-any-error-rule-kept
+    patch: patches/validation-row-passing-any-error-rule-kept.patch
+    guarantee: validation.error-rows-quarantined
+    risk_class: data-integrity
+    provenance: held-out-survivor
