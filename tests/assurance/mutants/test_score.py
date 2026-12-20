@@ -161,7 +161,7 @@ def test_outcomes_fold_every_phase(tmp_path: Path) -> None:
     ("command", "prefix"),
     [
         (["pytest", "-o", "addopts=", "-m", "x", "tests/a"], ["pytest"]),
-        (["uv", "run", "pytest", "-n", "4"], ["uv", "run", "pytest"]),
+        (["uv", "run", "pytest", "-n", "4"], ["uv", "run", "pytest", "-n", "4"]),
         ([sys.executable, "-m", "pytest", "-q"], [sys.executable, "-m", "pytest"]),
     ],
 )

@@ -376,9 +376,17 @@ def _tracked_changes(root: Path) -> str:
 
 
 def recheck_command(command: list[str], nodeids: list[str]) -> list[str]:
-    """Return the command that re-runs only ``nodeids``: the pytest launcher, no filters."""
+    """Return the command that re-runs only ``nodeids`` on clean code.
+
+    It keeps the pytest launcher and the run's xdist setting (``-n N``) and drops the
+    selection filters. A test that fails only because of how it runs (in a worker, say)
+    then fails the re-check too and is reported as flaky rather than as a kill.
+    """
     launcher = command[: command.index("pytest") + 1] if "pytest" in command else command[:1]
-    return [*launcher, "-o", "addopts=", "-m", "", "-p", "no:cacheprovider", *nodeids]
+    workers: list[str] = []
+    if "-n" in command and command.index("-n") + 1 < len(command):
+        workers = ["-n", command[command.index("-n") + 1]]
+    return [*launcher, *workers, "-o", "addopts=", "-m", "", "-p", "no:cacheprovider", *nodeids]
 
 
 def _run(root: Path, argv: list[str], outcomes: Path) -> tuple[int, dict[str, bool]]:
