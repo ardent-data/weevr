@@ -181,6 +181,18 @@ class TestAdaptiveEvolution:
         assert table.columns == ["id", "name", "email"]
         assert table.filter("id = 2").first().email == "e@x"
 
+    @pytest.mark.guarantee(
+        "drift.adaptive-adds-columns-keeps-rows",
+        control="append with adaptive drift overwrites the table",
+    )
+    def test_append_that_adds_a_column_keeps_the_existing_rows(self, spark, target):
+        thread = _thread({"path": target, "schema_drift": "adaptive"}, WRITES["append"])
+        output = spark.createDataFrame([(2, "b", "e@x")], ["id", "name", "email"])
+        result = _run(spark, thread, output)
+        assert result.status == "success", result.error
+        rows = sorted(spark.read.format("delta").load(target).collect(), key=lambda r: r.id)
+        assert [(r.id, r.name, r.email) for r in rows] == [(1, "a", None), (2, "b", "e@x")]
+
     def test_explicit_mapping_declaring_new_column(self, spark, target):
         thread = _thread(
             {
