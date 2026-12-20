@@ -169,6 +169,13 @@ TLA+ model and replays its counterexamples against the engine. The model tests (
 17; `uv run python scripts/evidence.py run protocol` runs everything. How to read a trace and change
 the protocol: [Contributing guide § The protocol model](docs/contributing.md#the-protocol-model).
 
+Mutation assurance scores the tests against deliberate bugs. Milestone runs score each curated
+mutant in `tests/assurance/mutants/library.yaml` in its own job and fail if any survives, and hold
+mutmut's score on the Spark-free core to the floors in `mutmut-floor.json`; the `mutation` family
+never runs on pull requests. A curated mutant enters only once a test kills it. How to score one
+locally, add, rebase or retire a mutant, and run held-out mutants:
+[Contributing guide § Mutation assurance](docs/contributing.md#mutation-assurance).
+
 ### JSON schema check
 
 If your changes touch any model files under

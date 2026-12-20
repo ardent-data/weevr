@@ -212,6 +212,8 @@ environment changed since a passing run) and is reused otherwise. A family
 whose checks already run in another job of every pull request names that job
 in `runs_in` and is left out of the `targeted` job: the suite runs in Spark
 Tests' own jobs, and the core properties in the default suite (Code Quality).
+The `mutation` family declares `runs_in: assurance`: it never runs on a pull
+request, only in milestone runs (see [Mutation assurance](#mutation-assurance)).
 To see which families and which risk class a change touches:
 
 ```bash
@@ -227,7 +229,12 @@ gh workflow run assurance.yaml -f profile=milestone
 gh workflow run assurance.yaml -f profile=milestone -f fresh=true
 # Randomized property tests under a recorded seed; never reused
 gh workflow run assurance.yaml -f profile=campaign
+# Score only the held-out mutants committed to a branch (see below)
+gh workflow run assurance.yaml --ref <branch> -f profile=milestone -f mutants=fresh
 ```
+
+`fresh` and `mutants` are different inputs: `fresh=true` ignores evidence,
+`mutants=fresh` chooses which mutants are scored.
 
 Each run publishes a report: every family's result and wall time, and the
 guarantee gaps (guarantees no test cites, citing tests with no recorded
@@ -383,6 +390,74 @@ outcome changes, decide whether the change is intended, update `scenarios.yaml`,
 and then the engine and its replays. A new scenario that TLC finds a violation
 in needs a replay test (`replay:` in `scenarios.yaml`). If it relaxes a
 registered trusted assumption, it names that assumption (`assumption:`).
+
+### Mutation assurance
+
+Mutation assurance measures whether the tests would notice a bug. A mutant is
+a patch that puts a plausible bug into the engine. The tests **kill** it when
+a test that passes on clean code fails with the patch applied, and passes
+again when the patch is removed. A mutant no test kills **survives**.
+Detection is always measured this way, never inferred from which code a test
+reaches.
+
+**The curated library.** `tests/assurance/mutants/library.yaml` lists the
+curated mutants: each one's patch (in `patches/`), the registered guarantee
+it breaks, its risk class (`data-integrity`) and where it came from
+(`re-injected-regression`, `concern-directed`, or `held-out-survivor`). The
+default suite checks the manifest: every guarantee is registered and every
+patch stays inside the `mutation` family's scope. A milestone run of the
+Assurance workflow scores each curated mutant in its own job. Each job runs
+the suite plus every family whose scope covers the patched files. The report
+lists the kill matrix (mutant, guarantee, verdict, killing tests, time), and
+any curated mutant that survives, no longer applies, or errors fails the
+run. A test that also fails on clean code is listed as flaky and never counts
+as a kill.
+
+**Scoring locally.** `scripts/assurance/mutation.py` applies a patch, runs
+the commands you give it, reverts, and re-runs the failing tests on clean
+code. It edits tracked files, so run it in a checkout nothing else is using,
+such as a dedicated worktree:
+
+```bash
+uv run python scripts/assurance/mutation.py check-apply
+uv run python scripts/assurance/mutation.py plan   # each mutant's commands
+uv run python scripts/assurance/mutation.py score <id> --out result.json \
+  --commands '[["uv", "run", "pytest", "-o", "addopts=", "-m", "spark", "tests/weevr/operations"]]'
+```
+
+**Adding a mutant.** A curated mutant enters only once a test kills it.
+Write the patch with `git diff -- packages/ > patches/<id>.patch` (name it by
+what it breaks), add its entry, and show it killed with `score`. A
+data-integrity defect fix is the usual source: the fix's regression test
+kills the re-injected bug.
+
+**Rebasing and retiring.** When code moves and a patch no longer applies,
+the milestone run fails until the patch is rewritten to the same bug on the
+new code. Retire a mutant when it is equivalent (no input can tell it from
+clean code) or subsumed (another mutant on the same guarantee is killed by
+every test that kills it). Retiring a mutant that still breaks its guarantee
+weakens the tests and needs a maintainer's approval. The Code Quality summary
+lists library and patch changes with the other assurance assets.
+
+**mutmut on the core.** A milestone run also runs mutmut on the Spark-free
+core modules listed in `tests/assurance/mutants/mutmut-floor.json`. mutmut
+can't handle the two packages' separate source roots, so it runs on a merged
+copy, never the checkout. Each module's score (killed over killed plus
+survived) is held to its floor in that file. A score below the floor fails
+the run. A score above it is reported so the floor can be raised; lowering a
+floor or dropping a module weakens the tests. Run it locally with:
+
+```bash
+uv run python scripts/assurance/mutation.py mutmut --out mutmut.json
+```
+
+**Held-out mutants.** A held-out mutant is written fresh for one run, by
+someone who hasn't seen the tests, to estimate what the tests miss. A batch
+is committed to a short-lived branch under `tests/assurance/mutants/fresh/`
+(never to `main`) and scored with `mutants=fresh`. The report gives the
+held-out kill rate per guarantee and lists the survivors. Survivors don't fail
+the run, but each one is followed up: a new test (and, for a data-integrity
+bug, a curated entry), or a reason why it doesn't matter.
 
 ## Branching model
 

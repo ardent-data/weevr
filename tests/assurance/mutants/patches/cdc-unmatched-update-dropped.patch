@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/writers.py b/packages/weevr/src/weevr/operations/writers.py
+index 090b856e..1458d5b7 100644
+--- a/packages/weevr/src/weevr/operations/writers.py
++++ b/packages/weevr/src/weevr/operations/writers.py
+@@ -866,7 +866,7 @@ def execute_cdc_merge(
+         # update: the per-key reduction folds an insert followed by an update
+         # into the update alone, and an update can arrive for a key the target
+         # never received. An unmatched delete has nothing to remove.
+-        upsert_vals = [v for v in (insert_val, update_val) if v]
++        upsert_vals = [v for v in (insert_val,) if v]
+         if upsert_vals or seeded_first_write:
+             insert_set: dict[str, str | Column] = {
+                 c: F.col(f"source.{quote_identifier(c)}") for c in data_cols

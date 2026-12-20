@@ -93,6 +93,19 @@ def test_gap_baseline_change(repo: Path) -> None:
     assert {i["path"] for i in items} == {"tests/assurance/gap-baseline.json"}
 
 
+def test_mutant_library_and_patch_changes(repo: Path) -> None:
+    _write(repo, "tests/assurance/mutants/library.yaml", "version: 1\nmutants: []\n")
+    _write(repo, "tests/assurance/mutants/patches/a.patch", "--- a/x\n+++ b/x\n")
+    _write(repo, "tests/assurance/mutants/mutmut-floor.json", '{"version": 1}\n')
+    _commit(repo)
+    items = _listing(repo)["mutants"]
+    assert {i["path"] for i in items} == {
+        "tests/assurance/mutants/library.yaml",
+        "tests/assurance/mutants/patches/a.patch",
+        "tests/assurance/mutants/mutmut-floor.json",
+    }
+
+
 def test_markers_include_control_text(repo: Path) -> None:
     _write(
         repo,

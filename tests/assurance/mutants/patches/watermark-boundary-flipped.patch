@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/readers.py b/packages/weevr/src/weevr/operations/readers.py
+index 34e241e1..5e760eb4 100644
+--- a/packages/weevr/src/weevr/operations/readers.py
++++ b/packages/weevr/src/weevr/operations/readers.py
+@@ -317,7 +317,7 @@ def build_watermark_filter(
+     typed = typed_watermark_col(watermark_column, watermark_type, watermark_format)
+     if df is not None:
+         lit_val = hwm_literal(df, typed, watermark_type, last_value, thread_name)
+-        return typed >= lit_val if inclusive else typed > lit_val
++        return typed > lit_val if inclusive else typed >= lit_val
+     if watermark_type in ("timestamp", "date"):
+         lit_val = F.lit(last_value).cast(watermark_type)
+     elif watermark_type == "long":

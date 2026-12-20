@@ -4,8 +4,9 @@
 The assurance assets are the files and lines that decide how strongly the
 tests verify the engine: the guarantee registry, ``guarantee`` markers and
 their ``control=`` text, comparison-mode choices, Hypothesis settings, the
-scope declarations, the gap baseline, anti-vacuity thresholds, strict xfails, and the
-write path's reference model (its rules, mirror, divergence entries, specs and arrays).
+scope declarations, the gap baseline, the curated mutant library and mutmut floors,
+anti-vacuity thresholds, strict xfails, and the write path's reference model (its
+rules, mirror, divergence entries, specs and arrays).
 A change to any of them can weaken verification without failing a test, so the
 listing makes it visible in review.
 
@@ -40,6 +41,11 @@ WATCHED_FILES: dict[str, tuple[str, ...]] = {
     "scopes": ("tests/assurance/scopes.yaml", "scripts/assurance_scopes.py"),
     "gap-baseline": ("tests/assurance/gap-baseline.json",),
     "asset-diff": ("scripts/assurance/asset_diff.py",),
+    "mutants": (
+        "tests/assurance/mutants/library.yaml",
+        "tests/assurance/mutants/mutmut-floor.json",
+        "scripts/assurance/mutant_library.py",
+    ),
     "reference-model": (
         "tests/assurance/write_path/model.py",
         "tests/assurance/write_path/mirror.py",
@@ -47,6 +53,12 @@ WATCHED_FILES: dict[str, tuple[str, ...]] = {
         "tests/assurance/write_path/specs.py",
         "tests/assurance/covering.py",
     ),
+}
+
+# Directories whose every file belongs to a class: a curated patch removed or edited
+# changes what the kill matrix measures.
+WATCHED_DIRS: dict[str, tuple[str, ...]] = {
+    "mutants": ("tests/assurance/mutants/patches/",),
 }
 
 # Line-level patterns, applied to tests/**/*.py only.
@@ -71,6 +83,7 @@ CLASSES = (
     "gap-baseline",
     "asset-diff",
     "reference-model",
+    "mutants",
 )
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -133,7 +146,9 @@ def classify(changes: list[tuple[str, int, str, str]]) -> dict[str, list[dict[st
         item = {"path": path, "line": line, "change": change, "text": text}
         is_test = path.startswith("tests/") and path.endswith(".py")
         for name in CLASSES:
-            by_path = path in WATCHED_FILES.get(name, ())
+            by_path = path in WATCHED_FILES.get(name, ()) or path.startswith(
+                WATCHED_DIRS.get(name, ())
+            )
             by_line = is_test and name in LINE_MATCHERS and LINE_MATCHERS[name](text)
             if by_path or by_line:
                 found[name].append(item)

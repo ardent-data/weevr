@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/validation.py b/packages/weevr/src/weevr/operations/validation.py
+index 4c06a87f..33cca1eb 100644
+--- a/packages/weevr/src/weevr/operations/validation.py
++++ b/packages/weevr/src/weevr/operations/validation.py
+@@ -151,7 +151,7 @@ def validate_dataframe(
+         # be observed.
+         tagged = tagged.withColumns(tag_exprs)
+ 
+-    error_rules = [(i, col, rule) for i, col, rule in applied if rule.severity == "error"]
++    error_rules = [(i, col, rule) for i, col, rule in applied if rule.severity == "fatal"]
+ 
+     # Step 2: Compute validation results (and the quarantined source-row
+     # count) in a single aggregation

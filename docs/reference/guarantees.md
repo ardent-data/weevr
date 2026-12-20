@@ -88,6 +88,14 @@ re-appending the whole source. Seed the watermark or truncate the target (see
 [Seed or reset a watermark](../concepts/idempotency.md#seed-or-reset-a-watermark)).
 Merge targets are not affected.
 
+### Threads sharing a new watermark store all start {#watermark-shared-store-first-use-succeeds}
+
+`watermark.shared-store-first-use-succeeds`
+
+Parallel threads that share a new `metadata_table` watermark store all succeed
+on first use: the store's table is created once, and a thread that loses the
+race to create it waits for the other thread's commit instead of failing.
+
 ### A CDC window merges each key's latest change {#cdc-latest-change-per-key-wins}
 
 `cdc.latest-change-per-key-wins`
@@ -173,6 +181,16 @@ new version, like any other change: change detection maps null to the
 guarantee: because the sentinel is text, a null replaced by the text
 `__NULL__`, or the reverse, is currently not seen as a change.
 
+### Overwrite columns are updated on every version {#scd2-overwrite-columns-update-every-version}
+
+`scd2.overwrite-columns-update-every-version`
+
+With `track_history: true`, a changed value in an `overwrite` change
+detection group is updated in place on every version of the key, the current
+row and all closed rows, without inserting a new version or changing the
+validity columns (see
+[Dimension Modeling](../guides/dimension-modeling.md)).
+
 ### Null business keys match in a dimension merge {#dimension-null-business-keys-match}
 
 `dimension.null-business-keys-match`
@@ -203,6 +221,15 @@ With `schema_drift: adaptive`, a new output column is added to the Delta table
 by the thread's own write (append, overwrite, merge, CDC merge and dimension
 merge). Evolution is additive only: weevr never drops columns or changes
 column types, so adding a column never removes data already in the table.
+
+### Rows failing an error rule are quarantined {#validation-error-rows-quarantined}
+
+`validation.error-rows-quarantined`
+
+A row that fails any `error`-severity validation rule is written to the
+quarantine table and left out of the target; rows that pass every `error` rule
+reach the target (see
+[Add validation rules](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior)).
 
 ### A param in a condition is one value {#condition-params-are-values}
 

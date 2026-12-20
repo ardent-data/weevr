@@ -523,6 +523,10 @@ class TestOverwriteInPlace:
         assert row["_valid_from"] == "2026-01-01"
         assert row["_valid_to"] == "9999-12-31"
 
+    @pytest.mark.guarantee(
+        "scd2.overwrite-columns-update-every-version",
+        control="drop the in-place overwrite update",
+    )
     def test_overwrite_only_change_updates_closed_rows(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:

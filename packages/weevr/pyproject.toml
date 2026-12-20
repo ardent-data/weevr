@@ -71,4 +71,5 @@ dev = [
     "opentelemetry-exporter-otlp-proto-http>=1.46,<2",
     "protobuf>=5.29,<6",
     "hypothesis>=6.170,<7",
+    "mutmut==3.10.0",
 ]

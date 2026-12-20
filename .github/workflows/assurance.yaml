@@ -10,6 +10,11 @@ name: Assurance
 # - campaign: the same families with Hypothesis randomized under a recorded
 #   seed, hunting new counterexamples. Never reused, never recorded.
 #
+# A milestone run also scores the curated mutants (one leg each) and mutmut on the
+# Spark-free core; the report's kill matrix fails on any survivor. With mutants=fresh
+# the run instead scores only the held-out mutants committed to this branch, reports
+# a held-out kill rate, and records no evidence.
+#
 # Both publish a report: per family decision, result and wall time, and the
 # guarantee gaps against tests/assurance/gap-baseline.json. A gap count above
 # its baseline fails the run. Families and their commands come from
@@ -28,9 +33,19 @@ on:
         description: Ignore milestone evidence and run every family (release cut)
         type: boolean
         default: false
+      mutants:
+        description: >-
+          Which mutants to score. curated runs the profile's families with the
+          curated library; fresh scores only the held-out mutants committed to
+          this branch (tests/assurance/mutants/fresh/) and records nothing
+        type: choice
+        options:
+          - curated
+          - fresh
+        default: curated
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.profile }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.profile }}-${{ inputs.mutants }}
   cancel-in-progress: false
 
 permissions:
@@ -70,8 +85,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROFILE: ${{ inputs.profile }}
           FRESH: ${{ inputs.fresh }}
+          MUTANTS: ${{ inputs.mutants }}
         run: |
-          args=(--profile "$PROFILE" --java 17 --runner-image "$ImageOS/$ImageVersion")
+          args=(--profile "$PROFILE" --java 17 --runner-image "$ImageOS/$ImageVersion"
+                --mutants "$MUTANTS")
           if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
           # pyyaml: match uv.lock (tests/test_workflow_pins.py checks it).
           uv run --no-project --with pyyaml==6.0.4 \
@@ -86,7 +103,7 @@ jobs:
       fail-fast: false
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    name: run (${{ matrix.target.family }})
+    name: run (${{ matrix.target.mutant && format('mutant {0}', matrix.target.mutant) || matrix.target.family }})
 
     steps:
       - uses: actions/checkout@v7
@@ -127,7 +144,7 @@ jobs:
           configure_spark_with_delta_pip(SparkSession.builder.master('local[1]')).getOrCreate().stop()"
 
       - name: Cache TLC (TLA+ tools)
-        if: matrix.target.family == 'protocol'
+        if: matrix.target.family == 'protocol' || matrix.target.mutant
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/tlc
@@ -135,6 +152,7 @@ jobs:
 
       - name: Run the family's checks
         id: checks
+        if: ${{ !matrix.target.mutant }}
         env:
           WEEVR_TLC_CACHE: ${{ runner.temp }}/tlc
           FAMILY: ${{ matrix.target.family }}
@@ -151,13 +169,57 @@ jobs:
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
           exit "$status"
 
+      # A mutation leg scores one mutant: the suite and the families covering its
+      # patch run with the patch applied, then the failing tests are re-run on clean
+      # code (scripts/assurance/mutation.py). It records no evidence of its own: the
+      # report job records the family once every leg passed.
+      - name: Score the mutant
+        id: score
+        if: ${{ matrix.target.mutant }}
+        env:
+          WEEVR_TLC_CACHE: ${{ runner.temp }}/tlc
+          MUTANT: ${{ matrix.target.mutant }}
+          COMMANDS: ${{ toJSON(matrix.target.commands) }}
+          HYPOTHESIS_PROFILE: ${{ inputs.profile }}
+          MUTMUT: ${{ matrix.target.mutmut }}
+          FRESH_MUTANT: ${{ matrix.target.fresh }}
+        run: |
+          export RUNNER_IMAGE="$ImageOS/$ImageVersion"
+          if [ "$FRESH_MUTANT" = "true" ]; then
+            # A held-out mutant: its branch holds tests/assurance/mutants/fresh/ by design.
+            export WEEVR_FRESH_MUTANTS=1
+            # A held-out survivor is a finding for the report, not a failed job: only
+            # does-not-apply and errors (exit 2) fail the leg.
+            status=0
+            uv run python scripts/assurance/mutation.py --fresh \
+              --library tests/assurance/mutants/fresh/fresh.yaml \
+              score "$MUTANT" --commands "$COMMANDS" --out "mutant-$MUTANT.json" || status=$?
+            if [ "$status" -eq 1 ]; then status=0; fi
+            exit "$status"
+          elif [ "$MUTMUT" = "true" ]; then
+            # mutmut on the Spark-free core, held to tests/assurance/mutants/mutmut-floor.json
+            uv run python scripts/assurance/mutation.py mutmut --out "mutant-$MUTANT.json"
+          else
+            uv run python scripts/assurance/mutation.py score "$MUTANT" \
+              --commands "$COMMANDS" --out "mutant-$MUTANT.json"
+          fi
+
+      - name: Upload the mutant result
+        if: ${{ !cancelled() && matrix.target.mutant }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutant-${{ matrix.target.mutant }}
+          path: mutant-${{ matrix.target.mutant }}.json
+          if-no-files-found: ignore
+          retention-days: 90
+
       # Milestone passes only. The record holds the key parts the plan
       # computed (this checkout now has files the run created). The plan job
       # keyed the runner image it ran on; if this leg landed on another image,
       # nothing is recorded (a warning: the checks themselves passed).
       - name: Write the evidence record
         id: record
-        if: inputs.profile == 'milestone'
+        if: inputs.profile == 'milestone' && !matrix.target.mutant
         env:
           FAMILY: ${{ matrix.target.family }}
           PARTS: ${{ toJSON(matrix.target.parts) }}
@@ -183,7 +245,7 @@ jobs:
           retention-days: 90
 
       - name: Write the family result
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !matrix.target.mutant }}
         env:
           FAMILY: ${{ matrix.target.family }}
           OUTCOME: ${{ steps.checks.outcome }}
@@ -198,7 +260,7 @@ jobs:
             > "result-$FAMILY.json"
 
       - name: Upload the family result
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !matrix.target.mutant }}
         uses: actions/upload-artifact@v7
         with:
           name: result-${{ matrix.target.family }}
@@ -238,6 +300,42 @@ jobs:
           merge-multiple: true
           path: results
 
+      - name: Download the mutant results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mutant-*
+          merge-multiple: true
+          path: results
+
+      # Mutation evidence is recorded here, once, and only when every planned leg
+      # passed on the runner image the plan keyed: one passing leg never vouches for
+      # the others. A failed run's record is never trusted anyway (evidence.py).
+      - name: Record mutation evidence
+        id: mutation-record
+        if: inputs.profile == 'milestone' && inputs.mutants != 'fresh'
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          mkdir -p results
+          echo "$MATRIX" > matrix.json
+          if parts=$(uv run python scripts/assurance/mutation.py family-evidence \
+              --matrix matrix.json --results-dir results); then
+            python3 scripts/evidence.py record evidence.json mutation \
+              --profile milestone --parts "$parts" --run-url "$RUN_URL" --sha "$SHA" \
+              --event "$EVENT" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the mutation evidence record
+        if: steps.mutation-record.outputs.name != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.mutation-record.outputs.name }}
+          path: evidence.json
+          retention-days: 90
+
       # The report merges the plan's decisions with the result files: a reused
       # family has none and is reported as reused; a family that ran but left
       # none (timed out, cancelled) is reported as missing and fails the run.
@@ -247,11 +345,15 @@ jobs:
           FRESH: ${{ inputs.fresh }}
           SEED: ${{ needs.plan.outputs.seed }}
           DECISIONS: ${{ needs.plan.outputs.decisions }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          MUTANTS: ${{ inputs.mutants }}
         run: |
           mkdir -p results
           uv run python scripts/assurance/guarantee_index.py --json > index.json
           echo "${DECISIONS:-[]}" > decisions.json
+          echo "${MATRIX:-[]}" > matrix.json
           args=(--index index.json --decisions decisions.json --results-dir results
+                --matrix matrix.json --mutants "$MUTANTS"
                 --profile "$PROFILE" --json-out assurance-report.json --markdown-out summary.md)
           if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
           if [ -n "$SEED" ]; then args+=(--seed "$SEED"); fi

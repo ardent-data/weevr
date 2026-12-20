@@ -185,3 +185,235 @@ def test_all_families_reused_needs_no_result_files(tmp_path: Path) -> None:
     proc, report = _run(tmp_path, "--profile", "milestone", decisions=decisions, results=())
     assert proc.returncode == 0, proc.stdout
     assert report["families"][0]["result"] == "reused"
+
+
+# The kill matrix: one row per curated mutant, derived from the mutant legs' result files.
+
+MUTATION_DECISIONS = [
+    {"family": "suite", "decision": "ran", "reason": "forced"},
+    {"family": "mutation", "decision": "ran", "reason": "forced"},
+]
+MUTATION_MATRIX = [
+    {"family": "suite", "key": "s"},
+    {"family": "mutation", "mutant": "drop-update", "key": "m"},
+    {"family": "mutation", "mutant": "flip-boundary", "key": "m"},
+]
+
+
+def _mutant(mutant: str, verdict: str, killers=("t::k",), flaky=()) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "mutant": mutant,
+        "guarantee": "merge.rerun-changes-nothing",
+        "verdict": verdict,
+        "killers": list(killers) if verdict == "killed" else [],
+        "flaky": list(flaky),
+        "seconds": 900.0,
+        "detail": "",
+        "runner_image": "ubuntu24/1",
+    }
+
+
+def _run_mutation(tmp_path: Path, mutants: list[dict[str, Any]], matrix=MUTATION_MATRIX):
+    results_dir = tmp_path / "results"
+    results_dir.mkdir(exist_ok=True)
+    for body in mutants:
+        (results_dir / f"mutant-{body['mutant']}.json").write_text(json.dumps(body))
+    (tmp_path / "matrix.json").write_text(json.dumps(matrix))
+    return _run(
+        tmp_path,
+        "--profile",
+        "milestone",
+        "--matrix",
+        str(tmp_path / "matrix.json"),
+        decisions=MUTATION_DECISIONS,
+    )
+
+
+def test_every_curated_mutant_killed_passes_with_a_kill_matrix(tmp_path: Path) -> None:
+    proc, report = _run_mutation(
+        tmp_path,
+        [_mutant("drop-update", "killed"), _mutant("flip-boundary", "killed", flaky=["t::f"])],
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    rows = {m["mutant"]: m for m in report["mutants"]}
+    assert rows["drop-update"]["verdict"] == "killed"
+    assert rows["drop-update"]["killers"] == ["t::k"]
+    # The mutation family's row comes from its legs, not from a family result file.
+    family = {f["family"]: f for f in report["families"]}["mutation"]
+    assert family["result"] == "pass"
+    assert "| drop-update | merge.rerun-changes-nothing | killed | 1 | 900.0 |" in proc.stdout
+    assert report["flaky"] == ["t::f"]
+    assert "t::f" in proc.stdout
+
+
+@pytest.mark.parametrize("verdict", ["survived", "does-not-apply", "error"])
+def test_a_curated_mutant_that_is_not_killed_fails_the_run(tmp_path: Path, verdict: str) -> None:
+    proc, report = _run_mutation(
+        tmp_path, [_mutant("drop-update", "killed"), _mutant("flip-boundary", verdict)]
+    )
+    assert proc.returncode == 1
+    assert {f["family"]: f for f in report["families"]}["mutation"]["result"] == "fail"
+    assert report["not_killed"] == ["flip-boundary"]
+    assert "flip-boundary" in proc.stdout
+
+
+def test_a_planned_leg_with_no_result_is_missing_and_fails(tmp_path: Path) -> None:
+    proc, report = _run_mutation(tmp_path, [_mutant("drop-update", "killed")])
+    assert proc.returncode == 1
+    rows = {m["mutant"]: m for m in report["mutants"]}
+    assert rows["flip-boundary"]["verdict"] == "missing"
+    assert report["not_killed"] == ["flip-boundary"]
+
+
+def test_an_unknown_mutant_result_version_exits_2(tmp_path: Path) -> None:
+    proc, _ = _run_mutation(
+        tmp_path,
+        [{**_mutant("drop-update", "killed"), "version": 9}, _mutant("flip-boundary", "killed")],
+    )
+    assert proc.returncode == 2
+
+
+def test_a_reused_mutation_family_needs_no_leg_results(tmp_path: Path) -> None:
+    decisions = [
+        {"family": "suite", "decision": "ran", "reason": "forced"},
+        {"family": "mutation", "decision": "reused https://x/runs/2", "reason": "found"},
+    ]
+    (tmp_path / "matrix.json").write_text(json.dumps([{"family": "suite", "key": "s"}]))
+    proc, report = _run(
+        tmp_path,
+        "--profile",
+        "milestone",
+        "--matrix",
+        str(tmp_path / "matrix.json"),
+        decisions=decisions,
+    )
+    assert proc.returncode == 0, proc.stdout
+    assert report["mutants"] == []
+
+
+def test_a_family_skipped_in_a_campaign_is_not_a_failure(tmp_path: Path) -> None:
+    decisions = [
+        {"family": "suite", "decision": "ran", "reason": "campaign"},
+        {"family": "mutation", "decision": "skipped", "reason": "milestone only"},
+    ]
+    proc, report = _run(tmp_path, "--profile", "campaign", decisions=decisions)
+    assert proc.returncode == 0, proc.stdout
+    assert {f["family"]: f for f in report["families"]}["mutation"]["result"] == "skipped"
+
+
+def _mutmut(verdict: str, score: float, floor: float) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "mutant": "mutmut",
+        "verdict": verdict,
+        "seconds": 1200.0,
+        "detail": "",
+        "modules": {
+            "packages/weevr-core/src/weevr/engine/planner.py": {
+                "score": score,
+                "floor": floor,
+                "killed": 80,
+                "survived": 20,
+                "timeout": 0,
+                "survivors": ["x__mutmut_1"],
+            }
+        },
+    }
+
+
+MUTMUT_MATRIX = [
+    {"family": "suite", "key": "s"},
+    {"family": "mutation", "mutant": "mutmut", "mutmut": True, "key": "m"},
+    {"family": "mutation", "mutant": "drop-update", "key": "m"},
+]
+
+
+def test_mutmut_at_its_floor_passes_and_says_when_the_floor_can_rise(tmp_path: Path) -> None:
+    proc, report = _run_mutation(
+        tmp_path, [_mutmut("pass", 0.83, 0.8), _mutant("drop-update", "killed")], MUTMUT_MATRIX
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert report["mutmut"]["packages/weevr-core/src/weevr/engine/planner.py"]["score"] == 0.83
+    assert (
+        "| packages/weevr-core/src/weevr/engine/planner.py | 0.83 | 0.8 | 80 | 20 |" in proc.stdout
+    )
+    assert "floor can rise" in proc.stdout
+    assert {f["family"]: f for f in report["families"]}["mutation"]["result"] == "pass"
+
+
+def test_mutmut_below_its_floor_fails_the_run(tmp_path: Path) -> None:
+    proc, report = _run_mutation(
+        tmp_path, [_mutmut("fail", 0.7, 0.8), _mutant("drop-update", "killed")], MUTMUT_MATRIX
+    )
+    assert proc.returncode == 1
+    assert report["not_killed"] == ["mutmut"]
+
+
+FRESH_DECISIONS = [{"family": "mutation", "decision": "ran", "reason": "fresh mutants"}]
+FRESH_MATRIX = [
+    {"family": "mutation", "mutant": "a", "fresh": True},
+    {"family": "mutation", "mutant": "b", "fresh": True},
+    {"family": "mutation", "mutant": "c", "fresh": True},
+    {"family": "mutation", "mutant": "d", "fresh": True},
+]
+
+
+def _run_fresh(tmp_path: Path, mutants: list[dict[str, Any]]):
+    results_dir = tmp_path / "results"
+    results_dir.mkdir(exist_ok=True)
+    for body in mutants:
+        (results_dir / f"mutant-{body['mutant']}.json").write_text(json.dumps(body))
+    (tmp_path / "matrix.json").write_text(json.dumps(FRESH_MATRIX))
+    return _run(
+        tmp_path,
+        "--profile",
+        "milestone",
+        "--matrix",
+        str(tmp_path / "matrix.json"),
+        "--mutants",
+        "fresh",
+        decisions=FRESH_DECISIONS,
+        results=(),
+    )
+
+
+def test_a_fresh_run_reports_a_kill_rate_and_survivors_do_not_fail_it(tmp_path: Path) -> None:
+    proc, report = _run_fresh(
+        tmp_path,
+        [
+            _mutant("a", "killed"),
+            _mutant("b", "killed"),
+            _mutant("c", "survived"),
+            _mutant("d", "does-not-apply"),
+        ],
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    # A patch that doesn't apply isn't scored.
+    assert report["held_out"] == {
+        "scored": 3,
+        "killed": 2,
+        "kill_rate": 0.6667,
+        "survivors": ["c"],
+        "not_applied": ["d"],
+        "by_guarantee": {"merge.rerun-changes-nothing": {"scored": 3, "killed": 2}},
+    }
+    assert "Held-out kill rate: 2 of 3" in proc.stdout
+
+
+def test_a_fresh_leg_that_errors_or_is_missing_fails_the_run(tmp_path: Path) -> None:
+    proc, report = _run_fresh(
+        tmp_path, [_mutant("a", "killed"), _mutant("b", "error"), _mutant("c", "killed")]
+    )
+    assert proc.returncode == 1
+    assert report["not_killed"] == ["b", "d"]
+
+
+def test_the_report_and_the_scorer_agree_on_passing_verdicts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts" / "assurance"))
+    import mutation
+    import report
+
+    assert set(report.PASSING) == set(mutation.PASSING)

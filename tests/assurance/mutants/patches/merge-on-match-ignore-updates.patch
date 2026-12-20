@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/writers.py b/packages/weevr/src/weevr/operations/writers.py
+index 090b856e..be7b1139 100644
+--- a/packages/weevr/src/weevr/operations/writers.py
++++ b/packages/weevr/src/weevr/operations/writers.py
+@@ -345,7 +345,7 @@ def _execute_merge(
+ 
+     has_when_clause = False
+ 
+-    if write_config.on_match == "update":
++    if write_config.on_match:
+         merger = merger.whenMatchedUpdateAll()
+         has_when_clause = True
+     # on_match == "ignore": no whenMatched clause → matched rows unchanged
