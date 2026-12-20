@@ -159,6 +159,29 @@ class TestValidateDataframeMultipleErrors:
         rule_names = {row["__rule_name"] for row in outcome.quarantine_df.collect()}
         assert rule_names == {"a_positive", "b_positive"}
 
+    @pytest.mark.guarantee(
+        "validation.error-rows-quarantined",
+        control="keep rows that pass any one error rule",
+    )
+    def test_row_failing_one_of_two_rules_is_quarantined(self, spark: SparkSession):
+        """A row is clean only when it passes every error rule."""
+        df = spark.createDataFrame(
+            [
+                {"id": 1, "a": 10, "b": 20},
+                {"id": 2, "a": -1, "b": 20},
+                {"id": 3, "a": 10, "b": -1},
+            ]
+        )
+        rules = [
+            ValidationRule(rule=SparkExpr("a > 0"), severity="error", name="a_positive"),
+            ValidationRule(rule=SparkExpr("b > 0"), severity="error", name="b_positive"),
+        ]
+        outcome = validate_dataframe(df, rules)
+        assert [row["id"] for row in outcome.clean_df.collect()] == [1]
+        assert outcome.quarantine_df is not None
+        quarantined = {(row["id"], row["__rule_name"]) for row in outcome.quarantine_df.collect()}
+        assert quarantined == {(2, "a_positive"), (3, "b_positive")}
+
 
 @pytest.mark.spark
 class TestUnevaluableRules:
