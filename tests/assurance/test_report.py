@@ -407,3 +407,13 @@ def test_a_fresh_leg_that_errors_or_is_missing_fails_the_run(tmp_path: Path) -> 
     )
     assert proc.returncode == 1
     assert report["not_killed"] == ["b", "d"]
+
+
+def test_the_report_and_the_scorer_agree_on_passing_verdicts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts" / "assurance"))
+    import mutation
+    import report
+
+    assert set(report.PASSING) == set(mutation.PASSING)

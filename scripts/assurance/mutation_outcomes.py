@@ -48,6 +48,9 @@ def read_outcomes(path: str | os.PathLike[str]) -> dict[str, bool]:
     for line in lines:
         if not line.strip():
             continue
-        item = json.loads(line)
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue  # a line cut short when the run was killed mid-write
         outcomes[item["nodeid"]] = outcomes.get(item["nodeid"], False) or bool(item["failed"])
     return outcomes

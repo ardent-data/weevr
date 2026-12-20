@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -58,7 +59,6 @@ RESULT_VERSION = 1
 SUITE = "suite"
 # Added to a leg's budget for checkout, sync, Spark start-up and the clean re-check.
 LEG_SETUP_MINUTES = 10
-VERDICTS = ("killed", "survived", "does-not-apply", "error")
 PLUGIN_DIR = Path(__file__).resolve().parent
 # pytest exit codes 0 (all passed), 1 (some failed) and 2 (interrupted, which includes
 # collection errors) mean the run recorded what it could; others mean it didn't run.
@@ -67,6 +67,11 @@ RAN = (0, 1, 2)
 
 class ScoreError(RuntimeError):
     """The checkout can't be scored (it has changes to tracked files)."""
+
+
+def _runner_image() -> str | None:
+    """The runner image the workflow passes in ``RUNNER_IMAGE`` (``ImageOS/ImageVersion``)."""
+    return os.environ.get("RUNNER_IMAGE") or None
 
 
 @dataclass
@@ -80,7 +85,7 @@ class Result:
     flaky: list[str] = field(default_factory=list)
     seconds: float = 0.0
     detail: str = ""
-    runner_image: str | None = field(default_factory=lambda: _runner_image())
+    runner_image: str | None = field(default_factory=_runner_image)
 
     def as_dict(self) -> dict[str, object]:
         """Return the result file's body."""
@@ -95,11 +100,6 @@ class Result:
             "detail": self.detail,
             "runner_image": self.runner_image,
         }
-
-
-def _runner_image() -> str | None:
-    """The runner image the workflow passes in ``RUNNER_IMAGE`` (``ImageOS/ImageVersion``)."""
-    return os.environ.get("RUNNER_IMAGE") or None
 
 
 # Verdicts of a leg that passed: a curated mutant killed, a score at or above its floor.
@@ -159,6 +159,12 @@ def check_apply(root: Path, library: mutant_library.Library) -> list[str]:
     return problems
 
 
+# The mutmut leg's floor file, name and budget (see the mutmut section below).
+FLOOR_PATH = mutant_library.MUTANTS_DIR / "mutmut-floor.json"
+MUTMUT_LEG = "mutmut"
+MUTMUT_BUDGET_MINUTES = 60
+
+
 def plan_legs(
     *,
     scopes_path: Path | None = None,
@@ -206,14 +212,12 @@ def plan_legs(
 
 # mutmut: Spark-free core modules, scored on a merged copy of both packages.
 
-FLOOR_PATH = mutant_library.MUTANTS_DIR / "mutmut-floor.json"
-MUTMUT_LEG = "mutmut"
 # Address-space cap for mutmut and every test process it forks. Some mutants allocate
 # without bound (a loop that never ends while growing a list); mutmut's timeouts are
 # CPU-time based and don't stop them before the machine runs out of memory. Under the cap
-# such a mutant fails with MemoryError, which counts as killed.
+# such a mutant fails with MemoryError, which counts as killed. RLIMIT_AS is enforced on
+# Linux, where the assurance workflow runs; elsewhere the cap may not hold.
 MUTMUT_MEMORY_BYTES = 3 * 1024**3
-MUTMUT_BUDGET_MINUTES = 60
 FLOOR_VERSION = 1
 # The example suite only: property tests re-run once per mutant are slow, and under
 # mutmut's in-process runner they miss their anti-vacuity floors.
@@ -329,8 +333,7 @@ def module_scores(dest: Path, modules: list[str]) -> dict[str, dict[str, Any]]:
 
 
 def _cap_memory() -> None:
-    import resource
-
+    # Runs in the forked child before exec: no import, only the system call.
     resource.setrlimit(resource.RLIMIT_AS, (MUTMUT_MEMORY_BYTES, MUTMUT_MEMORY_BYTES))
 
 

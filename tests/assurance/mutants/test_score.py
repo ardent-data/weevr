@@ -184,3 +184,9 @@ def test_scoring_from_inside_an_xdist_worker_still_records_outcomes(
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
     result = _score(toy, tmp_path, "killed", KILLED)
     assert result.verdict == "killed"
+
+
+def test_a_line_cut_short_by_a_killed_run_is_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "outcomes.jsonl"
+    path.write_text(json.dumps({"nodeid": "t::a", "failed": True}) + '\n{"nodeid": "t::b", "fa')
+    assert mutation_outcomes.read_outcomes(path) == {"t::a": True}
