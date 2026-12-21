@@ -7,43 +7,12 @@ from pydantic import Field, field_validator, model_validator
 
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
-
-_ALGORITHM_LITERAL = Literal[
-    "xxhash64", "sha1", "sha256", "sha384", "sha512", "md5", "crc32", "murmur3"
-]
-
-
-class DimensionSurrogateKeyConfig(FrozenBase):
-    """Surrogate key generation configuration for a dimension target.
-
-    Unlike the keys.py SurrogateKeyConfig, this variant includes a ``columns``
-    field that specifies which source columns are hashed to produce the SK.
-
-    Attributes:
-        name: Output column name for the generated surrogate key.
-        algorithm: Hash algorithm to use.
-        columns: Source columns to hash into the surrogate key value.
-        output: Controls the output type for integer-returning algorithms
-            (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's
-            return type; ``string`` casts to StringType.
-    """
-
-    name: str = Field(description="Output column name for the generated surrogate key.")
-    algorithm: _ALGORITHM_LITERAL = Field(
-        default="sha256",
-        description="Hash algorithm to use for surrogate key generation.",
-    )
-    columns: list[str] = Field(
-        description="Source columns to hash into the surrogate key value.",
-    )
-    output: Literal["native", "string"] = Field(
-        default="native",
-        description=(
-            "Controls the output type for integer-returning algorithms (xxhash64, crc32, "
-            "murmur3). ``native`` preserves the algorithm's return type; ``string`` casts "
-            "to StringType."
-        ),
-    )
+from weevr.model.keys import (
+    GeneratedKey,
+    HashAlgorithm,
+    check_generated_key,
+    fill_generated_key,
+)
 
 
 class ChangeDetectionGroupConfig(FrozenBase):
@@ -72,7 +41,7 @@ class ChangeDetectionGroupConfig(FrozenBase):
             "when not overridden by the dict key in DimensionConfig."
         ),
     )
-    algorithm: _ALGORITHM_LITERAL | None = Field(
+    algorithm: HashAlgorithm | None = Field(
         default=None,
         description="Hash algorithm for this group. When ``None``, the engine applies a default.",
     )
@@ -87,34 +56,6 @@ class ChangeDetectionGroupConfig(FrozenBase):
             "Action when the hash changes. ``version`` creates a new SCD row, ``overwrite`` "
             "updates in place, ``static`` marks the group as non-versioned metadata."
         ),
-    )
-    output: Literal["native", "string"] = Field(
-        default="native",
-        description=(
-            "Controls the output type for integer-returning algorithms (xxhash64, crc32, "
-            "murmur3). ``native`` preserves the algorithm's return type; ``string`` casts "
-            "to StringType."
-        ),
-    )
-
-
-class AdditionalKeyConfig(FrozenBase):
-    """Configuration for an additional (non-surrogate) generated key.
-
-    Attributes:
-        name: Output column name for the generated key.
-        algorithm: Hash algorithm to use.
-        columns: Source columns to hash into the key value.
-        output: Controls the output type for integer-returning algorithms.
-    """
-
-    name: str = Field(description="Output column name for the generated key.")
-    algorithm: _ALGORITHM_LITERAL = Field(
-        default="sha256",
-        description="Hash algorithm to use for key generation.",
-    )
-    columns: list[str] = Field(
-        description="Source columns to hash into the key value.",
     )
     output: Literal["native", "string"] = Field(
         default="native",
@@ -233,7 +174,9 @@ class DimensionConfig(FrozenBase):
         change_detection: Named map of change detection groups. Each key is the
             group name (used as the output hash column name unless the group
             config provides its own ``name``).
-        additional_keys: Named map of additional generated key configurations.
+        additional_keys: Named map of additional generated keys. An entry's output
+            column is its ``name``, else its map key; ``columns`` defaults to
+            ``business_key``.
         columns: SCD tracking column names. Defaults to ``_valid_from``,
             ``_valid_to``, ``_is_current``.
         dates: SCD boundary dates. Defaults to ``1970-01-01`` / ``9999-12-31``.
@@ -248,8 +191,10 @@ class DimensionConfig(FrozenBase):
     business_key: list[str] = Field(
         description="One or more source columns that form the natural key.",
     )
-    surrogate_key: DimensionSurrogateKeyConfig = Field(
-        description="Surrogate key generation configuration.",
+    surrogate_key: GeneratedKey = Field(
+        description=(
+            "Surrogate key generation configuration. ``columns`` defaults to ``business_key``."
+        ),
     )
     track_history: bool = Field(
         default=False,
@@ -272,9 +217,12 @@ class DimensionConfig(FrozenBase):
             "output hash column name unless the group config provides its own ``name``."
         ),
     )
-    additional_keys: dict[str, AdditionalKeyConfig] | None = Field(
+    additional_keys: dict[str, GeneratedKey] | None = Field(
         default=None,
-        description="Named map of additional generated key configurations.",
+        description=(
+            "Named map of additional generated keys. An entry's output column is its "
+            "``name``, else its map key; ``columns`` defaults to ``business_key``."
+        ),
     )
     columns: ScdColumnConfig = Field(
         default=ScdColumnConfig(),
@@ -335,11 +283,32 @@ class DimensionConfig(FrozenBase):
             raise rule_error("C401", "business_key must contain at least one column")
         return self
 
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_generated_keys(cls, data: Any) -> Any:
+        """Default key names to their map keys and key columns to the business key."""
+        if not isinstance(data, dict):
+            return data
+        business_key = data.get("business_key")
+        filled = dict(data)
+        if data.get("surrogate_key") is not None:
+            filled["surrogate_key"] = fill_generated_key(
+                data["surrogate_key"], business_key=business_key
+            )
+        additional = data.get("additional_keys")
+        if isinstance(additional, dict):
+            filled["additional_keys"] = {
+                key: fill_generated_key(entry, name=str(key), business_key=business_key)
+                for key, entry in additional.items()
+            }
+        return filled
+
     @model_validator(mode="after")
-    def validate_surrogate_key_columns_non_empty(self) -> "DimensionConfig":
-        """Validate that surrogate_key.columns contains at least one column."""
-        if not self.surrogate_key.columns:
-            raise rule_error("C401", "surrogate_key.columns must contain at least one column")
+    def validate_generated_keys(self) -> "DimensionConfig":
+        """Validate that every generated key has a name and input columns."""
+        check_generated_key(self.surrogate_key, "surrogate_key")
+        for key, entry in (self.additional_keys or {}).items():
+            check_generated_key(entry, f"additional_keys.{key}")
         return self
 
     @model_validator(mode="after")

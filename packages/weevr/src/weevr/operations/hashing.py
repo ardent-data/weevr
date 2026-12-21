@@ -6,12 +6,8 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
 from weevr.errors.exceptions import ExecutionError
-from weevr.model.dimension import (
-    AdditionalKeyConfig,
-    ChangeDetectionGroupConfig,
-    DimensionConfig,
-)
-from weevr.model.keys import ChangeDetectionConfig, KeyConfig, SurrogateKeyConfig
+from weevr.model.dimension import ChangeDetectionGroupConfig, DimensionConfig
+from weevr.model.keys import ChangeDetectionConfig, GeneratedKey, KeyConfig
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +44,8 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
         if missing:
             raise ExecutionError(f"Business key columns not found in DataFrame: {sorted(missing)}")
 
-    if keys.surrogate_key is not None and keys.business_key is not None:
-        result = _compute_surrogate_key(result, keys.surrogate_key, keys.business_key)
+    if keys.surrogate_key is not None:
+        result = _compute_generated_key(result, keys.surrogate_key)
 
     if keys.change_detection is not None:
         result = _compute_change_hash(result, keys.change_detection)
@@ -57,28 +53,24 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
     return result
 
 
-def _compute_surrogate_key(
-    df: DataFrame,
-    config: SurrogateKeyConfig,
-    business_key_columns: list[str],
-) -> DataFrame:
-    """Add a surrogate key column derived by hashing the business key columns.
+def _compute_generated_key(df: DataFrame, key: GeneratedKey) -> DataFrame:
+    """Add one generated key column derived by hashing the key's input columns.
 
-    Null values in business key columns are replaced with the sentinel string
+    Null values in the input columns are replaced with the sentinel string
     ``__NULL__`` before hashing, so that null-containing keys produce a
     consistent, non-null hash rather than a null output.
 
     Args:
         df: Input DataFrame.
-        config: Surrogate key configuration — output column name and hash algorithm.
-        business_key_columns: Column names that form the business key.
+        key: The generated key, with its name and columns filled by its
+            declaring block.
 
     Returns:
-        DataFrame with the surrogate key column appended.
+        DataFrame with the key column appended.
     """
-    concat_expr = _build_concat_expr(business_key_columns)
-    hash_col = _apply_hash(concat_expr, config.algorithm, config.output)
-    return df.withColumn(config.name, hash_col)
+    concat_expr = _build_concat_expr(key.input_columns)
+    hash_col = _apply_hash(concat_expr, key.algorithm, key.output)
+    return df.withColumn(key.output_column, hash_col)
 
 
 def _compute_change_hash(df: DataFrame, config: ChangeDetectionConfig) -> DataFrame:
@@ -191,10 +183,7 @@ def compute_dimension_keys(
         raise ExecutionError(f"Business key columns not found in DataFrame: {sorted(missing)}")
 
     # 2. Compute the primary surrogate key.
-    sk_cfg = dimension_config.surrogate_key
-    concat_expr = _build_concat_expr(sk_cfg.columns)
-    sk_col = _apply_hash(concat_expr, sk_cfg.algorithm, sk_cfg.output)
-    result = result.withColumn(sk_cfg.name, sk_col)
+    result = _compute_generated_key(result, dimension_config.surrogate_key)
 
     # 3. Build the exclusion set used for auto column resolution.
     exclude = build_auto_exclusion_set(dimension_config, audit_columns)
@@ -325,25 +314,23 @@ def compute_named_group_hashes(
 
 def compute_additional_keys(
     df: DataFrame,
-    additional_keys: dict[str, AdditionalKeyConfig],
+    additional_keys: dict[str, GeneratedKey],
 ) -> DataFrame:
-    """Add one hash column per additional key configuration to the DataFrame.
+    """Add one hash column per additional key to the DataFrame.
 
-    Each entry in ``additional_keys`` produces a column named ``config.name``
-    by hashing the specified source columns with the configured algorithm.
+    Each entry produces the column its declaring block named (its ``name``,
+    else its map key) by hashing its input columns with its algorithm.
 
     Args:
         df: Input DataFrame.
-        additional_keys: Mapping of key label → :class:`AdditionalKeyConfig`.
+        additional_keys: Mapping of map key → :class:`GeneratedKey`.
 
     Returns:
         DataFrame with one hash column appended per additional key.
     """
     result = df
-    for _key, config in additional_keys.items():
-        concat_expr = _build_concat_expr(config.columns)
-        hash_col = _apply_hash(concat_expr, config.algorithm, config.output)
-        result = result.withColumn(config.name, hash_col)
+    for key in additional_keys.values():
+        result = _compute_generated_key(result, key)
     return result
 
 
@@ -379,14 +366,14 @@ def build_auto_exclusion_set(
 
     # Business key and surrogate key.
     exclude.update(config.business_key)
-    exclude.add(config.surrogate_key.name)
-    exclude.update(config.surrogate_key.columns)
+    exclude.add(config.surrogate_key.output_column)
+    exclude.update(config.surrogate_key.input_columns)
 
     # Additional key outputs and sources.
     if config.additional_keys:
         for ak in config.additional_keys.values():
-            exclude.add(ak.name)
-            exclude.update(ak.columns)
+            exclude.add(ak.output_column)
+            exclude.update(ak.input_columns)
 
     # SCD tracking columns.
     exclude.add(config.columns.valid_from)

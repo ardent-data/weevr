@@ -1,37 +1,56 @@
 """Key management models."""
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
 
+HashAlgorithm = Literal["xxhash64", "sha1", "sha256", "sha384", "sha512", "md5", "crc32", "murmur3"]
+"""The hash algorithms a generated key or change-detection hash can use."""
 
-class SurrogateKeyConfig(FrozenBase):
-    """Configuration for surrogate key generation.
+
+class GeneratedKey(FrozenBase):
+    """A key column the engine derives from input columns.
+
+    One model serves every declaration site: a thread's ``keys.surrogate_key``,
+    a dimension's ``surrogate_key``, and the entries of a dimension's
+    ``additional_keys`` map. The site fills what is left unset: ``columns`` defaults to the business
+    key, and an ``additional_keys`` entry's ``name`` defaults to its map key.
 
     Attributes:
-        name: Output column name for the generated surrogate key.
+        name: Output column name. Required for a surrogate key; an
+            ``additional_keys`` entry without one is named by its map key.
         algorithm: Hash algorithm to use. ``crc32`` has a small 32-bit output
             space with higher collision risk. ``murmur3`` (Spark's ``hash()``)
             may produce different results across Spark major versions. Neither
-            is recommended for high-cardinality surrogate key use cases.
+            is recommended for high-cardinality key use cases.
+        columns: Input columns. Defaults to the declaring block's business key.
         output: Controls the output type for integer-returning algorithms
             (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's
             return type; ``string`` casts to StringType. Has no practical
             effect on sha*/md5 which already return hex strings.
     """
 
-    name: str = Field(description="Output column name for the generated surrogate key.")
-    algorithm: Literal[
-        "xxhash64", "sha1", "sha256", "sha384", "sha512", "md5", "crc32", "murmur3"
-    ] = Field(
+    name: str | None = Field(
+        default=None,
+        description=(
+            "Output column name. Required for a surrogate key; an additional_keys entry "
+            "without one is named by its map key."
+        ),
+    )
+    algorithm: HashAlgorithm = Field(
         default="sha256",
         description=(
             "Hash algorithm to use. ``crc32`` has a small 32-bit output space with higher "
             "collision risk. ``murmur3`` (Spark's ``hash()``) may produce different results "
             "across Spark major versions."
         ),
+    )
+    columns: list[str] | None = Field(
+        default=None,
+        description="Input columns. Defaults to the declaring block's business key.",
     )
     output: Literal["native", "string"] = Field(
         default="native",
@@ -41,6 +60,80 @@ class SurrogateKeyConfig(FrozenBase):
             "to StringType."
         ),
     )
+
+    @property
+    def output_column(self) -> str:
+        """The output column name, as filled in by the declaring block.
+
+        Raises:
+            PydanticCustomError: ``C101`` if the key was built outside a declaring
+                block and has no name.
+        """
+        if self.name is None:
+            raise rule_error("C101", "generated key has no name")
+        return self.name
+
+    @property
+    def input_columns(self) -> list[str]:
+        """The input columns, as filled in by the declaring block (empty when unset)."""
+        return list(self.columns or [])
+
+
+def fill_generated_key(
+    entry: Any,
+    *,
+    name: str | None = None,
+    business_key: Any = None,
+) -> Any:
+    """Fill a generated key's unset ``name`` and ``columns`` before validation.
+
+    Works on raw mappings and built :class:`GeneratedKey` instances alike; anything
+    else passes through for the field validator to reject.
+
+    Args:
+        entry: The declared key, raw or built.
+        name: Default output name (an ``additional_keys`` map key).
+        business_key: The declaring block's business key, the default columns.
+
+    Returns:
+        The entry with its defaults filled.
+    """
+    fills: dict[str, Any] = {}
+    current = entry.model_dump() if isinstance(entry, GeneratedKey) else entry
+    if not isinstance(current, dict):
+        return entry
+    if name is not None and current.get("name") is None:
+        fills["name"] = name
+    if current.get("columns") is None and isinstance(business_key, list) and business_key:
+        fills["columns"] = list(business_key)
+    if not fills:
+        return entry
+    if isinstance(entry, GeneratedKey):
+        return entry.model_copy(update=fills)
+    return {**entry, **fills}
+
+
+def check_generated_key(key: GeneratedKey, path: str) -> None:
+    """Raise the coded error for a generated key its declaring block left incomplete.
+
+    Args:
+        key: The filled key.
+        path: Where the key is declared, for the message (e.g. ``surrogate_key``).
+
+    Raises:
+        PydanticCustomError: ``C101`` without a name, ``C403`` without inputs,
+            ``C401`` for an empty ``columns`` list.
+    """
+    if key.name is None:
+        raise rule_error("C101", f"{path}.name is required")
+    if key.columns is None:
+        raise rule_error(
+            "C403",
+            f"{path} has no columns and its block declares no business_key",
+            hint="set columns on the key or declare business_key",
+        )
+    if not key.columns:
+        raise rule_error("C401", f"{path}.columns must contain at least one column")
 
 
 class ChangeDetectionConfig(FrozenBase):
@@ -61,9 +154,7 @@ class ChangeDetectionConfig(FrozenBase):
 
     name: str = Field(description="Output column name for the generated hash.")
     columns: list[str] = Field(description="Columns to include in the change detection hash.")
-    algorithm: Literal[
-        "xxhash64", "sha1", "sha256", "sha384", "sha512", "md5", "crc32", "murmur3"
-    ] = Field(
+    algorithm: HashAlgorithm = Field(
         default="md5",
         description=(
             "Hash algorithm to use. ``crc32`` has a small 32-bit output space with higher "
@@ -88,11 +179,33 @@ class KeyConfig(FrozenBase):
         default=None,
         description="One or more source columns that form the natural key for the thread.",
     )
-    surrogate_key: SurrogateKeyConfig | None = Field(
+    surrogate_key: GeneratedKey | None = Field(
         default=None,
-        description="Surrogate key generation configuration.",
+        description=(
+            "Surrogate key generation configuration. ``columns`` defaults to ``business_key``."
+        ),
     )
     change_detection: ChangeDetectionConfig | None = Field(
         default=None,
         description="Change detection hash generation configuration.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_generated_keys(cls, data: Any) -> Any:
+        """Default the surrogate key's columns to the business key."""
+        if isinstance(data, dict) and data.get("surrogate_key") is not None:
+            data = {
+                **data,
+                "surrogate_key": fill_generated_key(
+                    data["surrogate_key"], business_key=data.get("business_key")
+                ),
+            }
+        return data
+
+    @model_validator(mode="after")
+    def _check_generated_keys(self) -> "KeyConfig":
+        """Reject a surrogate key without a name or without inputs."""
+        if self.surrogate_key is not None:
+            check_generated_key(self.surrogate_key, "surrogate_key")
+        return self

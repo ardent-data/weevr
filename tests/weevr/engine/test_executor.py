@@ -17,7 +17,7 @@ from weevr.errors.exceptions import (
 )
 from weevr.model.connection import OneLakeConnection
 from weevr.model.export import Export
-from weevr.model.keys import KeyConfig, SurrogateKeyConfig
+from weevr.model.keys import GeneratedKey, KeyConfig
 from weevr.model.lookup import Lookup
 from weevr.model.pipeline import FilterParams, FilterStep, Step
 from weevr.model.source import Source
@@ -248,7 +248,7 @@ class TestExecuteThreadWrites:
 
         keys = KeyConfig(
             business_key=["id"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
         )
         thread = _make_thread("keys_thread", src, tgt, keys=keys)
         execute_thread(spark, thread)

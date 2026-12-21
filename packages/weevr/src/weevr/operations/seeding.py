@@ -225,7 +225,7 @@ def build_system_member_rows(
         else _DEFAULT_SYSTEM_MEMBERS
     )
 
-    sk_col = dimension_config.surrogate_key.name
+    sk_col = dimension_config.surrogate_key.output_column
     rows: list[dict[str, Any]] = []
     schema_by_name = {f.name: f for f in target_df.schema.fields}
 

@@ -9,6 +9,9 @@
       ],
       "surrogate_key": {
         "algorithm": "xxhash64",
+        "columns": [
+          "product_id"
+        ],
         "name": "product_sk"
       }
     },

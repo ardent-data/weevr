@@ -1,55 +1,5 @@
 {
   "$defs": {
-    "AdditionalKeyConfig": {
-      "description": "Configuration for an additional (non-surrogate) generated key.\n\nAttributes:\n    name: Output column name for the generated key.\n    algorithm: Hash algorithm to use.\n    columns: Source columns to hash into the key value.\n    output: Controls the output type for integer-returning algorithms.",
-      "properties": {
-        "name": {
-          "description": "Output column name for the generated key.",
-          "title": "Name",
-          "type": "string"
-        },
-        "algorithm": {
-          "default": "sha256",
-          "description": "Hash algorithm to use for key generation.",
-          "enum": [
-            "xxhash64",
-            "sha1",
-            "sha256",
-            "sha384",
-            "sha512",
-            "md5",
-            "crc32",
-            "murmur3"
-          ],
-          "title": "Algorithm",
-          "type": "string"
-        },
-        "columns": {
-          "description": "Source columns to hash into the key value.",
-          "items": {
-            "type": "string"
-          },
-          "title": "Columns",
-          "type": "array"
-        },
-        "output": {
-          "default": "native",
-          "description": "Controls the output type for integer-returning algorithms (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's return type; ``string`` casts to StringType.",
-          "enum": [
-            "native",
-            "string"
-          ],
-          "title": "Output",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "columns"
-      ],
-      "title": "AdditionalKeyConfig",
-      "type": "object"
-    },
     "AggregateParams": {
       "description": "Parameters for the aggregate step.\n\n``measures`` maps output aliases to Spark SQL aggregate expressions.\n``group_by`` is optional; when omitted, aggregation covers the entire DataFrame.",
       "properties": {
@@ -1149,7 +1099,7 @@
       "type": "object"
     },
     "DimensionConfig": {
-      "description": "Full configuration for a dimension analytical target.\n\nDefines the surrogate key, business key, optional SCD tracking, change\ndetection groups, additional keys, system members, and SCD column/date\nboundaries for a dimension table produced by the weevr engine.\n\nAttributes:\n    business_key: One or more source columns that form the natural key.\n    surrogate_key: Surrogate key generation configuration.\n    track_history: When ``True``, the target is an SCD Type 2 table and\n        groups with ``on_change: version`` produce new history rows.\n    previous_columns: Map of output column name \u2192 source column name for\n        capturing the previous value of selected attributes.\n    change_detection: Named map of change detection groups. Each key is the\n        group name (used as the output hash column name unless the group\n        config provides its own ``name``).\n    additional_keys: Named map of additional generated key configurations.\n    columns: SCD tracking column names. Defaults to ``_valid_from``,\n        ``_valid_to``, ``_is_current``.\n    dates: SCD boundary dates. Defaults to ``1970-01-01`` / ``9999-12-31``.\n    seed_system_members: When ``True``, the engine inserts ``system_members``\n        rows during the first load.\n    system_members: Reserved sentinel rows with negative SK values.\n    label_column: Optional column name for a human-readable row label.\n    history_filter: Accepted for configuration compatibility; has no\n        effect. Versioned merges always operate on current rows.",
+      "description": "Full configuration for a dimension analytical target.\n\nDefines the surrogate key, business key, optional SCD tracking, change\ndetection groups, additional keys, system members, and SCD column/date\nboundaries for a dimension table produced by the weevr engine.\n\nAttributes:\n    business_key: One or more source columns that form the natural key.\n    surrogate_key: Surrogate key generation configuration.\n    track_history: When ``True``, the target is an SCD Type 2 table and\n        groups with ``on_change: version`` produce new history rows.\n    previous_columns: Map of output column name \u2192 source column name for\n        capturing the previous value of selected attributes.\n    change_detection: Named map of change detection groups. Each key is the\n        group name (used as the output hash column name unless the group\n        config provides its own ``name``).\n    additional_keys: Named map of additional generated keys. An entry's output\n        column is its ``name``, else its map key; ``columns`` defaults to\n        ``business_key``.\n    columns: SCD tracking column names. Defaults to ``_valid_from``,\n        ``_valid_to``, ``_is_current``.\n    dates: SCD boundary dates. Defaults to ``1970-01-01`` / ``9999-12-31``.\n    seed_system_members: When ``True``, the engine inserts ``system_members``\n        rows during the first load.\n    system_members: Reserved sentinel rows with negative SK values.\n    label_column: Optional column name for a human-readable row label.\n    history_filter: Accepted for configuration compatibility; has no\n        effect. Versioned merges always operate on current rows.",
       "properties": {
         "business_key": {
           "description": "One or more source columns that form the natural key.",
@@ -1160,8 +1110,8 @@
           "type": "array"
         },
         "surrogate_key": {
-          "$ref": "#/$defs/DimensionSurrogateKeyConfig",
-          "description": "Surrogate key generation configuration."
+          "$ref": "#/$defs/GeneratedKey",
+          "description": "Surrogate key generation configuration. ``columns`` defaults to ``business_key``."
         },
         "track_history": {
           "default": false,
@@ -1205,7 +1155,7 @@
           "anyOf": [
             {
               "additionalProperties": {
-                "$ref": "#/$defs/AdditionalKeyConfig"
+                "$ref": "#/$defs/GeneratedKey"
               },
               "type": "object"
             },
@@ -1214,7 +1164,7 @@
             }
           ],
           "default": null,
-          "description": "Named map of additional generated key configurations.",
+          "description": "Named map of additional generated keys. An entry's output column is its ``name``, else its map key; ``columns`` defaults to ``business_key``.",
           "title": "Additional Keys"
         },
         "columns": {
@@ -1281,56 +1231,6 @@
         "surrogate_key"
       ],
       "title": "DimensionConfig",
-      "type": "object"
-    },
-    "DimensionSurrogateKeyConfig": {
-      "description": "Surrogate key generation configuration for a dimension target.\n\nUnlike the keys.py SurrogateKeyConfig, this variant includes a ``columns``\nfield that specifies which source columns are hashed to produce the SK.\n\nAttributes:\n    name: Output column name for the generated surrogate key.\n    algorithm: Hash algorithm to use.\n    columns: Source columns to hash into the surrogate key value.\n    output: Controls the output type for integer-returning algorithms\n        (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's\n        return type; ``string`` casts to StringType.",
-      "properties": {
-        "name": {
-          "description": "Output column name for the generated surrogate key.",
-          "title": "Name",
-          "type": "string"
-        },
-        "algorithm": {
-          "default": "sha256",
-          "description": "Hash algorithm to use for surrogate key generation.",
-          "enum": [
-            "xxhash64",
-            "sha1",
-            "sha256",
-            "sha384",
-            "sha512",
-            "md5",
-            "crc32",
-            "murmur3"
-          ],
-          "title": "Algorithm",
-          "type": "string"
-        },
-        "columns": {
-          "description": "Source columns to hash into the surrogate key value.",
-          "items": {
-            "type": "string"
-          },
-          "title": "Columns",
-          "type": "array"
-        },
-        "output": {
-          "default": "native",
-          "description": "Controls the output type for integer-returning algorithms (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's return type; ``string`` casts to StringType.",
-          "enum": [
-            "native",
-            "string"
-          ],
-          "title": "Output",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "columns"
-      ],
-      "title": "DimensionSurrogateKeyConfig",
       "type": "object"
     },
     "DropParams": {
@@ -1997,6 +1897,68 @@
       "title": "FormatStep",
       "type": "object"
     },
+    "GeneratedKey": {
+      "description": "A key column the engine derives from input columns.\n\nOne model serves every declaration site: a thread's ``keys.surrogate_key``,\na dimension's ``surrogate_key``, and the entries of a dimension's\n``additional_keys`` map. The site fills what is left unset: ``columns`` defaults to the business\nkey, and an ``additional_keys`` entry's ``name`` defaults to its map key.\n\nAttributes:\n    name: Output column name. Required for a surrogate key; an\n        ``additional_keys`` entry without one is named by its map key.\n    algorithm: Hash algorithm to use. ``crc32`` has a small 32-bit output\n        space with higher collision risk. ``murmur3`` (Spark's ``hash()``)\n        may produce different results across Spark major versions. Neither\n        is recommended for high-cardinality key use cases.\n    columns: Input columns. Defaults to the declaring block's business key.\n    output: Controls the output type for integer-returning algorithms\n        (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's\n        return type; ``string`` casts to StringType. Has no practical\n        effect on sha*/md5 which already return hex strings.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Output column name. Required for a surrogate key; an additional_keys entry without one is named by its map key.",
+          "title": "Name"
+        },
+        "algorithm": {
+          "default": "sha256",
+          "description": "Hash algorithm to use. ``crc32`` has a small 32-bit output space with higher collision risk. ``murmur3`` (Spark's ``hash()``) may produce different results across Spark major versions.",
+          "enum": [
+            "xxhash64",
+            "sha1",
+            "sha256",
+            "sha384",
+            "sha512",
+            "md5",
+            "crc32",
+            "murmur3"
+          ],
+          "title": "Algorithm",
+          "type": "string"
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Input columns. Defaults to the declaring block's business key.",
+          "title": "Columns"
+        },
+        "output": {
+          "default": "native",
+          "description": "Controls the output type for integer-returning algorithms (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's return type; ``string`` casts to StringType.",
+          "enum": [
+            "native",
+            "string"
+          ],
+          "title": "Output",
+          "type": "string"
+        }
+      },
+      "title": "GeneratedKey",
+      "type": "object"
+    },
     "JoinKeyPair": {
       "description": "An explicit left/right key pair for join conditions.",
       "properties": {
@@ -2179,14 +2141,14 @@
         "surrogate_key": {
           "anyOf": [
             {
-              "$ref": "#/$defs/SurrogateKeyConfig"
+              "$ref": "#/$defs/GeneratedKey"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Surrogate key generation configuration."
+          "description": "Surrogate key generation configuration. ``columns`` defaults to ``business_key``."
         },
         "change_detection": {
           "anyOf": [
@@ -4219,47 +4181,6 @@
         "steps"
       ],
       "title": "SubPipeline",
-      "type": "object"
-    },
-    "SurrogateKeyConfig": {
-      "description": "Configuration for surrogate key generation.\n\nAttributes:\n    name: Output column name for the generated surrogate key.\n    algorithm: Hash algorithm to use. ``crc32`` has a small 32-bit output\n        space with higher collision risk. ``murmur3`` (Spark's ``hash()``)\n        may produce different results across Spark major versions. Neither\n        is recommended for high-cardinality surrogate key use cases.\n    output: Controls the output type for integer-returning algorithms\n        (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's\n        return type; ``string`` casts to StringType. Has no practical\n        effect on sha*/md5 which already return hex strings.",
-      "properties": {
-        "name": {
-          "description": "Output column name for the generated surrogate key.",
-          "title": "Name",
-          "type": "string"
-        },
-        "algorithm": {
-          "default": "sha256",
-          "description": "Hash algorithm to use. ``crc32`` has a small 32-bit output space with higher collision risk. ``murmur3`` (Spark's ``hash()``) may produce different results across Spark major versions.",
-          "enum": [
-            "xxhash64",
-            "sha1",
-            "sha256",
-            "sha384",
-            "sha512",
-            "md5",
-            "crc32",
-            "murmur3"
-          ],
-          "title": "Algorithm",
-          "type": "string"
-        },
-        "output": {
-          "default": "native",
-          "description": "Controls the output type for integer-returning algorithms (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's return type; ``string`` casts to StringType.",
-          "enum": [
-            "native",
-            "string"
-          ],
-          "title": "Output",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "title": "SurrogateKeyConfig",
       "type": "object"
     },
     "SystemMemberConfig": {

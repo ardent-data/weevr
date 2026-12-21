@@ -681,7 +681,7 @@ def _execute_standard_merge(
     # Build update set (exclude BK, static, SCD, SK)
     static_cols = set(builder.get_static_columns())
     scd_col_names = builder.get_scd_column_names()
-    sk_col = config.surrogate_key.name
+    sk_col = config.surrogate_key.output_column
 
     update_set: dict[str, Column] = {}
     for col in source_df.columns:
@@ -779,7 +779,7 @@ def _apply_not_matched_by_source(
             path (one row per entity, no history to protect) passes none.
     """
     write_config = builder.build_write_config()
-    sk_col = builder.config.surrogate_key.name
+    sk_col = builder.config.surrogate_key.output_column
     system_member_sks = builder.get_system_member_sk_values()
 
     conditions: list[str] = []

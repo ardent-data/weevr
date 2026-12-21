@@ -4,25 +4,25 @@ import pytest
 from pydantic import ValidationError
 
 from weevr.model.dimension import (
-    AdditionalKeyConfig,
     ChangeDetectionGroupConfig,
     DimensionConfig,
-    DimensionSurrogateKeyConfig,
     ScdColumnConfig,
     ScdDateConfig,
     SystemMemberConfig,
 )
+from weevr.model.keys import GeneratedKey
 
-# Backward-compatible alias for test readability
-SurrogateKeyConfig = DimensionSurrogateKeyConfig
+
+def _codes(exc: pytest.ExceptionInfo[ValidationError]) -> list[str]:
+    return [e["type"] for e in exc.value.errors()]
 
 
 class TestSurrogateKeyConfig:
-    """Test DimensionConfig's SurrogateKeyConfig (includes columns field)."""
+    """Test GeneratedKey as a dimension surrogate key (with columns)."""
 
     def test_minimal(self):
         """SurrogateKeyConfig with name and columns."""
-        s = SurrogateKeyConfig(name="sk_id", columns=["customer_id"])
+        s = GeneratedKey(name="sk_id", columns=["customer_id"])
         assert s.name == "sk_id"
         assert s.columns == ["customer_id"]
         assert s.algorithm == "sha256"
@@ -30,7 +30,7 @@ class TestSurrogateKeyConfig:
 
     def test_full(self):
         """SurrogateKeyConfig with all fields."""
-        s = SurrogateKeyConfig(
+        s = GeneratedKey(
             name="sk_id",
             algorithm="xxhash64",
             columns=["customer_id", "region"],
@@ -43,7 +43,7 @@ class TestSurrogateKeyConfig:
     def test_invalid_algorithm_raises(self):
         """Unknown algorithm raises ValidationError."""
         with pytest.raises(ValidationError):
-            SurrogateKeyConfig(
+            GeneratedKey(
                 name="sk_id",
                 columns=["id"],
                 algorithm="blake2",  # type: ignore[arg-type]
@@ -51,14 +51,14 @@ class TestSurrogateKeyConfig:
 
     def test_frozen(self):
         """SurrogateKeyConfig is immutable."""
-        s = SurrogateKeyConfig(name="sk_id", columns=["id"])
+        s = GeneratedKey(name="sk_id", columns=["id"])
         with pytest.raises(ValidationError):
             s.name = "other"  # type: ignore[misc]
 
     def test_round_trip(self):
         """SurrogateKeyConfig round-trips through model_dump."""
-        s = SurrogateKeyConfig(name="sk_id", columns=["id"], algorithm="md5")
-        assert SurrogateKeyConfig.model_validate(s.model_dump()) == s
+        s = GeneratedKey(name="sk_id", columns=["id"], algorithm="md5")
+        assert GeneratedKey.model_validate(s.model_dump()) == s
 
 
 class TestChangeDetectionGroupConfig:
@@ -126,33 +126,33 @@ class TestChangeDetectionGroupConfig:
 
 
 class TestAdditionalKeyConfig:
-    """Test AdditionalKeyConfig model."""
+    """Test GeneratedKey as an additional key."""
 
     def test_minimal(self):
-        """AdditionalKeyConfig with name and columns."""
-        k = AdditionalKeyConfig(name="ak_region", columns=["region", "country"])
+        """GeneratedKey with name and columns."""
+        k = GeneratedKey(name="ak_region", columns=["region", "country"])
         assert k.name == "ak_region"
         assert k.columns == ["region", "country"]
         assert k.algorithm == "sha256"
         assert k.output == "native"
 
     def test_custom_algorithm(self):
-        """AdditionalKeyConfig with custom algorithm."""
-        k = AdditionalKeyConfig(name="ak", columns=["id"], algorithm="md5")
+        """GeneratedKey with custom algorithm."""
+        k = GeneratedKey(name="ak", columns=["id"], algorithm="md5")
         assert k.algorithm == "md5"
 
     def test_invalid_algorithm_raises(self):
         """Invalid algorithm raises ValidationError."""
         with pytest.raises(ValidationError):
-            AdditionalKeyConfig(
+            GeneratedKey(
                 name="ak",
                 columns=["id"],
                 algorithm="blake2",  # type: ignore[arg-type]
             )
 
     def test_frozen(self):
-        """AdditionalKeyConfig is immutable."""
-        k = AdditionalKeyConfig(name="ak", columns=["id"])
+        """GeneratedKey is immutable."""
+        k = GeneratedKey(name="ak", columns=["id"])
         with pytest.raises(ValidationError):
             k.name = "other"  # type: ignore[misc]
 
@@ -627,3 +627,57 @@ class TestDimensionConfigSystemMembers:
                     {"sk": 1, "code": "BAD", "label": "Bad"},
                 ],
             )
+
+
+class TestDimensionGeneratedKeyDefaults:
+    """The dimension declaration site fills GeneratedKey names and columns."""
+
+    def test_surrogate_key_columns_default_to_business_key(self):
+        """A dimension surrogate key without columns hashes the business key."""
+        d = DimensionConfig(business_key=["id", "org"], surrogate_key={"name": "sk"})  # type: ignore[arg-type]
+        assert d.surrogate_key.columns == ["id", "org"]
+
+    def test_surrogate_key_without_name_is_c101(self):
+        """A dimension surrogate key must name its output column."""
+        with pytest.raises(ValidationError) as exc:
+            DimensionConfig(business_key=["id"], surrogate_key={"columns": ["id"]})  # type: ignore[arg-type]
+        assert _codes(exc) == ["C101"]
+
+    def test_additional_key_name_defaults_to_map_key(self):
+        """An additional key without name outputs to its map key."""
+        d = DimensionConfig(
+            business_key=["id"],
+            surrogate_key={"name": "sk"},  # type: ignore[arg-type]
+            additional_keys={"region_fk": {"columns": ["region"]}},  # type: ignore[arg-type]
+        )
+        assert d.additional_keys is not None
+        assert d.additional_keys["region_fk"].name == "region_fk"
+
+    def test_additional_key_declared_name_is_kept(self):
+        """A v1 additional key with name keeps that output column."""
+        d = DimensionConfig(
+            business_key=["id"],
+            surrogate_key={"name": "sk"},  # type: ignore[arg-type]
+            additional_keys={"version_key": {"name": "_sk_version", "columns": ["id"]}},  # type: ignore[arg-type]
+        )
+        assert d.additional_keys is not None
+        assert d.additional_keys["version_key"].name == "_sk_version"
+
+    def test_additional_key_columns_default_to_business_key(self):
+        """An additional key without columns hashes the business key."""
+        d = DimensionConfig(
+            business_key=["id"],
+            surrogate_key={"name": "sk"},  # type: ignore[arg-type]
+            additional_keys={"durable": {}},  # type: ignore[arg-type]
+        )
+        assert d.additional_keys is not None
+        assert d.additional_keys["durable"].columns == ["id"]
+
+    def test_filled_config_round_trips(self):
+        """The filled names and columns survive a dump and reload."""
+        d = DimensionConfig(
+            business_key=["id"],
+            surrogate_key={"name": "sk"},  # type: ignore[arg-type]
+            additional_keys={"durable": {}},  # type: ignore[arg-type]
+        )
+        assert DimensionConfig.model_validate(d.model_dump()) == d

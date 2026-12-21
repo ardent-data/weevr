@@ -5,13 +5,8 @@ from pyspark.sql import SparkSession
 from pyspark.sql.types import IntegerType, LongType, StringType, StructField, StructType
 
 from weevr.errors.exceptions import ExecutionError
-from weevr.model.dimension import (
-    AdditionalKeyConfig,
-    ChangeDetectionGroupConfig,
-    DimensionConfig,
-    DimensionSurrogateKeyConfig,
-)
-from weevr.model.keys import ChangeDetectionConfig, KeyConfig, SurrogateKeyConfig
+from weevr.model.dimension import ChangeDetectionGroupConfig, DimensionConfig
+from weevr.model.keys import ChangeDetectionConfig, GeneratedKey, KeyConfig
 from weevr.operations.hashing import (
     compute_additional_keys,
     compute_dimension_keys,
@@ -40,7 +35,7 @@ class TestSurrogateKey:
     def test_surrogate_key_sha256_added(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="sha256"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="sha256"),
         )
         result = compute_keys(people_df, keys)
         assert "sk" in result.columns
@@ -49,7 +44,7 @@ class TestSurrogateKey:
     def test_surrogate_key_md5_added(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk_md5", algorithm="md5"),
+            surrogate_key=GeneratedKey(name="sk_md5", algorithm="md5"),
         )
         result = compute_keys(people_df, keys)
         assert "sk_md5" in result.columns
@@ -57,7 +52,7 @@ class TestSurrogateKey:
     def test_surrogate_key_is_non_null(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
         )
         result = compute_keys(people_df, keys)
         null_count = result.filter("sk IS NULL").count()
@@ -66,7 +61,7 @@ class TestSurrogateKey:
     def test_surrogate_key_is_same_length(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="sha256"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="sha256"),
         )
         result = compute_keys(people_df, keys)
         lengths = {len(r["sk"]) for r in result.collect()}
@@ -76,7 +71,7 @@ class TestSurrogateKey:
     def test_surrogate_key_md5_length(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="md5"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="md5"),
         )
         result = compute_keys(people_df, keys)
         lengths = {len(r["sk"]) for r in result.collect()}
@@ -92,7 +87,7 @@ class TestSurrogateKey:
         )
         keys = KeyConfig(
             business_key=["k"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
         )
         result = compute_keys(df, keys)
         hashes = {r["sk"] for r in result.collect()}
@@ -101,7 +96,7 @@ class TestSurrogateKey:
     def test_different_key_columns_produce_different_hashes(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
         )
         result = compute_keys(people_df, keys)
         hashes = {r["sk"] for r in result.collect()}
@@ -117,7 +112,7 @@ class TestSurrogateKey:
         df = spark.createDataFrame([(None, 1), (None, 2)], schema=schema)
         keys = KeyConfig(
             business_key=["k"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
         )
         result = compute_keys(df, keys)
         # Both null key rows produce the same hash (sentinel applied)
@@ -129,7 +124,7 @@ class TestSurrogateKey:
     def test_surrogate_key_xxhash64_added(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="xxhash64"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="xxhash64"),
         )
         result = compute_keys(people_df, keys)
         assert "sk" in result.columns
@@ -138,7 +133,7 @@ class TestSurrogateKey:
     def test_surrogate_key_xxhash64_string_output(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="xxhash64", output="string"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="xxhash64", output="string"),
         )
         result = compute_keys(people_df, keys)
         assert result.schema["sk"].dataType == StringType()
@@ -146,7 +141,7 @@ class TestSurrogateKey:
     def test_surrogate_key_sha1_added(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="sha1"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="sha1"),
         )
         result = compute_keys(people_df, keys)
         assert "sk" in result.columns
@@ -156,7 +151,7 @@ class TestSurrogateKey:
     def test_surrogate_key_sha384_added(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="sha384"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="sha384"),
         )
         result = compute_keys(people_df, keys)
         assert "sk" in result.columns
@@ -166,7 +161,7 @@ class TestSurrogateKey:
     def test_surrogate_key_sha512_added(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="sha512"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="sha512"),
         )
         result = compute_keys(people_df, keys)
         assert "sk" in result.columns
@@ -176,7 +171,7 @@ class TestSurrogateKey:
     def test_surrogate_key_crc32_added(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="crc32"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="crc32"),
         )
         result = compute_keys(people_df, keys)
         assert "sk" in result.columns
@@ -185,7 +180,7 @@ class TestSurrogateKey:
     def test_surrogate_key_crc32_string_output(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="crc32", output="string"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="crc32", output="string"),
         )
         result = compute_keys(people_df, keys)
         assert result.schema["sk"].dataType == StringType()
@@ -193,7 +188,7 @@ class TestSurrogateKey:
     def test_surrogate_key_murmur3_added(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="murmur3"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="murmur3"),
         )
         result = compute_keys(people_df, keys)
         assert "sk" in result.columns
@@ -202,7 +197,7 @@ class TestSurrogateKey:
     def test_surrogate_key_murmur3_string_output(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="murmur3", output="string"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="murmur3", output="string"),
         )
         result = compute_keys(people_df, keys)
         assert result.schema["sk"].dataType == StringType()
@@ -369,7 +364,7 @@ class TestComputeKeysCombined:
     def test_surrogate_and_change_detection_together(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
             change_detection=ChangeDetectionConfig(name="ch", columns=["dept"]),
         )
         result = compute_keys(people_df, keys)
@@ -385,7 +380,7 @@ class TestComputeKeysCombined:
     def test_missing_business_key_column_raises_execution_error(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "nonexistent"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
         )
         with pytest.raises(ExecutionError, match="nonexistent"):
             compute_keys(people_df, keys)
@@ -400,7 +395,7 @@ class TestComputeKeysCombined:
     def test_xxhash64_surrogate_with_md5_change_detection(self, people_df) -> None:
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk", algorithm="xxhash64"),
+            surrogate_key=GeneratedKey(name="sk", algorithm="xxhash64"),
             change_detection=ChangeDetectionConfig(name="ch", columns=["dept"], algorithm="md5"),
         )
         result = compute_keys(people_df, keys)
@@ -536,7 +531,7 @@ class TestComputeAdditionalKeys:
     def test_additional_key_column_added(self, spark: SparkSession) -> None:
         df = spark.createDataFrame([{"region": "EU", "category": "tech"}])
         additional_keys = {
-            "region_key": AdditionalKeyConfig(
+            "region_key": GeneratedKey(
                 name="region_sk",
                 columns=["region", "category"],
                 algorithm="sha256",
@@ -548,8 +543,8 @@ class TestComputeAdditionalKeys:
     def test_multiple_additional_keys(self, spark: SparkSession) -> None:
         df = spark.createDataFrame([{"a": "x", "b": "y", "c": "z"}])
         additional_keys = {
-            "key1": AdditionalKeyConfig(name="key1_hash", columns=["a"], algorithm="md5"),
-            "key2": AdditionalKeyConfig(name="key2_hash", columns=["b", "c"], algorithm="sha256"),
+            "key1": GeneratedKey(name="key1_hash", columns=["a"], algorithm="md5"),
+            "key2": GeneratedKey(name="key2_hash", columns=["b", "c"], algorithm="sha256"),
         }
         result = compute_additional_keys(df, additional_keys)
         assert "key1_hash" in result.columns
@@ -557,9 +552,7 @@ class TestComputeAdditionalKeys:
 
     def test_additional_key_is_non_null(self, spark: SparkSession) -> None:
         df = spark.createDataFrame([{"a": "x"}, {"a": "y"}])
-        additional_keys = {
-            "ak": AdditionalKeyConfig(name="ak_hash", columns=["a"], algorithm="sha256")
-        }
+        additional_keys = {"ak": GeneratedKey(name="ak_hash", columns=["a"], algorithm="sha256")}
         result = compute_additional_keys(df, additional_keys)
         null_count = result.filter("ak_hash IS NULL").count()
         assert null_count == 0
@@ -572,7 +565,7 @@ class TestComputeDimensionKeys:
     def _minimal_config(self) -> DimensionConfig:
         return DimensionConfig(
             business_key=["id"],
-            surrogate_key=DimensionSurrogateKeyConfig(name="sk", columns=["id"]),
+            surrogate_key=GeneratedKey(name="sk", columns=["id"]),
         )
 
     def test_minimal_config_adds_sk_and_default_row_hash(self, spark: SparkSession) -> None:
@@ -594,7 +587,7 @@ class TestComputeDimensionKeys:
         df = spark.createDataFrame([{"id": 1, "name": "alice", "dept": "eng", "status": "A"}])
         config = DimensionConfig(
             business_key=["id"],
-            surrogate_key=DimensionSurrogateKeyConfig(name="sk", columns=["id"]),
+            surrogate_key=GeneratedKey(name="sk", columns=["id"]),
             change_detection={
                 "core": ChangeDetectionGroupConfig(
                     name="core_hash",
@@ -630,9 +623,9 @@ class TestComputeDimensionKeys:
         df = spark.createDataFrame([{"id": 1, "name": "alice", "region": "EU"}])
         config = DimensionConfig(
             business_key=["id"],
-            surrogate_key=DimensionSurrogateKeyConfig(name="sk", columns=["id"]),
+            surrogate_key=GeneratedKey(name="sk", columns=["id"]),
             additional_keys={
-                "region_key": AdditionalKeyConfig(
+                "region_key": GeneratedKey(
                     name="region_sk",
                     columns=["region"],
                     algorithm="sha256",
@@ -647,7 +640,7 @@ class TestComputeDimensionKeys:
         df = spark.createDataFrame([{"id": 1, "name": "alice"}])
         config = DimensionConfig(
             business_key=["id", "missing_col"],
-            surrogate_key=DimensionSurrogateKeyConfig(name="sk", columns=["id"]),
+            surrogate_key=GeneratedKey(name="sk", columns=["id"]),
         )
         with pytest.raises(ExecutionError, match="missing_col"):
             compute_dimension_keys(df, config)
@@ -673,7 +666,7 @@ class TestComputeDimensionKeys:
         df = spark.createDataFrame([{"id": 1}])
         config = DimensionConfig(
             business_key=["id"],
-            surrogate_key=DimensionSurrogateKeyConfig(name="sk", columns=["id"]),
+            surrogate_key=GeneratedKey(name="sk", columns=["id"]),
         )
         with pytest.raises(ExecutionError, match="no data columns remain"):
             compute_dimension_keys(df, config)
@@ -682,7 +675,7 @@ class TestComputeDimensionKeys:
         df = spark.createDataFrame([{"first": "alice", "last": "smith", "dept": "eng"}])
         keys = KeyConfig(
             business_key=["first", "last"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
             change_detection=ChangeDetectionConfig(name="ch", columns=["dept"]),
         )
         result = compute_keys(df, keys)

@@ -19,6 +19,9 @@
       },
       "surrogate_key": {
         "algorithm": "xxhash64",
+        "columns": [
+          "customer_id"
+        ],
         "name": "customer_sk"
       }
     },
