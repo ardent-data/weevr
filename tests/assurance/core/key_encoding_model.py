@@ -1,7 +1,7 @@
 """A Python model of the canonical key encoding that hash keys are computed over.
 
-A key's input values are rendered to text first (``render`` below; the engine renders
-each Spark type the same way). The rendered tuple is then encoded segment by segment:
+A key's input values are rendered to text first (``render`` below, which the engine's
+per-type rendering matches). The rendered tuple is then encoded segment by segment:
 
 - a NULL value is the segment ``~``;
 - any other value is ``<length>:<text>``, where ``<length>`` is the text's length in
@@ -17,8 +17,37 @@ starts, whatever characters the text holds.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, date, datetime
+from decimal import Decimal
 
 NULL_SEGMENT = "~"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def render(value: object) -> str | None:
+    """The text a key value is encoded as, independent of any session setting.
+
+    Timestamps (time-zone aware) are microseconds since the epoch; decimals drop
+    trailing fractional zeros, so their declared scale doesn't matter; bytes are
+    upper-case hex; booleans are ``true``/``false``; dates are ISO dates.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, datetime):
+        delta = value - _EPOCH
+        return str((delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds)
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        text = format(value, "f")
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
+        return text
+    if isinstance(value, bytes):
+        return value.hex().upper()
+    return str(value)
 
 
 def segment(value: str | None) -> str:

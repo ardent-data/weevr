@@ -2,6 +2,7 @@
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 from pyspark.sql.types import IntegerType, LongType, StringType, StructField, StructType
 
 from weevr.errors.exceptions import ExecutionError
@@ -557,6 +558,86 @@ class TestHashEncoding:
         got = df.select("id", build_key_preimage(df, ["k1", "k2"]).alias("p"), "k1", "k2")
         for row in got.collect():
             assert row["p"] == model.encode((row["k1"], row["k2"])), row
+
+    def test_engine_renders_each_type_like_the_model(self, spark: SparkSession) -> None:
+        from datetime import UTC, date, datetime
+        from decimal import Decimal
+
+        from assurance.core import key_encoding_model as model
+        from weevr.operations.hashing import build_key_preimage
+
+        df = spark.sql(
+            "SELECT 7 AS i, true AS b, CAST('-0.0000000001' AS DECIMAL(38,10)) AS d1,"
+            " CAST('100' AS DECIMAL(10,2)) AS d2, DATE'2024-02-29' AS dt,"
+            " timestamp_micros(1709251199123456) AS ts, X'00FF' AS bin, 'a|b' AS s,"
+            " CAST(NULL AS DECIMAL(10,2)) AS dn"
+        )
+        expected = (
+            7,
+            True,
+            Decimal("-0.0000000001"),
+            Decimal("100.00"),
+            date(2024, 2, 29),
+            datetime(2024, 2, 29, 23, 59, 59, 123456, tzinfo=UTC),
+            b"\x00\xff",
+            "a|b",
+            None,
+        )
+        columns = ["i", "b", "d1", "d2", "dt", "ts", "bin", "s", "dn"]
+        for column, value in zip(columns, expected, strict=True):
+            got = df.select(build_key_preimage(df, [column])).first()
+            assert got is not None
+            assert got[0] == model.encode((model.render(value),)), column
+
+
+_DECIMALS = [
+    ("0", 10),
+    ("0", 6),
+    ("0", 7),
+    ("-0.0000000001", 10),
+    ("0.0000001", 7),
+    ("0.000001", 6),
+    ("0.0000012345", 10),
+    ("-0.00000012345", 11),
+    ("12345.6789", 10),
+    ("1.5", 1),
+    ("99999999999999999999999999.9999999999", 10),
+    ("-99999999999999999999999999.9999999999", 10),
+    ("0.0000000000000000000000000000000000001", 37),
+    ("42", 0),
+]
+
+
+@pytest.mark.spark
+class TestLegacyDecimalText:
+    """Legacy keys render decimals as 1.x did (cast with ANSI mode off), in any session."""
+
+    def _rows(self, spark: SparkSession):
+        return [
+            spark.sql(f"SELECT CAST('{value}' AS DECIMAL(38, {scale})) AS v")
+            for value, scale in _DECIMALS
+        ]
+
+    @pytest.mark.parametrize("ansi", ["false", "true"])
+    def test_matches_the_ansi_off_cast(self, spark: SparkSession, ansi: str) -> None:
+        from weevr.operations.hashing import build_key_preimage
+
+        before = spark.conf.get("spark.sql.ansi.enabled")
+        try:
+            spark.conf.set("spark.sql.ansi.enabled", "false")
+            expected = [
+                df.select(F.col("v").cast("string")).collect()[0][0] for df in self._rows(spark)
+            ]
+            spark.conf.set("spark.sql.ansi.enabled", ansi)
+            got = [
+                df.select(build_key_preimage(df, ["v"], "legacy")).collect()[0][0]
+                for df in self._rows(spark)
+            ]
+        finally:
+            if before is not None:
+                spark.conf.set("spark.sql.ansi.enabled", before)
+        assert got == expected
+        assert "0E-10" in got and "-1E-10" in got  # the scientific forms are exercised
 
 
 class TestResolveAutoColumns:

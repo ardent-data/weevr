@@ -266,9 +266,20 @@ GOLDENS: dict[str, list[str | int]] = {
 
 
 @pytest.mark.spark
-def test_hash_output_matches_frozen_goldens(spark: SparkSession) -> None:
-    """Hash keys are bit-identical to the frozen goldens (per algorithm and per column)."""
-    actual = compute_hashes(spark)
+@pytest.mark.parametrize("ansi", ["false", "true"])
+def test_hash_output_matches_frozen_goldens(spark: SparkSession, ansi: str) -> None:
+    """Hash keys are bit-identical to the frozen goldens (per algorithm and per column).
+
+    1.x sessions ran with ANSI mode off; legacy keys must not move when a v2 session
+    has it on, which changes how Spark casts a decimal to text.
+    """
+    before = spark.conf.get("spark.sql.ansi.enabled")
+    spark.conf.set("spark.sql.ansi.enabled", ansi)
+    try:
+        actual = compute_hashes(spark)
+    finally:
+        if before is not None:
+            spark.conf.set("spark.sql.ansi.enabled", before)
     changed = sorted(k for k in GOLDENS if actual.get(k) != GOLDENS[k])
     assert not changed, f"hash output changed for: {changed}"
     assert actual.keys() == GOLDENS.keys()
