@@ -25,14 +25,16 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
     1. Validate business key columns exist.
     2. Compute surrogate key (if configured).
     3. Compute change detection hash (if configured).
+    4. Compute additional keys (if configured), in declaration order.
 
     Args:
         df: Input DataFrame.
         keys: Key configuration — business key columns, surrogate key spec,
-            change detection spec.
+            change detection spec, additional keys.
 
     Returns:
-        DataFrame with surrogate key and/or change detection hash columns appended.
+        DataFrame with the surrogate key, change detection hash and additional
+        key columns appended.
 
     Raises:
         ExecutionError: If any declared business key column is missing from ``df``.
@@ -49,6 +51,9 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
 
     if keys.change_detection is not None:
         result = _compute_change_hash(result, keys.change_detection)
+
+    if keys.additional_keys:
+        result = compute_additional_keys(result, keys.additional_keys)
 
     return result
 

@@ -11,7 +11,8 @@ from weevr.model.keys import (
     GeneratedKey,
     HashAlgorithm,
     check_generated_key,
-    fill_generated_key,
+    check_output_names,
+    fill_key_block,
 )
 
 
@@ -287,28 +288,26 @@ class DimensionConfig(FrozenBase):
     @classmethod
     def _fill_generated_keys(cls, data: Any) -> Any:
         """Default key names to their map keys and key columns to the business key."""
-        if not isinstance(data, dict):
-            return data
-        business_key = data.get("business_key")
-        filled = dict(data)
-        if data.get("surrogate_key") is not None:
-            filled["surrogate_key"] = fill_generated_key(
-                data["surrogate_key"], business_key=business_key
-            )
-        additional = data.get("additional_keys")
-        if isinstance(additional, dict):
-            filled["additional_keys"] = {
-                key: fill_generated_key(entry, name=str(key), business_key=business_key)
-                for key, entry in additional.items()
-            }
-        return filled
+        return fill_key_block(data)
 
     @model_validator(mode="after")
     def validate_generated_keys(self) -> "DimensionConfig":
-        """Validate that every generated key has a name and input columns."""
+        """Validate generated keys and that no two generated columns share a name.
+
+        The set covers the surrogate key, every additional key and every change
+        detection group that produces a hash column.
+        """
         check_generated_key(self.surrogate_key, "surrogate_key")
+        outputs: list[tuple[str, str]] = [("surrogate_key", self.surrogate_key.output_column)]
+        for key, group in (self.change_detection or {}).items():
+            if group.on_change == "static" and group.name is None and group.algorithm is None:
+                continue  # produces no column
+            output = group.name if group.name is not None else key
+            outputs.append((f"change_detection.{key}", output))
         for key, entry in (self.additional_keys or {}).items():
             check_generated_key(entry, f"additional_keys.{key}")
+            outputs.append((f"additional_keys.{key}", entry.output_column))
+        check_output_names(outputs)
         return self
 
     @model_validator(mode="after")

@@ -404,6 +404,44 @@ class TestComputeKeysCombined:
         assert result.count() == 3
 
 
+@pytest.mark.spark
+class TestThreadAdditionalKeys:
+    """A fact thread generates several foreign-key hashes beside its surrogate key."""
+
+    def test_fact_thread_generates_every_foreign_key(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame(
+            [
+                {"order_id": 1, "customer_nbr": "c1", "org": "o1", "sku": "p1", "store": "s1"},
+                {"order_id": 2, "customer_nbr": "c2", "org": "o1", "sku": "p2", "store": "s2"},
+            ]
+        )
+        keys = KeyConfig.model_validate(
+            {
+                "business_key": ["order_id"],
+                "surrogate_key": {"name": "order_sk"},
+                "additional_keys": {
+                    "customer_fk": {"columns": ["customer_nbr", "org"]},
+                    "product_fk": {"columns": ["sku", "org"]},
+                    "store_fk": {"columns": ["store"], "algorithm": "md5"},
+                },
+            }
+        )
+        result = compute_keys(df, keys).orderBy("order_id")
+
+        def alone(name: str, columns: list[str], algorithm: str = "sha256") -> list[object]:
+            single = KeyConfig.model_validate(
+                {"surrogate_key": {"name": name, "columns": columns, "algorithm": algorithm}}
+            )
+            return [r[name] for r in compute_keys(df, single).orderBy("order_id").collect()]
+
+        rows = result.collect()
+        assert [r["order_sk"] for r in rows] == alone("order_sk", ["order_id"])
+        assert [r["customer_fk"] for r in rows] == alone("customer_fk", ["customer_nbr", "org"])
+        assert [r["product_fk"] for r in rows] == alone("product_fk", ["sku", "org"])
+        assert [r["store_fk"] for r in rows] == alone("store_fk", ["store"], "md5")
+        assert result.columns[-4:] == ["order_sk", "customer_fk", "product_fk", "store_fk"]
+
+
 class TestResolveAutoColumns:
     """Tests for resolve_auto_columns utility."""
 

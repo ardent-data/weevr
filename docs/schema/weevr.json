@@ -1899,7 +1899,7 @@
         "type": "object"
       },
       "GeneratedKey": {
-        "description": "A key column the engine derives from input columns.\n\nOne model serves every declaration site: a thread's ``keys.surrogate_key``,\na dimension's ``surrogate_key``, and the entries of a dimension's\n``additional_keys`` map. The site fills what is left unset: ``columns`` defaults to the business\nkey, and an ``additional_keys`` entry's ``name`` defaults to its map key.\n\nAttributes:\n    name: Output column name. Required for a surrogate key; an\n        ``additional_keys`` entry without one is named by its map key.\n    algorithm: Hash algorithm to use. ``crc32`` has a small 32-bit output\n        space with higher collision risk. ``murmur3`` (Spark's ``hash()``)\n        may produce different results across Spark major versions. Neither\n        is recommended for high-cardinality key use cases.\n    columns: Input columns. Defaults to the declaring block's business key.\n    output: Controls the output type for integer-returning algorithms\n        (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's\n        return type; ``string`` casts to StringType. Has no practical\n        effect on sha*/md5 which already return hex strings.",
+        "description": "A key column the engine derives from input columns.\n\nOne model serves every declaration site: a thread's ``keys.surrogate_key``,\na dimension's ``surrogate_key``, and the entries of either block's\n``additional_keys`` map. The site fills what is left unset: ``columns`` defaults to the business\nkey, and an ``additional_keys`` entry's ``name`` defaults to its map key.\n\nAttributes:\n    name: Output column name. Required for a surrogate key; an\n        ``additional_keys`` entry without one is named by its map key.\n    algorithm: Hash algorithm to use. ``crc32`` has a small 32-bit output\n        space with higher collision risk. ``murmur3`` (Spark's ``hash()``)\n        may produce different results across Spark major versions. Neither\n        is recommended for high-cardinality key use cases.\n    columns: Input columns. Defaults to the declaring block's business key.\n    output: Controls the output type for integer-returning algorithms\n        (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's\n        return type; ``string`` casts to StringType. Has no practical\n        effect on sha*/md5 which already return hex strings.",
         "properties": {
           "name": {
             "anyOf": [
@@ -2162,6 +2162,22 @@
             ],
             "default": null,
             "description": "Change detection hash generation configuration."
+          },
+          "additional_keys": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/$defs/GeneratedKey"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Named map of additional generated keys, such as fact foreign-key hashes. An entry's output column is its ``name``, else its map key; ``columns`` defaults to ``business_key``.",
+            "title": "Additional Keys"
           }
         },
         "title": "KeyConfig",

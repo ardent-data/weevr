@@ -15,7 +15,7 @@ class GeneratedKey(FrozenBase):
     """A key column the engine derives from input columns.
 
     One model serves every declaration site: a thread's ``keys.surrogate_key``,
-    a dimension's ``surrogate_key``, and the entries of a dimension's
+    a dimension's ``surrogate_key``, and the entries of either block's
     ``additional_keys`` map. The site fills what is left unset: ``columns`` defaults to the business
     key, and an ``additional_keys`` entry's ``name`` defaults to its map key.
 
@@ -113,6 +113,35 @@ def fill_generated_key(
     return {**entry, **fills}
 
 
+def fill_key_block(data: Any) -> Any:
+    """Fill the generated keys of a raw key block (thread ``keys`` or ``dimension``).
+
+    The surrogate key and every ``additional_keys`` entry get their columns from
+    the block's business key when unset; entries get their map key as name.
+
+    Args:
+        data: The block before validation.
+
+    Returns:
+        The block with its generated keys filled; non-mappings pass through.
+    """
+    if not isinstance(data, dict):
+        return data
+    business_key = data.get("business_key")
+    filled = dict(data)
+    if data.get("surrogate_key") is not None:
+        filled["surrogate_key"] = fill_generated_key(
+            data["surrogate_key"], business_key=business_key
+        )
+    additional = data.get("additional_keys")
+    if isinstance(additional, dict):
+        filled["additional_keys"] = {
+            key: fill_generated_key(entry, name=str(key), business_key=business_key)
+            for key, entry in additional.items()
+        }
+    return filled
+
+
 def check_generated_key(key: GeneratedKey, path: str) -> None:
     """Raise the coded error for a generated key its declaring block left incomplete.
 
@@ -134,6 +163,27 @@ def check_generated_key(key: GeneratedKey, path: str) -> None:
         )
     if not key.columns:
         raise rule_error("C401", f"{path}.columns must contain at least one column")
+
+
+def check_output_names(outputs: list[tuple[str, str]]) -> None:
+    """Raise ``C442`` when two generated columns share an output name.
+
+    Args:
+        outputs: ``(declaration path, output column)`` pairs for every column the
+            block generates — surrogate key, additional keys, change-detection hashes.
+
+    Raises:
+        PydanticCustomError: ``C442`` naming both declarations.
+    """
+    seen: dict[str, str] = {}
+    for path, column in outputs:
+        if column in seen:
+            raise rule_error(
+                "C442",
+                f"{path} and {seen[column]} both generate column '{column}'",
+                hint="give each generated key and hash its own output name",
+            )
+        seen[column] = path
 
 
 class ChangeDetectionConfig(FrozenBase):
@@ -189,23 +239,32 @@ class KeyConfig(FrozenBase):
         default=None,
         description="Change detection hash generation configuration.",
     )
+    additional_keys: dict[str, GeneratedKey] | None = Field(
+        default=None,
+        description=(
+            "Named map of additional generated keys, such as fact foreign-key hashes. An "
+            "entry's output column is its ``name``, else its map key; ``columns`` defaults "
+            "to ``business_key``."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
     def _fill_generated_keys(cls, data: Any) -> Any:
-        """Default the surrogate key's columns to the business key."""
-        if isinstance(data, dict) and data.get("surrogate_key") is not None:
-            data = {
-                **data,
-                "surrogate_key": fill_generated_key(
-                    data["surrogate_key"], business_key=data.get("business_key")
-                ),
-            }
-        return data
+        """Default key names to their map keys and key columns to the business key."""
+        return fill_key_block(data)
 
     @model_validator(mode="after")
     def _check_generated_keys(self) -> "KeyConfig":
-        """Reject a surrogate key without a name or without inputs."""
+        """Reject incomplete generated keys and output names used twice."""
+        outputs: list[tuple[str, str]] = []
         if self.surrogate_key is not None:
             check_generated_key(self.surrogate_key, "surrogate_key")
+            outputs.append(("surrogate_key", self.surrogate_key.output_column))
+        if self.change_detection is not None:
+            outputs.append(("change_detection", self.change_detection.name))
+        for key, entry in (self.additional_keys or {}).items():
+            check_generated_key(entry, f"additional_keys.{key}")
+            outputs.append((f"additional_keys.{key}", entry.output_column))
+        check_output_names(outputs)
         return self

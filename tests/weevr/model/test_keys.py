@@ -211,6 +211,35 @@ class TestKeyConfigGeneratedKeyDefaults:
         assert KeyConfig.model_validate(k.model_dump()) == k
 
 
+class TestKeyConfigAdditionalKeys:
+    """A thread declares any number of additional generated keys."""
+
+    def test_additional_keys_load_with_map_key_names(self):
+        """Each entry outputs to its map key and hashes its own columns."""
+        k = KeyConfig(
+            business_key=["order_id"],
+            surrogate_key={"name": "order_sk"},  # type: ignore[arg-type]
+            additional_keys={  # type: ignore[arg-type]
+                "customer_fk": {"columns": ["customer_nbr", "org"]},
+                "product_fk": {"columns": ["sku"], "algorithm": "md5"},
+            },
+        )
+        assert k.additional_keys is not None
+        assert k.additional_keys["customer_fk"].name == "customer_fk"
+        assert k.additional_keys["customer_fk"].columns == ["customer_nbr", "org"]
+        assert k.additional_keys["product_fk"].algorithm == "md5"
+
+    def test_additional_key_columns_default_to_business_key(self):
+        """An entry without columns hashes the business key."""
+        k = KeyConfig(business_key=["id"], additional_keys={"durable": {}})  # type: ignore[arg-type]
+        assert k.additional_keys is not None
+        assert k.additional_keys["durable"].columns == ["id"]
+
+    def test_additional_keys_default_none(self):
+        """additional_keys is unset by default."""
+        assert KeyConfig().additional_keys is None
+
+
 def test_thread_schema_defines_generated_key_once() -> None:
     """Every key declaration site references the one GeneratedKey definition."""
     import json
@@ -223,4 +252,4 @@ def test_thread_schema_defines_generated_key_once() -> None:
     assert not {"SurrogateKeyConfig", "DimensionSurrogateKeyConfig", "AdditionalKeyConfig"} & set(
         defs
     )
-    assert json.dumps(schema).count('"#/$defs/GeneratedKey"') >= 3
+    assert json.dumps(schema).count('"#/$defs/GeneratedKey"') >= 4

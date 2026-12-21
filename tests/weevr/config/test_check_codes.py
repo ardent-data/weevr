@@ -158,6 +158,12 @@ class TestDimensionCodes:
     def _config(**extra: Any) -> dict[str, Any]:
         return {"target": {"dimension": {}}, **extra}
 
+    def test_thread_additional_keys_belong_in_the_dimension_block(self) -> None:
+        config = self._config(keys={"additional_keys": {"fk": {"columns": ["id"]}}})
+        diags = dimension_override_diagnostics(config)
+        assert _codes(diags) == ["C487"]
+        assert [d.resolved_path for d in diags] == ["/keys/additional_keys"]
+
     def test_each_forbidden_field_is_its_own_diagnostic(self) -> None:
         config = self._config(
             write={"match_keys": ["id"], "on_match": "update", "mode": "merge"},

@@ -84,6 +84,7 @@
         "exports": null,
         "failure": null,
         "keys": {
+          "additional_keys": null,
           "business_key": [
             "customer_id"
           ],
@@ -202,6 +203,7 @@
         "exports": null,
         "failure": null,
         "keys": {
+          "additional_keys": null,
           "business_key": [
             "product_id"
           ],
