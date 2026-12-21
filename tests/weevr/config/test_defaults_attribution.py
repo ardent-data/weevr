@@ -212,3 +212,21 @@ def test_a_missing_value_keeps_the_fallback(tmp_path: Path) -> None:
     original = _fallback("/target/mode")
 
     assert attribute_to_defaults([original], [tier], {"target": {}}) == [original]
+
+
+def test_two_threads_inheriting_one_bad_default_report_it_once(tmp_path: Path) -> None:
+    write_project(tmp_path)
+    write_named(tmp_path, "a.thread", thread_body("out.a"))
+    write_named(tmp_path, "b.thread", thread_body("out.b"))
+    weave = write_named(
+        tmp_path,
+        "w.weave",
+        weave_body([{"ref": "a.thread"}, {"ref": "b.thread"}], defaults=LOADED_AT),
+    )
+    loom = write_named(tmp_path, "l.loom", loom_body([{"ref": "w.weave"}]))
+
+    for root in (weave, loom):
+        found = with_code(load_failure(root).diagnostics, "C102")
+        assert [(d.file, d.pointer) for d in found] == [
+            (str(weave), "/defaults/target/audit_columns/loaded_at")
+        ]

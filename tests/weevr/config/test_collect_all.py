@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -250,3 +251,28 @@ class TestRaiseOrRecord:
             warnings = raise_or_record(self._found(strict=True))
         assert [d.code for d in warnings] == ["P123"]
         assert [d.code for error in errors for d in error.diagnostics] == ["P120"]
+
+
+def _inherited(message: str = "bad value", node: str = "a") -> ConfigError:
+    found = diagnostic(
+        "C102",
+        message,
+        file="weevr.yaml",
+        pointer="/defaults/target/mode",
+        line=3,
+        column=5,
+        resolved_path="/target/mode",
+    )
+    return ConfigError(message, diagnostics=[replace(found, node=node)])
+
+
+def test_combine_reports_one_declaration_once_however_many_threads_inherit_it() -> None:
+    combined = combine([_inherited(node="a"), _inherited(node="b")])
+
+    assert len(combined.diagnostics) == 1
+
+
+def test_combine_keeps_distinct_problems_at_the_same_place() -> None:
+    combined = combine([_inherited("one problem"), _inherited("another problem")])
+
+    assert len(combined.diagnostics) == 2
