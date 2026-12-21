@@ -17,7 +17,7 @@ from typing import Any, NamedTuple
 
 from pydantic import TypeAdapter, ValidationError
 
-from weevr.config.attribution import attribute_errors
+from weevr.config.attribution import attribute_errors, attribute_to_defaults
 from weevr.config.collect import collecting, diagnostics_of, errors_recorded, raise_or_record
 from weevr.config.connection_bindings import AuthoredIndex, connection_bindings
 from weevr.config.connection_references import (
@@ -118,6 +118,8 @@ class ResolvedConfig:
             materializes; ``None`` when it declares none.
         declarations: Where each registry entry and ``defaults:`` key the
             config sees is declared, the project's included.
+        tiers: For a thread, the cascade tiers it was cascaded under,
+            outermost first; empty otherwise.
     """
 
     location: ConfigSource
@@ -134,6 +136,7 @@ class ResolvedConfig:
     project_connections: dict[str, OneLakeConnection] | None = None
     project_telemetry: TelemetryConfig | None = None
     declarations: Mapping[str, Mapping[str, RegistryDeclaration]] = field(default_factory=dict)
+    tiers: tuple[CascadeTier, ...] = ()
 
 
 def resolve_project_root(
@@ -289,7 +292,7 @@ def resolve_config(
     declarations = _record_declarations(
         config_type, data, children, str(location), project_declarations
     )
-    data = _apply_cascade(config_type, data, children, project_tier)
+    data, tiers = _apply_cascade(config_type, data, children, project_tier, str(location))
 
     if config_type == "thread":
         reject_foreach_in_with(data)
@@ -340,6 +343,7 @@ def resolve_config(
         project_connections=project_connections,
         project_telemetry=project_telemetry,
         declarations=declarations,
+        tiers=tiers,
     )
 
 
@@ -379,7 +383,12 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
             lookup_warnings,
             standalone=True,
         )
-    model = hydrate_model(resolved.data, resolved.config_type, resolved.location)
+    try:
+        model = hydrate_model(resolved.data, resolved.config_type, resolved.location)
+    except ModelValidationError as exc:
+        if resolved.tiers:
+            exc.diagnostics = attribute_to_defaults(exc.diagnostics, resolved.tiers, resolved.data)
+        raise
     root = resolved.project_root
     if isinstance(model, Thread):
         bind_thread_warp(model, resolved.location, root)
@@ -872,6 +881,7 @@ def _project_layers(
             defaults=blocks.get("defaults"),
             audit_templates=blocks.get("audit_templates"),
             connections=blocks.get("connections"),
+            file=file,
         )
     lookups = _project_block(blocks, "lookups", _LOOKUPS, file)
     column_sets = _project_block(blocks, "column_sets", _COLUMN_SETS, file)
@@ -909,13 +919,17 @@ def _project_block[V](
         ) from exc
 
 
-def _tier(level: str, data: dict[str, Any]) -> CascadeTier:
-    """The cascade tier a loom's or weave's resolved dict contributes."""
+def _tier(
+    level: str, data: dict[str, Any], file: str | None = None, at: tuple[str | int, ...] = ()
+) -> CascadeTier:
+    """The cascade tier a loom's or weave's resolved dict contributes, written at ``file``."""
     return CascadeTier(
         level,
         defaults=data.get("defaults"),
         audit_templates=data.get("audit_templates"),
         connections=data.get("connections"),
+        file=file,
+        at=at,
     )
 
 
@@ -966,16 +980,27 @@ def _apply_cascade(
     data: dict[str, Any],
     children: list[ResolvedChild],
     project_tier: CascadeTier | None = None,
-) -> dict[str, Any]:
+    file: str | None = None,
+) -> tuple[dict[str, Any], tuple[CascadeTier, ...]]:
     """Cascade project, loom and weave defaults and registries into each thread's dict.
 
     A referenced weave's ``defaults`` are checked under its own file, so a
     malformed block is reported there rather than against the loom. A
     standalone thread is cascaded under the project's tier alone, or under
-    none, so its own audit settings apply the same either way.
+    none, so its own audit settings apply the same either way. Each thread
+    keeps the tiers it was cascaded under (``ResolvedChild.tiers``), so a
+    problem with a value a tier supplied can be reported where it was written.
+
+    Args:
+        config_type: The loaded config's kind.
+        data: The loaded config's resolved dict.
+        children: Its resolved children.
+        project_tier: The project's tier, if any.
+        file: The loaded config's file.
 
     Returns:
-        ``data``, cascaded itself when it is a thread.
+        ``data`` (cascaded itself when it is a thread) and, for a thread, the
+        tiers it was cascaded under.
     """
     outer = [] if project_tier is None else [project_tier]
     if config_type == "loom":
@@ -983,18 +1008,21 @@ def _apply_cascade(
             if weave.source_path is not None:
                 with attribute_errors(weave.source_path):
                     check_defaults_shape(weave.data.get("defaults"), "weave")
-            tiers = [*outer, _tier("loom", data), _tier("weave", weave.data)]
+            weave_tier = _tier("weave", weave.data, weave.source_path or file, weave.at)
+            tiers = (*outer, _tier("loom", data, file), weave_tier)
             for thread in weave.children:
                 thread.data = apply_tiers(tiers, thread.data)
+                thread.tiers = tiers
 
     elif config_type == "weave":
-        tiers = [*outer, _tier("weave", data)]
+        tiers = (*outer, _tier("weave", data, file))
         for thread in children:
             thread.data = apply_tiers(tiers, thread.data)
+            thread.tiers = tiers
 
     elif config_type == "thread":
-        return apply_tiers(outer, data)
-    return data
+        return apply_tiers(outer, data), tuple(outer)
+    return data, ()
 
 
 def check_dimension_overrides(

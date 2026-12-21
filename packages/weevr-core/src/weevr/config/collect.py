@@ -144,7 +144,9 @@ def combine(errors: Sequence[ConfigError]) -> ConfigError:
     A single error is returned unchanged. Otherwise the result has the class
     of the error behind the first diagnostic (by file, then position), so an
     ``except`` for that class still catches it, and its diagnostics are
-    every error's, in that order.
+    every error's, in that order. A problem several errors report alike (one
+    bad value in a ``defaults:`` block that several threads inherit) is kept
+    once: see :func:`_once`.
 
     Args:
         errors: The errors, in the order they were found.
@@ -154,7 +156,7 @@ def combine(errors: Sequence[ConfigError]) -> ConfigError:
     """
     if len(errors) == 1:
         return errors[0]
-    owned = [(d, error) for error in errors for d in diagnostics_of([error])]
+    owned = _once([(d, error) for error in errors for d in diagnostics_of([error])])
     owned.sort(key=lambda pair: _position(pair[0]))
     first = owned[0][1] if owned else errors[0]
     message = f"{len(errors)} config problems: " + "; ".join(e.message for e in errors)
@@ -164,6 +166,26 @@ def combine(errors: Sequence[ConfigError]) -> ConfigError:
         file_path=first.file_path,
         diagnostics=[d for d, _ in owned],
     )
+
+
+def _once(
+    owned: list[tuple[Diagnostic, ConfigError]],
+) -> list[tuple[Diagnostic, ConfigError]]:
+    """Drop diagnostics that repeat an earlier one, keeping the first.
+
+    Two diagnostics are the same problem when their code, file, pointer, line,
+    column and message all match. ``node`` and ``resolved_path`` are left out
+    on purpose: threads inheriting one bad default differ only there.
+    """
+    seen: set[tuple[object, ...]] = set()
+    kept: list[tuple[Diagnostic, ConfigError]] = []
+    for d, error in owned:
+        key = (d.code, d.file, d.pointer, d.line, d.column, d.message)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append((d, error))
+    return kept
 
 
 def diagnostics_of(errors: Sequence[ConfigError]) -> list[Diagnostic]:

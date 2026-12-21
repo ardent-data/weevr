@@ -43,9 +43,12 @@ class Diagnostic:
         column: 1-based column in ``file``, when known.
         resolved_path: JSON pointer into the resolved document, after
             variables, references and the cascade.
-        location_fallback: ``True`` when the value came from elsewhere (a
-            cascade or a parameter) and ``file``/``pointer`` name the config
-            that received it rather than the one that declared it.
+        location_fallback: ``True`` when ``file``/``pointer`` can't name
+            where the value was written: it came from a parameter or a
+            ``${…}`` reference, or from a block several cascade tiers merged,
+            and they name the config that received it or the reference. A
+            value one ``defaults:`` block supplied is named where that block
+            wrote it.
         node: Path of the loom, weave and thread the problem belongs to.
         step_index: Index of the pipeline step, when the problem is in one.
         step_type: Type of that step.

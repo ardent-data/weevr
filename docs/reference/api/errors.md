@@ -17,9 +17,12 @@ record itself is in the [Diagnostics API](diagnostics.md).
 Each diagnostic names where the problem is: the authored `file`, a JSON
 `pointer` into it, and the `line` and `column`, plus `resolved_path` into
 the resolved document. `expected` lists allowed keys or values when they
-are known, and `hint` says what to change. `location_fallback` is `True`
-when the value came from elsewhere (a weave or loom default, or a
-parameter), so `file` and `pointer` name the config that received it.
+are known, and `hint` says what to change. A value inherited from a
+`defaults:` block is reported in the file that declared it.
+`location_fallback` is `True` when `file` and `pointer` can't name where
+the value was written: a value from a parameter or a `${…}` reference,
+or a block several tiers merged, where they name the config that received
+it or the reference.
 
 One load reports every problem in the project together. The exception
 has the class of its first problem, so existing `except` clauses keep

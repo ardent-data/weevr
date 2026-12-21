@@ -1,12 +1,28 @@
-"""Attach the source file to config errors raised while loading it."""
+"""Attach the right source file to config errors raised while loading.
 
-from collections.abc import Iterator
+Errors raised while loading a file name that file; a problem with a value a ``defaults:``
+block supplied names the file and position that block wrote it at.
+"""
+
+import copy
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
+from typing import Any
 
 from weevr.config.collect import recorded
+from weevr.config.inheritance import CascadeTier
 from weevr.config.sources import ConfigSource
-from weevr.diagnostics.positions import Segments, fill_lines, json_pointer, parse_pointer
+from weevr.diagnostics import Diagnostic
+from weevr.diagnostics.positions import (
+    ABSENT,
+    Segments,
+    fill_lines,
+    json_pointer,
+    parse_pointer,
+    read_position_map,
+    value_at,
+)
 from weevr.errors.exceptions import ConfigError
 
 
@@ -55,3 +71,95 @@ def _attribute(exc: ConfigError, file: str, at: Segments) -> None:
         ]
     exc.locate(file)
     exc.diagnostics = fill_lines(exc.diagnostics, file)
+
+
+# A value ``defaults.naming`` supplies lands in the thread's target (``_cascade_naming``);
+# every other ``defaults:`` key lands at the same path in the thread.
+_DEFAULTS_ALIASES: dict[tuple[str, ...], tuple[str, ...]] = {("target", "naming"): ("naming",)}
+
+
+def _defaults_path(path: Segments) -> Segments:
+    """The path under a tier's ``defaults:`` that supplies the thread's ``path``."""
+    for thread_prefix, defaults_prefix in _DEFAULTS_ALIASES.items():
+        if tuple(path[: len(thread_prefix)]) == thread_prefix:
+            return defaults_prefix + tuple(path[len(thread_prefix) :])
+    return tuple(path)
+
+
+def defaults_snapshot(tiers: Sequence[CascadeTier], data: dict[str, Any]) -> dict[str, Any]:
+    """Copy the parts of a thread's dict a ``defaults:`` tier could have supplied.
+
+    Only the top-level keys some tier's ``defaults:`` sets are copied (``target`` too when
+    a tier sets ``naming``, which lands there), so a thread that validates costs little.
+    Taken before hydration mutates the dict (joining source paths), for
+    :func:`attribute_to_defaults` to compare against.
+
+    Args:
+        tiers: The tiers the thread was cascaded under.
+        data: The thread's cascaded dict.
+
+    Returns:
+        Deep copies of those keys' values.
+    """
+    keys: set[str] = set()
+    for tier in tiers:
+        for key in tier.defaults or {}:
+            keys.add("target" if key == "naming" else key)
+    return {key: copy.deepcopy(data[key]) for key in keys if key in data}
+
+
+def attribute_to_defaults(
+    diagnostics: Sequence[Diagnostic], tiers: Sequence[CascadeTier], received: Any
+) -> list[Diagnostic]:
+    """Report problems with values a ``defaults:`` block supplied where that block wrote them.
+
+    A diagnostic placed in the receiving thread's file at a value the file doesn't hold
+    (``location_fallback``) is re-pointed at the nearest tier whose ``defaults:`` holds the
+    same value at that path: that tier's file, ``/defaults/<path>`` under the tier's
+    position, and the line there. The value must be equal to what the thread received, so
+    a value the thread wrote, a block merged across tiers, a missing key, or a value from a
+    param keeps its place. A ``${…}`` reference inside the ``defaults:`` block is named at
+    its declaration and stays flagged, as any substituted value is.
+
+    Args:
+        diagnostics: Diagnostics placed in the thread's file.
+        tiers: The tiers the thread was cascaded under, outermost first.
+        received: The thread's resolved dict, as validated.
+
+    Returns:
+        The diagnostics, re-pointed where a tier supplied the value.
+    """
+    return [_attribute_one(d, tiers, received) for d in diagnostics]
+
+
+def _attribute_one(d: Diagnostic, tiers: Sequence[CascadeTier], received: Any) -> Diagnostic:
+    if not d.location_fallback or d.resolved_path is None:
+        return d
+    path = parse_pointer(d.resolved_path)
+    value = value_at(received, path)
+    if value is ABSENT:
+        return d
+    for tier in reversed(tiers):
+        supplied = value_at(tier.defaults, _defaults_path(path))
+        if supplied is ABSENT:
+            continue
+        if tier.file is None or supplied != value:
+            # The nearest tier setting this path didn't supply what the thread holds.
+            return d
+        segments = (*tier.at, "defaults", *_defaults_path(path))
+        pointer = json_pointer(segments)
+        positions = read_position_map(tier.file)
+        line = column = None
+        fallback = False
+        if positions is not None:
+            line, column = positions.positions.get(pointer, (None, None))
+            fallback = pointer in positions.substituted
+        return replace(
+            d,
+            file=tier.file,
+            pointer=pointer,
+            line=line,
+            column=column,
+            location_fallback=fallback,
+        )
+    return d
