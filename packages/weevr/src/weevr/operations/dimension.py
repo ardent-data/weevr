@@ -790,12 +790,11 @@ def _apply_not_matched_by_source(
         # sha256 algorithm (seeds store system-member SKs as "-1"/"-2" there),
         # and a bare `string_col != -1` null-compares in Spark, silently
         # protecting every row. Casting the column covers integer SK columns
-        # identically. A NULL SK would also null-compare and be protected —
-        # safe only because engine-generated SKs are never null
-        # (hashing._build_concat_expr coalesces nulls before hashing).
+        # identically. The comparison is null-safe: copy and concat keys can
+        # be NULL, and a plain `!=` would protect a NULL-key row by accident.
         conditions.append(
             " AND ".join(
-                f"CAST(target.{quote_identifier(sk_col)} AS STRING) != '{v}'"
+                f"NOT (CAST(target.{quote_identifier(sk_col)} AS STRING) <=> '{v}')"
                 for v in system_member_sks
             )
         )

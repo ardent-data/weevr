@@ -2836,3 +2836,42 @@ class TestThreadPhaseContract:
         spans = [s for s in collector.get_spans() if s.name == "thread:unexpected"]
         assert len(spans) == 1
         assert spans[0].status == SpanStatus.ERROR
+
+
+@pytest.mark.spark
+class TestExistingSurrogateKey:
+    """A badly named key column is renamed, then declared with algorithm none."""
+
+    def test_rename_then_none_keeps_the_existing_key(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src = tmp_delta_path("none_sk_src")
+        tgt = tmp_delta_path("none_sk_tgt")
+        spark.createDataFrame(
+            [
+                {"cust": "C1", "CUSTKEY_X": 11, "name": "Alice"},
+                {"cust": "C2", "CUSTKEY_X": 22, "name": "Bob"},
+            ]
+        ).write.format("delta").save(src)
+        thread = Thread.model_validate(
+            {
+                "name": "none_sk",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [{"rename": {"columns": {"CUSTKEY_X": "customer_key"}}}],
+                "target": {
+                    "path": tgt,
+                    "dimension": {
+                        "business_key": ["cust"],
+                        "surrogate_key": {"name": "customer_key", "algorithm": "none"},
+                    },
+                },
+            }
+        )
+        assert execute_thread(spark, thread).status == "success"
+        second = execute_thread(spark, thread)
+        assert second.status == "success", second.error
+
+        rows = spark.read.format("delta").load(tgt).orderBy("cust").collect()
+        assert [(r["cust"], r["customer_key"]) for r in rows] == [("C1", 11), ("C2", 22)]
+        assert "CUSTKEY_X" not in rows[0].asDict()

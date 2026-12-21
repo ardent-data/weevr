@@ -361,6 +361,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A generated key has the wrong number of input columns for its strategy: copy takes "
         "exactly one, concat at least two.",
     ),
+    _config(
+        "C447",
+        "key-strategy-placement",
+        "A generated key uses a strategy its declaration site does not allow: none is only for "
+        "a dimension surrogate_key.",
+    ),
     # C480–C499 — load-time cross-field checks (config/validation.py)
     _config(
         "C480",

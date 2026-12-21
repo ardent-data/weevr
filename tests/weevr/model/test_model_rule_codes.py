@@ -404,6 +404,30 @@ WARP_CASES = [
 KEY_CASES = [
     (
         KeyConfig,
+        {"business_key": ["id"], "surrogate_key": {"name": "sk", "algorithm": "none"}},
+        "C447",
+        "",
+    ),
+    (
+        DimensionConfig,
+        _dim(additional_keys={"k": {"algorithm": "none"}}),
+        "C447",
+        "",
+    ),
+    (
+        DimensionConfig,
+        _dim(surrogate_key={"name": "sk", "algorithm": "none", "columns": ["id"]}),
+        "C404",
+        "",
+    ),
+    (
+        DimensionConfig,
+        _dim(surrogate_key={"name": "sk", "algorithm": "none"}, seed_system_members=True),
+        "C402",
+        "",
+    ),
+    (
+        KeyConfig,
         {"business_key": ["a", "b"], "surrogate_key": {"name": "sk", "algorithm": "copy"}},
         "C446",
         "",
@@ -511,7 +535,7 @@ def test_excel_source_type_carries_a_hint() -> None:
 
 def test_every_code_this_area_uses_is_exercised() -> None:
     covered = {case[2] for case in ALL_CASES}
-    own = {f"C{n}" for n in range(440, 447)} | {"R101"}
+    own = {f"C{n}" for n in range(440, 448)} | {"R101"}
     shared = {"C103", "C105", "C401", "C402", "C403", "C404", "C406"}
     assert covered == own | shared
     assert covered <= set(REGISTRY)

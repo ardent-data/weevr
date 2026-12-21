@@ -276,6 +276,20 @@ class TestCopyStrategy:
         assert _codes(exc) == ["C446"]
 
 
+class TestNoneStrategyOnThreads:
+    """``none`` is not allowed anywhere on a thread's keys block."""
+
+    def test_thread_surrogate_key_none_is_c447(self):
+        with pytest.raises(ValidationError) as exc:
+            KeyConfig(business_key=["id"], surrogate_key={"name": "sk", "algorithm": "none"})  # type: ignore[arg-type]
+        assert _codes(exc) == ["C447"]
+
+    def test_thread_additional_key_none_is_c447(self):
+        with pytest.raises(ValidationError) as exc:
+            KeyConfig(business_key=["id"], additional_keys={"k": {"algorithm": "none"}})  # type: ignore[arg-type]
+        assert _codes(exc) == ["C447"]
+
+
 def test_thread_schema_defines_generated_key_once() -> None:
     """Every key declaration site references the one GeneratedKey definition."""
     import json

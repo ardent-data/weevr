@@ -1948,3 +1948,92 @@ class TestCopySurrogateKey:
         assert rerun.rows_inserted == 0
         seeds = build_system_member_rows(dim, target)
         assert sorted(r["date_sk"] for r in seeds) == [-2, -1]
+
+
+@pytest.mark.spark
+class TestNoneSurrogateKey:
+    """A surrogate key that already exists in the data is used as-is."""
+
+    def _dim(self) -> DimensionConfig:
+        return DimensionConfig.model_validate(
+            {
+                "business_key": ["customer_id"],
+                "surrogate_key": {"name": "customer_key", "algorithm": "none"},
+                "track_history": True,
+                "change_detection": {"attrs": {"columns": ["name"], "on_change": "version"}},
+            }
+        )
+
+    def test_existing_key_passes_through_versioning_and_delete(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_none_sk")
+        dim = self._dim()
+        builder = DimensionMergeBuilder(
+            dim, write_overrides=_write_overrides(on_no_match_source="delete")
+        )
+        first = [
+            {"customer_id": "C1", "customer_key": 101, "name": "Alice"},
+            {"customer_id": "C2", "customer_key": 202, "name": "Bob"},
+        ]
+        source = _prepare_source(spark, first, dim)
+        assert "customer_key" in source.columns
+        assert [r["customer_key"] for r in source.orderBy("customer_id").collect()] == [101, 202]
+        execute_dimension_merge(spark, source, builder, path, "2026-01-01")
+
+        changed = [{"customer_id": "C1", "customer_key": 101, "name": "Alicia"}]
+        execute_dimension_merge(
+            spark, _prepare_source(spark, changed, dim, "2026-01-02"), builder, path, "2026-01-02"
+        )
+
+        target = spark.read.format("delta").load(path)
+        current = {
+            (r["customer_id"], r["customer_key"], r["name"])
+            for r in target.collect()
+            if r["_is_current"]
+        }
+        assert current == {("C1", 101, "Alicia")}
+        history = {(r["customer_id"], r["customer_key"]) for r in target.collect()}
+        assert history == {("C1", 101)}
+
+    def test_missing_existing_key_column_is_e125(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame([{"customer_id": "C1", "name": "Alice"}])
+        with pytest.raises(ExecutionError) as exc_info:
+            compute_dimension_keys(df, self._dim())
+        assert [d.code for d in exc_info.value.diagnostics] == ["E125"]
+
+
+@pytest.mark.spark
+class TestSystemMemberGuardWithNullKeys:
+    """The delete guard protects system members only, never a row whose key is NULL."""
+
+    def test_null_key_row_is_deleted_and_sentinel_survives(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_null_sk_guard")
+        dim = DimensionConfig.model_validate(
+            {
+                "business_key": ["customer_id"],
+                "surrogate_key": {"name": "_sk", "columns": ["legacy_code"], "algorithm": "copy"},
+                "seed_system_members": True,
+                "system_members": [{"sk": -1, "code": "UNKNOWN", "label": "Unknown"}],
+            }
+        )
+        builder = DimensionMergeBuilder(
+            dim, write_overrides=_write_overrides(on_no_match_source="delete")
+        )
+        schema = "customer_id STRING, legacy_code STRING, name STRING"
+        first = spark.createDataFrame([("C1", None, "Alice"), ("C2", "X2", "Bob")], schema)
+        first = builder.inject_scd_columns(compute_dimension_keys(first, dim), "2026-01-01")
+        execute_dimension_merge(spark, first, builder, path, "2026-01-01")
+
+        sentinel = spark.createDataFrame([("__unknown__", "-1", "Unknown")], schema)
+        sentinel = builder.inject_scd_columns(compute_dimension_keys(sentinel, dim), "2026-01-01")
+        sentinel.write.format("delta").mode("append").save(path)
+
+        later = spark.createDataFrame([("C9", "X9", "Nadia")], schema)
+        later = builder.inject_scd_columns(compute_dimension_keys(later, dim), "2026-01-02")
+        execute_dimension_merge(spark, later, builder, path, "2026-01-02")
+
+        remaining = {r["customer_id"] for r in spark.read.format("delta").load(path).collect()}
+        assert remaining == {"__unknown__", "C9"}

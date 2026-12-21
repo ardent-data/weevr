@@ -297,7 +297,14 @@ class DimensionConfig(FrozenBase):
         The set covers the surrogate key, every additional key and every change
         detection group that produces a hash column.
         """
-        check_generated_key(self.surrogate_key, "surrogate_key")
+        check_generated_key(self.surrogate_key, "surrogate_key", allow_none=True)
+        if self.surrogate_key.algorithm == "none" and self.seed_system_members:
+            raise rule_error(
+                "C402",
+                "surrogate_key algorithm none can't be combined with seed_system_members: the "
+                "key column belongs to the data, so the engine won't seed sentinel keys into it",
+                hint="set seed_system_members: false, or seed the members through target.seed",
+            )
         outputs: list[tuple[str, str]] = [("surrogate_key", self.surrogate_key.output_column)]
         for key, group in (self.change_detection or {}).items():
             if group.on_change == "static" and group.name is None and group.algorithm is None:

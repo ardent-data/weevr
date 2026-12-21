@@ -10,9 +10,9 @@ from weevr.model.base import FrozenBase
 HashAlgorithm = Literal["xxhash64", "sha1", "sha256", "sha384", "sha512", "md5", "crc32", "murmur3"]
 """The hash algorithms a generated key or change-detection hash can use."""
 
-KeyStrategy = Literal[HashAlgorithm, "copy"]
-"""How a generated key's value is derived: a hash algorithm, or ``copy`` (one column's
-value, unchanged)."""
+KeyStrategy = Literal[HashAlgorithm, "copy", "none"]
+"""How a generated key's value is derived: a hash algorithm, ``copy`` (one column's
+value, unchanged), or ``none`` (a dimension surrogate key already in the data)."""
 
 
 class GeneratedKey(FrozenBase):
@@ -32,7 +32,9 @@ class GeneratedKey(FrozenBase):
             different results across Spark major versions — neither is
             recommended for high-cardinality keys. ``copy`` takes exactly one
             column and passes its value through unchanged (the source column
-            stays).
+            stays). ``none`` (dimension surrogate key only) derives nothing:
+            ``name`` points at a key column the data already has, and
+            ``columns`` is not allowed.
         columns: Input columns. Defaults to the declaring block's business key.
         output: Controls the output type for integer-returning algorithms
             (xxhash64, crc32, murmur3) and for ``copy``. ``native`` preserves
@@ -50,10 +52,11 @@ class GeneratedKey(FrozenBase):
     algorithm: KeyStrategy = Field(
         default="sha256",
         description=(
-            "Derivation strategy: a hash algorithm, or ``copy`` (exactly one column, its "
-            "value passed through unchanged). ``crc32`` has a small 32-bit output space with "
-            "higher collision risk. ``murmur3`` (Spark's ``hash()``) may produce different "
-            "results across Spark major versions."
+            "Derivation strategy: a hash algorithm; ``copy`` (exactly one column, its value "
+            "passed through unchanged); or ``none`` (dimension surrogate key only: the key "
+            "column already exists in the data, and ``columns`` is not allowed). ``crc32`` "
+            "has a small 32-bit output space with higher collision risk. ``murmur3`` "
+            "(Spark's ``hash()``) may produce different results across Spark major versions."
         ),
     )
     columns: list[str] | None = Field(
@@ -112,7 +115,13 @@ def fill_generated_key(
         return entry
     if name is not None and current.get("name") is None:
         fills["name"] = name
-    if current.get("columns") is None and isinstance(business_key, list) and business_key:
+    derives = current.get("algorithm") != "none"  # a none key reads no columns
+    if (
+        derives
+        and current.get("columns") is None
+        and isinstance(business_key, list)
+        and business_key
+    ):
         fills["columns"] = list(business_key)
     if not fills:
         return entry
@@ -150,20 +159,38 @@ def fill_key_block(data: Any) -> Any:
     return filled
 
 
-def check_generated_key(key: GeneratedKey, path: str) -> None:
+def check_generated_key(key: GeneratedKey, path: str, *, allow_none: bool = False) -> None:
     """Raise the coded error for a generated key its declaring block left incomplete.
 
     Args:
         key: The filled key.
         path: Where the key is declared, for the message (e.g. ``surrogate_key``).
+        allow_none: Whether this site may declare ``algorithm: none`` (only a
+            dimension's surrogate key may).
 
     Raises:
-        PydanticCustomError: ``C101`` without a name, ``C403`` without inputs,
-            ``C401`` for an empty ``columns`` list, ``C446`` for a column count
-            its strategy can't take.
+        PydanticCustomError: ``C101`` without a name, ``C447`` for ``none``
+            where it isn't allowed, ``C404`` for ``columns`` on a ``none`` key,
+            ``C403`` without inputs, ``C401`` for an empty ``columns`` list,
+            ``C446`` for a column count its strategy can't take.
     """
     if key.name is None:
         raise rule_error("C101", f"{path}.name is required")
+    if key.algorithm == "none":
+        if not allow_none:
+            raise rule_error(
+                "C447",
+                f"{path} uses algorithm none, which only a dimension surrogate_key can use",
+                hint="omit the entry instead; a key column the data already has needs no "
+                "declaration here",
+            )
+        if key.columns is not None:
+            raise rule_error(
+                "C404",
+                f"{path} uses algorithm none, which derives nothing and takes no columns",
+                hint="remove columns; name is the existing key column",
+            )
+        return
     if key.columns is None:
         raise rule_error(
             "C403",

@@ -81,6 +81,7 @@ def _compute_generated_key(df: DataFrame, key: GeneratedKey) -> DataFrame:
     are replaced with the sentinel string ``__NULL__`` first, so that
     null-containing keys produce a consistent, non-null hash. ``copy`` passes its
     one input column through unchanged (cast to string under ``output: string``).
+    ``none`` adds nothing: the key column must already be in ``df``.
 
     Args:
         df: Input DataFrame.
@@ -91,8 +92,12 @@ def _compute_generated_key(df: DataFrame, key: GeneratedKey) -> DataFrame:
         DataFrame with the key column appended.
 
     Raises:
-        ExecutionError: ``E125`` when an input column is missing.
+        ExecutionError: ``E125`` when an input column, or a ``none`` key's
+            existing column, is missing.
     """
+    if key.algorithm == "none":
+        _require_columns(df, [key.output_column], f"Existing key column of '{key.output_column}'")
+        return df
     _require_columns(df, key.input_columns, f"Input columns of key '{key.output_column}'")
     if key.algorithm == "copy":
         (source,) = key.input_columns

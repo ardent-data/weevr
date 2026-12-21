@@ -681,3 +681,46 @@ class TestDimensionGeneratedKeyDefaults:
             additional_keys={"durable": {}},  # type: ignore[arg-type]
         )
         assert DimensionConfig.model_validate(d.model_dump()) == d
+
+
+class TestNoneStrategy:
+    """``algorithm: none`` declares a dimension surrogate key that already exists."""
+
+    def test_none_surrogate_key_loads_without_columns(self):
+        """The key points at its existing column; no columns are filled in."""
+        d = DimensionConfig(
+            business_key=["date_id"],
+            surrogate_key={"name": "date_sk", "algorithm": "none"},  # type: ignore[arg-type]
+        )
+        assert d.surrogate_key.algorithm == "none"
+        assert d.surrogate_key.columns is None
+        assert d.surrogate_key.input_columns == []
+
+    def test_none_with_columns_is_c404(self):
+        """A none key derives nothing, so it takes no columns."""
+        with pytest.raises(ValidationError) as exc:
+            DimensionConfig(
+                business_key=["id"],
+                surrogate_key={"name": "sk", "algorithm": "none", "columns": ["id"]},  # type: ignore[arg-type]
+            )
+        assert _codes(exc) == ["C404"]
+
+    def test_none_as_additional_key_is_c447(self):
+        """Only a dimension surrogate key can be none."""
+        with pytest.raises(ValidationError) as exc:
+            DimensionConfig(
+                business_key=["id"],
+                surrogate_key={"name": "sk"},  # type: ignore[arg-type]
+                additional_keys={"k": {"algorithm": "none"}},  # type: ignore[arg-type]
+            )
+        assert _codes(exc) == ["C447"]
+
+    def test_none_with_seeded_system_members_is_c402(self):
+        """The engine never seeds sentinel rows into a key column it doesn't own."""
+        with pytest.raises(ValidationError) as exc:
+            DimensionConfig(
+                business_key=["id"],
+                surrogate_key={"name": "sk", "algorithm": "none"},  # type: ignore[arg-type]
+                seed_system_members=True,
+            )
+        assert _codes(exc) == ["C402"]

@@ -396,6 +396,13 @@ A key or reference names a column that is not declared.
 A generated key has the wrong number of input columns for its strategy: copy takes exactly one,
 concat at least two.
 
+### C447
+
+`key-strategy-placement` · error · stable
+
+A generated key uses a strategy its declaration site does not allow: none is only for a dimension
+surrogate_key.
+
 ### C480
 
 `cdc-requires-merge` · error · stable

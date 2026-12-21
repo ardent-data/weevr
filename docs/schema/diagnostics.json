@@ -582,6 +582,16 @@
       "docs_anchor": "c446"
     },
     {
+      "code": "C447",
+      "name": "key-strategy-placement",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A generated key uses a strategy its declaration site does not allow: none is only for a dimension surrogate_key.",
+      "docs_anchor": "c447"
+    },
+    {
       "code": "C480",
       "name": "cdc-requires-merge",
       "category": "config",
