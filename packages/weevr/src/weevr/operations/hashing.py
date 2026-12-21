@@ -5,6 +5,7 @@ import logging
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
+from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.dimension import ChangeDetectionGroupConfig, DimensionConfig
 from weevr.model.keys import ChangeDetectionConfig, GeneratedKey, KeyConfig
@@ -42,9 +43,7 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
     result = df
 
     if keys.business_key:
-        missing = set(keys.business_key) - set(df.columns)
-        if missing:
-            raise ExecutionError(f"Business key columns not found in DataFrame: {sorted(missing)}")
+        _require_columns(df, keys.business_key, "Business key columns")
 
     if keys.surrogate_key is not None:
         result = _compute_generated_key(result, keys.surrogate_key)
@@ -58,12 +57,30 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
     return result
 
 
-def _compute_generated_key(df: DataFrame, key: GeneratedKey) -> DataFrame:
-    """Add one generated key column derived by hashing the key's input columns.
+def _require_columns(df: DataFrame, columns: list[str], what: str) -> None:
+    """Raise ``E125`` when any of ``columns`` is absent from ``df``.
 
-    Null values in the input columns are replaced with the sentinel string
-    ``__NULL__`` before hashing, so that null-containing keys produce a
-    consistent, non-null hash rather than a null output.
+    Args:
+        df: The frame at the key step.
+        columns: Columns the key needs.
+        what: What the columns are, for the message.
+
+    Raises:
+        ExecutionError: With one ``E125`` diagnostic listing the missing columns.
+    """
+    missing = sorted(set(columns) - set(df.columns))
+    if missing:
+        message = f"{what} not found in DataFrame: {missing}"
+        raise ExecutionError(message, diagnostics=[diagnostic("E125", message, expected=missing)])
+
+
+def _compute_generated_key(df: DataFrame, key: GeneratedKey) -> DataFrame:
+    """Add one generated key column, derived by the key's strategy.
+
+    A hash strategy concatenates the input columns and hashes them; null values
+    are replaced with the sentinel string ``__NULL__`` first, so that
+    null-containing keys produce a consistent, non-null hash. ``copy`` passes its
+    one input column through unchanged (cast to string under ``output: string``).
 
     Args:
         df: Input DataFrame.
@@ -72,7 +89,17 @@ def _compute_generated_key(df: DataFrame, key: GeneratedKey) -> DataFrame:
 
     Returns:
         DataFrame with the key column appended.
+
+    Raises:
+        ExecutionError: ``E125`` when an input column is missing.
     """
+    _require_columns(df, key.input_columns, f"Input columns of key '{key.output_column}'")
+    if key.algorithm == "copy":
+        (source,) = key.input_columns
+        value = F.col(source)
+        if key.output == "string":
+            value = value.cast("string")
+        return df.withColumn(key.output_column, value)
     concat_expr = _build_concat_expr(key.input_columns)
     hash_col = _apply_hash(concat_expr, key.algorithm, key.output)
     return df.withColumn(key.output_column, hash_col)
@@ -183,9 +210,7 @@ def compute_dimension_keys(
     result = df
 
     # 1. Validate business key columns.
-    missing = set(dimension_config.business_key) - set(df.columns)
-    if missing:
-        raise ExecutionError(f"Business key columns not found in DataFrame: {sorted(missing)}")
+    _require_columns(df, dimension_config.business_key, "Business key columns")
 
     # 2. Compute the primary surrogate key.
     result = _compute_generated_key(result, dimension_config.surrogate_key)

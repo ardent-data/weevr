@@ -10,6 +10,10 @@ from weevr.model.base import FrozenBase
 HashAlgorithm = Literal["xxhash64", "sha1", "sha256", "sha384", "sha512", "md5", "crc32", "murmur3"]
 """The hash algorithms a generated key or change-detection hash can use."""
 
+KeyStrategy = Literal[HashAlgorithm, "copy"]
+"""How a generated key's value is derived: a hash algorithm, or ``copy`` (one column's
+value, unchanged)."""
+
 
 class GeneratedKey(FrozenBase):
     """A key column the engine derives from input columns.
@@ -22,14 +26,17 @@ class GeneratedKey(FrozenBase):
     Attributes:
         name: Output column name. Required for a surrogate key; an
             ``additional_keys`` entry without one is named by its map key.
-        algorithm: Hash algorithm to use. ``crc32`` has a small 32-bit output
-            space with higher collision risk. ``murmur3`` (Spark's ``hash()``)
-            may produce different results across Spark major versions. Neither
-            is recommended for high-cardinality key use cases.
+        algorithm: Derivation strategy. A hash algorithm hashes the input
+            columns; ``crc32`` has a small 32-bit output space with higher
+            collision risk, and ``murmur3`` (Spark's ``hash()``) may produce
+            different results across Spark major versions — neither is
+            recommended for high-cardinality keys. ``copy`` takes exactly one
+            column and passes its value through unchanged (the source column
+            stays).
         columns: Input columns. Defaults to the declaring block's business key.
         output: Controls the output type for integer-returning algorithms
-            (xxhash64, crc32, murmur3). ``native`` preserves the algorithm's
-            return type; ``string`` casts to StringType. Has no practical
+            (xxhash64, crc32, murmur3) and for ``copy``. ``native`` preserves
+            the value's type; ``string`` casts to StringType. Has no practical
             effect on sha*/md5 which already return hex strings.
     """
 
@@ -40,12 +47,13 @@ class GeneratedKey(FrozenBase):
             "without one is named by its map key."
         ),
     )
-    algorithm: HashAlgorithm = Field(
+    algorithm: KeyStrategy = Field(
         default="sha256",
         description=(
-            "Hash algorithm to use. ``crc32`` has a small 32-bit output space with higher "
-            "collision risk. ``murmur3`` (Spark's ``hash()``) may produce different results "
-            "across Spark major versions."
+            "Derivation strategy: a hash algorithm, or ``copy`` (exactly one column, its "
+            "value passed through unchanged). ``crc32`` has a small 32-bit output space with "
+            "higher collision risk. ``murmur3`` (Spark's ``hash()``) may produce different "
+            "results across Spark major versions."
         ),
     )
     columns: list[str] | None = Field(
@@ -56,8 +64,8 @@ class GeneratedKey(FrozenBase):
         default="native",
         description=(
             "Controls the output type for integer-returning algorithms (xxhash64, crc32, "
-            "murmur3). ``native`` preserves the algorithm's return type; ``string`` casts "
-            "to StringType."
+            "murmur3) and for ``copy``. ``native`` preserves the value's type; ``string`` "
+            "casts to StringType."
         ),
     )
 
@@ -151,7 +159,8 @@ def check_generated_key(key: GeneratedKey, path: str) -> None:
 
     Raises:
         PydanticCustomError: ``C101`` without a name, ``C403`` without inputs,
-            ``C401`` for an empty ``columns`` list.
+            ``C401`` for an empty ``columns`` list, ``C446`` for a column count
+            its strategy can't take.
     """
     if key.name is None:
         raise rule_error("C101", f"{path}.name is required")
@@ -163,6 +172,12 @@ def check_generated_key(key: GeneratedKey, path: str) -> None:
         )
     if not key.columns:
         raise rule_error("C401", f"{path}.columns must contain at least one column")
+    if key.algorithm == "copy" and len(key.columns) != 1:
+        raise rule_error(
+            "C446",
+            f"{path} uses copy, which takes exactly one column; got {len(key.columns)}",
+            hint="name the one column to copy, or choose a hash algorithm",
+        )
 
 
 def check_output_names(outputs: list[tuple[str, str]]) -> None:

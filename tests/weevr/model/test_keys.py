@@ -240,6 +240,42 @@ class TestKeyConfigAdditionalKeys:
         assert KeyConfig().additional_keys is None
 
 
+class TestCopyStrategy:
+    """``algorithm: copy`` adopts exactly one column's value."""
+
+    def test_copy_with_one_column_loads_at_every_site(self):
+        """Thread surrogate key, thread additional key and dimension sites accept copy."""
+        from weevr.model.dimension import DimensionConfig
+
+        k = KeyConfig(
+            business_key=["id"],
+            surrogate_key={"name": "sk", "algorithm": "copy"},  # type: ignore[arg-type]
+            additional_keys={"legacy_id": {"columns": ["crm_id"], "algorithm": "copy"}},  # type: ignore[arg-type]
+        )
+        assert k.surrogate_key is not None
+        assert k.surrogate_key.algorithm == "copy"
+        d = DimensionConfig(
+            business_key=["date_id"],
+            surrogate_key={"name": "date_sk", "algorithm": "copy"},  # type: ignore[arg-type]
+        )
+        assert d.surrogate_key.columns == ["date_id"]
+
+    def test_copy_with_two_columns_is_c446(self):
+        """copy takes exactly one column."""
+        with pytest.raises(ValidationError) as exc:
+            KeyConfig(
+                business_key=["id"],
+                surrogate_key={"name": "sk", "columns": ["a", "b"], "algorithm": "copy"},  # type: ignore[arg-type]
+            )
+        assert _codes(exc) == ["C446"]
+
+    def test_copy_defaulting_to_a_composite_business_key_is_c446(self):
+        """A defaulted two-column business key is two columns too."""
+        with pytest.raises(ValidationError) as exc:
+            KeyConfig(business_key=["a", "b"], additional_keys={"k": {"algorithm": "copy"}})  # type: ignore[arg-type]
+        assert _codes(exc) == ["C446"]
+
+
 def test_thread_schema_defines_generated_key_once() -> None:
     """Every key declaration site references the one GeneratedKey definition."""
     import json

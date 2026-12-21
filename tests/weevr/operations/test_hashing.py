@@ -442,6 +442,52 @@ class TestThreadAdditionalKeys:
         assert result.columns[-4:] == ["order_sk", "customer_fk", "product_fk", "store_fk"]
 
 
+@pytest.mark.spark
+class TestCopyStrategy:
+    """A copy key holds its source column's value unchanged."""
+
+    def test_copy_keeps_value_and_type_and_source_column(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame([(20240229, "a"), (19700101, "b")], "date_id INT, label STRING")
+        keys = KeyConfig.model_validate(
+            {"business_key": ["date_id"], "surrogate_key": {"name": "date_sk", "algorithm": "copy"}}
+        )
+        result = compute_keys(df, keys)
+        assert dict(result.dtypes)["date_sk"] == "int"
+        assert [(r["date_id"], r["date_sk"]) for r in result.orderBy("date_id").collect()] == [
+            (19700101, 19700101),
+            (20240229, 20240229),
+        ]
+
+    def test_copy_string_output_casts(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame([(7,)], "id INT")
+        keys = KeyConfig.model_validate(
+            {
+                "business_key": ["id"],
+                "additional_keys": {"id_text": {"algorithm": "copy", "output": "string"}},
+            }
+        )
+        row = compute_keys(df, keys).collect()[0]
+        assert row["id_text"] == "7"
+
+    def test_missing_key_input_column_is_e125(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame([(1,)], "id INT")
+        keys = KeyConfig.model_validate(
+            {"business_key": ["id"], "additional_keys": {"fk": {"columns": ["absent"]}}}
+        )
+        with pytest.raises(ExecutionError) as exc_info:
+            compute_keys(df, keys)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E125"]
+
+    def test_missing_business_key_column_is_e125(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame([(1,)], "id INT")
+        config = DimensionConfig.model_validate(
+            {"business_key": ["absent"], "surrogate_key": {"name": "sk", "columns": ["id"]}}
+        )
+        with pytest.raises(ExecutionError) as exc_info:
+            compute_dimension_keys(df, config)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E125"]
+
+
 class TestResolveAutoColumns:
     """Tests for resolve_auto_columns utility."""
 

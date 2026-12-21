@@ -1901,3 +1901,50 @@ class TestSoftDeleteRevival:
 
         assert len(self._versions(spark, path)) == 2
         assert (results[-1].rows_versioned, results[-1].rows_inserted) == (0, 0)
+
+
+@pytest.mark.spark
+class TestCopySurrogateKey:
+    """A pre-computed integer key survives as the surrogate key through SCD."""
+
+    def _dim(self) -> DimensionConfig:
+        return DimensionConfig.model_validate(
+            {
+                "business_key": ["date_id"],
+                "surrogate_key": {"name": "date_sk", "algorithm": "copy"},
+                "track_history": True,
+                "change_detection": {"attrs": {"columns": ["label"], "on_change": "version"}},
+                "seed_system_members": True,
+            }
+        )
+
+    def test_copy_key_survives_first_load_versioning_and_rerun(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        from weevr.operations.seeding import build_system_member_rows
+
+        path = tmp_delta_path("dim_copy_sk")
+        dim = self._dim()
+        builder = DimensionMergeBuilder(dim)
+        first = [{"date_id": 20240229, "label": "Leap"}, {"date_id": 20240301, "label": "Mar"}]
+        source = _prepare_source(spark, first, dim)
+        execute_dimension_merge(spark, source, builder, path, "2026-01-01")
+
+        changed = [{"date_id": 20240229, "label": "Leap day"}, first[1]]
+        execute_dimension_merge(
+            spark, _prepare_source(spark, changed, dim, "2026-01-02"), builder, path, "2026-01-02"
+        )
+        rerun = execute_dimension_merge(
+            spark, _prepare_source(spark, changed, dim, "2026-01-03"), builder, path, "2026-01-03"
+        )
+
+        target = spark.read.format("delta").load(path)
+        rows = {(r["date_id"], r["date_sk"], r["_is_current"]) for r in target.collect()}
+        assert rows == {
+            (20240229, 20240229, False),
+            (20240229, 20240229, True),
+            (20240301, 20240301, True),
+        }
+        assert rerun.rows_inserted == 0
+        seeds = build_system_member_rows(dim, target)
+        assert sorted(r["date_sk"] for r in seeds) == [-2, -1]

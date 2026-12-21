@@ -389,6 +389,13 @@ A column name is declared more than once.
 
 A key or reference names a column that is not declared.
 
+### C446
+
+`key-column-count` · error · stable
+
+A generated key has the wrong number of input columns for its strategy: copy takes exactly one,
+concat at least two.
+
 ### C480
 
 `cdc-requires-merge` · error · stable
@@ -626,6 +633,13 @@ Telemetry redaction was turned off; secret values may appear in telemetry output
 `advisory-check-failed` · warning · stable
 
 A post-write advisory check could not run; the exception class is in `expected`.
+
+### E125
+
+`key-input-column-missing` · error · stable
+
+A column a key needs (a business key, or a generated key's input or existing column) is absent at
+the key step; the missing columns are in `expected`.
 
 ## P1xx — Variables and parameters
 
