@@ -10,6 +10,7 @@ from weevr.model.base import FrozenBase
 from weevr.model.keys import (
     GeneratedKey,
     HashAlgorithm,
+    HashEncoding,
     check_generated_key,
     check_output_names,
     fill_key_block,
@@ -175,6 +176,8 @@ class DimensionConfig(FrozenBase):
         change_detection: Named map of change detection groups. Each key is the
             group name (used as the output hash column name unless the group
             config provides its own ``name``).
+        hash_encoding: How hash inputs are encoded: ``canonical`` (default) or
+            ``legacy`` (the 1.x encoding, for tables whose keys 1.x wrote).
         additional_keys: Named map of additional generated keys. An entry's output
             column is its ``name``, else its map key; ``columns`` defaults to
             ``business_key``.
@@ -223,6 +226,14 @@ class DimensionConfig(FrozenBase):
         description=(
             "Named map of additional generated keys. An entry's output column is its "
             "``name``, else its map key; ``columns`` defaults to ``business_key``."
+        ),
+    )
+    hash_encoding: HashEncoding = Field(
+        default="canonical",
+        description=(
+            "How the surrogate key, change-detection and additional-key hash inputs are "
+            "encoded. ``canonical`` (default) never gives two different tuples of values the "
+            "same hash input; ``legacy`` keeps the 1.x encoding and its stored key values."
         ),
     )
     columns: ScdColumnConfig = Field(

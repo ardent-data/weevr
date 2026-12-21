@@ -235,6 +235,7 @@
             "name": "row_hash",
             "output": "native"
           },
+          "hash_encoding": "canonical",
           "surrogate_key": {
             "algorithm": "xxhash64",
             "columns": [
@@ -344,6 +345,7 @@
             "product_id"
           ],
           "change_detection": null,
+          "hash_encoding": "canonical",
           "surrogate_key": {
             "algorithm": "xxhash64",
             "columns": [

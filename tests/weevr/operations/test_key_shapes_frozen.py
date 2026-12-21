@@ -6,8 +6,9 @@ uses, so the test holds while the model classes behind those shapes change. The 
 were captured before the key models were consolidated and must never be regenerated: a
 mismatch means stored keys would change for existing tables.
 
+The shapes run under ``hash_encoding: legacy``, the encoding migrated 1.x projects keep.
 Rows 1 and 2 (and 3 and 4) share keys on purpose — they are the separator and NULL
-collisions of the v1 encoding, which these shapes keep.
+collisions of that encoding.
 """
 
 from __future__ import annotations
@@ -26,12 +27,14 @@ SELECT * FROM VALUES
 """
 
 _THREAD_KEYS = {
+    "hash_encoding": "legacy",
     "business_key": ["k1", "k2"],
     "surrogate_key": {"name": "sk"},
     "change_detection": {"name": "ch", "columns": ["k2", "v"], "algorithm": "md5"},
 }
 
 _DIMENSION = {
+    "hash_encoding": "legacy",
     "business_key": ["k1"],
     "surrogate_key": {"name": "dsk", "columns": ["k1", "k2"], "algorithm": "xxhash64"},
     "change_detection": {"attrs": {"columns": ["v"], "on_change": "overwrite"}},

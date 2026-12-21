@@ -532,6 +532,7 @@ _DIMENSION_FORBIDDEN_KEYS_FIELDS = (
     "surrogate_key",
     "change_detection",
     "additional_keys",
+    "hash_encoding",
 )
 
 

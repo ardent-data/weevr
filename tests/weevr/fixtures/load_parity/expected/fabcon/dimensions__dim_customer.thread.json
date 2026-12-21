@@ -29,6 +29,7 @@
         "name": "row_hash",
         "output": "native"
       },
+      "hash_encoding": "canonical",
       "surrogate_key": {
         "algorithm": "xxhash64",
         "columns": [

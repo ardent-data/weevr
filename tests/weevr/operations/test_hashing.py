@@ -488,6 +488,77 @@ class TestCopyStrategy:
         assert [d.code for d in exc_info.value.diagnostics] == ["E125"]
 
 
+_COLLIDING_SQL = """
+SELECT * FROM VALUES
+  (1, 'a|b', 'c'), (2, 'a', 'b|c'), (3, NULL, 'x'), (4, '__NULL__', 'x'),
+  (5, '1:a', ''), (6, '~', NULL), (7, '', ''), (8, NULL, NULL)
+  AS t(id, k1, k2)
+"""
+
+
+def _keys(spark: SparkSession, encoding: str) -> list[object]:
+    keys = KeyConfig.model_validate(
+        {
+            "hash_encoding": encoding,
+            "business_key": ["k1", "k2"],
+            "surrogate_key": {"name": "sk"},
+        }
+    )
+    rows = compute_keys(spark.sql(_COLLIDING_SQL), keys).orderBy("id").collect()
+    return [r["sk"] for r in rows]
+
+
+@pytest.mark.spark
+class TestHashEncoding:
+    """Canonical keys never collide on the values that collide under legacy."""
+
+    def test_legacy_keeps_the_v1_collisions(self, spark: SparkSession) -> None:
+        sk = _keys(spark, "legacy")
+        assert sk[0] == sk[1]  # 'a|b','c' vs 'a','b|c'
+        assert sk[2] == sk[3]  # NULL vs '__NULL__'
+
+    def test_canonical_keys_are_all_distinct(self, spark: SparkSession) -> None:
+        sk = _keys(spark, "canonical")
+        assert len(set(sk)) == len(sk)
+        assert all(k is not None for k in sk)
+
+    def test_canonical_is_the_default(self, spark: SparkSession) -> None:
+        keys = KeyConfig.model_validate(
+            {"business_key": ["k1", "k2"], "surrogate_key": {"name": "sk"}}
+        )
+        rows = compute_keys(spark.sql(_COLLIDING_SQL), keys).orderBy("id").collect()
+        assert [r["sk"] for r in rows] == _keys(spark, "canonical")
+
+    def test_dimension_hashes_follow_the_dimension_encoding(self, spark: SparkSession) -> None:
+        def run(encoding: str) -> list[tuple[object, ...]]:
+            config = DimensionConfig.model_validate(
+                {
+                    "hash_encoding": encoding,
+                    "business_key": ["id"],
+                    "surrogate_key": {"name": "sk", "columns": ["k1", "k2"]},
+                    "change_detection": {"g": {"columns": ["k1", "k2"], "on_change": "overwrite"}},
+                    "additional_keys": {"ak": {"columns": ["k1", "k2"]}},
+                }
+            )
+            df = compute_dimension_keys(spark.sql(_COLLIDING_SQL), config)
+            return [(r["sk"], r["g"], r["ak"]) for r in df.orderBy("id").collect()]
+
+        legacy, canonical = run("legacy"), run("canonical")
+        assert legacy[0] == legacy[1]
+        assert len(set(canonical)) == len(canonical)
+        # The surrogate, group and additional hashes share one pre-image.
+        assert all(sk == g == ak for sk, g, ak in canonical)
+
+    def test_engine_preimage_matches_the_encoding_model(self, spark: SparkSession) -> None:
+        from assurance.core import key_encoding_model as model
+        from weevr.operations.hashing import build_key_preimage
+
+        df = spark.sql(_COLLIDING_SQL)
+        got = df.select("id", build_key_preimage(df, ["k1", "k2"]).alias("p"), "k1", "k2")
+        for row in got.collect():
+            assert row["p"] == model.encode((row["k1"], row["k2"])), row
+
+
 class TestResolveAutoColumns:
     """Tests for resolve_auto_columns utility."""
 

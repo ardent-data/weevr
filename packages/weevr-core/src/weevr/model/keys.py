@@ -10,6 +10,12 @@ from weevr.model.base import FrozenBase
 HashAlgorithm = Literal["xxhash64", "sha1", "sha256", "sha384", "sha512", "md5", "crc32", "murmur3"]
 """The hash algorithms a generated key or change-detection hash can use."""
 
+HashEncoding = Literal["canonical", "legacy"]
+"""How a key block's hash inputs are encoded before hashing. ``canonical`` (the default)
+encodes each value with its length, so distinct tuples of values never share a hash
+input; ``legacy`` keeps the 1.x encoding (values joined with ``|``, NULL as the text
+``__NULL__``), for tables whose stored keys were written by 1.x."""
+
 KeyStrategy = Literal[HashAlgorithm, "copy", "none"]
 """How a generated key's value is derived: a hash algorithm, ``copy`` (one column's
 value, unchanged), or ``none`` (a dimension surrogate key already in the data)."""
@@ -280,6 +286,14 @@ class KeyConfig(FrozenBase):
     change_detection: ChangeDetectionConfig | None = Field(
         default=None,
         description="Change detection hash generation configuration.",
+    )
+    hash_encoding: HashEncoding = Field(
+        default="canonical",
+        description=(
+            "How hash inputs are encoded. ``canonical`` (default) never gives two different "
+            "tuples of values the same hash input; ``legacy`` keeps the 1.x encoding and its "
+            "stored key values, for tables written by 1.x."
+        ),
     )
     additional_keys: dict[str, GeneratedKey] | None = Field(
         default=None,

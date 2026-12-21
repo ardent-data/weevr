@@ -19,6 +19,7 @@
         "product_id"
       ],
       "change_detection": null,
+      "hash_encoding": "canonical",
       "surrogate_key": null
     },
     "kind": "thread",

@@ -290,6 +290,25 @@ class TestNoneStrategyOnThreads:
         assert _codes(exc) == ["C447"]
 
 
+class TestHashEncoding:
+    """Key blocks choose how hash inputs are encoded."""
+
+    def test_canonical_is_the_default(self):
+        from weevr.model.dimension import DimensionConfig
+
+        assert KeyConfig().hash_encoding == "canonical"
+        d = DimensionConfig(business_key=["id"], surrogate_key={"name": "sk"})  # type: ignore[arg-type]
+        assert d.hash_encoding == "canonical"
+
+    def test_legacy_is_accepted(self):
+        assert KeyConfig(hash_encoding="legacy").hash_encoding == "legacy"
+
+    def test_unknown_encoding_is_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            KeyConfig(hash_encoding="v1")  # type: ignore[arg-type]
+        assert _codes(exc) == ["literal_error"]  # reported as C103
+
+
 def test_thread_schema_defines_generated_key_once() -> None:
     """Every key declaration site references the one GeneratedKey definition."""
     import json
