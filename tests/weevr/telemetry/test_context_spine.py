@@ -319,12 +319,14 @@ class TestEngineScopes:
             name = "keep"
             level = "debug"
 
-            def open(self, run: Any) -> None: ...
+            def open(self, run: Any) -> None:
+                """Nothing to set up."""
 
             def emit(self, record: Any) -> None:
                 kept.append(record)
 
-            def close(self, summary: Any) -> None: ...
+            def close(self, summary: Any) -> None:
+                """Nothing to release."""
 
         dispatch = SinkDispatcher([Keep()], redactor=Redactor(), trace_id=TRACE)
         with attribution_scope(Attribution().for_node("weave", "sales").for_node("thread", "o")):
