@@ -26,7 +26,8 @@
           "product_id"
         ],
         "name": "product_sk",
-        "output": "native"
+        "output": "native",
+        "separator": null
       }
     },
     "kind": "thread",

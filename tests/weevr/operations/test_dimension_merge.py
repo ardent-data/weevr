@@ -2007,14 +2007,27 @@ class TestNoneSurrogateKey:
 class TestSystemMemberGuardWithNullKeys:
     """The delete guard protects system members only, never a row whose key is NULL."""
 
+    @pytest.mark.parametrize(
+        "surrogate_key",
+        [
+            {"name": "_sk", "columns": ["legacy_code"], "algorithm": "copy"},
+            {
+                "name": "_sk",
+                "columns": ["legacy_code", "region"],
+                "algorithm": "concat",
+                "separator": "-",
+            },
+        ],
+        ids=["copy", "concat"],
+    )
     def test_null_key_row_is_deleted_and_sentinel_survives(
-        self, spark: SparkSession, tmp_delta_path
+        self, spark: SparkSession, tmp_delta_path, surrogate_key: dict
     ) -> None:
-        path = tmp_delta_path("dim_null_sk_guard")
+        path = tmp_delta_path(f"dim_null_sk_guard_{surrogate_key['algorithm']}")
         dim = DimensionConfig.model_validate(
             {
                 "business_key": ["customer_id"],
-                "surrogate_key": {"name": "_sk", "columns": ["legacy_code"], "algorithm": "copy"},
+                "surrogate_key": surrogate_key,
                 "seed_system_members": True,
                 "system_members": [{"sk": -1, "code": "UNKNOWN", "label": "Unknown"}],
             }
@@ -2022,16 +2035,19 @@ class TestSystemMemberGuardWithNullKeys:
         builder = DimensionMergeBuilder(
             dim, write_overrides=_write_overrides(on_no_match_source="delete")
         )
-        schema = "customer_id STRING, legacy_code STRING, name STRING"
-        first = spark.createDataFrame([("C1", None, "Alice"), ("C2", "X2", "Bob")], schema)
+        schema = "customer_id STRING, legacy_code STRING, region STRING, name STRING"
+        first = spark.createDataFrame(
+            [("C1", None, "r1", "Alice"), ("C2", "X2", "r2", "Bob")], schema
+        )
         first = builder.inject_scd_columns(compute_dimension_keys(first, dim), "2026-01-01")
         execute_dimension_merge(spark, first, builder, path, "2026-01-01")
 
-        sentinel = spark.createDataFrame([("__unknown__", "-1", "Unknown")], schema)
-        sentinel = builder.inject_scd_columns(compute_dimension_keys(sentinel, dim), "2026-01-01")
+        sentinel = spark.createDataFrame([("__unknown__", "-1", "r0", "Unknown")], schema)
+        sentinel = compute_dimension_keys(sentinel, dim).withColumn("_sk", F.lit("-1"))
+        sentinel = builder.inject_scd_columns(sentinel, "2026-01-01")
         sentinel.write.format("delta").mode("append").save(path)
 
-        later = spark.createDataFrame([("C9", "X9", "Nadia")], schema)
+        later = spark.createDataFrame([("C9", "X9", "r9", "Nadia")], schema)
         later = builder.inject_scd_columns(compute_dimension_keys(later, dim), "2026-01-02")
         execute_dimension_merge(spark, later, builder, path, "2026-01-02")
 

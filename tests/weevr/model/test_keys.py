@@ -309,6 +309,36 @@ class TestHashEncoding:
         assert _codes(exc) == ["literal_error"]  # reported as C103
 
 
+class TestConcatStrategy:
+    """``algorithm: concat`` joins two or more columns with a declared separator."""
+
+    def test_concat_loads_with_separator(self):
+        k = KeyConfig(
+            additional_keys={  # type: ignore[arg-type]
+                "order_code": {"columns": ["org", "nbr"], "algorithm": "concat", "separator": "-"}
+            }
+        )
+        assert k.additional_keys is not None
+        assert k.additional_keys["order_code"].separator == "-"
+
+    def test_concat_with_one_column_is_c446(self):
+        with pytest.raises(ValidationError) as exc:
+            KeyConfig(
+                additional_keys={"k": {"columns": ["a"], "algorithm": "concat", "separator": "-"}}  # type: ignore[arg-type]
+            )
+        assert _codes(exc) == ["C446"]
+
+    def test_concat_without_separator_is_c403(self):
+        with pytest.raises(ValidationError) as exc:
+            KeyConfig(additional_keys={"k": {"columns": ["a", "b"], "algorithm": "concat"}})  # type: ignore[arg-type]
+        assert _codes(exc) == ["C403"]
+
+    def test_separator_on_a_hash_is_c404(self):
+        with pytest.raises(ValidationError) as exc:
+            KeyConfig(additional_keys={"k": {"columns": ["a", "b"], "separator": "-"}})  # type: ignore[arg-type]
+        assert _codes(exc) == ["C404"]
+
+
 def test_thread_schema_defines_generated_key_once() -> None:
     """Every key declaration site references the one GeneratedKey definition."""
     import json

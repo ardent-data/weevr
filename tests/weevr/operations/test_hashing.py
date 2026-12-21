@@ -640,6 +640,60 @@ class TestLegacyDecimalText:
         assert "0E-10" in got and "-1E-10" in got  # the scientific forms are exercised
 
 
+@pytest.mark.spark
+class TestConcatStrategy:
+    """A concat key joins its columns' values with the declared separator."""
+
+    def _keys(self, separator: str = "-") -> KeyConfig:
+        return KeyConfig.model_validate(
+            {
+                "additional_keys": {
+                    "code": {
+                        "columns": ["org", "nbr"],
+                        "algorithm": "concat",
+                        "separator": separator,
+                    }
+                }
+            }
+        )
+
+    def test_concat_joins_with_the_separator(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame([("ACME", 42)], "org STRING, nbr INT")
+        result = compute_keys(df, self._keys())
+        assert dict(result.dtypes)["code"] == "string"
+        assert result.collect()[0]["code"] == "ACME-42"
+
+    def test_any_null_input_gives_a_null_key(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame([("ACME", None), (None, 7)], "org STRING, nbr INT")
+        assert [r["code"] for r in compute_keys(df, self._keys()).collect()] == [None, None]
+
+    def test_concat_ignores_the_hash_encoding(self, spark: SparkSession) -> None:
+        df = spark.createDataFrame([("a|b", 1)], "org STRING, nbr INT")
+        legacy = KeyConfig.model_validate({**self._keys().model_dump(), "hash_encoding": "legacy"})
+        assert compute_keys(df, legacy).collect()[0]["code"] == "a|b-1"
+        assert compute_keys(df, self._keys()).collect()[0]["code"] == "a|b-1"
+
+    def test_timestamp_input_is_the_same_in_every_time_zone(self, spark: SparkSession) -> None:
+        keys = KeyConfig.model_validate(
+            {
+                "additional_keys": {
+                    "code": {"columns": ["org", "ts"], "algorithm": "concat", "separator": "/"}
+                }
+            }
+        )
+        before = spark.conf.get("spark.sql.session.timeZone")
+        values = []
+        try:
+            for time_zone in ["UTC", "America/New_York"]:
+                spark.conf.set("spark.sql.session.timeZone", time_zone)
+                df = spark.sql("SELECT 'o' AS org, timestamp_micros(1709251199123456) AS ts")
+                values.append(compute_keys(df, keys).collect()[0]["code"])
+        finally:
+            if before is not None:
+                spark.conf.set("spark.sql.session.timeZone", before)
+        assert values[0] == values[1] == "o/1709251199123456"
+
+
 class TestResolveAutoColumns:
     """Tests for resolve_auto_columns utility."""
 

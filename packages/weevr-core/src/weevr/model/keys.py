@@ -16,9 +16,10 @@ encodes each value with its length, so distinct tuples of values never share a h
 input; ``legacy`` keeps the 1.x encoding (values joined with ``|``, NULL as the text
 ``__NULL__``), for tables whose stored keys were written by 1.x."""
 
-KeyStrategy = Literal[HashAlgorithm, "copy", "none"]
-"""How a generated key's value is derived: a hash algorithm, ``copy`` (one column's
-value, unchanged), or ``none`` (a dimension surrogate key already in the data)."""
+KeyStrategy = Literal[HashAlgorithm, "concat", "copy", "none"]
+"""How a generated key's value is derived: a hash algorithm, ``concat`` (two or more
+columns joined with a separator), ``copy`` (one column's value, unchanged), or ``none``
+(a dimension surrogate key already in the data)."""
 
 
 class GeneratedKey(FrozenBase):
@@ -36,12 +37,16 @@ class GeneratedKey(FrozenBase):
             columns; ``crc32`` has a small 32-bit output space with higher
             collision risk, and ``murmur3`` (Spark's ``hash()``) may produce
             different results across Spark major versions — neither is
-            recommended for high-cardinality keys. ``copy`` takes exactly one
+            recommended for high-cardinality keys. ``concat`` joins two or more
+            columns' values with ``separator`` into a string; any NULL input
+            makes the key NULL. ``copy`` takes exactly one
             column and passes its value through unchanged (the source column
             stays). ``none`` (dimension surrogate key only) derives nothing:
             ``name`` points at a key column the data already has, and
             ``columns`` is not allowed.
         columns: Input columns. Defaults to the declaring block's business key.
+        separator: The text ``concat`` puts between values. Required for
+            ``concat`` and not allowed with any other strategy.
         output: Controls the output type for integer-returning algorithms
             (xxhash64, crc32, murmur3) and for ``copy``. ``native`` preserves
             the value's type; ``string`` casts to StringType. Has no practical
@@ -58,7 +63,9 @@ class GeneratedKey(FrozenBase):
     algorithm: KeyStrategy = Field(
         default="sha256",
         description=(
-            "Derivation strategy: a hash algorithm; ``copy`` (exactly one column, its value "
+            "Derivation strategy: a hash algorithm; ``concat`` (two or more columns joined "
+            "with ``separator``; any NULL input makes the key NULL); ``copy`` (exactly one "
+            "column, its value "
             "passed through unchanged); or ``none`` (dimension surrogate key only: the key "
             "column already exists in the data, and ``columns`` is not allowed). ``crc32`` "
             "has a small 32-bit output space with higher collision risk. ``murmur3`` "
@@ -68,6 +75,13 @@ class GeneratedKey(FrozenBase):
     columns: list[str] | None = Field(
         default=None,
         description="Input columns. Defaults to the declaring block's business key.",
+    )
+    separator: str | None = Field(
+        default=None,
+        description=(
+            "The text ``concat`` puts between values. Required for ``concat`` and not "
+            "allowed with any other strategy."
+        ),
     )
     output: Literal["native", "string"] = Field(
         default="native",
@@ -177,11 +191,18 @@ def check_generated_key(key: GeneratedKey, path: str, *, allow_none: bool = Fals
     Raises:
         PydanticCustomError: ``C101`` without a name, ``C447`` for ``none``
             where it isn't allowed, ``C404`` for ``columns`` on a ``none`` key,
-            ``C403`` without inputs, ``C401`` for an empty ``columns`` list,
-            ``C446`` for a column count its strategy can't take.
+            ``C404`` for ``separator`` off ``concat``, ``C403`` without inputs
+            or for ``concat`` without ``separator``, ``C401`` for an empty
+            ``columns`` list, ``C446`` for a column count its strategy can't take.
     """
     if key.name is None:
         raise rule_error("C101", f"{path}.name is required")
+    if key.separator is not None and key.algorithm != "concat":
+        raise rule_error(
+            "C404",
+            f"{path} sets separator, which only algorithm concat uses",
+            hint="remove separator, or use algorithm: concat",
+        )
     if key.algorithm == "none":
         if not allow_none:
             raise rule_error(
@@ -205,6 +226,19 @@ def check_generated_key(key: GeneratedKey, path: str, *, allow_none: bool = Fals
         )
     if not key.columns:
         raise rule_error("C401", f"{path}.columns must contain at least one column")
+    if key.algorithm == "concat":
+        if len(key.columns) < 2:
+            raise rule_error(
+                "C446",
+                f"{path} uses concat, which takes at least two columns; got {len(key.columns)}",
+                hint="list the columns to join, or use copy for a single column",
+            )
+        if key.separator is None:
+            raise rule_error(
+                "C403",
+                f"{path} uses concat but sets no separator",
+                hint='declare the text to put between values, for example separator: "-"',
+            )
     if key.algorithm == "copy" and len(key.columns) != 1:
         raise rule_error(
             "C446",

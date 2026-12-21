@@ -404,6 +404,27 @@ WARP_CASES = [
 KEY_CASES = [
     (
         KeyConfig,
+        {
+            "business_key": ["id"],
+            "surrogate_key": {"name": "sk", "algorithm": "concat", "separator": "-"},
+        },
+        "C446",
+        "",
+    ),
+    (
+        KeyConfig,
+        {"additional_keys": {"k": {"columns": ["a", "b"], "algorithm": "concat"}}},
+        "C403",
+        "",
+    ),
+    (
+        KeyConfig,
+        {"additional_keys": {"k": {"columns": ["a"], "separator": "-"}}},
+        "C404",
+        "",
+    ),
+    (
+        KeyConfig,
         {"business_key": ["id"], "surrogate_key": {"name": "sk", "algorithm": "none"}},
         "C447",
         "",

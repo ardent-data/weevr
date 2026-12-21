@@ -96,7 +96,9 @@ def _compute_generated_key(
 
     A hash strategy hashes the input columns' pre-image
     (:func:`build_key_preimage`), so null-containing keys produce a consistent,
-    non-null hash. ``copy`` passes its
+    non-null hash. ``concat`` renders each value as the canonical encoding does
+    and joins them with the key's separator, giving NULL when any input is NULL;
+    it ignores ``encoding``. ``copy`` passes its
     one input column through unchanged (cast to string under ``output: string``).
     ``none`` adds nothing: the key column must already be in ``df``.
 
@@ -117,6 +119,14 @@ def _compute_generated_key(
         _require_columns(df, [key.output_column], f"Existing key column of '{key.output_column}'")
         return df
     _require_columns(df, key.input_columns, f"Input columns of key '{key.output_column}'")
+    if key.algorithm == "concat":
+        parts: list[Column] = []
+        for at, column in enumerate(key.input_columns):
+            if at:
+                parts.append(F.lit(key.separator))
+            parts.append(_render(df, column))
+        # concat is NULL as soon as any part is: a NULL input gives a NULL key.
+        return df.withColumn(key.output_column, F.concat(*parts))
     if key.algorithm == "copy":
         (source,) = key.input_columns
         value = F.col(source)

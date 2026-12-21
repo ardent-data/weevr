@@ -121,7 +121,8 @@
               "customer_id"
             ],
             "name": "customer_sk",
-            "output": "native"
+            "output": "native",
+            "separator": null
           }
         },
         "kind": "thread",
@@ -237,7 +238,8 @@
               "product_id"
             ],
             "name": "product_sk",
-            "output": "native"
+            "output": "native",
+            "separator": null
           }
         },
         "kind": "thread",
