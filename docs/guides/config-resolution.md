@@ -203,10 +203,17 @@ a diagnostic with a stable code (see
 [Diagnostic Codes](../reference/diagnostics.md)) and where it was written:
 the authored `file`, a JSON `pointer`, and the `line` and `column`.
 
-A value a thread inherits from a weave or loom default isn't written in
-the thread's file. Its diagnostic names the thread's file and pointer
-with no line, and sets `location_fallback`. The same flag marks a value
-that came from a `${…}` reference (the line is the reference's), and a
+A value a thread inherits from a `defaults:` block (in `weevr.yaml`, a
+loom or a weave) is reported where that block wrote it: that file, a
+pointer under `/defaults/`, and its line. When several threads in one load
+inherit the same bad value, it is reported once. `resolved_path` still
+names the place in the thread that received it.
+
+`location_fallback` marks a diagnostic whose `file` and `pointer` can't
+name the exact place the value was written: a value that came from a
+`${…}` reference (the line is the reference's, also inside a `defaults:`
+block), a value a thread received some other way than from one
+`defaults:` block (from a param, or a block several tiers merged), and a
 problem under a step list that `foreach` expanded, where step indexes no
 longer match the file, so the diagnostic points at the step list.
 
