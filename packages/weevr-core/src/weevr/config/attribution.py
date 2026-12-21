@@ -4,6 +4,7 @@ Errors raised while loading a file name that file; a problem with a value a ``de
 block supplied names the file and position that block wrote it at.
 """
 
+import copy
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -16,11 +17,11 @@ from weevr.diagnostics import Diagnostic
 from weevr.diagnostics.positions import (
     ABSENT,
     Segments,
-    child_of,
     fill_lines,
     json_pointer,
     parse_pointer,
     read_position_map,
+    value_at,
 )
 from weevr.errors.exceptions import ConfigError
 
@@ -85,13 +86,26 @@ def _defaults_path(path: Segments) -> Segments:
     return tuple(path)
 
 
-def _value_at(data: Any, path: Segments) -> Any:
-    node = data
-    for segment in path:
-        node = child_of(node, segment)
-        if node is ABSENT:
-            break
-    return node
+def defaults_snapshot(tiers: Sequence[CascadeTier], data: dict[str, Any]) -> dict[str, Any]:
+    """Copy the parts of a thread's dict a ``defaults:`` tier could have supplied.
+
+    Only the top-level keys some tier's ``defaults:`` sets are copied (``target`` too when
+    a tier sets ``naming``, which lands there), so a thread that validates costs little.
+    Taken before hydration mutates the dict (joining source paths), for
+    :func:`attribute_to_defaults` to compare against.
+
+    Args:
+        tiers: The tiers the thread was cascaded under.
+        data: The thread's cascaded dict.
+
+    Returns:
+        Deep copies of those keys' values.
+    """
+    keys: set[str] = set()
+    for tier in tiers:
+        for key in tier.defaults or {}:
+            keys.add("target" if key == "naming" else key)
+    return {key: copy.deepcopy(data[key]) for key in keys if key in data}
 
 
 def attribute_to_defaults(
@@ -122,11 +136,11 @@ def _attribute_one(d: Diagnostic, tiers: Sequence[CascadeTier], received: Any) -
     if not d.location_fallback or d.resolved_path is None:
         return d
     path = parse_pointer(d.resolved_path)
-    value = _value_at(received, path)
+    value = value_at(received, path)
     if value is ABSENT:
         return d
     for tier in reversed(tiers):
-        supplied = _value_at(tier.defaults, _defaults_path(path))
+        supplied = value_at(tier.defaults, _defaults_path(path))
         if supplied is ABSENT:
             continue
         if tier.file is None or supplied != value:

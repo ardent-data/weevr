@@ -188,7 +188,7 @@ def child_of(node: Any, segment: str | int) -> Any:
     return ABSENT
 
 
-def _value_at(data: Any, segments: Segments) -> Any:
+def value_at(data: Any, segments: Segments) -> Any:
     """The value at ``segments`` under ``data``, or :data:`ABSENT`."""
     node = data
     for segment in segments:
@@ -261,7 +261,7 @@ def _corresponding_prefix(
         if not isinstance(segments[depth], int):
             continue
         authored = positions.lengths.get(json_pointer(segments[:depth]))
-        value = _value_at(resolved, segments[len(at) : depth])
+        value = value_at(resolved, segments[len(at) : depth])
         if isinstance(value, list) and authored is not None and authored != len(value):
             return segments[:depth]
     return segments

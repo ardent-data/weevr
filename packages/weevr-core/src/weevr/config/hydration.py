@@ -1,13 +1,12 @@
 """Hydrate resolved config dicts into typed models, including referenced children."""
 
-import copy
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from weevr.config.attribution import attribute_errors, attribute_to_defaults
+from weevr.config.attribution import attribute_errors, attribute_to_defaults, defaults_snapshot
 from weevr.config.collect import skip_on_error
 from weevr.config.document import ScopeRegistries
 from weevr.config.inheritance import cascade_registry
@@ -262,7 +261,7 @@ def hydrate_threads(
             )
 
             # Values compared before ``prepare`` joins source paths, as the tiers hold them.
-            received = copy.deepcopy(thread_dict) if child.tiers else None
+            received = defaults_snapshot(child.tiers, thread_dict) if child.tiers else None
             if prepare is not None:
                 prepare(thread_dict)
 

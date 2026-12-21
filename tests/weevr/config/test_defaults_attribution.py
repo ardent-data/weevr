@@ -11,7 +11,7 @@ from pathlib import Path
 
 from documents import loom_body, thread_body, weave_body, write_named, write_project
 from resolving import load_failure, with_code
-from weevr.config.attribution import attribute_to_defaults
+from weevr.config.attribution import attribute_to_defaults, defaults_snapshot
 from weevr.config.inheritance import CascadeTier
 from weevr.diagnostics import Diagnostic, diagnostic
 
@@ -230,3 +230,21 @@ def test_two_threads_inheriting_one_bad_default_report_it_once(tmp_path: Path) -
         assert [(d.file, d.pointer) for d in found] == [
             (str(weave), "/defaults/target/audit_columns/loaded_at")
         ]
+
+
+def test_the_snapshot_holds_only_what_a_tier_could_have_supplied() -> None:
+    tiers = [
+        CascadeTier("project", defaults={"naming": {"columns": "snake"}}),
+        CascadeTier("weave", defaults={"write": {"mode": "merge"}}),
+    ]
+    data = {
+        "sources": {"s": {"path": "raw"}},
+        "target": {"alias": "out.t"},
+        "write": {"mode": "merge"},
+    }
+
+    snapshot = defaults_snapshot(tiers, data)
+
+    # naming lands in the target; sources were never a tier's.
+    assert snapshot == {"target": {"alias": "out.t"}, "write": {"mode": "merge"}}
+    assert snapshot["write"] is not data["write"]
