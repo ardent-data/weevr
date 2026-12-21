@@ -232,7 +232,7 @@ class TestLoad:
         assert not diag.location_fallback
 
     def test_value_inherited_from_the_weave(self, tmp_path: Path) -> None:
-        thread = self._write(tmp_path / "t.thread", self._thread())
+        self._write(tmp_path / "t.thread", self._thread())
         weave = self._write(
             tmp_path / "w.weave",
             {
@@ -245,8 +245,11 @@ class TestLoad:
         with pytest.raises(ModelValidationError) as exc_info:
             load_config(weave)
         [diag] = exc_info.value.diagnostics
-        assert (diag.file, diag.pointer, diag.line) == (str(thread), "/write/mode", None)
-        assert diag.location_fallback
+        # Reported where the weave's defaults: wrote the value, not in the thread.
+        line = weave.read_text().splitlines().index("    mode: bogus") + 1
+        assert (diag.file, diag.pointer, diag.line) == (str(weave), "/defaults/write/mode", line)
+        assert not diag.location_fallback
+        assert diag.resolved_path == "/write/mode"
 
     def test_foreach_steps_fall_back_to_the_list(self, tmp_path: Path) -> None:
         steps = [

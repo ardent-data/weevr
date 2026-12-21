@@ -163,12 +163,19 @@ class CascadeTier:
         defaults: Its ``defaults:`` block.
         audit_templates: Its top-level audit template definitions.
         connections: Its top-level connection definitions.
+        file: The file the tier was written in, so a problem with a value
+            its ``defaults:`` supplied can be reported there; ``None`` when
+            unknown.
+        at: Where the tier's document sits in ``file`` (an inline weave's
+            ``("weaves", 1)``); its ``defaults:`` is at ``at + ("defaults",)``.
     """
 
     level: str
     defaults: dict[str, Any] | None = None
     audit_templates: dict[str, Any] | None = None
     connections: dict[str, Any] | None = None
+    file: str | None = None
+    at: tuple[str | int, ...] = ()
 
 
 def apply_tiers(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) -> dict[str, Any]:

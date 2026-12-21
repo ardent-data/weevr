@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from weevr.config.collect import skip_on_error
+from weevr.config.inheritance import CascadeTier
 from weevr.config.param_provenance import ParamProvenance, RegistryDeclaration
 from weevr.config.params import ScopePositions
 from weevr.config.parser import TYPED_EXTENSIONS
@@ -52,6 +53,8 @@ class ResolvedChild:
         declarations: Where each registry entry and ``defaults:`` key the
             child sees is declared, set by the load before the cascade
             (:func:`weevr.config.inheritance.layer_declarations`).
+        tiers: The cascade tiers a thread was cascaded under, outermost
+            first, set by the cascade; empty for a weave.
     """
 
     entry: dict[str, Any]
@@ -62,6 +65,7 @@ class ResolvedChild:
     at: tuple[str | int, ...] = ()
     provenance: Mapping[str, ParamProvenance] = field(default_factory=dict)
     declarations: Mapping[str, Mapping[str, RegistryDeclaration]] = field(default_factory=dict)
+    tiers: tuple[CascadeTier, ...] = ()
 
 
 def _name_only_entry(kind: str, name: str, pointer: str) -> ReferenceResolutionError:
