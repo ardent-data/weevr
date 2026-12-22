@@ -148,7 +148,7 @@
       "severity": "error",
       "stability": "experimental",
       "removed_in": null,
-      "summary": "A key the schema does not define. Reserved for strict schemas.",
+      "summary": "A key the block does not define.",
       "docs_anchor": "c110"
     },
     {

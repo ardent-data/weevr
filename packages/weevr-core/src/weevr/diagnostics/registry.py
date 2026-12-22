@@ -155,7 +155,7 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _config(
         "C110",
         "unknown-key",
-        "A key the schema does not define. Reserved for strict schemas.",
+        "A key the block does not define.",
         stability=Stability.EXPERIMENTAL,
     ),
     _config(

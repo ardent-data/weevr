@@ -126,7 +126,7 @@ A value breaks a length, range or pattern limit.
 
 `unknown-key` · error · experimental
 
-A key the schema does not define. Reserved for strict schemas.
+A key the block does not define.
 
 ### C111
 
