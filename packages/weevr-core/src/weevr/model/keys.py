@@ -268,6 +268,31 @@ def check_output_names(outputs: list[tuple[str, str]]) -> None:
         seen[column] = path
 
 
+_NON_HASH_STRATEGIES = ("concat", "copy", "none")
+
+
+def generated_key_strategies(
+    surrogate_key: GeneratedKey | None, additional_keys: dict[str, GeneratedKey] | None
+) -> dict[str, str]:
+    """Each generated key column of a block, mapped to its derivation strategy.
+
+    Args:
+        surrogate_key: The block's surrogate key, if any.
+        additional_keys: The block's additional keys, if any.
+
+    Returns:
+        Output column → strategy, surrogate key first, then additional keys in order.
+    """
+    keys = [surrogate_key] if surrogate_key is not None else []
+    keys.extend((additional_keys or {}).values())
+    return {key.output_column: key.algorithm for key in keys}
+
+
+def hashes_any(keys: dict[str, str]) -> bool:
+    """Whether any of the strategies a block maps its key columns to is a hash."""
+    return any(strategy not in _NON_HASH_STRATEGIES for strategy in keys.values())
+
+
 class ChangeDetectionConfig(FrozenBase):
     """Configuration for change detection hash generation.
 
@@ -337,6 +362,14 @@ class KeyConfig(FrozenBase):
             "to ``business_key``."
         ),
     )
+
+    def key_strategies(self) -> dict[str, str]:
+        """Each generated key column (surrogate and additional), mapped to its strategy."""
+        return generated_key_strategies(self.surrogate_key, self.additional_keys)
+
+    def computes_hashes(self) -> bool:
+        """Whether the block computes any hash, so ``hash_encoding`` applies to it."""
+        return self.change_detection is not None or hashes_any(self.key_strategies())
 
     @model_validator(mode="before")
     @classmethod

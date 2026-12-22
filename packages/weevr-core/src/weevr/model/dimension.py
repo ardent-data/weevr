@@ -14,6 +14,8 @@ from weevr.model.keys import (
     check_generated_key,
     check_output_names,
     fill_key_block,
+    generated_key_strategies,
+    hashes_any,
 )
 
 
@@ -294,6 +296,19 @@ class DimensionConfig(FrozenBase):
         if not self.business_key:
             raise rule_error("C401", "business_key must contain at least one column")
         return self
+
+    def key_strategies(self) -> dict[str, str]:
+        """Each generated key column (surrogate and additional), mapped to its strategy."""
+        return generated_key_strategies(self.surrogate_key, self.additional_keys)
+
+    def computes_hashes(self) -> bool:
+        """Whether the dimension computes any hash, so ``hash_encoding`` applies to it."""
+        groups = self.change_detection or {}
+        hashing_group = any(
+            not (g.on_change == "static" and g.name is None and g.algorithm is None)
+            for g in groups.values()
+        )
+        return hashing_group or hashes_any(self.key_strategies())
 
     @model_validator(mode="before")
     @classmethod

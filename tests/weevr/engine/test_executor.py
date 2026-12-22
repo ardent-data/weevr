@@ -2875,3 +2875,55 @@ class TestExistingSurrogateKey:
         rows = spark.read.format("delta").load(tgt).orderBy("cust").collect()
         assert [(r["cust"], r["customer_key"]) for r in rows] == [("C1", 11), ("C2", 22)]
         assert "CUSTKEY_X" not in rows[0].asDict()
+
+
+@pytest.mark.spark
+class TestKeyStrategyTelemetry:
+    """The thread node records how its key columns were derived and the hash encoding."""
+
+    def test_fact_thread_records_key_strategies(self, spark: SparkSession, tmp_delta_path) -> None:
+        src = tmp_delta_path("ks_src")
+        tgt = tmp_delta_path("ks_tgt")
+        spark.createDataFrame([{"order_id": 1, "org": "o", "nbr": 7}]).write.format("delta").save(
+            src
+        )
+        thread = Thread.model_validate(
+            {
+                "name": "ks",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [],
+                "target": {"path": tgt},
+                "keys": {
+                    "hash_encoding": "legacy",
+                    "business_key": ["order_id"],
+                    "surrogate_key": {"name": "order_sk"},
+                    "additional_keys": {
+                        "code": {"columns": ["org", "nbr"], "algorithm": "concat", "separator": "-"}
+                    },
+                },
+            }
+        )
+        result = execute_thread(spark, thread)
+        assert result.status == "success", result.error
+        assert result.telemetry is not None
+        assert result.telemetry.key_strategies == {"order_sk": "sha256", "code": "concat"}
+        assert result.telemetry.hash_encoding == "legacy"
+
+    def test_thread_without_keys_records_nothing(self, spark: SparkSession, tmp_delta_path) -> None:
+        src = tmp_delta_path("ks0_src")
+        tgt = tmp_delta_path("ks0_tgt")
+        spark.createDataFrame([{"id": 1}]).write.format("delta").save(src)
+        thread = Thread.model_validate(
+            {
+                "name": "ks0",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [],
+                "target": {"path": tgt},
+            }
+        )
+        result = execute_thread(spark, thread)
+        assert result.telemetry is not None
+        assert result.telemetry.key_strategies is None
+        assert result.telemetry.hash_encoding is None

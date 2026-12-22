@@ -339,6 +339,41 @@ class TestConcatStrategy:
         assert _codes(exc) == ["C404"]
 
 
+class TestKeyStrategies:
+    """A key block names how each generated column is derived, for telemetry."""
+
+    def test_thread_block_maps_each_generated_column(self):
+        k = KeyConfig(
+            business_key=["id"],
+            surrogate_key={"name": "sk"},  # type: ignore[arg-type]
+            change_detection={"name": "h", "columns": ["a"]},  # type: ignore[arg-type]
+            additional_keys={  # type: ignore[arg-type]
+                "fk": {"columns": ["a"], "algorithm": "md5"},
+                "code": {"columns": ["a", "b"], "algorithm": "concat", "separator": "-"},
+            },
+        )
+        assert k.key_strategies() == {"sk": "sha256", "fk": "md5", "code": "concat"}
+        assert k.computes_hashes()
+
+    def test_a_block_without_generated_keys_maps_nothing(self):
+        assert KeyConfig(business_key=["id"]).key_strategies() == {}
+        assert not KeyConfig(business_key=["id"]).computes_hashes()
+        only_change = KeyConfig(change_detection={"name": "h", "columns": ["a"]})  # type: ignore[arg-type]
+        assert only_change.key_strategies() == {}
+        assert only_change.computes_hashes()
+
+    def test_dimension_block_maps_its_keys(self):
+        from weevr.model.dimension import DimensionConfig
+
+        d = DimensionConfig(
+            business_key=["id"],
+            surrogate_key={"name": "sk", "algorithm": "none"},  # type: ignore[arg-type]
+            additional_keys={"durable": {"algorithm": "xxhash64"}},  # type: ignore[arg-type]
+        )
+        assert d.key_strategies() == {"sk": "none", "durable": "xxhash64"}
+        assert d.computes_hashes()
+
+
 def test_thread_schema_defines_generated_key_once() -> None:
     """Every key declaration site references the one GeneratedKey definition."""
     import json

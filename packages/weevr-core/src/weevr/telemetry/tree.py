@@ -332,6 +332,12 @@ class ThreadNode(_Node):
         drift_missing_columns: Columns present in the target but not the output.
         drift_mode: Configured schema drift handling mode.
         drift_action_taken: What the engine did about the drift.
+        key_strategies: Each generated key column (surrogate and additional
+            keys) mapped to its derivation strategy (a hash algorithm,
+            ``concat``, ``copy`` or ``none``); ``None`` when the thread
+            generates no key columns.
+        hash_encoding: The ``hash_encoding`` its key and change-detection
+            hashes used; ``None`` when the thread computes no hash.
         steps: The thread's pipeline steps in plan order — ``with:`` CTE
             steps first, then the main pipeline; row counts only when
             per-step counting is on.
@@ -382,6 +388,8 @@ class ThreadNode(_Node):
     drift_missing_columns: list[str] = []
     drift_mode: str | None = None
     drift_action_taken: str | None = None
+    key_strategies: dict[str, str] | None = None
+    hash_encoding: str | None = None
     steps: list[StepRecord] = []
     status: Literal["success", "failure"] | None = None
     error: str | None = None
