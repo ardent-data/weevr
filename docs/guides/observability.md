@@ -650,9 +650,9 @@ node depends on what was executed:
 
 | Config type | Root node    | Contents |
 |-------------|--------------|----------|
-| Thread      | `ThreadNode` | Span, validation/assertion results, row counts, watermark state |
-| Weave       | `WeaveNode`  | Span, per-thread nodes, column set results, lookup results |
-| Loom        | `LoomNode`   | Span, per-weave nodes keyed by weave name |
+| Thread      | `ThreadNode` | Span, validation/assertion/hook results, row counts, watermark state |
+| Weave       | `WeaveNode`  | Span, per-thread nodes, hook results, column set results, lookup results |
+| Loom        | `LoomNode`   | Span, hook results, per-weave nodes keyed by weave name |
 
 Moving from the v1 telemetry classes? The
 [telemetry migration table](../reference/telemetry-migration.md) maps
@@ -960,7 +960,7 @@ the sink's `level` don't change what is kept.
 | `node_kind`, `node_path` | The loom, weave or thread that ran the check (`nightly/sales/orders`) |
 | `check_kind` | `validation`, `assertion` or `gate` |
 | `check_type` | The gate's `check`, the assertion's `type`, or `expression` for a validation rule |
-| `check_name` | The rule's or gate's `name`; null for an assertion |
+| `check_name` | The rule's or gate's `name`; null for an assertion and an unnamed gate |
 | `phase` | `pre` or `post` for a gate |
 | `severity` | The check's severity |
 | `status` | `passed`, `failed` or `errored` |
@@ -974,10 +974,12 @@ the sink's `level` don't change what is kept.
 
 **status.** `failed` means the check was evaluated and did not hold.
 `errored` means it could not be evaluated: Spark rejected a rule's
-expression, an assertion could not read the target, or a gate's check
-raised. When an `error` or `fatal` rule can't be evaluated, the thread stops
+expression, an assertion's target could not be read or evaluating it
+raised, or a gate's check raised. When an `error` or `fatal` rule can't be evaluated, the thread stops
 before any rule runs, so that rule has a row and the thread's other rules
-have none.
+have none. When Spark accepts the rules but fails while counting their rows (a
+bad cast in ANSI mode, for example), the thread stops with no validation rows;
+the run's `execution_history` row carries the error.
 
 **blocking.** True for a gate that aborts, a `fatal` rule, and an `error`
 rule that could not be evaluated. It describes the check, not the outcome: a

@@ -200,9 +200,10 @@ more rows, one per failed rule.
 
 ### Results over time
 
-Each execute run also adds its results to the `validation_results` table of
-the project's [Run Store](../reference/project-layout.md#run-store): one row
-per validation rule, assertion and quality gate, including the rule that
-stopped a thread. See
+An execute run that writes to a
+[Run Store](../reference/project-layout.md#run-store), as runs do by default,
+also adds its results to the store's `validation_results` table: one row per
+validation rule, assertion and quality gate, including the rule that stopped a
+thread. See
 [Check history](../guides/observability.md#check-history) for the columns and
 a query that lists recent failures.
