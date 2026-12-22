@@ -2910,6 +2910,36 @@ class TestKeyStrategyTelemetry:
         assert result.telemetry.key_strategies == {"order_sk": "sha256", "code": "concat"}
         assert result.telemetry.hash_encoding == "legacy"
 
+    def test_dimension_target_records_its_key_strategies(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src = tmp_delta_path("ksd_src")
+        tgt = tmp_delta_path("ksd_tgt")
+        spark.createDataFrame([{"date_id": 20240229, "label": "Leap"}]).write.format("delta").save(
+            src
+        )
+        thread = Thread.model_validate(
+            {
+                "name": "ksd",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [],
+                "target": {
+                    "path": tgt,
+                    "dimension": {
+                        "business_key": ["date_id"],
+                        "surrogate_key": {"name": "date_sk", "algorithm": "copy"},
+                        "additional_keys": {"date_hash": {"algorithm": "xxhash64"}},
+                    },
+                },
+            }
+        )
+        result = execute_thread(spark, thread)
+        assert result.status == "success", result.error
+        assert result.telemetry is not None
+        assert result.telemetry.key_strategies == {"date_sk": "copy", "date_hash": "xxhash64"}
+        assert result.telemetry.hash_encoding == "canonical"
+
     def test_thread_without_keys_records_nothing(self, spark: SparkSession, tmp_delta_path) -> None:
         src = tmp_delta_path("ks0_src")
         tgt = tmp_delta_path("ks0_tgt")

@@ -68,3 +68,9 @@ def test_known_collisions_are_distinct(
 
 def test_segments_by_example() -> None:
     assert model.encode(("a|b", None, "")) == "3:a|b~0:"
+
+
+@pytest.mark.parametrize("text", ["03:abc", "1:", ":", "5:ab", "x", "1a", "١:a"])
+def test_text_no_encoding_produces_is_rejected(text: str) -> None:
+    with pytest.raises(ValueError, match="no length|past the end"):
+        model.decode(text)

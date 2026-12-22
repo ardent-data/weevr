@@ -75,9 +75,9 @@ def decode(text: str) -> tuple[str | None, ...]:
             values.append(None)
             at += 1
             continue
-        colon = text.index(":", at)
-        digits = text[at:colon]
-        if not digits.isdigit():
+        colon = text.find(":", at)
+        digits = text[at:colon] if colon >= 0 else ""
+        if not (digits.isascii() and digits.isdigit()) or (len(digits) > 1 and digits[0] == "0"):
             raise ValueError(f"no length at {at}: {text!r}")
         start = colon + 1
         end = start + int(digits)
