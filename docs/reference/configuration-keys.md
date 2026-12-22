@@ -846,6 +846,8 @@ Each check adds its own fields, and rejects those of the others:
 | | | `message` | `str` | `None` |
 
 `row_count_delta` and `row_count` need at least one of their optional bounds.
+For an example that pairs `on_failure: warn` with `severity: error`, see
+[Severity and on_failure](yaml-schema/weave.md#severity-and-on_failure).
 
 `row_count_delta` is post-step only: loading a config with it in `pre_steps` fails. Its
 baseline is the target's row count taken after the scope's pre-steps and before its work

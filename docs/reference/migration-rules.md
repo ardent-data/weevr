@@ -460,7 +460,7 @@ meant:
 | A key no gate has (`min_rows:`) | `C110` | Correct or remove the key |
 | `row_count_delta` with no bound, which could never fail | `C403` | Add a bound, or remove the gate |
 | A `max_age` that isn't a duration (`"24 hours"`) | `C103` | Write it as `"24h"`, `"30m"` or `"1d12h"` |
-| `severity: fatal`, which v1 ignored | `C103` | Use `on_failure: abort` to stop the run |
+| A `severity` other than `info`, `warn` or `error`, which v1 ignored | `C103` | Use one of the three; for `fatal`, use `on_failure: abort` to stop the run |
 
 `severity: info`, `warn` or `error` on a gate was ignored in v1 and is
 reported in v2.

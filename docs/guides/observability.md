@@ -790,14 +790,19 @@ could not be evaluated. The gate's `severity` sets the diagnostic's, so an
 `error` gate shows in `result.diagnostics` while the run still succeeds:
 
 ```python
-for diag in result.telemetry.root.diagnostics:
+for diag in result.telemetry.all_diagnostics():
     if diag.code in ("Q101", "Q102"):
         print(diag.severity, diag.node, diag.message)
 ```
 
-A gate that stops the run raises instead, and its diagnostic is the run's
-error. A loom or weave with `telemetry.spans` off has no node, so its
-non-blocking gate failures are not in the result.
+A gate with `on_failure: abort` ends its scope, and its diagnostic is always an
+error. In a thread, the thread fails, its node holds the diagnostic, and the
+thread's `failure` policy decides what else runs. In a loom or weave, the run
+ends: the result has `status: failure` and no telemetry tree, and the
+diagnostic is in `result.diagnostics`.
+
+A loom or weave with `telemetry.spans` off has no node, so its non-blocking
+gate failures are not in the result.
 
 ### Weave telemetry fields
 

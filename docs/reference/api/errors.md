@@ -596,8 +596,9 @@ Raised when a hook step (in `pre_steps` or `post_steps`) fails and its
   invalid)
 
 A gate's error carries [`Q101`](../diagnostics.md#q101) when the check did not
-hold and [`Q102`](../diagnostics.md#q102) when it could not be evaluated. Other
-hook steps carry [`E103`](../diagnostics.md#e103).
+hold and [`Q102`](../diagnostics.md#q102) when it could not be evaluated. The
+error of any other hook step holds no diagnostic itself; the run's result
+reports it as [`E103`](../diagnostics.md#e103).
 
 **Resolution:**
 
