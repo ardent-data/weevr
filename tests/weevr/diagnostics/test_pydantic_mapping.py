@@ -230,6 +230,8 @@ class TestKeyNamedLikeATag:
             ),
             ({"type": "quality_gate", "quality_gate": 1}, {("C101", "/check")}),
             ({"type": "log_message", "log_message": "hi"}, {("C101", "/message")}),
+            ({"type": "log_message", "check": "message"}, {("C101", "/message")}),
+            ({"type": "sql_statement", "check": "sql", "sql": 3}, {("C102", "/sql")}),
         ],
     )
     @pytest.mark.parametrize("phase", ["pre_steps", "post_steps"])
@@ -251,6 +253,10 @@ class TestKeyNamedLikeATag:
 
     def test_pipeline_step(self) -> None:
         diag = _one(Thread, _thread(steps=[{"filter": {"filter": "a = 1"}}]))
+        assert (diag.code, diag.resolved_path) == ("C101", "/steps/0/filter/expr")
+
+    def test_pipeline_step_after_a_stray_key(self) -> None:
+        diag = _one(Thread, _thread(steps=[{"note": "x", "filter": {"filter": "a = 1"}}]))
         assert (diag.code, diag.resolved_path) == ("C101", "/steps/0/filter/expr")
 
 

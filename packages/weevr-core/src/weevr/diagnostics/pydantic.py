@@ -109,7 +109,7 @@ def _locate(details: ErrorDetails, data: Any) -> _Located:
         if child is not ABSENT:
             path.append(segment)
             node = child
-            tags = _entry_tags(path, node)
+            tags = _entry_tags(path, node, loc[index + 1 : index + 2])
         elif details["type"] == "missing" and index == len(loc) - 1 and isinstance(node, dict):
             path.append(segment)  # a key the input lacks
             node = None
@@ -121,12 +121,21 @@ def _locate(details: ErrorDetails, data: Any) -> _Located:
     return _Located(details, tuple(path), tuple(labels))
 
 
-def _entry_tags(path: list[str | int], entry: Any) -> list[str]:
+def _entry_tags(path: list[str | int], entry: Any, following: tuple[str | int, ...]) -> list[str]:
     """The union labels pydantic puts right after a tagged entry's index or name.
 
     They are spelled like the entry's own values, so a key of the same name
     (``check: expression`` with a stray ``expression:``) would otherwise be
     taken for the label, or the label for the key.
+
+    Args:
+        path: The real path of the entry.
+        entry: The entry itself.
+        following: The location's next segment, empty at its end. After a
+            pipeline step it is always the step's label.
+
+    Returns:
+        The labels, in the order pydantic writes them.
     """
     if len(path) < 2 or not isinstance(entry, dict):
         return []
@@ -135,8 +144,11 @@ def _entry_tags(path: list[str | int], entry: Any) -> list[str]:
     if container != "sinks" and not isinstance(path[-1], int):
         return []
     if container == "steps":
-        return [str(key) for key in entry][:1]
-    return [str(entry[field]) for field in _TAG_FIELDS.get(container, ()) if field in entry]
+        return [str(label) for label in following]
+    fields = _TAG_FIELDS.get(container, ())
+    if entry.get("type") != "quality_gate":
+        fields = tuple(field for field in fields if field != "check")
+    return [str(entry[field]) for field in fields if field in entry]
 
 
 def _discriminator_field(details: ErrorDetails) -> str | None:
