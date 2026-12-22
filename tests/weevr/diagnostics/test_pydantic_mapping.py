@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import pytest
 import yaml
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from pydantic_core import PydanticCustomError
 
 from documents import write_document
@@ -164,6 +164,111 @@ class TestUnionNoise:
         assert (diag.code, diag.resolved_path) == ("C102", "/target/warp")
         assert diag.expected is not None
         assert "False" in diag.expected
+
+
+class TestRuleErrorPaths:
+    """A model rule's error is reported at a path the document has."""
+
+    def test_hook_step_rule_points_at_the_step(self) -> None:
+        diag = _one(
+            Thread,
+            _thread(pre_steps=[{"type": "quality_gate", "check": "row_count", "target": "t"}]),
+        )
+        assert (diag.code, diag.resolved_path) == ("C403", "/pre_steps/0")
+
+    def test_pipeline_step_rule_points_at_the_step_body(self) -> None:
+        diag = _one(Thread, _thread(steps=[{"fill_null": {}}]))
+        assert (diag.code, diag.resolved_path) == ("C403", "/steps/0/fill_null")
+        assert (diag.step_index, diag.step_type) == (0, "fill_null")
+
+    def test_two_rules_of_one_union_member_are_both_reported(self) -> None:
+        error = ValidationError.from_exception_data(
+            "Thread",
+            [
+                {
+                    "type": PydanticCustomError("C403", "first"),
+                    "loc": ("pre_steps", 0, "quality_gate"),
+                    "input": None,
+                },
+                {
+                    "type": PydanticCustomError("C404", "second"),
+                    "loc": ("pre_steps", 0, "quality_gate"),
+                    "input": None,
+                },
+            ],
+        )
+        diagnostics = from_validation_error(error, {"pre_steps": [{"type": "quality_gate"}]})
+        assert [(d.code, d.resolved_path) for d in diagnostics] == [
+            ("C403", "/pre_steps/0"),
+            ("C404", "/pre_steps/0"),
+        ]
+
+
+def _discriminator(error: ValidationError) -> str:
+    """The discriminator pydantic names in its first error."""
+    return str((error.errors()[0].get("ctx") or {})["discriminator"])
+
+
+class _Cat(BaseModel):
+    kind: Literal["cat"]
+
+
+class _Dog(BaseModel):
+    kind: Literal["dog"]
+
+
+class _Pets(BaseModel):
+    pets: list[Annotated[_Cat | _Dog, Field(discriminator="kind")]]
+
+
+class TestFieldDiscriminator:
+    """A union told apart by a field reports a bad or absent value at that field."""
+
+    @staticmethod
+    def _pet(pet: dict[str, Any]) -> tuple[str, Diagnostic]:
+        data = {"pets": [pet]}
+        with pytest.raises(ValidationError) as exc_info:
+            _Pets.model_validate(data)
+        [diag] = from_validation_error(exc_info.value, data)
+        return _discriminator(exc_info.value), diag
+
+    def test_unknown_value(self) -> None:
+        raw, diag = self._pet({"kind": "fish"})
+        assert raw == "'kind'"
+        assert (diag.code, diag.resolved_path) == ("C103", "/pets/0/kind")
+        assert diag.expected == ("cat", "dog")
+
+    def test_absent_value(self) -> None:
+        raw, diag = self._pet({})
+        assert raw == "'kind'"
+        assert (diag.code, diag.resolved_path) == ("C101", "/pets/0/kind")
+
+    def test_a_callable_discriminator_reports_the_step(self) -> None:
+        data = _thread(pre_steps=[{"type": "x"}])
+        with pytest.raises(ValidationError) as exc_info:
+            Thread.model_validate(data)
+        assert _discriminator(exc_info.value).endswith("()")
+        [diag] = from_validation_error(exc_info.value, data)
+        assert (diag.code, diag.resolved_path) == ("C104", "/pre_steps/0")
+
+
+def test_a_step_rule_error_has_the_steps_line(tmp_path: Path) -> None:
+    path = tmp_path / "t.thread"
+    write_document(
+        path,
+        "config_version: '2.0'\n"
+        "sources:\n  a: {type: delta, alias: x.y}\n"
+        "target: {alias: x.z}\n"
+        "pre_steps:\n"
+        "  - {type: log_message, message: hi}\n"
+        "  - {type: quality_gate, check: row_count, target: t}\n",
+    )
+    with pytest.raises(ModelValidationError) as exc_info:
+        load_config(path)
+    [diag] = exc_info.value.diagnostics
+    assert (diag.code, diag.pointer) == ("C403", "/pre_steps/1")
+    assert diag.line is not None
+    assert "row_count" in path.read_text().splitlines()[diag.line - 1]
 
 
 def test_every_error_in_a_document_is_reported() -> None:
