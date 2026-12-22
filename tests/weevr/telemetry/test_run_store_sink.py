@@ -190,7 +190,8 @@ class TestWrites:
         sink.receive_check(_check())
         sink.receive_check(_check())
         sink.close(self._summary())
-        assert len(written.pop("validation_results")) == 2
+        first_run = written.pop("validation_results")
+        assert len(first_run) == 2
         sink.open(_info())
         sink.close(self._summary())
         assert "validation_results" not in written
