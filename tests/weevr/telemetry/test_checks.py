@@ -223,7 +223,7 @@ def _rule_config(name: str, rule: str, severity: str) -> dict[str, Any]:
 
 @pytest.mark.spark
 class TestRuns:
-    """Each run has spans off and a sink at the least verbose level: neither matters to checks."""
+    """Spans are off unless a test says otherwise, and the sink has the least verbose level."""
 
     @pytest.fixture(scope="class")
     def source(self, spark: SparkSession, tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -300,6 +300,10 @@ class TestRuns:
         ghost = sink.checks[2]
         assert ghost.message is not None and "ghost" in ghost.message
         assert sink.checks[3].expression == "count(*) = 2"
+        assert sink.checks[0].expression == "1 = 0"
+        broken = sink.checks[5]
+        assert broken.expression == "no_fn()"
+        assert broken.message is not None and "no_fn" in broken.message
 
     @pytest.mark.parametrize("level", ["loom", "weave", "thread"])
     def test_a_gate_that_aborts_is_delivered_with_those_before_it(

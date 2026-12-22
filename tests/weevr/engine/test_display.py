@@ -1908,6 +1908,36 @@ class TestCollapsibleLayout:
         html_out = render_result_html(type("R", (), fields)())
         assert html_out.index("in-loom") < html_out.index("in-weave") < html_out.index("in-thread")
 
+    @pytest.mark.parametrize("config_type", ["weave", "thread"])
+    def test_hook_messages_come_from_the_runs_tree(self, config_type: str) -> None:
+        """The run's tree is redacted; the engine's own thread result is not."""
+        from weevr.telemetry.payloads import GateResult, HookResult
+
+        def _node(message: str) -> object:
+            gate = GateResult(check="expression", passed=False, message=message)
+            hook = HookResult(step_type="quality_gate", status="warned", gate_result=gate)
+            return _fake_thread_node(hook_results=[hook])
+
+        tr = _fake_thread_result(thread_name="dim_a", telemetry=_node("token=hunter2"))
+        root = _node("token=[REDACTED]")
+        if config_type == "weave":
+            root = type("WN", (), {"threads": {"dim_a": root}})()
+        fields = {
+            "mode": "execute",
+            "status": "success",
+            "config_type": config_type,
+            "config_name": "dims",
+            "duration_ms": 500,
+            "detail": type("WR", (), {"thread_results": [tr]})() if config_type == "weave" else tr,
+            "warnings": [],
+            "telemetry": type("T", (), {"root": root})(),
+            "thread_models": {},
+            "execution_plan": None,
+        }
+        html_out = render_result_html(type("R", (), fields)())
+        assert "token=[REDACTED]" in html_out
+        assert "hunter2" not in html_out
+
 
 class TestModeMatrix:
     def test_execute_mode_sections(self) -> None:
