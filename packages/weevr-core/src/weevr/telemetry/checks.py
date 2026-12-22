@@ -5,18 +5,26 @@ hands it to the run's sinks that take them
 (:class:`~weevr.telemetry.sink.CheckResultSink`) as soon as it is known. A
 check that stops its thread, weave or loom is therefore delivered too, though
 a weave or loom that raises has no node in the telemetry tree.
+
+A :class:`ValidationResultRow` is a check as a row of the Run Store's
+``validation_results`` Delta table. Every column is nullable and new columns
+are only ever added, so a table written by an older engine stays appendable.
+Its JSON Schema is published as an output artifact
+(``docs/schema/output/validation-results.json``).
 """
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
 from weevr.model.base import FrozenBase
 from weevr.telemetry.payloads import GateValue, HookResult
 from weevr.telemetry.results import AssertionResult, Severity, ValidationResult
+from weevr.telemetry.summary import RunSummary
 
 type CheckKind = Literal["validation", "assertion", "gate"]
 type CheckStatus = Literal["passed", "failed", "errored"]
@@ -152,4 +160,100 @@ class CheckResult(FrozenBase):
             measured_value=gate.measured_value if gate is not None else None,
             threshold=gate.threshold if gate is not None else None,
             message=gate.message if gate is not None else reason,
+        )
+
+
+def _json_text(value: Any) -> str | None:
+    """A structured value as JSON text; ``None`` stays ``None``."""
+    return None if value is None else json.dumps(value, ensure_ascii=False)
+
+
+class ValidationResultRow(FrozenBase):
+    """One evaluated check of an execute run, as a row of ``validation_results``.
+
+    Attributes:
+        run_id: The run's id, as in its ``execution_history`` row.
+        correlation_id: The id the caller passed to ``Context.run``.
+        project_id: The project's id; set on every row.
+        project_name: The project's name.
+        config_kind: ``thread``, ``weave`` or ``loom``: the config that ran.
+        config_name: The config that ran.
+        node_kind: ``thread``, ``weave`` or ``loom``: the node that ran the
+            check.
+        node_path: That node's tree path.
+        check_kind: ``validation``, ``assertion`` or ``gate``.
+        check_type: The gate's ``check``, the assertion's ``type``, or
+            ``expression`` for a validation rule.
+        check_name: The rule's or gate's name.
+        phase: ``pre`` or ``post`` for a gate.
+        severity: The check's severity.
+        status: ``passed``, ``failed`` or ``errored``.
+        blocking: Whether failing the check stops its node.
+        rows_passed: Rows that passed a validation rule.
+        rows_failed: Rows that failed it.
+        expression: The SQL expression checked.
+        measured_value: What a gate measured, as JSON text.
+        threshold: What a gate compared it against, as JSON text.
+        check_columns: The columns an assertion checked, as JSON text.
+        message: The outcome in words.
+        evaluated_at: When the check was evaluated (UTC).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    run_id: str | None = None
+    correlation_id: str | None = None
+    project_id: str | None = None
+    project_name: str | None = None
+    config_kind: str | None = None
+    config_name: str | None = None
+    node_kind: str | None = None
+    node_path: str | None = None
+    check_kind: str | None = None
+    check_type: str | None = None
+    check_name: str | None = None
+    phase: str | None = None
+    severity: str | None = None
+    status: str | None = None
+    blocking: bool | None = None
+    rows_passed: int | None = None
+    rows_failed: int | None = None
+    expression: str | None = None
+    measured_value: str | None = None
+    threshold: str | None = None
+    check_columns: str | None = None
+    message: str | None = None
+    evaluated_at: datetime | None = None
+
+    @classmethod
+    def from_check(
+        cls,
+        check: CheckResult,
+        summary: RunSummary,
+        *,
+        project_id: str,
+        run_id: str | None = None,
+    ) -> ValidationResultRow:
+        """The row of one check.
+
+        Args:
+            check: The check, redacted.
+            summary: The summary of the run that evaluated it.
+            project_id: The project's id.
+            run_id: The run's id, used when the summary has none.
+
+        Returns:
+            The row.
+        """
+        fields = check.model_dump()
+        for name in ("measured_value", "threshold", "check_columns"):
+            fields[name] = _json_text(fields[name])
+        return cls(
+            run_id=summary.run_id or run_id,
+            correlation_id=summary.correlation_id,
+            project_id=project_id,
+            project_name=summary.project_name,
+            config_kind=summary.config_kind,
+            config_name=summary.config_name,
+            **fields,
         )

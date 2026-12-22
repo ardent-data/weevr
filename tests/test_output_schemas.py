@@ -144,7 +144,13 @@ def _validate(instance: Any, schema: dict[str, Any]) -> list[str]:
 
 @pytest.mark.parametrize(
     "schema_file",
-    ["run-summary.json", "telemetry.json", "execution-history.json", "delta-sink.json"],
+    [
+        "run-summary.json",
+        "telemetry.json",
+        "execution-history.json",
+        "validation-results.json",
+        "delta-sink.json",
+    ],
 )
 def test_published_schema_uses_only_checked_keywords(schema_file: str) -> None:
     schema = json.loads((OUTPUT / schema_file).read_text(encoding="utf-8"))
@@ -217,6 +223,7 @@ def test_check_fails_on_output_schema_drift(
         "run-summary",
         "telemetry",
         "execution-history",
+        "validation-results",
         "delta-sink",
         "record",
         "attributes",

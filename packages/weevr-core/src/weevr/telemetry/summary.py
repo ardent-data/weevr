@@ -233,13 +233,13 @@ class DiagnosticCounts(_SummaryModel):
 
 
 class RunArtifact(_SummaryModel):
-    """One artifact a run wrote: a run file or a Run Store table row.
+    """One artifact a run wrote: a run file, or a Run Store table it added rows to.
 
     Attributes:
         kind: ``file`` for a run file, ``table`` for a Delta table the run
-            appended a row to.
+            appended rows to.
         name: The file's name (``run-summary.json``, ``telemetry.json``) or
-            the table's (``execution_history``).
+            the table's (``execution_history``, ``validation_results``).
         uri: Where it is: the file's path or URI, or the table's path.
     """
 

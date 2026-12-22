@@ -1813,6 +1813,8 @@ class TestContextRunStore:
         assert store is not None
         assert store.schema_enabled is (has_schemas is not False)
         assert store.tables["execution_history"].path == f"{store.base}/Tables/{table}"
+        results = table.replace("execution_history", "validation_results")
+        assert store.tables["validation_results"].path == f"{store.base}/Tables/{results}"
 
     def test_the_lakehouse_is_asked_once_per_base(self, tmp_path: Path) -> None:
         project = self._project_with_connection(tmp_path, "proj-ws")

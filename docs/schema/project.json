@@ -733,7 +733,7 @@
     },
     "RunStoreSinkDeclaration": {
       "additionalProperties": false,
-      "description": "The run's history rows in the project's Run Store.",
+      "description": "The run's files, history row and check results in the project's Run Store.",
       "properties": {
         "level": {
           "anyOf": [

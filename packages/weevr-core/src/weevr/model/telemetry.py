@@ -81,7 +81,7 @@ class FileSinkDeclaration(_SinkDeclarationBase):
 
 
 class RunStoreSinkDeclaration(_SinkDeclarationBase):
-    """The run's history rows in the project's Run Store."""
+    """The run's files, history row and check results in the project's Run Store."""
 
     type: Literal["run_store"] = Field(description="Sink type.")
 
