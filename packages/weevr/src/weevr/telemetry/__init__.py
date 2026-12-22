@@ -47,6 +47,7 @@ _extend_namespace_path()
 del _extend_namespace_path
 
 from weevr.model.execution import LogLevel  # noqa: E402
+from weevr.telemetry.checks import CheckResult  # noqa: E402
 from weevr.telemetry.collector import SpanBuilder, SpanCollector  # noqa: E402
 from weevr.telemetry.environment import (  # noqa: E402
     ExecutorSizing,
@@ -80,7 +81,12 @@ from weevr.telemetry.results import (  # noqa: E402
     ValidationResult,
 )
 from weevr.telemetry.serialize import from_json_line, to_json_line  # noqa: E402
-from weevr.telemetry.sink import RunArtifactSink, RunContextInfo, TelemetrySink  # noqa: E402
+from weevr.telemetry.sink import (  # noqa: E402
+    CheckResultSink,
+    RunArtifactSink,
+    RunContextInfo,
+    TelemetrySink,
+)
 from weevr.telemetry.sinks import CellSink, FileSink, StdoutSink  # noqa: E402
 from weevr.telemetry.span import (  # noqa: E402
     ExecutionSpan,
@@ -146,6 +152,7 @@ __all__ = [
     "HookStatus",
     "LookupResult",
     # Telemetry results
+    "CheckResult",
     "ValidationResult",
     "AssertionResult",
     "AssertionStatus",
@@ -166,6 +173,7 @@ __all__ = [
     # Sinks
     "TelemetrySink",
     "RunArtifactSink",
+    "CheckResultSink",
     "RunContextInfo",
     "CellSink",
     "FileSink",

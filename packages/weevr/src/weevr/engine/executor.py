@@ -94,6 +94,7 @@ from weevr.operations.writers import (
     write_target,
 )
 from weevr.state import WatermarkState, WatermarkStore, resolve_store
+from weevr.telemetry.checks import CheckResult
 from weevr.telemetry.collector import SpanBuilder, SpanCollector, action_span
 from weevr.telemetry.context import (
     Attribution,
@@ -102,7 +103,7 @@ from weevr.telemetry.context import (
     set_attribution,
 )
 from weevr.telemetry.payloads import HookResult
-from weevr.telemetry.results import ExportResult
+from weevr.telemetry.results import ExportResult, ValidationResult
 from weevr.telemetry.span import (
     ExecutionSpan,
     SpanLink,
@@ -630,6 +631,12 @@ def execute_thread(
                 with action_span(collector, "assert", thread_span_id):
                     assertions = evaluate_assertions(spark, thread.assertions, target_path)
                 assertion_results = assertions.results
+                if collector is not None:
+                    for declared, result in zip(thread.assertions, assertion_results, strict=True):
+                        expression = str(declared.expression) if declared.expression else None
+                        collector.record_check(
+                            thread_span_id, CheckResult.from_assertion(result, expression)
+                        )
                 # E111 on the thread's node, prefixed so the message names the thread.
                 thread_diagnostics.extend(_for_thread(thread, node_path, assertions.diagnostics))
 
@@ -1413,6 +1420,25 @@ def _run_transforms(
     )
 
 
+def _record_rules(
+    collector: SpanCollector | None,
+    parent_span_id: str | None,
+    results: list[ValidationResult],
+    diagnostics: list[Diagnostic],
+) -> None:
+    """Pass each validation rule's outcome to the run's sinks.
+
+    A rule Spark could not evaluate takes its reason from the ``Q201`` or
+    ``Q202`` that names it in ``expected``.
+    """
+    if collector is None:
+        return
+    reasons = {name: d.message for d in diagnostics for name in d.expected or ()}
+    for result in results:
+        reason = None if result.applied else reasons.get(result.rule_name)
+        collector.record_check(parent_span_id, CheckResult.from_validation(result, reason))
+
+
 def _validate_and_key(
     spark: SparkSession,
     thread: Thread,
@@ -1448,8 +1474,14 @@ def _validate_and_key(
             parent_span_id,
             {"weevr.validation.rule_count": len(thread.validations)},
         ) as validation_span:
-            outcome = validate_dataframe(df, thread.validations)
+            try:
+                outcome = validate_dataframe(df, thread.validations)
+            except DataValidationError as exc:
+                _record_rules(collector, parent_span_id, exc.results, exc.diagnostics)
+                raise
             validation_results = outcome.validation_results
+            # Before a fatal rule stops the thread, so its result and its siblings' are kept.
+            _record_rules(collector, parent_span_id, validation_results, outcome.diagnostics)
             # Q202 on the thread's node, prefixed so the message names the thread.
             unapplied = _for_thread(
                 thread, thread.qualified_key or thread.name, outcome.diagnostics

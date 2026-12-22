@@ -9,6 +9,7 @@ from weevr.diagnostics import Diagnostic, diagnostic
 
 if TYPE_CHECKING:
     from weevr.model.warp import DriftReport
+    from weevr.telemetry.results import ValidationResult
 
 
 def _render(diagnostics: list[Diagnostic]) -> str:
@@ -544,4 +545,22 @@ class DataValidationError(WeevError):
     syntax error). The message names the rule and Spark's reason.
     """
 
-    pass
+    def __init__(
+        self,
+        message: str,
+        cause: Exception | None = None,
+        *,
+        diagnostics: Iterable[Diagnostic] | None = None,
+        results: Iterable[ValidationResult] = (),
+    ) -> None:
+        """Initialize DataValidationError.
+
+        Args:
+            message: Human-readable error message.
+            cause: Optional underlying exception.
+            diagnostics: The coded problems behind this error.
+            results: The result of the rule that could not be evaluated; the
+                thread's other rules were not evaluated and have none.
+        """
+        super().__init__(message, cause, diagnostics=diagnostics)
+        self.results: list[ValidationResult] = list(results)

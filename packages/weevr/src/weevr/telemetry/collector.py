@@ -24,6 +24,7 @@ from weevr.telemetry.span import (
 
 if TYPE_CHECKING:
     from weevr.diagnostics import Diagnostic
+    from weevr.telemetry.checks import CheckResult
     from weevr.telemetry.dispatch import SinkDispatcher
     from weevr.telemetry.payloads import HookResult
 
@@ -248,6 +249,14 @@ class SpanCollector:
     def hook_results(self, span_id: str | None) -> list[HookResult]:
         """The hook results kept for the node whose span is ``span_id``, in order."""
         return list(self._hook_results.get(span_id, ()))
+
+    def record_check(self, parent_span_id: str | None, check: CheckResult) -> None:
+        """Pass a check evaluated under ``parent_span_id`` to the run's sink dispatcher.
+
+        Nothing is kept here: without a dispatcher the check goes nowhere.
+        """
+        if self._dispatch is not None:
+            self._dispatch.check_evaluated(parent_span_id, check)
 
     def get_spans(self) -> list[ExecutionSpan]:
         """Return all collected spans."""

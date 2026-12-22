@@ -202,6 +202,9 @@ class TestUnevaluableRules:
             validate_dataframe(sample_df, rules, compute_results=compute_results)
         assert [d.code for d in exc.value.diagnostics] == ["Q201"]
         assert exc.value.diagnostics[0].expected == ("bad_rule",)
+        assert [(r.rule_name, r.severity, r.applied) for r in exc.value.results] == [
+            ("bad_rule", severity, False)
+        ]
 
     def test_raise_launches_no_job(self, sample_df, job_counter):
         """The broken rule is found by analysis alone, before any Spark job."""
