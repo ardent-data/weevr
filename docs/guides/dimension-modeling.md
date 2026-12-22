@@ -225,7 +225,8 @@ dimension whose `date_id` is `20240229`. Hashing it would throw the encoding
 away. Two strategies keep it:
 
 - `copy` adopts one column's value as a new key column. The source column
-  stays, so use it when both should be kept:
+  stays, so use it when both should be kept. The value keeps its type;
+  `output: string` casts it to text:
 
     ```yaml
     dimension:
@@ -237,7 +238,8 @@ away. Two strategies keep it:
 
 - `none` says the key column already exists and is used as-is; the engine
   generates nothing. `name` is the existing column, and `columns` is not
-  allowed. It is only valid on a dimension's `surrogate_key`:
+  allowed. It is only valid on a dimension's `surrogate_key`, and a run whose
+  data lacks the column fails with [`E125`](../reference/diagnostics.md#e125):
 
     ```yaml
     steps:
@@ -283,7 +285,11 @@ dimension:
 ```
 
 Each entry takes any strategy except `none`: a hash algorithm, `concat`
-(two or more columns joined with a `separator`), or `copy`. See
+(two or more columns joined with a `separator`), or `copy`. `concat` writes
+each value the way the canonical encoding renders it, whatever the
+`hash_encoding`: strings as they are, timestamps as microseconds since the
+epoch, decimals without trailing zeros, binary as hex. Format a date or
+timestamp in a pipeline step first if the key should hold readable text. See
 [keys.surrogate_key](../reference/yaml-schema/thread.md#keyssurrogate_key) for
 every field. A fact thread declares the same map under `keys.additional_keys`,
 one entry per referenced dimension.
@@ -308,6 +314,9 @@ an encoding of the input values, chosen by `hash_encoding` on the dimension
 - `legacy`: the 1.x encoding, byte for byte. Values are joined with `|` and
   NULL becomes the text `__NULL__`, so `('a|b', 'c')` and `('a', 'b|c')` share
   a key, and timestamps follow the session time zone.
+
+`concat`, `copy` and `none` compute no hash, so `hash_encoding` doesn't change
+their values.
 
 The two encodings never produce the same values. A table must stay on the
 encoding its keys were written with: new rows keyed with the other one would

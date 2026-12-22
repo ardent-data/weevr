@@ -1186,12 +1186,19 @@ A `GeneratedKey`: one model for every generated key column, used by
 | `copy` | The one column's value, unchanged. The source column stays. | exactly one |
 | `none` | Nothing: the column `name` names already holds the key. Only on `dimension.surrogate_key`. | none allowed |
 
-A wrong column count fails with [`C446`](../diagnostics.md#c446), `none`
-anywhere else with [`C447`](../diagnostics.md#c447), and two generated columns
-with the same name with [`C442`](../diagnostics.md#c442). A key that derives a
-value but has no `columns` and no `business_key` to default to fails with
-[`C403`](../diagnostics.md#c403). A column a key reads that is missing at run
-time fails with [`E125`](../diagnostics.md#e125).
+Each rule fails the config load with its own code:
+
+- a wrong column count for the strategy: [`C446`](../diagnostics.md#c446);
+- an empty `columns` list: [`C401`](../diagnostics.md#c401);
+- `none` anywhere but `dimension.surrogate_key`: [`C447`](../diagnostics.md#c447);
+- `columns` on a `none` key, or `separator` on anything but `concat`:
+  [`C404`](../diagnostics.md#c404);
+- `concat` without `separator`, or a key that derives a value but has no
+  `columns` and no `business_key` to default to: [`C403`](../diagnostics.md#c403);
+- two generated columns with the same name: [`C442`](../diagnostics.md#c442).
+
+A column a key reads, or the existing column of a `none` key, that is missing
+at run time fails the thread with [`E125`](../diagnostics.md#e125).
 
 `copy` is not a rename: the source column is kept. To use a pre-existing key
 column under a better name, rename it in a pipeline step and declare it with
