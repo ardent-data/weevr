@@ -33,17 +33,16 @@ class GeneratedKey(FrozenBase):
     Attributes:
         name: Output column name. Required for a surrogate key; an
             ``additional_keys`` entry without one is named by its map key.
-        algorithm: Derivation strategy. A hash algorithm hashes the input
-            columns; ``crc32`` has a small 32-bit output space with higher
-            collision risk, and ``murmur3`` (Spark's ``hash()``) may produce
-            different results across Spark major versions — neither is
-            recommended for high-cardinality keys. ``concat`` joins two or more
-            columns' values with ``separator`` into a string; any NULL input
-            makes the key NULL. ``copy`` takes exactly one
-            column and passes its value through unchanged (the source column
-            stays). ``none`` (dimension surrogate key only) derives nothing:
-            ``name`` points at a key column the data already has, and
-            ``columns`` is not allowed.
+        algorithm: Derivation strategy. A hash algorithm hashes the input columns;
+            ``crc32`` has a small 32-bit output space with higher collision risk,
+            and ``murmur3`` (Spark's ``hash()``) may produce different results
+            across Spark major versions — neither is recommended for
+            high-cardinality keys. ``concat`` joins two or more columns' values
+            with ``separator`` into a string; any NULL input makes the key NULL.
+            ``copy`` takes exactly one column and passes its value through
+            unchanged (the source column stays). ``none`` (dimension surrogate key
+            only) derives nothing: ``name`` points at a key column the data
+            already has, and ``columns`` is not allowed.
         columns: Input columns. Defaults to the declaring block's business key.
         separator: The text ``concat`` puts between values. Required for
             ``concat`` and not allowed with any other strategy.
