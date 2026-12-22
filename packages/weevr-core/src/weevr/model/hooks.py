@@ -30,7 +30,10 @@ class QualityGateBase(FrozenBase):
         type: Step type discriminator, always ``"quality_gate"``.
         name: Optional name for telemetry span naming.
         on_failure: Failure behaviour. ``None`` means the executor applies the
-            phase-specific default (pre=abort, post=warn).
+            phase-specific default (pre=abort, post=warn). The one setting
+            that decides whether a failed gate stops anything.
+        severity: How bad a failure is, for reporting only. ``None`` follows
+            ``on_failure``: ``error`` when a failure aborts, else ``warn``.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -52,6 +55,27 @@ class QualityGateBase(FrozenBase):
             "phase-specific default (pre=abort, post=warn)."
         ),
     )
+
+    severity: Literal["info", "warn", "error"] | None = Field(
+        default=None,
+        description=(
+            "How bad a failure is, for reporting only; ``on_failure`` decides whether it stops "
+            "the run. Unset follows ``on_failure``: ``error`` for abort, ``warn`` for warn."
+        ),
+    )
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _fatal_is_on_failure(cls, value: Any) -> Any:
+        """Reject ``fatal``, which stops a thread in validation rules and would not here."""
+        if value == "fatal":
+            raise rule_error(
+                "C103",
+                "A quality gate has no 'fatal' severity",
+                expected=["info", "warn", "error"],
+                hint="Use on_failure: abort to stop the run when the gate fails.",
+            )
+        return value
 
     # Defined before the wrap validator so that one runs around it and sees its error.
     @model_validator(mode="after")

@@ -13,7 +13,7 @@ a minor release; every other field changes only at a major one.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -34,6 +34,9 @@ STABILITY_KEY = "x-weevr-stability"
 """JSON Schema keyword marking a field's stability; ``experimental`` may change in a minor."""
 
 _EXPERIMENTAL: dict[str, Any] = {STABILITY_KEY: "experimental"}
+
+_GATE_CODES = frozenset({"Q101", "Q102"})
+"""The codes of a quality gate that failed or could not be evaluated."""
 
 type RunStatus = Literal["success", "failure", "partial"]
 type ConfigKind = Literal["thread", "weave", "loom"]
@@ -365,6 +368,7 @@ class RunSummary(_SummaryModel):
         weaves: list[WeaveRollup] = []
         threads: list[ThreadRollup] = []
         located: list[tuple[str | None, Diagnostic]] = [(d.node, d) for d in diagnostics]
+        failures = [(path, d) for path, d in located if d.is_error]
         run_status, run_duration = status, duration_ms
         run_source_kind, run_correlation_id = source_kind, correlation_id
         run_engine_version = engine_version
@@ -374,6 +378,8 @@ class RunSummary(_SummaryModel):
             root = tree.root
             located.extend((d.node, d) for d in tree.diagnostics)
             located.extend(_located(root, config_name))
+            failures.extend((d.node, d) for d in tree.diagnostics if d.is_error)
+            failures.extend(_located_failures(root, config_name))
             _rollups(root, config_name, weaves, threads)
             run_status = _root_status(root) or status
             started_at, ended_at = root.span.start_time, root.span.end_time
@@ -400,7 +406,7 @@ class RunSummary(_SummaryModel):
             started_at=started_at,
             ended_at=ended_at,
             duration_ms=run_duration,
-            error=_run_error(run_status, summary_diagnostics, weaves, threads),
+            error=_run_error(run_status, failures, weaves, threads),
             weaves=weaves,
             threads=threads,
             totals=_totals(weaves, threads),
@@ -449,14 +455,18 @@ def _located(
 ) -> list[tuple[str | None, Diagnostic]]:
     """Every diagnostic of a subtree with the path of the node holding it, depth-first."""
     found: list[tuple[str | None, Diagnostic]] = [(path, d) for d in node.diagnostics]
-    children: dict[str, Any] = {}
-    if isinstance(node, LoomNode):
-        children = dict(node.weaves)
-    elif isinstance(node, WeaveNode):
-        children = dict(node.threads)
-    for name, child in children.items():
+    for name, child in _children(node).items():
         found.extend(_located(child, _join(path, name)))
     return found
+
+
+def _children(
+    node: LoomNode | WeaveNode | ThreadNode,
+) -> Mapping[str, WeaveNode] | Mapping[str, ThreadNode]:
+    """A node's child nodes by name; empty for a thread."""
+    if isinstance(node, LoomNode):
+        return node.weaves
+    return node.threads if isinstance(node, WeaveNode) else {}
 
 
 def _unique(
@@ -496,9 +506,34 @@ def _root_status(node: LoomNode | WeaveNode | ThreadNode) -> RunStatus | None:
     return None
 
 
+def _failures(node: LoomNode | WeaveNode | ThreadNode) -> list[Diagnostic]:
+    """A node's error diagnostics, without the gates that didn't stop it.
+
+    A gate that lets its node go on can still be an error (its ``severity``).
+    A loom or weave stopped by its own gate builds no node, so a gate held on
+    one never stopped it; a failed thread's first error is what failed it.
+    """
+    errors = [d for d in node.diagnostics if d.is_error]
+    failed = isinstance(node, ThreadNode) and _thread_status(node) == "failure"
+    return [d for i, d in enumerate(errors) if d.code not in _GATE_CODES or (failed and i == 0)]
+
+
+def _located_failures(
+    node: LoomNode | WeaveNode | ThreadNode, path: str
+) -> list[tuple[str | None, Diagnostic]]:
+    """:func:`_failures` of a subtree with the path of the node holding each, depth-first."""
+    kept = {id(d) for d in _failures(node)}
+    found: list[tuple[str | None, Diagnostic]] = [
+        (path, d) for d in node.diagnostics if id(d) in kept
+    ]
+    for name, child in _children(node).items():
+        found.extend(_located_failures(child, _join(path, name)))
+    return found
+
+
 def _node_error(node: LoomNode | WeaveNode | ThreadNode, path: str) -> SummaryError | None:
-    """A node's own error: its first error diagnostic, else its error text; else ``None``."""
-    first = next((d for d in node.diagnostics if d.is_error), None)
+    """A node's own error: what failed it (:func:`_failures`), else its error text or ``None``."""
+    first = next(iter(_failures(node)), None)
     if first is not None:
         return SummaryError(path=path, code=first.code, message=first.message)
     error = node.error if isinstance(node, ThreadNode) else None
@@ -618,19 +653,19 @@ def _rollups(
 
 def _run_error(
     status: RunStatus,
-    diagnostics: list[SummaryDiagnostic],
+    failures: list[tuple[str | None, Diagnostic]],
     weaves: list[WeaveRollup],
     threads: list[ThreadRollup],
 ) -> SummaryError | None:
-    """The error that failed the run: the first error diagnostic, else the first failed rollup's.
+    """The error that failed the run: the first failure, else the first failed rollup's.
 
     ``None`` for a successful run.
     """
     if status == "success":
         return None
-    first = next((d for d in diagnostics if d.severity == "error"), None)
-    if first is not None:
-        return SummaryError(path=first.path, code=first.code, message=first.message)
+    if failures:
+        path, first = failures[0]
+        return SummaryError(path=path, code=first.code, message=first.message)
     rollups: list[ThreadRollup | WeaveRollup] = [*threads, *weaves]
     return next((r.error for r in rollups if r.error is not None), None)
 

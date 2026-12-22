@@ -23,6 +23,7 @@ from weevr.telemetry.span import (
 )
 
 if TYPE_CHECKING:
+    from weevr.diagnostics import Diagnostic
     from weevr.telemetry.dispatch import SinkDispatcher
 
 NODE_SPAN_PREFIXES = ("loom:", "weave:", "thread:")
@@ -168,6 +169,7 @@ class SpanCollector:
         self._dispatch = dispatch
         self._run_attributes = dict(run_attributes or {})
         self._spans: list[ExecutionSpan] = []
+        self._diagnostics: dict[str | None, list[Diagnostic]] = {}
         self._children_index: tuple[int, dict[str, list[ExecutionSpan]]] | None = None
 
     @property
@@ -210,12 +212,26 @@ class SpanCollector:
             self._dispatch.action_completed(span)
 
     def merge(self, other: SpanCollector) -> None:
-        """Merge spans from another collector into this one.
+        """Merge spans and diagnostics from another collector into this one.
 
         Used to combine thread-level collectors into the weave-level collector
         after thread completion.
         """
         self._spans.extend(other._spans)
+        for span_id, found in other._diagnostics.items():
+            self._diagnostics.setdefault(span_id, []).extend(found)
+
+    def add_diagnostic(self, span_id: str | None, found: Diagnostic) -> None:
+        """Keep a diagnostic for the node whose span is ``span_id``.
+
+        A node that raises is built from its collector alone, so this is how
+        what happened before the failure reaches it.
+        """
+        self._diagnostics.setdefault(span_id, []).append(found)
+
+    def diagnostics(self, span_id: str | None) -> list[Diagnostic]:
+        """The diagnostics kept for the node whose span is ``span_id``, in order."""
+        return list(self._diagnostics.get(span_id, ()))
 
     def get_spans(self) -> list[ExecutionSpan]:
         """Return all collected spans."""

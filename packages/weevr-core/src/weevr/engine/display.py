@@ -2558,6 +2558,9 @@ def _render_hook_results_table(hook_results: list[Any] | None) -> str:
         status_html = _status_badge(status)
         if gate and not getattr(gate, "passed", True):
             msg = html.escape(str(getattr(gate, "message", "")))
+            severity = getattr(hr, "severity", None)
+            if severity:
+                msg += f" (severity: {html.escape(str(severity))})"
             status_html += f' <span style="font-size:12px;color:#9b2c2c">{msg}</span>'
         parts.append(
             f'<tr><td style="{_S_TD}">{phase}</td>'

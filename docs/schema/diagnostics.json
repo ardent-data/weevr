@@ -1092,6 +1092,26 @@
       "docs_anchor": "p123"
     },
     {
+      "code": "Q101",
+      "name": "quality-gate-failed",
+      "category": "data",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A quality gate's check did not hold. An error when the gate stopped its loom, weave or thread; otherwise at the gate's `severity`.",
+      "docs_anchor": "q101"
+    },
+    {
+      "code": "Q102",
+      "name": "quality-gate-unevaluable",
+      "category": "data",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A quality gate's check could not be evaluated. An error when the gate stopped its loom, weave or thread; otherwise at the gate's `severity`.",
+      "docs_anchor": "q102"
+    },
+    {
       "code": "Q201",
       "name": "validation-rule-unevaluable",
       "category": "data",

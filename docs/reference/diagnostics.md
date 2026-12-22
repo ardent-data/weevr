@@ -722,6 +722,22 @@ strict_params.
 
 A weave or thread entry pins a parameter that nothing beneath the entry reads or declares.
 
+## Q1xx — Quality gates
+
+### Q101
+
+`quality-gate-failed` · error · stable
+
+A quality gate's check did not hold. An error when the gate stopped its loom, weave or thread;
+otherwise at the gate's `severity`.
+
+### Q102
+
+`quality-gate-unevaluable` · error · stable
+
+A quality gate's check could not be evaluated. An error when the gate stopped its loom, weave or
+thread; otherwise at the gate's `severity`.
+
 ## Q2xx — Validation rules
 
 ### Q201

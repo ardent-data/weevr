@@ -1,17 +1,19 @@
 """Tests for hook step executor."""
 
 import logging
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from weevr.diagnostics import Diagnostic, Severity
 from weevr.engine.hooks import (
     _resolve_params,
     _resolve_text,
     run_hook_steps,
 )
 from weevr.engine.variables import VariableContext
-from weevr.errors.exceptions import HookError
+from weevr.errors.exceptions import HookError, failure_diagnostics
 from weevr.model.hooks import (
     ExpressionGate,
     LogMessageStep,
@@ -719,3 +721,104 @@ class TestHookFailureKeepsCause:
         records = [r for r in caplog.records if r.levelno == logging.WARNING and r.exc_info]
         assert records
         assert records[0].exc_info[1] is original
+
+
+def _table_gate(**fields: Any) -> TableExistsGate:
+    return TableExistsGate(type="quality_gate", check="table_exists", source="db.missing", **fields)
+
+
+def _spark(exists: bool | Exception) -> MagicMock:
+    spark = MagicMock()
+    if isinstance(exists, Exception):
+        spark.catalog.tableExists.side_effect = exists
+    else:
+        spark.catalog.tableExists.return_value = exists
+    return spark
+
+
+class TestGateSeverity:
+    """A failed gate is reported at its severity; on_failure alone decides whether it stops."""
+
+    @pytest.mark.parametrize("phase", ["pre", "post"])
+    @pytest.mark.parametrize("on_failure", [None, "abort", "warn"])
+    @pytest.mark.parametrize("severity", [None, "info", "warn", "error"])
+    def test_matrix(self, severity: Any, on_failure: Any, phase: str) -> None:
+        stops = (on_failure or {"pre": "abort", "post": "warn"}[phase]) == "abort"
+        found: list[Diagnostic] = []
+        step = _table_gate(severity=severity, on_failure=on_failure)
+        if stops:
+            with pytest.raises(HookError) as exc_info:
+                run_hook_steps(_spark(False), [step], phase, VariableContext(), diagnostics=found)
+            [diag] = exc_info.value.diagnostics
+            assert (diag.code, diag.severity) == ("Q101", Severity.ERROR)
+            assert found == []
+            return
+        [result] = run_hook_steps(
+            _spark(False), [step], phase, VariableContext(), diagnostics=found
+        )
+        assert result.status == "warned"
+        assert result.severity == (severity or "warn")
+        [diag] = found
+        expected = {"info": Severity.INFO, "error": Severity.ERROR}.get(severity, Severity.WARNING)
+        assert (diag.code, diag.severity) == ("Q101", expected)
+
+    @pytest.mark.parametrize(
+        ("fields", "effective"),
+        [({}, "error"), ({"on_failure": "warn"}, "warn"), ({"severity": "info"}, "info")],
+    )
+    def test_a_passing_gate_has_a_severity_and_no_diagnostic(
+        self, fields: dict[str, Any], effective: str
+    ) -> None:
+        found: list[Diagnostic] = []
+        [result] = run_hook_steps(
+            _spark(True), [_table_gate(**fields)], "pre", VariableContext(), diagnostics=found
+        )
+        assert result.severity == effective
+        assert found == []
+
+    def test_other_steps_have_no_severity(self) -> None:
+        steps = [LogMessageStep(type="log_message", message="hi")]
+        [result] = run_hook_steps(MagicMock(), steps, "pre", VariableContext())
+        assert result.severity is None
+
+    def test_a_gate_that_cannot_be_evaluated(self) -> None:
+        found: list[Diagnostic] = []
+        run_hook_steps(
+            _spark(RuntimeError("catalog down\n'Plan [x#42L]")),
+            [_table_gate(severity="error")],
+            "post",
+            VariableContext(),
+            diagnostics=found,
+        )
+        [diag] = found
+        assert (diag.code, diag.severity) == ("Q102", Severity.ERROR)
+        assert diag.expected == ("RuntimeError",)
+        assert "#42L" not in diag.message
+        with pytest.raises(HookError) as exc_info:
+            run_hook_steps(
+                _spark(RuntimeError("catalog down")), [_table_gate()], "pre", VariableContext()
+            )
+        assert [d.code for d in exc_info.value.diagnostics] == ["Q102"]
+
+    def test_a_failing_sql_step_keeps_its_code(self) -> None:
+        spark = MagicMock()
+        spark.sql.side_effect = RuntimeError("bad sql")
+        steps = [SqlStatementStep(type="sql_statement", sql="SELECT x")]
+        with pytest.raises(HookError) as exc_info:
+            run_hook_steps(spark, steps, "pre", VariableContext())
+        assert [d.code for d in failure_diagnostics(exc_info.value)] == ["E103"]
+
+    def test_the_collector_keeps_what_did_not_stop_the_scope(self) -> None:
+        collector = SpanCollector(generate_trace_id())
+        found: list[Diagnostic] = []
+        run_hook_steps(
+            _spark(False),
+            [_table_gate()],
+            "post",
+            VariableContext(),
+            collector=collector,
+            parent_span_id="s1",
+            diagnostics=found,
+        )
+        assert collector.diagnostics("s1") == found
+        assert collector.diagnostics("other") == []

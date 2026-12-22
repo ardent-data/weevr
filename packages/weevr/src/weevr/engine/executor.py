@@ -360,6 +360,8 @@ def execute_thread(
     # --- Thread-level resource lifecycle ---
     thread_variable_ctx = _build_thread_variable_context(thread)
     cleanup = _ThreadCleanup()
+    # Pre-step gates that failed without stopping the thread.
+    gate_diagnostics: list[Diagnostic] = []
     previous_description = _set_job_description(
         spark, f"weevr {loom_name}/{weave_name}/{thread.name}"
     )
@@ -402,6 +404,7 @@ def execute_thread(
                     collector=collector,
                     parent_span_id=thread_span_id,
                     registry=registry,
+                    diagnostics=gate_diagnostics,
                 )
         except Exception as exc:
             _finish_error_span(span_builder, collector, failure_reason(exc))
@@ -574,7 +577,11 @@ def execute_thread(
 
             # Diagnostics raised while the thread runs land on its node.
             node_path = thread.qualified_key or thread.name
-            thread_diagnostics: list[Diagnostic] = [*shaped.diagnostics, *write_ctx.diagnostics]
+            thread_diagnostics: list[Diagnostic] = [
+                *gate_diagnostics,
+                *shaped.diagnostics,
+                *write_ctx.diagnostics,
+            ]
             # A successful write whose count could not be attributed reads
             # as unknown, never as zero — surface it to the caller.
             if written.rows_written is None:
@@ -653,6 +660,7 @@ def execute_thread(
                     parent_span_id=thread_span_id,
                     row_counts=post_row_counts,
                     registry=registry,
+                    diagnostics=thread_diagnostics,
                 )
 
             # Step 18 — build result. Harvest step observations — fulfilled

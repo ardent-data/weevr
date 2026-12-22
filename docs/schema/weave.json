@@ -436,6 +436,24 @@
           "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
           "title": "On Failure"
         },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "warn",
+                "error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How bad a failure is, for reporting only; ``on_failure`` decides whether it stops the run. Unset follows ``on_failure``: ``error`` for abort, ``warn`` for warn.",
+          "title": "Severity"
+        },
         "check": {
           "const": "expression",
           "description": "Which check the gate runs.",
@@ -1098,6 +1116,24 @@
           "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
           "title": "On Failure"
         },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "warn",
+                "error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How bad a failure is, for reporting only; ``on_failure`` decides whether it stops the run. Unset follows ``on_failure``: ``error`` for abort, ``warn`` for warn.",
+          "title": "Severity"
+        },
         "check": {
           "const": "row_count_delta",
           "description": "Which check the gate runs.",
@@ -1210,6 +1246,24 @@
           "default": null,
           "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
           "title": "On Failure"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "warn",
+                "error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How bad a failure is, for reporting only; ``on_failure`` decides whether it stops the run. Unset follows ``on_failure``: ``error`` for abort, ``warn`` for warn.",
+          "title": "Severity"
         },
         "check": {
           "const": "row_count",
@@ -1504,6 +1558,24 @@
           "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
           "title": "On Failure"
         },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "warn",
+                "error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How bad a failure is, for reporting only; ``on_failure`` decides whether it stops the run. Unset follows ``on_failure``: ``error`` for abort, ``warn`` for warn.",
+          "title": "Severity"
+        },
         "check": {
           "const": "source_freshness",
           "description": "Which check the gate runs.",
@@ -1669,6 +1741,24 @@
           "default": null,
           "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
           "title": "On Failure"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "warn",
+                "error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How bad a failure is, for reporting only; ``on_failure`` decides whether it stops the run. Unset follows ``on_failure``: ``error`` for abort, ``warn`` for warn.",
+          "title": "Severity"
         },
         "check": {
           "const": "table_exists",

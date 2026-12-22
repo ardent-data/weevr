@@ -15,11 +15,13 @@ from weevr.diagnostics.pydantic import from_validation_error
 from weevr.errors import ModelValidationError
 from weevr.model import (
     ExpressionGate,
+    LogMessageStep,
     Loom,
     QualityGateBase,
     RowCountDeltaGate,
     RowCountGate,
     SourceFreshnessGate,
+    SqlStatementStep,
     TableExistsGate,
     Thread,
     Weave,
@@ -135,7 +137,7 @@ def test_the_schema_has_one_branch_per_check(owner: type[BaseModel], steps: str)
         check: {"type", "check", *(field for c, field in REQUIRED if c == check)} for check in VALID
     }
     assert {check: set(branch["required"]) for check, branch in branches.items()} == required
-    shared = {"type", "name", "on_failure", "check"}
+    shared = {"type", "name", "on_failure", "severity", "check"}
     assert {check: set(b["properties"]) - shared for check, b in branches.items()} == {
         "source_freshness": {"source", "max_age"},
         "table_exists": {"source"},
@@ -258,3 +260,26 @@ class TestMaxAge:
         assert [(d.code, d.pointer) for d in exc_info.value.diagnostics] == [
             ("C103", "/pre_steps/0/max_age")
         ]
+
+
+class TestSeverity:
+    """severity says how bad a failure is; it is reported and never stops anything."""
+
+    @pytest.mark.parametrize("check", VALID)
+    @pytest.mark.parametrize("severity", ["info", "warn", "error"])
+    def test_every_gate_takes_one(self, check: str, severity: str) -> None:
+        step = _ADAPTER.validate_python(_gate(check, severity=severity))
+        assert step.severity == severity
+
+    def test_unset_by_default(self) -> None:
+        assert _ADAPTER.validate_python(_gate("table_exists")).severity is None
+
+    def test_fatal_points_to_on_failure(self) -> None:
+        [diag] = _problems(_gate("table_exists", severity="fatal"))
+        assert (diag.code, diag.resolved_path) == ("C103", "/post_steps/0/severity")
+        assert diag.expected == ("info", "warn", "error")
+        assert "on_failure: abort" in (diag.hint or "")
+
+    @pytest.mark.parametrize("model", [SqlStatementStep, LogMessageStep])
+    def test_other_hook_steps_have_none(self, model: type[BaseModel]) -> None:
+        assert "severity" not in model.model_fields

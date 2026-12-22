@@ -656,7 +656,7 @@
       "type": "object"
     },
     "HookResult": {
-      "description": "Result of a single hook step execution.\n\nAttributes:\n    step_type: Hook step type (quality_gate, sql_statement, log_message).\n    step_name: Optional human-readable name for the step.\n    phase: Execution phase (pre or post).\n    status: Outcome status.\n    duration_ms: Execution time in milliseconds.\n    gate_result: Quality gate result, if applicable.\n    error: Error message, if the step failed.",
+      "description": "Result of a single hook step execution.\n\nAttributes:\n    step_type: Hook step type (quality_gate, sql_statement, log_message).\n    step_name: Optional human-readable name for the step.\n    phase: Execution phase (pre or post).\n    status: Outcome status.\n    duration_ms: Execution time in milliseconds.\n    gate_result: Quality gate result, if applicable.\n    error: Error message, if the step failed.\n    severity: How bad the gate's failure is (or would be, for one that\n        passed): its declared severity, else ``error`` when a failure\n        aborts and ``warn`` when it doesn't. ``None`` for other steps.",
       "properties": {
         "step_type": {
           "title": "Step Type",
@@ -710,6 +710,23 @@
           ],
           "default": null,
           "title": "Error"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "warn",
+                "error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Severity"
         }
       },
       "required": [

@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.param_types import param_text
+from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.engine.variables import VariableContext
 from weevr.errors import failure_reason
 from weevr.errors.exceptions import ExecutionError, HookError
@@ -30,6 +31,7 @@ from weevr.operations.gates import (
     snapshot_row_count,
 )
 from weevr.telemetry.collector import SpanCollector, action_span
+from weevr.telemetry.context import current_attribution
 from weevr.telemetry.payloads import GateResult, HookResult, HookStatus
 from weevr.telemetry.span import SpanStatus
 
@@ -40,6 +42,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("weevr.engine.hooks")
 
+GateSeverity = Literal["info", "warn", "error"]
+
 _PARAM_PATTERN = re.compile(r"\$\{param\.([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
 # Phase-specific defaults for on_failure when not explicitly set (R1)
@@ -47,6 +51,18 @@ _DEFAULT_ON_FAILURE: dict[str, str] = {
     "pre": "abort",
     "post": "warn",
 }
+
+
+_DIAGNOSTIC_SEVERITY: dict[GateSeverity, Severity] = {
+    "info": Severity.INFO,
+    "warn": Severity.WARNING,
+    "error": Severity.ERROR,
+}
+
+
+def _gate_severity(step: QualityGateBase, on_failure: str) -> GateSeverity:
+    """A gate's declared severity, else the one its effective ``on_failure`` implies."""
+    return step.severity or ("error" if on_failure == "abort" else "warn")
 
 
 def _resolve_params(text: str, params: dict[str, Any]) -> str:
@@ -239,6 +255,7 @@ def run_hook_steps(
     parent_span_id: str | None = None,
     row_counts: dict[str, int | None] | None = None,
     registry: ConnectionRegistry | None = None,
+    diagnostics: list[Diagnostic] | None = None,
 ) -> list[HookResult]:
     """Execute hook steps sequentially in declared order.
 
@@ -259,12 +276,17 @@ def run_hook_steps(
         registry: The connection registry of the scope the steps run in (loom,
             weave or thread). No step kind reads a connection yet; it is
             passed so one can without changing every call site.
+        diagnostics: The scope's list; each gate that fails without stopping
+            the scope adds one (``Q101``, or ``Q102`` when its check
+            raised). They are also kept on ``collector`` for a scope that
+            fails later.
 
     Returns:
         List of HookResult objects, one per step.
 
     Raises:
-        HookError: If a step fails with ``on_failure: abort``.
+        HookError: If a step fails with ``on_failure: abort``. A gate's
+            carries its ``Q101`` or ``Q102``.
     """
     import time
 
@@ -295,6 +317,7 @@ def run_hook_steps(
         error_msg: str | None = None
         failure: Exception | None = None
         status = HookStatus.PASSED
+        severity = _gate_severity(step, on_failure) if isinstance(step, QualityGateBase) else None
 
         try:
             if isinstance(step, QualityGateBase):
@@ -357,8 +380,35 @@ def run_hook_steps(
             duration_ms=elapsed_ms,
             gate_result=gate_result,
             error=error_msg,
+            severity=severity,
         )
         results.append(result)
+
+        problem = None
+        if isinstance(step, QualityGateBase) and severity and status != HookStatus.PASSED:
+            aborted = status == HookStatus.ABORTED
+            where = current_attribution()
+            gate_name = step_name or step.check
+            if failure is None:
+                code, expected = "Q101", None
+                text = f"Quality gate '{gate_name}' failed: {error_msg}"
+            else:
+                code, expected = "Q102", [type(failure).__name__]
+                reason = failure_reason(failure)
+                text = f"Quality gate '{gate_name}' could not be evaluated: {reason}"
+            problem = diagnostic(
+                code,
+                text,
+                # What stops a run is its error, whatever severity the gate declares.
+                severity=Severity.ERROR if aborted else _DIAGNOSTIC_SEVERITY[severity],
+                node=where.node_path if where is not None else None,
+                expected=expected,
+            )
+            if not aborted:
+                if diagnostics is not None:
+                    diagnostics.append(problem)
+                if collector is not None:
+                    collector.add_diagnostic(parent_span_id, problem)
 
         if status == HookStatus.ABORTED:
             raise HookError(
@@ -367,6 +417,7 @@ def run_hook_steps(
                 hook_type=step_type,
                 phase=phase,
                 cause=failure,
+                diagnostics=[problem] if problem is not None else None,
             ) from failure
 
     return results

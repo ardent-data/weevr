@@ -2,6 +2,7 @@
 
 import pytest
 
+from weevr.diagnostics import diagnostic
 from weevr.telemetry.collector import SpanBuilder, SpanCollector
 from weevr.telemetry.span import SpanStatus, generate_trace_id
 
@@ -242,3 +243,11 @@ class TestActionSpan:
 
         with action_span(None, "write", None) as s:
             assert s is None
+
+
+def test_merge_carries_diagnostics() -> None:
+    thread, weave = SpanCollector("t" * 32), SpanCollector("t" * 32)
+    found = diagnostic("Q101", "gate failed")
+    thread.add_diagnostic("s1", found)
+    weave.merge(thread)
+    assert weave.diagnostics("s1") == [found]

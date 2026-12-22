@@ -92,6 +92,7 @@
         "min_count": 1,
         "name": "check_fact_rows",
         "on_failure": "warn",
+        "severity": null,
         "target": "silver.fact_orders",
         "type": "quality_gate"
       },
@@ -108,6 +109,7 @@
         "check": "table_exists",
         "name": "check_source_exists",
         "on_failure": null,
+        "severity": null,
         "source": "raw.orders",
         "type": "quality_gate"
       },

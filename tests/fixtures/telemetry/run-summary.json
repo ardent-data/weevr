@@ -1,6 +1,6 @@
 {
   "version": "1",
-  "run_id": "32a809861594b8aa14bd21a0faacc4ab",
+  "run_id": "64f52b716f3d710b5d1e51302b0b1658",
   "correlation_id": null,
   "project_id": null,
   "project_name": null,
@@ -11,16 +11,16 @@
   "config_version": "2.0",
   "mode": "execute",
   "status": "success",
-  "started_at": "2026-12-04T04:44:49.370284Z",
-  "ended_at": "2026-12-04T04:44:52.511585Z",
-  "duration_ms": 3141.301,
+  "started_at": "2026-12-22T04:00:54.039342Z",
+  "ended_at": "2026-12-22T04:00:57.909554Z",
+  "duration_ms": 3870.212,
   "error": null,
   "weaves": [
     {
       "name": "l_weave",
       "path": "l_loom/l_weave",
       "status": "success",
-      "duration_ms": 3141.003,
+      "duration_ms": 3869.792,
       "threads": 2,
       "threads_failed": 0,
       "threads_skipped": 0,
@@ -34,14 +34,14 @@
       "path": "l_loom/l_weave/l_a",
       "weave": "l_weave",
       "status": "success",
-      "duration_ms": 2035.314,
+      "duration_ms": 2300.953,
       "rows_read": 3,
       "rows_written": 2,
       "rows_quarantined": 1,
       "load_mode": "full",
       "write_mode": "overwrite",
       "mode_reason": "full",
-      "target": "/tmp/pytest-of-vscode/pytest-2606/characterization0/l_tgt_a",
+      "target": "/tmp/pytest-of-vscode/pytest-6864/characterization0/l_tgt_a",
       "validations_failed": 1,
       "assertions_failed": 0,
       "assertions_errored": 0,
@@ -53,14 +53,14 @@
       "path": "l_loom/l_weave/l_b",
       "weave": "l_weave",
       "status": "success",
-      "duration_ms": 563.254,
+      "duration_ms": 865.442,
       "rows_read": 2,
       "rows_written": 2,
       "rows_quarantined": 0,
       "load_mode": "full",
       "write_mode": "overwrite",
       "mode_reason": "full",
-      "target": "/tmp/pytest-of-vscode/pytest-2606/characterization0/l_tgt_b",
+      "target": "/tmp/pytest-of-vscode/pytest-6864/characterization0/l_tgt_b",
       "validations_failed": 0,
       "assertions_failed": 0,
       "assertions_errored": 0,
@@ -82,12 +82,22 @@
     "assertions_failed": 0,
     "assertions_errored": 0
   },
-  "diagnostics": [],
+  "diagnostics": [
+    {
+      "path": "l_loom/l_weave",
+      "code": "Q102",
+      "name": "quality-gate-unevaluable",
+      "severity": "warning",
+      "category": "data",
+      "message": "Quality gate 'row_count' could not be evaluated: [TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-6864/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog."
+    }
+  ],
   "diagnostic_counts": {
     "error": 0,
-    "warning": 0,
+    "warning": 1,
     "info": 0
   },
   "sink_errors": 0,
-  "artifacts": []
+  "artifacts": [],
+  "environment": null
 }

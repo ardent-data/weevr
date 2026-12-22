@@ -32,6 +32,7 @@
         "min_delta": null,
         "name": "check_row_delta",
         "on_failure": "warn",
+        "severity": null,
         "target": "curated.fact_orders",
         "type": "quality_gate"
       },
@@ -41,6 +42,7 @@
         "min_count": 1,
         "name": "check_min_rows",
         "on_failure": "warn",
+        "severity": null,
         "target": "curated.fact_orders",
         "type": "quality_gate"
       },
@@ -49,6 +51,7 @@
         "message": null,
         "name": "verify_expression",
         "on_failure": "warn",
+        "severity": null,
         "sql": "SELECT COUNT(*) > 0 FROM curated.fact_orders WHERE order_date IS NOT NULL",
         "type": "quality_gate"
       },
@@ -65,6 +68,7 @@
         "check": "table_exists",
         "name": "check_source_exists",
         "on_failure": null,
+        "severity": null,
         "source": "raw.orders",
         "type": "quality_gate"
       },
@@ -73,6 +77,7 @@
         "max_age": "24h",
         "name": "check_freshness",
         "on_failure": null,
+        "severity": null,
         "source": "raw.orders",
         "type": "quality_gate"
       },
