@@ -4,21 +4,26 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from weevr.model.hooks import (
+    ExpressionGate,
     HookStep,
     LogMessageStep,
-    QualityGateStep,
+    QualityGateBase,
+    RowCountDeltaGate,
+    RowCountGate,
+    SourceFreshnessGate,
     SqlStatementStep,
+    TableExistsGate,
 )
 
 hook_step_adapter = TypeAdapter(HookStep)
 
 
-class TestQualityGateStep:
-    """Test QualityGateStep construction and validation."""
+class TestQualityGates:
+    """Test construction of each check's gate."""
 
     def test_source_freshness(self):
         """Construct a source_freshness gate."""
-        step = QualityGateStep(
+        step = SourceFreshnessGate(
             type="quality_gate",
             check="source_freshness",
             source="raw_orders",
@@ -28,27 +33,9 @@ class TestQualityGateStep:
         assert step.source == "raw_orders"
         assert step.max_age == "24h"
 
-    def test_source_freshness_missing_source(self):
-        """source_freshness without source raises ValidationError."""
-        with pytest.raises(ValidationError, match="source_freshness requires 'source'"):
-            QualityGateStep(
-                type="quality_gate",
-                check="source_freshness",
-                max_age="24h",
-            )
-
-    def test_source_freshness_missing_max_age(self):
-        """source_freshness without max_age raises ValidationError."""
-        with pytest.raises(ValidationError, match="source_freshness requires 'max_age'"):
-            QualityGateStep(
-                type="quality_gate",
-                check="source_freshness",
-                source="raw_orders",
-            )
-
     def test_row_count_delta(self):
         """Construct a row_count_delta gate."""
-        step = QualityGateStep(
+        step = RowCountDeltaGate(
             type="quality_gate",
             check="row_count_delta",
             target="fact_orders",
@@ -58,17 +45,9 @@ class TestQualityGateStep:
         assert step.target == "fact_orders"
         assert step.max_decrease_pct == 10.0
 
-    def test_row_count_delta_missing_target(self):
-        """row_count_delta without target raises ValidationError."""
-        with pytest.raises(ValidationError, match="row_count_delta requires 'target'"):
-            QualityGateStep(
-                type="quality_gate",
-                check="row_count_delta",
-            )
-
     def test_row_count(self):
         """Construct a row_count gate."""
-        step = QualityGateStep(
+        step = RowCountGate(
             type="quality_gate",
             check="row_count",
             target="dim_customer",
@@ -77,18 +56,9 @@ class TestQualityGateStep:
         assert step.check == "row_count"
         assert step.min_count == 1
 
-    def test_row_count_missing_bounds(self):
-        """row_count without min_count or max_count raises ValidationError."""
-        with pytest.raises(ValidationError, match="at least 'min_count' or 'max_count'"):
-            QualityGateStep(
-                type="quality_gate",
-                check="row_count",
-                target="dim_customer",
-            )
-
     def test_table_exists(self):
         """Construct a table_exists gate."""
-        step = QualityGateStep(
+        step = TableExistsGate(
             type="quality_gate",
             check="table_exists",
             source="staging_orders",
@@ -96,17 +66,9 @@ class TestQualityGateStep:
         assert step.check == "table_exists"
         assert step.source == "staging_orders"
 
-    def test_table_exists_missing_source(self):
-        """table_exists without source raises ValidationError."""
-        with pytest.raises(ValidationError, match="table_exists requires 'source'"):
-            QualityGateStep(
-                type="quality_gate",
-                check="table_exists",
-            )
-
     def test_expression(self):
         """Construct an expression gate."""
-        step = QualityGateStep(
+        step = ExpressionGate(
             type="quality_gate",
             check="expression",
             sql="COUNT(*) > 0",
@@ -116,17 +78,9 @@ class TestQualityGateStep:
         assert step.sql == "COUNT(*) > 0"
         assert step.message == "Table must not be empty"
 
-    def test_expression_missing_sql(self):
-        """expression without sql raises ValidationError."""
-        with pytest.raises(ValidationError, match="expression requires 'sql'"):
-            QualityGateStep(
-                type="quality_gate",
-                check="expression",
-            )
-
     def test_on_failure_default_is_none(self):
         """on_failure defaults to None (executor applies phase default)."""
-        step = QualityGateStep(
+        step = TableExistsGate(
             type="quality_gate",
             check="table_exists",
             source="t",
@@ -135,7 +89,7 @@ class TestQualityGateStep:
 
     def test_on_failure_explicit(self):
         """on_failure can be set to abort or warn."""
-        step = QualityGateStep(
+        step = TableExistsGate(
             type="quality_gate",
             check="table_exists",
             source="t",
@@ -145,7 +99,7 @@ class TestQualityGateStep:
 
     def test_name_optional(self):
         """name is optional."""
-        step = QualityGateStep(
+        step = SourceFreshnessGate(
             type="quality_gate",
             name="freshness_check",
             check="source_freshness",
@@ -155,8 +109,8 @@ class TestQualityGateStep:
         assert step.name == "freshness_check"
 
     def test_frozen(self):
-        """QualityGateStep is immutable."""
-        step = QualityGateStep(
+        """A gate is immutable."""
+        step = TableExistsGate(
             type="quality_gate",
             check="table_exists",
             source="t",
@@ -233,11 +187,12 @@ class TestHookStepDiscriminator:
     """Test discriminated union dispatch."""
 
     def test_quality_gate_from_dict(self):
-        """Dict with type=quality_gate dispatches to QualityGateStep."""
+        """Dict with type=quality_gate dispatches to its check's gate."""
         step = hook_step_adapter.validate_python(
             {"type": "quality_gate", "check": "table_exists", "source": "t"}
         )
-        assert isinstance(step, QualityGateStep)
+        assert type(step) is TableExistsGate
+        assert isinstance(step, QualityGateBase)
 
     def test_sql_statement_from_dict(self):
         """Dict with type=sql_statement dispatches to SqlStatementStep."""

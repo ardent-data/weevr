@@ -15,7 +15,15 @@ from weevr.engine.planner import build_plan
 from weevr.engine.result import ThreadResult
 from weevr.engine.runner import execute_weave
 from weevr.errors.exceptions import HookError, LookupResolutionError
-from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
+from weevr.model.hooks import (
+    ExpressionGate,
+    LogMessageStep,
+    RowCountDeltaGate,
+    RowCountGate,
+    SourceFreshnessGate,
+    SqlStatementStep,
+    TableExistsGate,
+)
 from weevr.model.lookup import Lookup
 from weevr.model.source import Source
 from weevr.model.target import Target
@@ -73,7 +81,7 @@ class TestHookLifecyclePassthrough:
         spark.read.format("delta").load(tbl_path).createOrReplaceTempView("gate_exists_src")
 
         pre = [
-            QualityGateStep(
+            TableExistsGate(
                 type="quality_gate",
                 check="table_exists",
                 source="gate_exists_src",
@@ -115,7 +123,7 @@ class TestHookPreAbort:
     def test_failing_pre_gate_aborts_weave(self, mock_exec, spark: SparkSession) -> None:
         # table_exists on a non-existent table will fail
         pre = [
-            QualityGateStep(
+            TableExistsGate(
                 type="quality_gate",
                 check="table_exists",
                 source="nonexistent_table_xyz",
@@ -149,7 +157,7 @@ class TestHookPostWarn:
         # Post-step: row_count check with impossible thresholds → will fail
         # but on_failure=warn means we just log
         post = [
-            QualityGateStep(
+            ExpressionGate(
                 type="quality_gate",
                 check="expression",
                 sql="SELECT 1 = 0",
@@ -700,13 +708,13 @@ class TestGatesOnQualifiedTables:
         table = f"{gate_schema}.orders"
         _write_rows(spark, table, 5)
         steps = [
-            QualityGateStep(
+            RowCountGate(
                 type="quality_gate", check="row_count", target=table, min_count=5, max_count=5
             ),
-            QualityGateStep(
+            RowCountDeltaGate(
                 type="quality_gate", check="row_count_delta", target=table, max_delta=0
             ),
-            QualityGateStep(
+            SourceFreshnessGate(
                 type="quality_gate", check="source_freshness", source=table, max_age="1h"
             ),
         ]
@@ -718,8 +726,8 @@ class TestGatesOnQualifiedTables:
         ]
 
 
-def _delta_gate(table: str, **limits) -> QualityGateStep:
-    return QualityGateStep(
+def _delta_gate(table: str, **limits) -> RowCountDeltaGate:
+    return RowCountDeltaGate(
         type="quality_gate",
         check="row_count_delta",
         target=table,

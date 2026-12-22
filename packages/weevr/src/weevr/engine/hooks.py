@@ -12,7 +12,15 @@ from weevr.config.param_types import param_text
 from weevr.engine.variables import VariableContext
 from weevr.errors import failure_reason
 from weevr.errors.exceptions import ExecutionError, HookError
-from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
+from weevr.model.hooks import (
+    LogMessageStep,
+    QualityGateBase,
+    RowCountDeltaGate,
+    RowCountGate,
+    SourceFreshnessGate,
+    SqlStatementStep,
+    TableExistsGate,
+)
 from weevr.operations.gates import (
     check_expression,
     check_row_count,
@@ -28,7 +36,7 @@ from weevr.telemetry.span import SpanStatus
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
-    from weevr.model.hooks import HookStep
+    from weevr.model.hooks import HookStep, QualityGateStep
 
 logger = logging.getLogger("weevr.engine.hooks")
 
@@ -96,20 +104,12 @@ def _execute_quality_gate(
         GateResult from the appropriate check function.
 
     Raises:
-        HookError: If the check type is unknown.
+        ExecutionError: If a ``row_count_delta`` gate's baseline count failed.
     """
-    check = step.check
-
-    if check == "source_freshness":
-        if step.source is None:
-            raise ExecutionError("source_freshness hook step requires 'source'")
-        if step.max_age is None:
-            raise ExecutionError("source_freshness hook step requires 'max_age'")
+    if isinstance(step, SourceFreshnessGate):
         return check_source_freshness(spark, step.source, step.max_age)
 
-    if check == "row_count_delta":
-        if step.target is None:
-            raise ExecutionError("row_count_delta hook step requires 'target'")
+    if isinstance(step, RowCountDeltaGate):
         if step.target in row_counts and row_counts[step.target] is None:
             raise ExecutionError(
                 f"row_count_delta has no baseline for '{step.target}': the row count "
@@ -126,9 +126,7 @@ def _execute_quality_gate(
             max_delta=step.max_delta,
         )
 
-    if check == "row_count":
-        if step.target is None:
-            raise ExecutionError("row_count hook step requires 'target'")
+    if isinstance(step, RowCountGate):
         return check_row_count(
             spark,
             step.target,
@@ -136,18 +134,10 @@ def _execute_quality_gate(
             max_count=step.max_count,
         )
 
-    if check == "table_exists":
-        if step.source is None:
-            raise ExecutionError("table_exists hook step requires 'source'")
+    if isinstance(step, TableExistsGate):
         return check_table_exists(spark, step.source)
 
-    if check == "expression":
-        if step.sql is None:
-            raise ExecutionError("expression hook step requires 'sql'")
-        return check_expression(spark, step.sql, step.message)
-
-    msg = f"Unknown quality gate check type: {check}"
-    raise HookError(msg, hook_type="quality_gate")
+    return check_expression(spark, step.sql, step.message)
 
 
 def _execute_sql_statement(
@@ -228,9 +218,7 @@ def snapshot_row_counts(
     """
     counts: dict[str, int | None] = {}
     for step in steps or []:
-        if not isinstance(step, QualityGateStep) or step.check != "row_count_delta":
-            continue
-        if step.target is None or step.target in counts:
+        if not isinstance(step, RowCountDeltaGate) or step.target in counts:
             continue
         try:
             with action_span(collector, "snapshot:row_count_delta", parent_span_id):
@@ -309,7 +297,7 @@ def run_hook_steps(
         status = HookStatus.PASSED
 
         try:
-            if isinstance(step, QualityGateStep):
+            if isinstance(step, QualityGateBase):
                 # A non-optional local keeps pyright narrowing `gate.passed` below; it can't
                 # resolve the cross-wheel GateResult import well enough to narrow `gate_result`.
                 gate = _execute_quality_gate(spark, step, row_counts)

@@ -396,6 +396,79 @@
       "title": "ExecutionConfig",
       "type": "object"
     },
+    "ExpressionGate": {
+      "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    sql: The expression.\n    message: Text for the result when the expression is not true.",
+      "properties": {
+        "type": {
+          "const": "quality_gate",
+          "description": "Step type discriminator, always ``quality_gate``.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional name for telemetry span naming.",
+          "title": "Name"
+        },
+        "on_failure": {
+          "anyOf": [
+            {
+              "enum": [
+                "abort",
+                "warn"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
+          "title": "On Failure"
+        },
+        "check": {
+          "const": "expression",
+          "description": "Which check the gate runs.",
+          "title": "Check",
+          "type": "string"
+        },
+        "sql": {
+          "description": "Spark SQL boolean expression.",
+          "minLength": 1,
+          "title": "Sql",
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Failure message for diagnostics.",
+          "title": "Message"
+        }
+      },
+      "required": [
+        "type",
+        "check",
+        "sql"
+      ],
+      "title": "ExpressionGate",
+      "type": "object"
+    },
     "FileSinkDeclaration": {
       "additionalProperties": false,
       "description": "Run files written at the end of each run.",
@@ -867,208 +940,6 @@
       "title": "ParamSpec",
       "type": "object"
     },
-    "QualityGateStep": {
-      "description": "A quality gate check executed as a hook step.\n\nThe ``check`` field determines which check-specific fields are required.\n\nAttributes:\n    type: Step type discriminator, always ``\"quality_gate\"``.\n    name: Optional name for telemetry span naming.\n    on_failure: Failure behaviour. ``None`` means the executor applies the\n        phase-specific default (pre=abort, post=warn).\n    check: Which quality gate check to perform.\n    source: Table alias for ``source_freshness`` and ``table_exists`` checks.\n    max_age: Duration string for ``source_freshness`` (e.g. ``\"24h\"``).\n    target: Table alias for ``row_count_delta`` and ``row_count`` checks.\n    max_decrease_pct: Max allowed decrease percentage for ``row_count_delta``.\n    max_increase_pct: Max allowed increase percentage for ``row_count_delta``.\n    min_delta: Minimum absolute row change for ``row_count_delta``.\n    max_delta: Maximum absolute row change for ``row_count_delta``.\n    min_count: Minimum row count for ``row_count``.\n    max_count: Maximum row count for ``row_count``.\n    sql: Spark SQL boolean expression for ``expression`` check.\n    message: Failure message for ``expression`` check diagnostics.",
-      "properties": {
-        "type": {
-          "const": "quality_gate",
-          "description": "Step type discriminator, always ``quality_gate``.",
-          "title": "Type",
-          "type": "string"
-        },
-        "name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Optional name for telemetry span naming.",
-          "title": "Name"
-        },
-        "on_failure": {
-          "anyOf": [
-            {
-              "enum": [
-                "abort",
-                "warn"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
-          "title": "On Failure"
-        },
-        "check": {
-          "description": "Which quality gate check to perform.",
-          "enum": [
-            "source_freshness",
-            "row_count_delta",
-            "row_count",
-            "table_exists",
-            "expression"
-          ],
-          "title": "Check",
-          "type": "string"
-        },
-        "source": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Table alias for ``source_freshness`` and ``table_exists`` checks.",
-          "title": "Source"
-        },
-        "max_age": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Duration string for ``source_freshness`` (e.g. ``\"24h\"``).",
-          "title": "Max Age"
-        },
-        "target": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Table alias for ``row_count_delta`` and ``row_count`` checks.",
-          "title": "Target"
-        },
-        "max_decrease_pct": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Maximum allowed row count decrease percentage for ``row_count_delta``.",
-          "title": "Max Decrease Pct"
-        },
-        "max_increase_pct": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Maximum allowed row count increase percentage for ``row_count_delta``.",
-          "title": "Max Increase Pct"
-        },
-        "min_delta": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Minimum absolute row change allowed for ``row_count_delta``.",
-          "title": "Min Delta"
-        },
-        "max_delta": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Maximum absolute row change allowed for ``row_count_delta``.",
-          "title": "Max Delta"
-        },
-        "min_count": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Minimum row count threshold for the ``row_count`` check.",
-          "title": "Min Count"
-        },
-        "max_count": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Maximum row count threshold for the ``row_count`` check.",
-          "title": "Max Count"
-        },
-        "sql": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Spark SQL boolean expression for the ``expression`` check.",
-          "title": "Sql"
-        },
-        "message": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Failure message for ``expression`` check diagnostics.",
-          "title": "Message"
-        }
-      },
-      "required": [
-        "type",
-        "check"
-      ],
-      "title": "QualityGateStep",
-      "type": "object"
-    },
     "ReservedWordConfig": {
       "description": "Configuration for handling reserved word collisions in column names.\n\nWhen a column or table name matches a reserved word, the engine applies\nthe configured strategy to resolve the collision.\n\nStrategies:\n\n- ``\"quote\"`` \u2014 keep the name as-is; rely on backtick-quoting in SQL.\n- ``\"prefix\"`` \u2014 prepend ``prefix`` to colliding names.\n- ``\"suffix\"`` \u2014 append ``suffix`` to colliding names.\n- ``\"error\"`` \u2014 raise a ``ConfigError`` listing all colliding names.\n- ``\"rename\"`` \u2014 apply explicit ``rename_map``; unmapped collisions\n  fall through to ``fallback`` strategy.\n- ``\"revert\"`` \u2014 discard the rename for collisions, keeping the\n  pre-normalization name.\n- ``\"drop\"`` \u2014 remove colliding columns from the output (columns\n  only; not valid for table names).\n\nThe ``preset`` field selects one or more built-in word lists. When\nomitted, the ANSI SQL list is used as the default. Specifying any\npreset replaces that default \u2014 to include ANSI words alongside other\npresets, list ``\"ansi\"`` explicitly. A single string is accepted as\nshorthand for a one-element list.\n\nThe ``extend`` and ``exclude`` lists compose on top of the resolved\npreset union, adding or removing individual words.\n\nAttributes:\n    strategy: How to handle reserved word collisions.\n    prefix: String prepended to colliding column names when\n        ``strategy=\"prefix\"``.\n    suffix: String appended to colliding column names when\n        ``strategy=\"suffix\"``.\n    rename_map: Explicit mapping of reserved words to replacement\n        names. Required when ``strategy=\"rename\"``.\n    fallback: Fallback strategy for unmapped collisions when\n        ``strategy=\"rename\"``. Cannot be ``\"rename\"``.\n    preset: Built-in word list presets to activate. ``None`` (default)\n        uses the ANSI SQL list. Accepts a single string or a list.\n    extend: Additional words to treat as reserved beyond the preset.\n    exclude: Words to remove from the reserved word check.",
       "properties": {
@@ -1185,6 +1056,204 @@
       ],
       "title": "ReservedWordPreset",
       "type": "string"
+    },
+    "RowCountDeltaGate": {
+      "description": "Checks how much a table's row count changed while its scope ran.\n\nAt least one bound is required. Only valid in ``post_steps``.\n\nAttributes:\n    check: Always ``\"row_count_delta\"``.\n    target: The table to count.\n    max_decrease_pct: Largest allowed decrease, as a percentage.\n    max_increase_pct: Largest allowed increase, as a percentage.\n    min_delta: Smallest allowed change in rows; negative allows deletes.\n    max_delta: Largest allowed change in rows.",
+      "properties": {
+        "type": {
+          "const": "quality_gate",
+          "description": "Step type discriminator, always ``quality_gate``.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional name for telemetry span naming.",
+          "title": "Name"
+        },
+        "on_failure": {
+          "anyOf": [
+            {
+              "enum": [
+                "abort",
+                "warn"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
+          "title": "On Failure"
+        },
+        "check": {
+          "const": "row_count_delta",
+          "description": "Which check the gate runs.",
+          "title": "Check",
+          "type": "string"
+        },
+        "target": {
+          "description": "Table to count.",
+          "minLength": 1,
+          "title": "Target",
+          "type": "string"
+        },
+        "max_decrease_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Maximum allowed row count decrease, as a percentage.",
+          "title": "Max Decrease Pct"
+        },
+        "max_increase_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Maximum allowed row count increase, as a percentage.",
+          "title": "Max Increase Pct"
+        },
+        "min_delta": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Minimum absolute row change allowed; negative allows deletes.",
+          "title": "Min Delta"
+        },
+        "max_delta": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Maximum absolute row change allowed.",
+          "title": "Max Delta"
+        }
+      },
+      "required": [
+        "type",
+        "check",
+        "target"
+      ],
+      "title": "RowCountDeltaGate",
+      "type": "object"
+    },
+    "RowCountGate": {
+      "description": "Checks that a table's row count is within bounds.\n\nAt least one bound is required.\n\nAttributes:\n    check: Always ``\"row_count\"``.\n    target: The table to count.\n    min_count: Fewest allowed rows.\n    max_count: Most allowed rows.",
+      "properties": {
+        "type": {
+          "const": "quality_gate",
+          "description": "Step type discriminator, always ``quality_gate``.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional name for telemetry span naming.",
+          "title": "Name"
+        },
+        "on_failure": {
+          "anyOf": [
+            {
+              "enum": [
+                "abort",
+                "warn"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
+          "title": "On Failure"
+        },
+        "check": {
+          "const": "row_count",
+          "description": "Which check the gate runs.",
+          "title": "Check",
+          "type": "string"
+        },
+        "target": {
+          "description": "Table to count.",
+          "minLength": 1,
+          "title": "Target",
+          "type": "string"
+        },
+        "min_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Minimum row count allowed.",
+          "title": "Min Count"
+        },
+        "max_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Maximum row count allowed.",
+          "title": "Max Count"
+        }
+      },
+      "required": [
+        "type",
+        "check",
+        "target"
+      ],
+      "title": "RowCountGate",
+      "type": "object"
     },
     "RunStoreSinkDeclaration": {
       "additionalProperties": false,
@@ -1392,6 +1461,73 @@
       "title": "Source",
       "type": "object"
     },
+    "SourceFreshnessGate": {
+      "description": "Checks that a Delta table was updated recently enough.\n\nAttributes:\n    check: Always ``\"source_freshness\"``.\n    source: The table to check.\n    max_age: The longest allowed time since the last commit (``\"24h\"``).",
+      "properties": {
+        "type": {
+          "const": "quality_gate",
+          "description": "Step type discriminator, always ``quality_gate``.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional name for telemetry span naming.",
+          "title": "Name"
+        },
+        "on_failure": {
+          "anyOf": [
+            {
+              "enum": [
+                "abort",
+                "warn"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
+          "title": "On Failure"
+        },
+        "check": {
+          "const": "source_freshness",
+          "description": "Which check the gate runs.",
+          "title": "Check",
+          "type": "string"
+        },
+        "source": {
+          "description": "Table to check.",
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "max_age": {
+          "description": "Longest allowed time since the table's last commit (e.g. ``\"24h\"``).",
+          "minLength": 1,
+          "title": "Max Age",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "check",
+        "source",
+        "max_age"
+      ],
+      "title": "SourceFreshnessGate",
+      "type": "object"
+    },
     "SqlStatementStep": {
       "description": "An arbitrary SQL statement executed as a hook step.\n\nOptionally captures the scalar result into a weave-scoped variable\nvia ``set_var``.\n\nAttributes:\n    type: Step type discriminator, always ``\"sql_statement\"``.\n    name: Optional name for telemetry span naming.\n    on_failure: Failure behaviour. ``None`` means the executor applies the\n        phase-specific default.\n    sql: Spark SQL statement to execute.\n    set_var: Optional variable name to capture the scalar result into.",
       "properties": {
@@ -1484,6 +1620,66 @@
         "type"
       ],
       "title": "StdoutSinkDeclaration",
+      "type": "object"
+    },
+    "TableExistsGate": {
+      "description": "Checks that a table exists.\n\nAttributes:\n    check: Always ``\"table_exists\"``.\n    source: The table to look for.",
+      "properties": {
+        "type": {
+          "const": "quality_gate",
+          "description": "Step type discriminator, always ``quality_gate``.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional name for telemetry span naming.",
+          "title": "Name"
+        },
+        "on_failure": {
+          "anyOf": [
+            {
+              "enum": [
+                "abort",
+                "warn"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Failure behaviour. ``None`` means the executor applies the phase-specific default (pre=abort, post=warn).",
+          "title": "On Failure"
+        },
+        "check": {
+          "const": "table_exists",
+          "description": "Which check the gate runs.",
+          "title": "Check",
+          "type": "string"
+        },
+        "source": {
+          "description": "Table to look for.",
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "check",
+        "source"
+      ],
+      "title": "TableExistsGate",
       "type": "object"
     },
     "TelemetryConfig": {
@@ -1859,7 +2055,33 @@
           "items": {
             "oneOf": [
               {
-                "$ref": "#/$defs/QualityGateStep"
+                "discriminator": {
+                  "mapping": {
+                    "expression": "#/$defs/ExpressionGate",
+                    "row_count": "#/$defs/RowCountGate",
+                    "row_count_delta": "#/$defs/RowCountDeltaGate",
+                    "source_freshness": "#/$defs/SourceFreshnessGate",
+                    "table_exists": "#/$defs/TableExistsGate"
+                  },
+                  "propertyName": "check"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/SourceFreshnessGate"
+                  },
+                  {
+                    "$ref": "#/$defs/TableExistsGate"
+                  },
+                  {
+                    "$ref": "#/$defs/RowCountDeltaGate"
+                  },
+                  {
+                    "$ref": "#/$defs/RowCountGate"
+                  },
+                  {
+                    "$ref": "#/$defs/ExpressionGate"
+                  }
+                ]
               },
               {
                 "$ref": "#/$defs/SqlStatementStep"
@@ -1885,7 +2107,33 @@
           "items": {
             "oneOf": [
               {
-                "$ref": "#/$defs/QualityGateStep"
+                "discriminator": {
+                  "mapping": {
+                    "expression": "#/$defs/ExpressionGate",
+                    "row_count": "#/$defs/RowCountGate",
+                    "row_count_delta": "#/$defs/RowCountDeltaGate",
+                    "source_freshness": "#/$defs/SourceFreshnessGate",
+                    "table_exists": "#/$defs/TableExistsGate"
+                  },
+                  "propertyName": "check"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/SourceFreshnessGate"
+                  },
+                  {
+                    "$ref": "#/$defs/TableExistsGate"
+                  },
+                  {
+                    "$ref": "#/$defs/RowCountDeltaGate"
+                  },
+                  {
+                    "$ref": "#/$defs/RowCountGate"
+                  },
+                  {
+                    "$ref": "#/$defs/ExpressionGate"
+                  }
+                ]
               },
               {
                 "$ref": "#/$defs/SqlStatementStep"

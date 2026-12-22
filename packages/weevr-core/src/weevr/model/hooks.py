@@ -8,28 +8,18 @@ from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
 
 
-class QualityGateStep(FrozenBase):
-    """A quality gate check executed as a hook step.
+class QualityGateBase(FrozenBase):
+    """What every quality gate shares, whichever check it runs.
 
-    The ``check`` field determines which check-specific fields are required.
+    Each check is a subclass holding only its own fields. Use this class to
+    test whether a hook step is a gate; :data:`QualityGateStep` is the union
+    of the subclasses.
 
     Attributes:
         type: Step type discriminator, always ``"quality_gate"``.
         name: Optional name for telemetry span naming.
         on_failure: Failure behaviour. ``None`` means the executor applies the
             phase-specific default (pre=abort, post=warn).
-        check: Which quality gate check to perform.
-        source: Table alias for ``source_freshness`` and ``table_exists`` checks.
-        max_age: Duration string for ``source_freshness`` (e.g. ``"24h"``).
-        target: Table alias for ``row_count_delta`` and ``row_count`` checks.
-        max_decrease_pct: Max allowed decrease percentage for ``row_count_delta``.
-        max_increase_pct: Max allowed increase percentage for ``row_count_delta``.
-        min_delta: Minimum absolute row change for ``row_count_delta``.
-        max_delta: Maximum absolute row change for ``row_count_delta``.
-        min_count: Minimum row count for ``row_count``.
-        max_count: Maximum row count for ``row_count``.
-        sql: Spark SQL boolean expression for ``expression`` check.
-        message: Failure message for ``expression`` check diagnostics.
     """
 
     type: Literal["quality_gate"] = Field(
@@ -46,91 +36,140 @@ class QualityGateStep(FrozenBase):
             "phase-specific default (pre=abort, post=warn)."
         ),
     )
-    check: Literal[
-        "source_freshness", "row_count_delta", "row_count", "table_exists", "expression"
-    ] = Field(description="Which quality gate check to perform.")
 
-    # source_freshness / table_exists
-    source: str | None = Field(
-        default=None,
-        description="Table alias for ``source_freshness`` and ``table_exists`` checks.",
-    )
-    max_age: str | None = Field(
-        default=None,
-        description='Duration string for ``source_freshness`` (e.g. ``"24h"``).',
+
+class SourceFreshnessGate(QualityGateBase):
+    """Checks that a Delta table was updated recently enough.
+
+    Attributes:
+        check: Always ``"source_freshness"``.
+        source: The table to check.
+        max_age: The longest allowed time since the last commit (``"24h"``).
+    """
+
+    check: Literal["source_freshness"] = Field(description="Which check the gate runs.")
+    source: str = Field(min_length=1, description="Table to check.")
+    max_age: str = Field(
+        min_length=1,
+        description='Longest allowed time since the table\'s last commit (e.g. ``"24h"``).',
     )
 
-    # row_count_delta
-    target: str | None = Field(
-        default=None,
-        description="Table alias for ``row_count_delta`` and ``row_count`` checks.",
-    )
+
+class TableExistsGate(QualityGateBase):
+    """Checks that a table exists.
+
+    Attributes:
+        check: Always ``"table_exists"``.
+        source: The table to look for.
+    """
+
+    check: Literal["table_exists"] = Field(description="Which check the gate runs.")
+    source: str = Field(min_length=1, description="Table to look for.")
+
+
+class RowCountDeltaGate(QualityGateBase):
+    """Checks how much a table's row count changed while its scope ran.
+
+    At least one bound is required. Only valid in ``post_steps``.
+
+    Attributes:
+        check: Always ``"row_count_delta"``.
+        target: The table to count.
+        max_decrease_pct: Largest allowed decrease, as a percentage.
+        max_increase_pct: Largest allowed increase, as a percentage.
+        min_delta: Smallest allowed change in rows; negative allows deletes.
+        max_delta: Largest allowed change in rows.
+    """
+
+    check: Literal["row_count_delta"] = Field(description="Which check the gate runs.")
+    target: str = Field(min_length=1, description="Table to count.")
     max_decrease_pct: float | None = Field(
         default=None,
-        description="Maximum allowed row count decrease percentage for ``row_count_delta``.",
+        description="Maximum allowed row count decrease, as a percentage.",
     )
     max_increase_pct: float | None = Field(
         default=None,
-        description="Maximum allowed row count increase percentage for ``row_count_delta``.",
+        description="Maximum allowed row count increase, as a percentage.",
     )
     min_delta: int | None = Field(
         default=None,
-        description="Minimum absolute row change allowed for ``row_count_delta``.",
+        description="Minimum absolute row change allowed; negative allows deletes.",
     )
     max_delta: int | None = Field(
         default=None,
-        description="Maximum absolute row change allowed for ``row_count_delta``.",
-    )
-
-    # row_count
-    min_count: int | None = Field(
-        default=None,
-        description="Minimum row count threshold for the ``row_count`` check.",
-    )
-    max_count: int | None = Field(
-        default=None,
-        description="Maximum row count threshold for the ``row_count`` check.",
-    )
-
-    # expression
-    sql: str | None = Field(
-        default=None,
-        description="Spark SQL boolean expression for the ``expression`` check.",
-    )
-    message: str | None = Field(
-        default=None,
-        description="Failure message for ``expression`` check diagnostics.",
+        description="Maximum absolute row change allowed.",
     )
 
     @model_validator(mode="after")
-    def _validate_check_fields(self) -> "QualityGateStep":
-        """Validate that required fields are present for each check type."""
-        check = self.check
-
-        if check == "source_freshness":
-            if not self.source:
-                raise rule_error("C403", "source_freshness requires 'source'")
-            if not self.max_age:
-                raise rule_error("C403", "source_freshness requires 'max_age'")
-
-        elif check == "row_count_delta":
-            if not self.target:
-                raise rule_error("C403", "row_count_delta requires 'target'")
-
-        elif check == "row_count":
-            if not self.target:
-                raise rule_error("C403", "row_count requires 'target'")
-            if self.min_count is None and self.max_count is None:
-                raise rule_error("C403", "row_count requires at least 'min_count' or 'max_count'")
-
-        elif check == "table_exists":
-            if not self.source:
-                raise rule_error("C403", "table_exists requires 'source'")
-
-        elif check == "expression" and not self.sql:
-            raise rule_error("C403", "expression requires 'sql'")
-
+    def _needs_a_bound(self) -> "RowCountDeltaGate":
+        """Require a bound: without one the gate could never fail."""
+        _require_bound(self, ("max_decrease_pct", "max_increase_pct", "min_delta", "max_delta"))
         return self
+
+
+class RowCountGate(QualityGateBase):
+    """Checks that a table's row count is within bounds.
+
+    At least one bound is required.
+
+    Attributes:
+        check: Always ``"row_count"``.
+        target: The table to count.
+        min_count: Fewest allowed rows.
+        max_count: Most allowed rows.
+    """
+
+    check: Literal["row_count"] = Field(description="Which check the gate runs.")
+    target: str = Field(min_length=1, description="Table to count.")
+    min_count: int | None = Field(default=None, description="Minimum row count allowed.")
+    max_count: int | None = Field(default=None, description="Maximum row count allowed.")
+
+    @model_validator(mode="after")
+    def _needs_a_bound(self) -> "RowCountGate":
+        """Require a bound: without one the gate could never fail."""
+        _require_bound(self, ("min_count", "max_count"))
+        return self
+
+
+class ExpressionGate(QualityGateBase):
+    """Checks that a Spark SQL boolean expression is true.
+
+    Attributes:
+        check: Always ``"expression"``.
+        sql: The expression.
+        message: Text for the result when the expression is not true.
+    """
+
+    check: Literal["expression"] = Field(description="Which check the gate runs.")
+    sql: str = Field(min_length=1, description="Spark SQL boolean expression.")
+    message: str | None = Field(
+        default=None,
+        description="Failure message for diagnostics.",
+    )
+
+
+def _require_bound(
+    gate: RowCountDeltaGate | RowCountGate,
+    bounds: tuple[str, ...],
+) -> None:
+    """Raise ``C403`` when none of a counting gate's bounds is set."""
+    if all(getattr(gate, bound) is None for bound in bounds):
+        raise rule_error(
+            "C403",
+            f"{gate.check} requires at least one of {', '.join(repr(b) for b in bounds)}",
+            expected=bounds,
+        )
+
+
+QualityGateStep = Annotated[
+    SourceFreshnessGate | TableExistsGate | RowCountDeltaGate | RowCountGate | ExpressionGate,
+    Field(discriminator="check"),
+]
+"""A quality gate check executed as a hook step: one model per ``check``.
+
+A type alias, so it can annotate but not construct or ``isinstance``-test;
+build the check's own class, and test with :class:`QualityGateBase`.
+"""
 
 
 class SqlStatementStep(FrozenBase):
@@ -231,7 +270,7 @@ def reject_pre_step_baseline_checks(steps: list[Any] | None) -> list[Any] | None
         PydanticCustomError: If any step is a ``row_count_delta`` quality gate.
     """
     for i, step in enumerate(steps or []):
-        if isinstance(step, QualityGateStep) and step.check == "row_count_delta":
+        if isinstance(step, RowCountDeltaGate):
             label = f"pre_steps[{i}]" + (f" ({step.name!r})" if step.name else "")
             raise rule_error(
                 "C404",

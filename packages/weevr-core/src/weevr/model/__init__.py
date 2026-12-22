@@ -12,10 +12,16 @@ from weevr.model.execution import ExecutionConfig, LogLevel
 from weevr.model.export import Export
 from weevr.model.failure import FailureConfig
 from weevr.model.hooks import (
+    ExpressionGate,
     HookStep,
     LogMessageStep,
+    QualityGateBase,
     QualityGateStep,
+    RowCountDeltaGate,
+    RowCountGate,
+    SourceFreshnessGate,
     SqlStatementStep,
+    TableExistsGate,
 )
 from weevr.model.keys import ChangeDetectionConfig, GeneratedKey, KeyConfig
 from weevr.model.load import LoadConfig
@@ -152,6 +158,12 @@ __all__ = [
     # Hooks
     "HookStep",
     "QualityGateStep",
+    "QualityGateBase",
+    "SourceFreshnessGate",
+    "TableExistsGate",
+    "RowCountDeltaGate",
+    "RowCountGate",
+    "ExpressionGate",
     "SqlStatementStep",
     "LogMessageStep",
     # Lookup
