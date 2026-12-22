@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from documents import write_document
+from weevr.config import load_config
 from weevr.diagnostics import Diagnostic
 from weevr.diagnostics.pydantic import from_validation_error
-from weevr.model import Loom, Thread, Weave
+from weevr.errors import ModelValidationError
+from weevr.model import (
+    ExpressionGate,
+    Loom,
+    QualityGateBase,
+    RowCountDeltaGate,
+    RowCountGate,
+    SourceFreshnessGate,
+    TableExistsGate,
+    Thread,
+    Weave,
+)
 from weevr.model.hooks import HookStep
 
 _ADAPTER: TypeAdapter[Any] = TypeAdapter(HookStep)
@@ -135,3 +149,112 @@ def test_the_schema_has_one_branch_per_check(owner: type[BaseModel], steps: str)
         "row_count": {"target", "min_count", "max_count"},
         "expression": {"sql", "message"},
     }
+
+
+_MEMBERS: dict[str, type[QualityGateBase]] = {
+    "source_freshness": SourceFreshnessGate,
+    "table_exists": TableExistsGate,
+    "row_count_delta": RowCountDeltaGate,
+    "row_count": RowCountGate,
+    "expression": ExpressionGate,
+}
+_FOREIGN = [
+    (check, field)
+    for check, model in _MEMBERS.items()
+    for field in sorted({f for m in _MEMBERS.values() for f in m.model_fields})
+    if field not in model.model_fields
+]
+
+
+class TestForeignFields:
+    """A field the gate's check doesn't use fails the load instead of being ignored."""
+
+    @pytest.mark.parametrize("value", [1, None])
+    @pytest.mark.parametrize(("check", "field"), _FOREIGN)
+    def test_a_field_of_another_check(self, check: str, field: str, value: int | None) -> None:
+        [diag] = _problems(_gate(check, **{field: value}))
+        assert (diag.code, diag.resolved_path) == ("C404", "/post_steps/0")
+        assert f"'{field}'" in diag.message
+        assert set(diag.expected or ()) == set(_MEMBERS[check].model_fields)
+
+    def test_several_are_named_together(self) -> None:
+        [diag] = _problems(_gate("table_exists", max_delta=1, sql="1 = 1"))
+        assert diag.code == "C404"
+        assert "'max_delta'" in diag.message
+        assert "'sql'" in diag.message
+
+    def test_a_key_no_gate_has(self) -> None:
+        [diag] = _problems(_gate("table_exists", sorce="raw.orders"))
+        assert (diag.code, diag.resolved_path) == ("C110", "/post_steps/0/sorce")
+
+    def test_every_problem_of_a_gate_is_reported(self) -> None:
+        gate = {
+            "type": "quality_gate",
+            "check": "row_count",
+            "target": "t",
+            "sorce": 1,
+            "max_delta": 5,
+        }
+        found = {(d.code, d.resolved_path) for d in _problems(gate)}
+        assert found == {("C110", "/post_steps/0/sorce"), ("C404", "/post_steps/0")}
+
+    def test_a_foreign_field_does_not_hide_a_broken_rule(self) -> None:
+        gate = {"type": "quality_gate", "check": "row_count", "target": "t", "max_delta": 5}
+        diagnostics = _problems(gate)
+        assert [d.code for d in diagnostics] == ["C403", "C404"]
+        assert diagnostics[0].expected == ("min_count", "max_count")
+
+    def test_a_constructor_rejects_it_too(self) -> None:
+        with pytest.raises(ValidationError) as exc_info:
+            TableExistsGate(
+                type="quality_gate",
+                check="table_exists",
+                source="t",
+                max_delta=1,  # type: ignore[call-arg]
+            )
+        assert [e["type"] for e in exc_info.value.errors()] == ["C404"]
+
+    @pytest.mark.parametrize("model", _MEMBERS.values())
+    def test_the_schema_is_closed(self, model: type[QualityGateBase]) -> None:
+        assert model.model_json_schema()["additionalProperties"] is False
+
+
+class TestMaxAge:
+    """A freshness gate's max_age is a duration, checked at load."""
+
+    @pytest.mark.parametrize("value", ["24h", "30m", "7d", "1d12h", "1d6h30m", " 2h "])
+    def test_a_duration_loads_as_written(self, value: str) -> None:
+        step = _ADAPTER.validate_python(_gate("source_freshness", max_age=value))
+        assert step.max_age == value
+
+    @pytest.mark.parametrize("value", ["24", "24 hours", "P1D", "-1h", "30m1h", " "])
+    def test_anything_else_is_rejected(self, value: str) -> None:
+        [diag] = _problems(_gate("source_freshness", max_age=value))
+        assert (diag.code, diag.resolved_path) == ("C103", "/post_steps/0/max_age")
+        assert "24h" in (diag.hint or "")
+
+    @pytest.mark.parametrize(("value", "loads"), [("36h", True), ("soon", False)])
+    def test_a_param_is_checked_by_its_value(self, tmp_path: Path, value: str, loads: bool) -> None:
+        path = tmp_path / "t.thread"
+        write_document(
+            path,
+            {
+                "config_version": "2.0",
+                "params": {"age": {"name": "age", "type": "string"}},
+                "sources": {"a": {"type": "delta", "alias": "x.y"}},
+                "target": {"alias": "x.z"},
+                "pre_steps": [_gate("source_freshness", max_age="${param.age}")],
+            },
+        )
+        if loads:
+            loaded = load_config(path, runtime_params={"age": value})
+            assert isinstance(loaded, Thread)
+            assert loaded.pre_steps is not None
+            assert isinstance(loaded.pre_steps[0], SourceFreshnessGate)
+            assert loaded.pre_steps[0].max_age == value
+            return
+        with pytest.raises(ModelValidationError) as exc_info:
+            load_config(path, runtime_params={"age": value})
+        assert [(d.code, d.pointer) for d in exc_info.value.diagnostics] == [
+            ("C103", "/pre_steps/0/max_age")
+        ]

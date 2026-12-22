@@ -1578,6 +1578,7 @@
       "type": "object"
     },
     "ExpressionGate": {
+      "additionalProperties": false,
       "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    sql: The expression.\n    message: Text for the result when the expression is not true.",
       "properties": {
         "type": {
@@ -3477,6 +3478,7 @@
       "type": "object"
     },
     "RowCountDeltaGate": {
+      "additionalProperties": false,
       "description": "Checks how much a table's row count changed while its scope ran.\n\nAt least one bound is required. Only valid in ``post_steps``.\n\nAttributes:\n    check: Always ``\"row_count_delta\"``.\n    target: The table to count.\n    max_decrease_pct: Largest allowed decrease, as a percentage.\n    max_increase_pct: Largest allowed increase, as a percentage.\n    min_delta: Smallest allowed change in rows; negative allows deletes.\n    max_delta: Largest allowed change in rows.",
       "properties": {
         "type": {
@@ -3589,6 +3591,7 @@
       "type": "object"
     },
     "RowCountGate": {
+      "additionalProperties": false,
       "description": "Checks that a table's row count is within bounds.\n\nAt least one bound is required.\n\nAttributes:\n    check: Always ``\"row_count\"``.\n    target: The table to count.\n    min_count: Fewest allowed rows.\n    max_count: Most allowed rows.",
       "properties": {
         "type": {
@@ -4073,6 +4076,7 @@
       "type": "object"
     },
     "SourceFreshnessGate": {
+      "additionalProperties": false,
       "description": "Checks that a Delta table was updated recently enough.\n\nAttributes:\n    check: Always ``\"source_freshness\"``.\n    source: The table to check.\n    max_age: The longest allowed time since the last commit (``\"24h\"``).",
       "properties": {
         "type": {
@@ -4124,7 +4128,11 @@
           "type": "string"
         },
         "max_age": {
-          "description": "Longest allowed time since the table's last commit (e.g. ``\"24h\"``).",
+          "description": "Longest allowed time since the table's last commit: days, hours and minutes, in that order (``\"24h\"``, ``\"30m\"``, ``\"1d12h\"``).",
+          "examples": [
+            "24h",
+            "1d12h"
+          ],
           "minLength": 1,
           "title": "Max Age",
           "type": "string"
@@ -4399,6 +4407,7 @@
       "type": "object"
     },
     "TableExistsGate": {
+      "additionalProperties": false,
       "description": "Checks that a table exists.\n\nAttributes:\n    check: Always ``\"table_exists\"``.\n    source: The table to look for.",
       "properties": {
         "type": {
