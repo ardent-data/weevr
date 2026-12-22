@@ -76,6 +76,9 @@ entries:
   - name: dimension.type-1-updates-in-place
     kind: guarantee
     anchor: dimension-type-1-updates-in-place
+  - name: keys.encoding-injective
+    kind: guarantee
+    anchor: keys-encoding-injective
   - name: drift.adaptive-adds-columns-keeps-rows
     kind: guarantee
     anchor: drift-adaptive-adds-columns-keeps-rows

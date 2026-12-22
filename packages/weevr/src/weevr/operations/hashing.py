@@ -5,13 +5,11 @@ import logging
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
+from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
-from weevr.model.dimension import (
-    AdditionalKeyConfig,
-    ChangeDetectionGroupConfig,
-    DimensionConfig,
-)
-from weevr.model.keys import ChangeDetectionConfig, KeyConfig, SurrogateKeyConfig
+from weevr.model.dimension import ChangeDetectionGroupConfig, DimensionConfig
+from weevr.model.keys import ChangeDetectionConfig, GeneratedKey, HashEncoding, KeyConfig
+from weevr.operations.key_rendering import render_canonical, render_legacy
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +19,10 @@ _NULL_SENTINEL = "__NULL__"
 # Separator used when concatenating multiple key columns into a single string.
 _KEY_SEPARATOR = "|"
 
+# The canonical encoding's segment for a NULL value. A non-NULL segment starts with
+# a digit (its length), so the two can never be confused.
+_NULL_SEGMENT = "~"
+
 
 def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
     """Apply key and hash computations declared in a :class:`KeyConfig`.
@@ -29,14 +31,16 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
     1. Validate business key columns exist.
     2. Compute surrogate key (if configured).
     3. Compute change detection hash (if configured).
+    4. Compute additional keys (if configured), in declaration order.
 
     Args:
         df: Input DataFrame.
         keys: Key configuration — business key columns, surrogate key spec,
-            change detection spec.
+            change detection spec, additional keys.
 
     Returns:
-        DataFrame with surrogate key and/or change detection hash columns appended.
+        DataFrame with the surrogate key, change detection hash and additional
+        key columns appended.
 
     Raises:
         ExecutionError: If any declared business key column is missing from ``df``.
@@ -44,70 +48,137 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
     result = df
 
     if keys.business_key:
-        missing = set(keys.business_key) - set(df.columns)
-        if missing:
-            raise ExecutionError(f"Business key columns not found in DataFrame: {sorted(missing)}")
+        _require_columns(df, keys.business_key, "Business key columns")
 
-    if keys.surrogate_key is not None and keys.business_key is not None:
-        result = _compute_surrogate_key(result, keys.surrogate_key, keys.business_key)
+    if keys.surrogate_key is not None:
+        result = _compute_generated_key(result, keys.surrogate_key, keys.hash_encoding)
 
     if keys.change_detection is not None:
-        result = _compute_change_hash(result, keys.change_detection)
+        result = _compute_change_hash(result, keys.change_detection, keys.hash_encoding)
+
+    if keys.additional_keys:
+        result = compute_additional_keys(result, keys.additional_keys, encoding=keys.hash_encoding)
 
     return result
 
 
-def _compute_surrogate_key(
-    df: DataFrame,
-    config: SurrogateKeyConfig,
-    business_key_columns: list[str],
-) -> DataFrame:
-    """Add a surrogate key column derived by hashing the business key columns.
+def _require_columns(df: DataFrame, columns: list[str], what: str) -> None:
+    """Raise ``E125`` when any of ``columns`` is absent from ``df``.
 
-    Null values in business key columns are replaced with the sentinel string
-    ``__NULL__`` before hashing, so that null-containing keys produce a
-    consistent, non-null hash rather than a null output.
+    Args:
+        df: The frame at the key step.
+        columns: Columns the key needs.
+        what: What the columns are, for the message.
+
+    Raises:
+        ExecutionError: With one ``E125`` diagnostic listing the missing columns.
+    """
+    missing = sorted(set(columns) - set(df.columns))
+    if missing:
+        message = f"{what} not found in DataFrame: {missing}"
+        raise ExecutionError(message, diagnostics=[diagnostic("E125", message, expected=missing)])
+
+
+def _compute_generated_key(
+    df: DataFrame, key: GeneratedKey, encoding: HashEncoding = "canonical"
+) -> DataFrame:
+    """Add one generated key column, derived by the key's strategy.
+
+    A hash strategy hashes the input columns' pre-image (:func:`build_key_preimage`),
+    so null-containing keys produce a consistent, non-null hash. ``concat`` renders
+    each value as the canonical encoding does and joins them with the key's separator,
+    giving NULL when any input is NULL; it ignores ``encoding``. ``copy`` passes its
+    one input column through unchanged (cast to string under ``output: string``).
+    ``none`` adds nothing: the key column must already be in ``df``.
 
     Args:
         df: Input DataFrame.
-        config: Surrogate key configuration — output column name and hash algorithm.
-        business_key_columns: Column names that form the business key.
+        key: The generated key, with its name and columns filled by its
+            declaring block.
+        encoding: The declaring block's ``hash_encoding``.
 
     Returns:
-        DataFrame with the surrogate key column appended.
+        DataFrame with the key column appended.
+
+    Raises:
+        ExecutionError: ``E125`` when an input column, or a ``none`` key's
+            existing column, is missing.
     """
-    concat_expr = _build_concat_expr(business_key_columns)
-    hash_col = _apply_hash(concat_expr, config.algorithm, config.output)
-    return df.withColumn(config.name, hash_col)
+    if key.algorithm == "none":
+        _require_columns(df, [key.output_column], f"Existing key column of '{key.output_column}'")
+        return df
+    _require_columns(df, key.input_columns, f"Input columns of key '{key.output_column}'")
+    if key.algorithm == "concat":
+        parts: list[Column] = []
+        for at, column in enumerate(key.input_columns):
+            if at:
+                parts.append(F.lit(key.separator))
+            parts.append(render_canonical(df, column))
+        # concat is NULL as soon as any part is: a NULL input gives a NULL key.
+        return df.withColumn(key.output_column, F.concat(*parts))
+    if key.algorithm == "copy":
+        (source,) = key.input_columns
+        value = F.col(source)
+        if key.output == "string":
+            value = value.cast("string")
+        return df.withColumn(key.output_column, value)
+    preimage = build_key_preimage(df, key.input_columns, encoding)
+    hash_col = _apply_hash(preimage, key.algorithm, key.output)
+    return df.withColumn(key.output_column, hash_col)
 
 
-def _compute_change_hash(df: DataFrame, config: ChangeDetectionConfig) -> DataFrame:
+def _compute_change_hash(
+    df: DataFrame, config: ChangeDetectionConfig, encoding: HashEncoding = "canonical"
+) -> DataFrame:
     """Add a change detection hash column derived by hashing the specified columns.
 
-    Null values are replaced with the sentinel string before hashing, ensuring
-    the hash is always non-null and changes only when data values change.
+    The hash is always non-null and changes only when data values change.
 
     Args:
         df: Input DataFrame.
         config: Change detection configuration — output column name, column list,
             and hash algorithm.
+        encoding: The key block's ``hash_encoding``.
 
     Returns:
         DataFrame with the change detection hash column appended.
     """
-    concat_expr = _build_concat_expr(config.columns)
-    hash_col = _apply_hash(concat_expr, config.algorithm, config.output)
+    preimage = build_key_preimage(df, config.columns, encoding)
+    hash_col = _apply_hash(preimage, config.algorithm, config.output)
     return df.withColumn(config.name, hash_col)
 
 
-def _build_concat_expr(columns: list[str]) -> Column:
-    """Build a Spark Column that concatenates the named columns with a separator.
+def build_key_preimage(
+    df: DataFrame, columns: list[str], encoding: HashEncoding = "canonical"
+) -> Column:
+    """Build the text a key or change-detection hash is computed over.
 
-    Each column is cast to string and null values are replaced with the sentinel
-    before concatenation.
+    ``canonical`` renders each value as text and encodes it as ``<length>:<text>``,
+    or ``~`` for NULL, with no separator between segments: two different tuples of
+    values never give the same text. ``legacy`` is the 1.x encoding: values cast to
+    string, NULL replaced by ``__NULL__``, joined with ``|`` — kept byte for byte so
+    tables written by 1.x keep their stored keys.
+
+    Args:
+        df: The frame the columns belong to.
+        columns: The input columns, in key order.
+        encoding: ``canonical`` or ``legacy``.
+
+    Returns:
+        A string Column expression, never NULL.
     """
-    coerced = [F.coalesce(F.col(c).cast("string"), F.lit(_NULL_SENTINEL)) for c in columns]
-    return F.concat_ws(_KEY_SEPARATOR, *coerced)
+    if encoding == "legacy":
+        coerced = [F.coalesce(render_legacy(df, c), F.lit(_NULL_SENTINEL)) for c in columns]
+        return F.concat_ws(_KEY_SEPARATOR, *coerced)
+    segments = []
+    for column in columns:
+        text = render_canonical(df, column)
+        segments.append(
+            F.when(F.col(column).isNull(), F.lit(_NULL_SEGMENT)).otherwise(
+                F.concat(F.length(text).cast("string"), F.lit(":"), text)
+            )
+        )
+    return F.concat(*segments)
 
 
 def _apply_hash(col_expr: Column, algorithm: str, output: str = "native") -> Column:
@@ -186,27 +257,27 @@ def compute_dimension_keys(
     result = df
 
     # 1. Validate business key columns.
-    missing = set(dimension_config.business_key) - set(df.columns)
-    if missing:
-        raise ExecutionError(f"Business key columns not found in DataFrame: {sorted(missing)}")
+    _require_columns(df, dimension_config.business_key, "Business key columns")
 
     # 2. Compute the primary surrogate key.
-    sk_cfg = dimension_config.surrogate_key
-    concat_expr = _build_concat_expr(sk_cfg.columns)
-    sk_col = _apply_hash(concat_expr, sk_cfg.algorithm, sk_cfg.output)
-    result = result.withColumn(sk_cfg.name, sk_col)
+    encoding = dimension_config.hash_encoding
+    result = _compute_generated_key(result, dimension_config.surrogate_key, encoding)
 
     # 3. Build the exclusion set used for auto column resolution.
     exclude = build_auto_exclusion_set(dimension_config, audit_columns)
 
     # 4. Compute change detection group hashes.
     if dimension_config.change_detection:
-        result = compute_named_group_hashes(result, dimension_config.change_detection, exclude)
+        result = compute_named_group_hashes(
+            result, dimension_config.change_detection, exclude, encoding
+        )
         log_unassigned_columns(df.columns, dimension_config, audit_columns)
 
     # 5. Compute additional keys.
     if dimension_config.additional_keys:
-        result = compute_additional_keys(result, dimension_config.additional_keys)
+        result = compute_additional_keys(
+            result, dimension_config.additional_keys, encoding=encoding
+        )
 
     return result
 
@@ -274,6 +345,7 @@ def compute_named_group_hashes(
     df: DataFrame,
     groups: dict[str, ChangeDetectionGroupConfig],
     exclude_columns: set[str],
+    encoding: HashEncoding = "canonical",
 ) -> DataFrame:
     """Add one hash column per change detection group to the DataFrame.
 
@@ -292,6 +364,7 @@ def compute_named_group_hashes(
         df: Input DataFrame.
         groups: Mapping of group key → :class:`ChangeDetectionGroupConfig`.
         exclude_columns: Columns to omit when resolving ``columns: "auto"``.
+        encoding: The dimension's ``hash_encoding``.
 
     Returns:
         DataFrame with one hash column appended per qualifying group.
@@ -316,8 +389,8 @@ def compute_named_group_hashes(
         else:
             columns = list(group.columns)  # type: ignore[arg-type]
 
-        concat_expr = _build_concat_expr(columns)
-        hash_col = _apply_hash(concat_expr, algorithm, group.output)
+        preimage = build_key_preimage(result, columns, encoding)
+        hash_col = _apply_hash(preimage, algorithm, group.output)
         result = result.withColumn(output_col, hash_col)
 
     return result
@@ -325,25 +398,25 @@ def compute_named_group_hashes(
 
 def compute_additional_keys(
     df: DataFrame,
-    additional_keys: dict[str, AdditionalKeyConfig],
+    additional_keys: dict[str, GeneratedKey],
+    encoding: HashEncoding = "canonical",
 ) -> DataFrame:
-    """Add one hash column per additional key configuration to the DataFrame.
+    """Add one hash column per additional key to the DataFrame.
 
-    Each entry in ``additional_keys`` produces a column named ``config.name``
-    by hashing the specified source columns with the configured algorithm.
+    Each entry produces the column its declaring block named (its ``name``,
+    else its map key) by hashing its input columns with its algorithm.
 
     Args:
         df: Input DataFrame.
-        additional_keys: Mapping of key label → :class:`AdditionalKeyConfig`.
+        additional_keys: Mapping of map key → :class:`GeneratedKey`.
+        encoding: The declaring block's ``hash_encoding``.
 
     Returns:
         DataFrame with one hash column appended per additional key.
     """
     result = df
-    for _key, config in additional_keys.items():
-        concat_expr = _build_concat_expr(config.columns)
-        hash_col = _apply_hash(concat_expr, config.algorithm, config.output)
-        result = result.withColumn(config.name, hash_col)
+    for key in additional_keys.values():
+        result = _compute_generated_key(result, key, encoding)
     return result
 
 
@@ -379,14 +452,14 @@ def build_auto_exclusion_set(
 
     # Business key and surrogate key.
     exclude.update(config.business_key)
-    exclude.add(config.surrogate_key.name)
-    exclude.update(config.surrogate_key.columns)
+    exclude.add(config.surrogate_key.output_column)
+    exclude.update(config.surrogate_key.input_columns)
 
     # Additional key outputs and sources.
     if config.additional_keys:
         for ak in config.additional_keys.values():
-            exclude.add(ak.name)
-            exclude.update(ak.columns)
+            exclude.add(ak.output_column)
+            exclude.update(ak.input_columns)
 
     # SCD tracking columns.
     exclude.add(config.columns.valid_from)

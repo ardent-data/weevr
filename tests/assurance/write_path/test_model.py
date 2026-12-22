@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import replace
 
 from assurance.write_path.divergences import (
-    CHANGE_HASH_MISSES,
     DIMENSION_KEEPS_SOURCE_FLAG,
     FIRST_VERSION_AT_RUN_TIME,
     MERGE_KEEPS_SOURCE_FLAG,
@@ -163,22 +162,6 @@ def test_soft_delete_flags_and_a_returning_key_is_unflagged_in_place() -> None:
     assert flagged[0]["is_deleted"] is True
     back = type_1(flagged, [{"k": "a", "v": "1", "w": "1"}], options)
     assert back == [{"k": "a", "v": "1", "w": "1", "is_deleted": None}]
-
-
-def test_the_change_hash_divergence_misses_look_alike_changes_only() -> None:
-    target = type_1(None, [{"k": "a", "v": None, "w": "c"}, {"k": "b", "v": "a|b", "w": "c"}], DIM)
-    batch = [{"k": "a", "v": "__NULL__", "w": "c"}, {"k": "b", "v": "a", "w": "b|c"}]
-    assert type_1(target, batch, DIM) == batch
-    assert type_1(target, batch, DIM, {CHANGE_HASH_MISSES}) == target
-    plain = [{"k": "a", "v": "x", "w": "c"}, {"k": "b", "v": "a|b", "w": "d"}]
-    assert type_1(target, plain, DIM, {CHANGE_HASH_MISSES}) == plain
-
-
-def test_the_change_hash_divergence_spares_a_row_brought_back() -> None:
-    options = replace(DIM, on_no_match_source="soft_delete", soft_delete_column="is_deleted")
-    flagged = type_1(type_1(None, [{"k": "a", "v": None, "w": "c"}], options), [], options)
-    back = type_1(flagged, [{"k": "a", "v": "__NULL__", "w": "c"}], options, {CHANGE_HASH_MISSES})
-    assert back == [{"k": "a", "v": "__NULL__", "w": "c", "is_deleted": None}]
 
 
 SCD2 = DimensionOptions(("k",), track_history=True)

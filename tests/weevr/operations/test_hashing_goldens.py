@@ -9,8 +9,9 @@ where Spark versions can differ.
 The goldens below were captured on Spark 3.5.5 and confirmed unchanged on Spark
 4.1.1. They are frozen: never regenerate them to make this test pass. A mismatch
 means a data break that has to be designed for, not a stale fixture. The one
-planned change is the v2 hash-separator change, which regenerates them
-deliberately.
+planned change was the v2 hash-separator change, which kept them: they lock
+``hash_encoding: legacy``, the encoding migrated 1.x tables keep. The canonical
+encoding has its own frozen goldens.
 """
 
 from __future__ import annotations
@@ -55,21 +56,24 @@ def compute_hashes(spark: SparkSession) -> dict[str, list[str | int]]:
     out: dict[str, list[str | int]] = {}
     for algorithm in ALGORITHMS:
         keys = KeyConfig(
+            hash_encoding="legacy",
             change_detection=ChangeDetectionConfig(
                 name="h", columns=VALUE_COLUMNS, algorithm=algorithm
-            )
+            ),
         )
         rows = compute_keys(df, keys).orderBy("id").select("h").collect()
         out[algorithm] = [r["h"] for r in rows]
     keys = KeyConfig(
+        hash_encoding="legacy",
         change_detection=ChangeDetectionConfig(
             name="h", columns=VALUE_COLUMNS, algorithm="xxhash64", output="string"
-        )
+        ),
     )
     out["xxhash64/string"] = [r["h"] for r in compute_keys(df, keys).orderBy("id").collect()]
     for column in VALUE_COLUMNS:
         keys = KeyConfig(
-            change_detection=ChangeDetectionConfig(name="h", columns=[column], algorithm="sha256")
+            hash_encoding="legacy",
+            change_detection=ChangeDetectionConfig(name="h", columns=[column], algorithm="sha256"),
         )
         out[f"sha256/{column}"] = [
             r["h"] for r in compute_keys(df, keys).orderBy("id").select("h").collect()
@@ -262,9 +266,20 @@ GOLDENS: dict[str, list[str | int]] = {
 
 
 @pytest.mark.spark
-def test_hash_output_matches_frozen_goldens(spark: SparkSession) -> None:
-    """Hash keys are bit-identical to the frozen goldens (per algorithm and per column)."""
-    actual = compute_hashes(spark)
+@pytest.mark.parametrize("ansi", ["false", "true"])
+def test_hash_output_matches_frozen_goldens(spark: SparkSession, ansi: str) -> None:
+    """Hash keys are bit-identical to the frozen goldens (per algorithm and per column).
+
+    1.x sessions ran with ANSI mode off; legacy keys must not move when a v2 session
+    has it on, which changes how Spark casts a decimal to text.
+    """
+    before = spark.conf.get("spark.sql.ansi.enabled")
+    spark.conf.set("spark.sql.ansi.enabled", ansi)
+    try:
+        actual = compute_hashes(spark)
+    finally:
+        if before is not None:
+            spark.conf.set("spark.sql.ansi.enabled", before)
     changed = sorted(k for k in GOLDENS if actual.get(k) != GOLDENS[k])
     assert not changed, f"hash output changed for: {changed}"
     assert actual.keys() == GOLDENS.keys()

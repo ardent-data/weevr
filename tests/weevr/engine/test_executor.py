@@ -17,7 +17,7 @@ from weevr.errors.exceptions import (
 )
 from weevr.model.connection import OneLakeConnection
 from weevr.model.export import Export
-from weevr.model.keys import KeyConfig, SurrogateKeyConfig
+from weevr.model.keys import GeneratedKey, KeyConfig
 from weevr.model.lookup import Lookup
 from weevr.model.pipeline import FilterParams, FilterStep, Step
 from weevr.model.source import Source
@@ -248,7 +248,7 @@ class TestExecuteThreadWrites:
 
         keys = KeyConfig(
             business_key=["id"],
-            surrogate_key=SurrogateKeyConfig(name="sk"),
+            surrogate_key=GeneratedKey(name="sk"),
         )
         thread = _make_thread("keys_thread", src, tgt, keys=keys)
         execute_thread(spark, thread)
@@ -2836,3 +2836,124 @@ class TestThreadPhaseContract:
         spans = [s for s in collector.get_spans() if s.name == "thread:unexpected"]
         assert len(spans) == 1
         assert spans[0].status == SpanStatus.ERROR
+
+
+@pytest.mark.spark
+class TestExistingSurrogateKey:
+    """A badly named key column is renamed, then declared with algorithm none."""
+
+    def test_rename_then_none_keeps_the_existing_key(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src = tmp_delta_path("none_sk_src")
+        tgt = tmp_delta_path("none_sk_tgt")
+        spark.createDataFrame(
+            [
+                {"cust": "C1", "CUSTKEY_X": 11, "name": "Alice"},
+                {"cust": "C2", "CUSTKEY_X": 22, "name": "Bob"},
+            ]
+        ).write.format("delta").save(src)
+        thread = Thread.model_validate(
+            {
+                "name": "none_sk",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [{"rename": {"columns": {"CUSTKEY_X": "customer_key"}}}],
+                "target": {
+                    "path": tgt,
+                    "dimension": {
+                        "business_key": ["cust"],
+                        "surrogate_key": {"name": "customer_key", "algorithm": "none"},
+                    },
+                },
+            }
+        )
+        assert execute_thread(spark, thread).status == "success"
+        second = execute_thread(spark, thread)
+        assert second.status == "success", second.error
+
+        rows = spark.read.format("delta").load(tgt).orderBy("cust").collect()
+        assert [(r["cust"], r["customer_key"]) for r in rows] == [("C1", 11), ("C2", 22)]
+        assert "CUSTKEY_X" not in rows[0].asDict()
+
+
+@pytest.mark.spark
+class TestKeyStrategyTelemetry:
+    """The thread node records how its key columns were derived and the hash encoding."""
+
+    def test_fact_thread_records_key_strategies(self, spark: SparkSession, tmp_delta_path) -> None:
+        src = tmp_delta_path("ks_src")
+        tgt = tmp_delta_path("ks_tgt")
+        spark.createDataFrame([{"order_id": 1, "org": "o", "nbr": 7}]).write.format("delta").save(
+            src
+        )
+        thread = Thread.model_validate(
+            {
+                "name": "ks",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [],
+                "target": {"path": tgt},
+                "keys": {
+                    "hash_encoding": "legacy",
+                    "business_key": ["order_id"],
+                    "surrogate_key": {"name": "order_sk"},
+                    "additional_keys": {
+                        "code": {"columns": ["org", "nbr"], "algorithm": "concat", "separator": "-"}
+                    },
+                },
+            }
+        )
+        result = execute_thread(spark, thread)
+        assert result.status == "success", result.error
+        assert result.telemetry is not None
+        assert result.telemetry.key_strategies == {"order_sk": "sha256", "code": "concat"}
+        assert result.telemetry.hash_encoding == "legacy"
+
+    def test_dimension_target_records_its_key_strategies(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        src = tmp_delta_path("ksd_src")
+        tgt = tmp_delta_path("ksd_tgt")
+        spark.createDataFrame([{"date_id": 20240229, "label": "Leap"}]).write.format("delta").save(
+            src
+        )
+        thread = Thread.model_validate(
+            {
+                "name": "ksd",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [],
+                "target": {
+                    "path": tgt,
+                    "dimension": {
+                        "business_key": ["date_id"],
+                        "surrogate_key": {"name": "date_sk", "algorithm": "copy"},
+                        "additional_keys": {"date_hash": {"algorithm": "xxhash64"}},
+                    },
+                },
+            }
+        )
+        result = execute_thread(spark, thread)
+        assert result.status == "success", result.error
+        assert result.telemetry is not None
+        assert result.telemetry.key_strategies == {"date_sk": "copy", "date_hash": "xxhash64"}
+        assert result.telemetry.hash_encoding == "canonical"
+
+    def test_thread_without_keys_records_nothing(self, spark: SparkSession, tmp_delta_path) -> None:
+        src = tmp_delta_path("ks0_src")
+        tgt = tmp_delta_path("ks0_tgt")
+        spark.createDataFrame([{"id": 1}]).write.format("delta").save(src)
+        thread = Thread.model_validate(
+            {
+                "name": "ks0",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": src}},
+                "steps": [],
+                "target": {"path": tgt},
+            }
+        )
+        result = execute_thread(spark, thread)
+        assert result.telemetry is not None
+        assert result.telemetry.key_strategies is None
+        assert result.telemetry.hash_encoding is None

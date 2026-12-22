@@ -4,6 +4,12 @@
 
 target:
   alias: gold.dim_customer  # matches dim_customer.warp
+  dimension:
+    # The customer number is the natural key.
+    business_key: [customer_id]
+    surrogate_key:
+      name: customer_sk
+      columns: [customer_id]
 
 sources:
   customers:

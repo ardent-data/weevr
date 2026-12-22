@@ -8,3 +8,6 @@ sources:
 
 target:
   alias: gold.fact_returns
+
+keys:
+  business_key: [return_id]

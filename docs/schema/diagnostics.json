@@ -572,6 +572,26 @@
       "docs_anchor": "c445"
     },
     {
+      "code": "C446",
+      "name": "key-column-count",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A generated key has the wrong number of input columns for its strategy: copy takes exactly one, concat at least two.",
+      "docs_anchor": "c446"
+    },
+    {
+      "code": "C447",
+      "name": "key-strategy-placement",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A generated key uses a strategy its declaration site does not allow: none is only for a dimension surrogate_key.",
+      "docs_anchor": "c447"
+    },
+    {
       "code": "C480",
       "name": "cdc-requires-merge",
       "category": "config",
@@ -950,6 +970,16 @@
       "removed_in": null,
       "summary": "A post-write advisory check could not run; the exception class is in `expected`.",
       "docs_anchor": "e124"
+    },
+    {
+      "code": "E125",
+      "name": "key-input-column-missing",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A column a key needs (a business key, or a generated key's input or existing column) is absent at the key step; the missing columns are in `expected`.",
+      "docs_anchor": "e125"
     },
     {
       "code": "P101",

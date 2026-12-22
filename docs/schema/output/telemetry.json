@@ -1609,7 +1609,7 @@
       "type": "object"
     },
     "ThreadNode": {
-      "description": "Telemetry of one thread execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"thread\"``.\n    validation_results: Results of pre-write validation rules.\n    assertion_results: Results of post-write assertions.\n    rows_read: Total rows read from sources.\n    rows_written: Rows written to the target, or ``None`` when a\n        successful write's count could not be attributed (unknown).\n    rows_quarantined: Source rows sent to quarantine: rows that failed at\n        least one error-severity rule, each counted once. The quarantine\n        table holds one row per failed rule, so it can hold more.\n    rows_after_transforms: Row count after transforms, before validation.\n    load_mode: Load mode used (full, incremental_watermark, etc.).\n    watermark_column: Watermark column name, if applicable.\n    watermark_previous_value: Prior HWM value before this run.\n    watermark_new_value: New HWM value captured during this run.\n    watermark_persisted: Whether watermark state was successfully persisted.\n    watermark_first_run: Whether this was the first run (no prior state).\n    cdc_inserts: Target rows the CDC merge inserted.\n    cdc_updates: Target rows the CDC merge updated.\n    cdc_deletes: Target rows the CDC merge deleted or soft-deleted.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (thread-level runs).\n    param_provenance: By param name, where the run root's value came\n        from (names and locations, never values). Set on the outermost\n        node of a run started through ``Context.run``; ``None``\n        otherwise.\n    audit_columns_applied: Names of audit columns injected into the output\n        DataFrame for this thread.\n    export_results: Per-export write results, one per export configured\n        on the thread.\n    warp_name: The warp enforced on the target, if any.\n    warp_source: ``\"explicit\"`` when the target names its warp,\n        ``\"auto\"`` when one was discovered; ``None`` without a warp.\n    warp_enforcement: Warp enforcement mode applied.\n    drift_detected: Whether schema drift was detected against the target.\n    drift_columns: Columns present in the output but not the target.\n    drift_missing_columns: Columns present in the target but not the output.\n    drift_mode: Configured schema drift handling mode.\n    drift_action_taken: What the engine did about the drift.\n    steps: The thread's pipeline steps in plan order \u2014 ``with:`` CTE\n        steps first, then the main pipeline; row counts only when\n        per-step counting is on.\n    status: Outcome of the thread: ``\"success\"`` or ``\"failure\"``\n        (a skipped thread has no node; its weave lists it in\n        ``threads_skipped``). ``None`` for a node built outside the\n        engine.\n    error: The error text of a failed thread (the coded error is in\n        ``diagnostics``); ``None`` otherwise.\n    write_mode: The write mode used (``overwrite``, ``append``,\n        ``merge``); ``None`` when the thread did not write.\n    target_path: Physical path of the table written; ``None`` when the\n        thread did not write.\n    output_schema: Column names and Spark type strings of the output,\n        captured before the write; ``None`` when not captured.\n\nA thread's connections and the other registry entries it sees carry\ntheir declaring tier as ``weevr.registry.<block>.<name>.tier``\nattributes on its span (``weevr.registry.connections.<name>.tier`` for\na connection), set when the run's tree is assembled by ``Context.run``.",
+      "description": "Telemetry of one thread execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"thread\"``.\n    validation_results: Results of pre-write validation rules.\n    assertion_results: Results of post-write assertions.\n    rows_read: Total rows read from sources.\n    rows_written: Rows written to the target, or ``None`` when a\n        successful write's count could not be attributed (unknown).\n    rows_quarantined: Source rows sent to quarantine: rows that failed at\n        least one error-severity rule, each counted once. The quarantine\n        table holds one row per failed rule, so it can hold more.\n    rows_after_transforms: Row count after transforms, before validation.\n    load_mode: Load mode used (full, incremental_watermark, etc.).\n    watermark_column: Watermark column name, if applicable.\n    watermark_previous_value: Prior HWM value before this run.\n    watermark_new_value: New HWM value captured during this run.\n    watermark_persisted: Whether watermark state was successfully persisted.\n    watermark_first_run: Whether this was the first run (no prior state).\n    cdc_inserts: Target rows the CDC merge inserted.\n    cdc_updates: Target rows the CDC merge updated.\n    cdc_deletes: Target rows the CDC merge deleted or soft-deleted.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (thread-level runs).\n    param_provenance: By param name, where the run root's value came\n        from (names and locations, never values). Set on the outermost\n        node of a run started through ``Context.run``; ``None``\n        otherwise.\n    audit_columns_applied: Names of audit columns injected into the output\n        DataFrame for this thread.\n    export_results: Per-export write results, one per export configured\n        on the thread.\n    warp_name: The warp enforced on the target, if any.\n    warp_source: ``\"explicit\"`` when the target names its warp,\n        ``\"auto\"`` when one was discovered; ``None`` without a warp.\n    warp_enforcement: Warp enforcement mode applied.\n    drift_detected: Whether schema drift was detected against the target.\n    drift_columns: Columns present in the output but not the target.\n    drift_missing_columns: Columns present in the target but not the output.\n    drift_mode: Configured schema drift handling mode.\n    drift_action_taken: What the engine did about the drift.\n    key_strategies: Each generated key column (surrogate and additional\n        keys) mapped to its derivation strategy (a hash algorithm,\n        ``concat``, ``copy`` or ``none``); ``None`` when the thread\n        generates no key columns.\n    hash_encoding: The ``hash_encoding`` its key and change-detection\n        hashes used; ``None`` when the thread computes no hash.\n    steps: The thread's pipeline steps in plan order \u2014 ``with:`` CTE\n        steps first, then the main pipeline; row counts only when\n        per-step counting is on.\n    status: Outcome of the thread: ``\"success\"`` or ``\"failure\"``\n        (a skipped thread has no node; its weave lists it in\n        ``threads_skipped``). ``None`` for a node built outside the\n        engine.\n    error: The error text of a failed thread (the coded error is in\n        ``diagnostics``); ``None`` otherwise.\n    write_mode: The write mode used (``overwrite``, ``append``,\n        ``merge``); ``None`` when the thread did not write.\n    target_path: Physical path of the table written; ``None`` when the\n        thread did not write.\n    output_schema: Column names and Spark type strings of the output,\n        captured before the write; ``None`` when not captured.\n\nA thread's connections and the other registry entries it sees carry\ntheir declaring tier as ``weevr.registry.<block>.<name>.tier``\nattributes on its span (``weevr.registry.connections.<name>.tier`` for\na connection), set when the run's tree is assembled by ``Context.run``.",
       "properties": {
         "span": {
           "$ref": "#/$defs/ExecutionSpan"
@@ -1905,6 +1905,33 @@
           ],
           "default": null,
           "title": "Drift Action Taken"
+        },
+        "key_strategies": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Strategies"
+        },
+        "hash_encoding": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hash Encoding"
         },
         "steps": {
           "default": [],

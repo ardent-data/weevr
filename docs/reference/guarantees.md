@@ -205,13 +205,25 @@ any other key.
 
 A dimension without `track_history` uses standard merge on the business key:
 a row whose values changed is updated in place, a new key is inserted, and
-`static` columns are never updated. Change detection hashes the values joined
-with `|`, so values that join to the same text are not seen as a change: a `|`
-moving between adjacent columns (see
-[Separator collisions](yaml-schema/thread.md#keyssurrogate_key)). One known
-defect is outside this guarantee: null is mapped to the text sentinel
-`__NULL__` before hashing, so a null replaced by the text `__NULL__`, or the
-reverse, is currently not seen as a change.
+`static` columns are never updated. Under `hash_encoding: canonical` (the
+default) every change to a hashed value is seen
+([`keys.encoding-injective`](#keys-encoding-injective)). Under
+`hash_encoding: legacy`, change detection hashes the values joined with `|`
+and maps null to the text `__NULL__`, so a `|` moving between adjacent columns,
+or a null replaced by the text `__NULL__` (or the reverse), is not seen as a
+change (see [Hash encoding](yaml-schema/thread.md#hash-encoding)).
+
+### Distinct keys never share a hash input {#keys-encoding-injective}
+
+`keys.encoding-injective`
+
+Under `hash_encoding: canonical` (the default), every hash a key block
+computes (surrogate key, additional keys and change detection) is taken over
+an encoding of the input values in which two different tuples of values never
+produce the same text. NULL is distinct from every value, including the text
+`__NULL__`, and no character inside a value, such as `|`, can make two tuples
+agree. Hash collisions of the algorithm itself are outside this guarantee.
+`hash_encoding: legacy` keeps the 1.x encoding and its known collisions.
 
 ### Adaptive drift adds columns and keeps the table's rows {#drift-adaptive-adds-columns-keeps-rows}
 

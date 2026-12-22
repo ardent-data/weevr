@@ -668,6 +668,7 @@ def execute_thread(
             if harvest_timeout is not None:
                 thread_diagnostics.append(harvest_timeout)
             drift_report = written.drift_report
+            key_strategies, hash_encoding = _key_telemetry(thread)
             telemetry = _build_telemetry(
                 span_builder,
                 shaped.validation_results,
@@ -699,6 +700,8 @@ def execute_thread(
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
                 drift_mode=drift_report.drift_mode if drift_report else None,
                 drift_action_taken=drift_report.action_taken if drift_report else None,
+                key_strategies=key_strategies,
+                hash_encoding=hash_encoding,
                 write_mode=write_mode,
                 target_path=target_path,
                 output_schema=written.output_schema,
@@ -2470,6 +2473,24 @@ def _read_source_via_registry(
     return read_source(spark, alias_name, source, registry=registry)
 
 
+def _key_telemetry(thread: Thread) -> tuple[dict[str, str] | None, str | None]:
+    """How the thread's key columns are derived, and the encoding its hashes use.
+
+    The dimension block governs a dimension target; otherwise the thread's ``keys``.
+
+    Returns:
+        ``(key_strategies, hash_encoding)``: the column → strategy map, ``None``
+        when no key column is generated; the encoding, ``None`` when no hash is
+        computed.
+    """
+    block = thread.target.dimension if thread.target.dimension is not None else thread.keys
+    if block is None:
+        return None, None
+    strategies = block.key_strategies() or None
+    encoding = block.hash_encoding if block.computes_hashes() else None
+    return strategies, encoding
+
+
 def _build_telemetry(
     span_builder: SpanBuilder | None,
     validation_results: list,
@@ -2498,6 +2519,8 @@ def _build_telemetry(
     drift_missing_columns: list[str] | None = None,
     drift_mode: str | None = None,
     drift_action_taken: str | None = None,
+    key_strategies: dict[str, str] | None = None,
+    hash_encoding: str | None = None,
     steps: list[StepRecord] | None = None,
     diagnostics: list[Diagnostic] | None = None,
     write_mode: str | None = None,
@@ -2556,6 +2579,8 @@ def _build_telemetry(
         drift_missing_columns=drift_missing_columns or [],
         drift_mode=drift_mode,
         drift_action_taken=drift_action_taken,
+        key_strategies=key_strategies,
+        hash_encoding=hash_encoding,
         steps=steps or [],
         diagnostics=diagnostics or [],
         status="success",

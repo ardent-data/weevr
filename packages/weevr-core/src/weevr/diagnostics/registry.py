@@ -355,6 +355,18 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "undeclared-column-reference",
         "A key or reference names a column that is not declared.",
     ),
+    _config(
+        "C446",
+        "key-column-count",
+        "A generated key has the wrong number of input columns for its strategy: copy takes "
+        "exactly one, concat at least two.",
+    ),
+    _config(
+        "C447",
+        "key-strategy-placement",
+        "A generated key uses a strategy its declaration site does not allow: none is only for "
+        "a dimension surrogate_key.",
+    ),
     # C480–C499 — load-time cross-field checks (config/validation.py)
     _config(
         "C480",
@@ -694,6 +706,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "E124",
         "advisory-check-failed",
         "A post-write advisory check could not run; the exception class is in `expected`.",
+    ),
+    _platform(
+        "E125",
+        "key-input-column-missing",
+        "A column a key needs (a business key, or a generated key's input or existing column) "
+        "is absent at the key step; the missing columns are in `expected`.",
     ),
     # Q2xx — validation rules
     _data(

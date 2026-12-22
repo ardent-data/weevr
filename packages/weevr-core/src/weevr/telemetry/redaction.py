@@ -85,6 +85,7 @@ STRUCTURAL_NAMES: frozenset[str] = frozenset(
         "unique_key",
         # Telemetry and audit-template fields.
         "key_columns",
+        "key_strategies",
         "unique_key_checked",
         "unique_key_passed",
     }

@@ -8,7 +8,6 @@ from weevr.model.column_set import (
     ReservedWordPreset,
 )
 from weevr.model.connection import OneLakeConnection
-from weevr.model.dimension import DimensionSurrogateKeyConfig
 from weevr.model.execution import ExecutionConfig, LogLevel
 from weevr.model.export import Export
 from weevr.model.failure import FailureConfig
@@ -18,7 +17,7 @@ from weevr.model.hooks import (
     QualityGateStep,
     SqlStatementStep,
 )
-from weevr.model.keys import ChangeDetectionConfig, KeyConfig, SurrogateKeyConfig
+from weevr.model.keys import ChangeDetectionConfig, GeneratedKey, KeyConfig
 from weevr.model.load import LoadConfig
 from weevr.model.lookup import Lookup
 from weevr.model.loom import Loom, WeaveEntry
@@ -129,7 +128,7 @@ __all__ = [
     "CurrentConfig",
     # Keys
     "KeyConfig",
-    "SurrogateKeyConfig",
+    "GeneratedKey",
     "ChangeDetectionConfig",
     # Write
     "WriteConfig",
@@ -168,7 +167,6 @@ __all__ = [
     # Variable
     "VariableSpec",
     # Dimension
-    "DimensionSurrogateKeyConfig",
     # Sub-pipeline
     "SubPipeline",
 ]

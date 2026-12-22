@@ -87,6 +87,7 @@ class TestSensitiveName:
             "unique_key",
             "qualified_key",
             "key_columns",
+            "key_strategies",
             "unique_key_checked",
             "name",
             "path",
@@ -212,7 +213,12 @@ class TestRedactor:
         }
 
     def test_structural_key_names_keep_their_values(self) -> None:
-        value = {"business_key": ["id"], "match_keys": ["a", "b"], "key_columns": "id"}
+        value = {
+            "business_key": ["id"],
+            "match_keys": ["a", "b"],
+            "key_columns": "id",
+            "key_strategies": {"order_sk": "sha256"},
+        }
         assert Redactor(secrets=SecretRegistry()).redact(value) == value
 
     def test_disabled_redactor_changes_nothing(self) -> None:

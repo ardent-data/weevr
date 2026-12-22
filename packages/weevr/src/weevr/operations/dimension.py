@@ -681,7 +681,7 @@ def _execute_standard_merge(
     # Build update set (exclude BK, static, SCD, SK)
     static_cols = set(builder.get_static_columns())
     scd_col_names = builder.get_scd_column_names()
-    sk_col = config.surrogate_key.name
+    sk_col = config.surrogate_key.output_column
 
     update_set: dict[str, Column] = {}
     for col in source_df.columns:
@@ -779,7 +779,7 @@ def _apply_not_matched_by_source(
             path (one row per entity, no history to protect) passes none.
     """
     write_config = builder.build_write_config()
-    sk_col = builder.config.surrogate_key.name
+    sk_col = builder.config.surrogate_key.output_column
     system_member_sks = builder.get_system_member_sk_values()
 
     conditions: list[str] = []
@@ -790,12 +790,11 @@ def _apply_not_matched_by_source(
         # sha256 algorithm (seeds store system-member SKs as "-1"/"-2" there),
         # and a bare `string_col != -1` null-compares in Spark, silently
         # protecting every row. Casting the column covers integer SK columns
-        # identically. A NULL SK would also null-compare and be protected —
-        # safe only because engine-generated SKs are never null
-        # (hashing._build_concat_expr coalesces nulls before hashing).
+        # identically. The comparison is null-safe: copy and concat keys can
+        # be NULL, and a plain `!=` would protect a NULL-key row by accident.
         conditions.append(
             " AND ".join(
-                f"CAST(target.{quote_identifier(sk_col)} AS STRING) != '{v}'"
+                f"NOT (CAST(target.{quote_identifier(sk_col)} AS STRING) <=> '{v}')"
                 for v in system_member_sks
             )
         )

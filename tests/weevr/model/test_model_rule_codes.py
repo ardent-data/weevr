@@ -17,6 +17,7 @@ from weevr.model.dimension import DimensionConfig, ScdDateConfig, SystemMemberCo
 from weevr.model.export import Export
 from weevr.model.fact import FactConfig
 from weevr.model.hooks import QualityGateStep
+from weevr.model.keys import KeyConfig
 from weevr.model.load import CdcConfig, LoadConfig, WatermarkStoreConfig
 from weevr.model.lookup import Lookup
 from weevr.model.seed import SeedConfig
@@ -212,6 +213,18 @@ DIMENSION_CASES = [
         "C440",
         "",
     ),
+    (
+        DimensionConfig,
+        _dim(additional_keys={"sk": {"columns": ["id"]}}),
+        "C442",
+        "",
+    ),
+    (
+        DimensionConfig,
+        _dim(change_detection={"sk": {"columns": ["a"], "on_change": "overwrite"}}),
+        "C442",
+        "",
+    ),
     (FactConfig, {"foreign_keys": []}, "C401", "/foreign_keys"),
     (SeedConfig, {"rows": []}, "C401", "/rows"),
 ]
@@ -388,6 +401,89 @@ WARP_CASES = [
     ),
 ]
 
+KEY_CASES = [
+    (
+        KeyConfig,
+        {
+            "business_key": ["id"],
+            "surrogate_key": {"name": "sk", "algorithm": "concat", "separator": "-"},
+        },
+        "C446",
+        "",
+    ),
+    (
+        KeyConfig,
+        {"additional_keys": {"k": {"columns": ["a", "b"], "algorithm": "concat"}}},
+        "C403",
+        "",
+    ),
+    (
+        KeyConfig,
+        {"additional_keys": {"k": {"columns": ["a"], "separator": "-"}}},
+        "C404",
+        "",
+    ),
+    (
+        KeyConfig,
+        {"business_key": ["id"], "surrogate_key": {"name": "sk", "algorithm": "none"}},
+        "C447",
+        "",
+    ),
+    (
+        DimensionConfig,
+        _dim(additional_keys={"k": {"algorithm": "none"}}),
+        "C447",
+        "",
+    ),
+    (
+        DimensionConfig,
+        _dim(surrogate_key={"name": "sk", "algorithm": "none", "columns": ["id"]}),
+        "C404",
+        "",
+    ),
+    (
+        DimensionConfig,
+        _dim(surrogate_key={"name": "sk", "algorithm": "none"}, seed_system_members=True),
+        "C402",
+        "",
+    ),
+    (
+        KeyConfig,
+        {"business_key": ["a", "b"], "surrogate_key": {"name": "sk", "algorithm": "copy"}},
+        "C446",
+        "",
+    ),
+    (
+        DimensionConfig,
+        _dim(additional_keys={"k": {"columns": ["a", "b"], "algorithm": "copy"}}),
+        "C446",
+        "",
+    ),
+    (KeyConfig, {"surrogate_key": {"name": "sk"}}, "C403", ""),
+    (KeyConfig, {"additional_keys": {"fk": {}}}, "C403", ""),
+    (KeyConfig, {"business_key": ["id"], "additional_keys": {"fk": {"columns": []}}}, "C401", ""),
+    (
+        KeyConfig,
+        {
+            "business_key": ["id"],
+            "surrogate_key": {"name": "fk"},
+            "additional_keys": {"fk": {"columns": ["a"]}},
+        },
+        "C442",
+        "",
+    ),
+    (
+        KeyConfig,
+        {
+            "business_key": ["id"],
+            "change_detection": {"name": "fk", "columns": ["a"]},
+            "additional_keys": {"fk": {"columns": ["a"]}},
+        },
+        "C442",
+        "",
+    ),
+]
+
 WRITE_CASES = [
     (WriteConfig, {"mode": "merge"}, "C403", ""),
     (WriteConfig, {"on_no_match_source": "soft_delete"}, "C403", ""),
@@ -399,6 +495,7 @@ ALL_CASES = (
     + DIMENSION_CASES
     + EXPORT_CASES
     + HOOK_CASES
+    + KEY_CASES
     + LOAD_CASES
     + TARGET_CASES
     + THREAD_CASES
@@ -459,7 +556,7 @@ def test_excel_source_type_carries_a_hint() -> None:
 
 def test_every_code_this_area_uses_is_exercised() -> None:
     covered = {case[2] for case in ALL_CASES}
-    own = {f"C{n}" for n in range(440, 446)} | {"R101"}
+    own = {f"C{n}" for n in range(440, 448)} | {"R101"}
     shared = {"C103", "C105", "C401", "C402", "C403", "C404", "C406"}
     assert covered == own | shared
     assert covered <= set(REGISTRY)

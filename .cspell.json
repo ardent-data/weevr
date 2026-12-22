@@ -126,7 +126,8 @@
     "todouble",
     "datacollection",
     "multiset",
-    "derandomized"
+    "derandomized",
+    "injective"
   ],
   "ignorePaths": [
     "**/*.py",

@@ -8,3 +8,12 @@ sources:
 
 target:
   alias: gold.fact_sales
+
+keys:
+  hash_encoding: legacy
+  business_key: [order_id]
+  surrogate_key:
+    name: order_sk
+  change_detection:
+    name: _row_hash
+    columns: [amount]

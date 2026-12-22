@@ -27,7 +27,6 @@ class Divergence:
 
 
 MERGE_KEEPS_SOURCE_FLAG = "merge-keeps-the-sources-delete-flag"
-CHANGE_HASH_MISSES = "change-hash-misses-ambiguous-values"
 DIMENSION_KEEPS_SOURCE_FLAG = "dimension-keeps-the-sources-delete-flag"
 FIRST_VERSION_AT_RUN_TIME = "scd2-first-version-starts-at-run-time"
 MERGE_KEEPS_MISSING_COLUMNS = "merge-keeps-missing-columns-on-update"
@@ -47,22 +46,6 @@ DIVERGENCES: dict[str, Divergence] = {
                 "writes the source's value instead; the first write follows the docs."
             ),
             fix="Write the active value (or null) on every merge, whatever the source holds.",
-        ),
-        Divergence(
-            name=CHANGE_HASH_MISSES,
-            families=("type-1", "scd2"),
-            documented=(
-                "A dimension updates a row when its values change; change detection maps "
-                "null to a sentinel so that null-to-value changes are seen."
-            ),
-            engine=(
-                "A change to a live row is missed when the old and new values join to the "
-                "same text: null and the text __NULL__, or a | moving between adjacent "
-                "columns. A row brought back from a soft delete gets the new values. A versioned "
-                "dimension hashes only its version groups; overwrite columns compare value by "
-                "value, so their changes are never missed."
-            ),
-            fix="Hash values so that null, __NULL__ and separators can't collide.",
         ),
         Divergence(
             name=DIMENSION_KEEPS_SOURCE_FLAG,

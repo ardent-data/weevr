@@ -74,6 +74,8 @@ def _loom_tree() -> LoomNode:
 class TestThreadNode:
     def test_create_empty(self) -> None:
         node = _thread("customer", "t1")
+        assert node.key_strategies is None
+        assert node.hash_encoding is None
         assert node.kind == "thread"
         assert node.validation_results == []
         assert node.assertion_results == []

@@ -14,6 +14,7 @@
     "exports": null,
     "failure": null,
     "keys": {
+      "additional_keys": null,
       "business_key": [
         "customer_id"
       ],
@@ -28,10 +29,15 @@
         "name": "row_hash",
         "output": "native"
       },
+      "hash_encoding": "canonical",
       "surrogate_key": {
         "algorithm": "xxhash64",
+        "columns": [
+          "customer_id"
+        ],
         "name": "customer_sk",
-        "output": "native"
+        "output": "native",
+        "separator": null
       }
     },
     "kind": "thread",

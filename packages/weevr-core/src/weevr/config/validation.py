@@ -527,7 +527,13 @@ def incremental_diagnostics(thread: Thread, authored: dict[str, Any] | None = No
 _DIMENSION_FORBIDDEN_WRITE_FIELDS = ("match_keys", "on_match")
 
 #: keys fields declared inside the dimension block; forbidden at top level
-_DIMENSION_FORBIDDEN_KEYS_FIELDS = ("business_key", "surrogate_key", "change_detection")
+_DIMENSION_FORBIDDEN_KEYS_FIELDS = (
+    "business_key",
+    "surrogate_key",
+    "change_detection",
+    "additional_keys",
+    "hash_encoding",
+)
 
 
 def dimension_override_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
@@ -539,8 +545,9 @@ def dimension_override_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
 
     - ``write.match_keys`` and ``write.on_match`` → ``C485`` (engine derives them)
     - ``write.mode`` → ``C486`` (dimension targets always merge)
-    - ``keys.business_key``, ``keys.surrogate_key`` and ``keys.change_detection``
-      → ``C487`` (declared in the dimension block)
+    - ``keys.business_key``, ``keys.surrogate_key``, ``keys.change_detection``,
+      ``keys.additional_keys`` and ``keys.hash_encoding`` → ``C487`` (declared
+      in the dimension block)
 
     Each diagnostic's ``resolved_path`` is the offending field, relative to the
     thread.

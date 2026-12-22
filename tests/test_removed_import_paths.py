@@ -104,3 +104,29 @@ def test_v1_telemetry_classes_are_gone(name: str) -> None:
     assert name not in package.__all__
     assert not hasattr(package, name)
     assert not hasattr(results, name)
+
+
+# SurrogateKeyConfig / DimensionSurrogateKeyConfig / AdditionalKeyConfig -> GeneratedKey
+# in weevr.model.keys (exported from weevr.model).
+KEY_MODEL_REMOVED = [
+    ("weevr.model", "SurrogateKeyConfig"),
+    ("weevr.model", "DimensionSurrogateKeyConfig"),
+    ("weevr.model", "AdditionalKeyConfig"),
+    ("weevr.model.keys", "SurrogateKeyConfig"),
+    ("weevr.model.dimension", "DimensionSurrogateKeyConfig"),
+    ("weevr.model.dimension", "AdditionalKeyConfig"),
+]
+
+
+@pytest.mark.parametrize(("module", "name"), KEY_MODEL_REMOVED)
+def test_v1_key_model_classes_are_gone(module: str, name: str) -> None:
+    """The three v1 key classes no longer import; GeneratedKey replaces them."""
+    loaded = importlib.import_module(module)
+    assert not hasattr(loaded, name)
+    assert name not in getattr(loaded, "__all__", [])
+
+
+def test_generated_key_is_exported() -> None:
+    """``GeneratedKey`` is importable from ``weevr.model``."""
+    model = importlib.import_module("weevr.model")
+    assert "GeneratedKey" in model.__all__

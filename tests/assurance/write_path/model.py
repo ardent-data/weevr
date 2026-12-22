@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from assurance.write_path.divergences import (
-    CHANGE_HASH_MISSES,
     DIMENSION_KEEPS_SOURCE_FLAG,
     FIRST_VERSION_AT_RUN_TIME,
     MERGE_KEEPS_MISSING_COLUMNS,
@@ -123,8 +122,6 @@ def _written(
 
 
 DEFAULT_GROUP = "_row_hash"
-NULL_TEXT = "__NULL__"
-SEPARATOR = "|"
 
 
 @dataclass(frozen=True)
@@ -223,9 +220,6 @@ def type_1(
             # § change_detection: static "Never update, regardless of source".
             if on_change == "static" or all(old[c] == row[c] for c in columns):
                 continue
-            missed = CHANGE_HASH_MISSES in divergences and not returning
-            if missed and _hash_text(old, columns) == _hash_text(row, columns):
-                continue
             new.update({c: row[c] for c in columns})
         # § Write Overrides: "a soft-deleted one is unflagged in place", getting
         # soft_delete_active_value (null when that is unset).
@@ -298,11 +292,6 @@ def _changing(
     return out
 
 
-def _hash_text(row: Mapping[str, Any], columns: Sequence[str]) -> str:
-    """The text a change hash is computed from (docs: thread.md § Separator collisions)."""
-    return SEPARATOR.join(NULL_TEXT if row[c] is None else str(row[c]) for c in columns)
-
-
 DATES_MIN = "1970-01-01"
 DATES_MAX = "9999-12-31"
 VALID_FROM, VALID_TO, IS_CURRENT = "_valid_from", "_valid_to", "_is_current"
@@ -358,16 +347,6 @@ def scd2(
             if reference is None or on_change == "static":
                 continue
             if all(reference[c] == row[c] for c in columns):
-                continue
-            # Only version groups are compared through their hash; overwrite columns are
-            # compared value by value, so the divergence can't hide their changes.
-            missed = (
-                CHANGE_HASH_MISSES in divergences
-                and on_change == "version"
-                and at is not None
-                and not returning
-            )
-            if missed and _hash_text(reference, columns) == _hash_text(row, columns):
                 continue
             if on_change == "overwrite":
                 overwrite.extend(columns)

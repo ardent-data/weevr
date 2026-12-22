@@ -736,6 +736,13 @@ every v1 field to its new home.
   **drift_mode**, **drift_action_taken** -- Schema drift outcome for
   this run (extra and missing columns); see the
   [Schema Drift guide](schema-drift.md)
+- **key_strategies** -- Each generated key column (surrogate and
+  additional keys) mapped to how it was derived: a hash algorithm,
+  `concat`, `copy` or `none`; `None` when the thread generates no key
+  column. See [Pre-computed keys](dimension-modeling.md#pre-computed-keys)
+- **hash_encoding** -- The encoding its key and change-detection hashes
+  used (`canonical` or `legacy`); `None` when the thread computes no
+  hash. See [Key hash encoding](dimension-modeling.md#key-hash-encoding)
 
 ### Dimension merge metrics
 

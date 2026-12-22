@@ -14,14 +14,20 @@
     "exports": null,
     "failure": null,
     "keys": {
+      "additional_keys": null,
       "business_key": [
         "product_id"
       ],
       "change_detection": null,
+      "hash_encoding": "canonical",
       "surrogate_key": {
         "algorithm": "xxhash64",
+        "columns": [
+          "product_id"
+        ],
         "name": "product_sk",
-        "output": "native"
+        "output": "native",
+        "separator": null
       }
     },
     "kind": "thread",

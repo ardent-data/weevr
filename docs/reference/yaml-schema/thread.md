@@ -24,7 +24,7 @@ Threads can be used as **parameterized templates** via `as` and `params` on
 | `steps` | `list[Step]` | no | `[]` | Ordered transformation pipeline |
 | `target` | `Target` | yes | -- | Output destination |
 | `write` | `WriteConfig` | no | `null` | Write mode and merge settings |
-| `keys` | `KeyConfig` | no | `null` | Business key, surrogate key, and change detection |
+| `keys` | `KeyConfig` | no | `null` | Business key, generated keys, change detection, and hash encoding |
 | `validations` | `list[ValidationRule]` | no | `null` | Pre-write data quality rules |
 | `assertions` | `list[Assertion]` | no | `null` | Post-execution assertions on the target |
 | `load` | `LoadConfig` | no | `null` | Incremental load and watermark settings |
@@ -1007,11 +1007,12 @@ for detailed examples.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `business_key` | `list[string]` | yes | -- | Natural key columns |
-| `surrogate_key` | `DimensionSurrogateKeyConfig` | yes | -- | SK generation (see below) |
+| `surrogate_key` | `GeneratedKey` | yes | -- | The dimension's surrogate key (see below) |
 | `track_history` | `bool` | no | `false` | Enable SCD versioning (close-and-insert) |
 | `change_detection` | `dict[string, GroupConfig]` | no | auto | Named change detection groups. Defaults to a single auto group (`on_change: version` if `track_history`, else `overwrite`). |
 | `previous_columns` | `dict[string, string]` | no | `null` | Map of output → source for prior-value tracking |
-| `additional_keys` | `dict[string, AdditionalKeyConfig]` | no | `null` | Secondary hash key definitions (see below) |
+| `additional_keys` | `dict[string, GeneratedKey]` | no | `null` | Other generated key columns, by name (see below) |
+| `hash_encoding` | `string` | no | `"canonical"` | How the dimension's hash inputs are encoded (see [Hash encoding](#hash-encoding)) |
 | `columns` | `ScdColumnConfig` | no | defaults | SCD column names: `valid_from` (`_valid_from`), `valid_to` (`_valid_to`), `is_current` (`_is_current`) |
 | `dates` | `ScdDateConfig` | no | defaults | SCD boundary dates: `min` (`1970-01-01`), `max` (`9999-12-31`) |
 | `seed_system_members` | `bool` | no | `false` | Insert Kimball sentinel rows on first write |
@@ -1019,14 +1020,12 @@ for detailed examples.
 | `label_column` | `string` | no | `null` | Column for system member labels |
 | `history_filter` | `bool` | no | `true` | No effect; merges always scope to current rows |
 
-**dimension.surrogate_key:**
-
-| Key | Type | Required | Default | Description |
-|-----|------|----------|---------|-------------|
-| `name` | `string` | yes | -- | Output column name |
-| `algorithm` | `string` | no | `"sha256"` | Hash algorithm |
-| `columns` | `list[string]` | yes | -- | Source columns to hash |
-| `output` | `string` | no | `"native"` | Output type: `"native"` or `"string"` |
+**dimension.surrogate_key:** a `GeneratedKey` (see
+[keys.surrogate_key](#keyssurrogate_key)). `name` is required; `columns`
+defaults to `business_key`. It is the one place `algorithm: none` is allowed:
+the column `name` names already holds the key and is used as-is. `none` can't
+be combined with `seed_system_members` ([`C402`](../diagnostics.md#c402)),
+since the engine would write sentinel keys into a column it doesn't own.
 
 **dimension.change_detection group:**
 
@@ -1038,14 +1037,9 @@ for detailed examples.
 | `on_change` | `string` | yes | -- | `"version"`, `"overwrite"`, or `"static"` |
 | `output` | `string` | no | `"native"` | Output type |
 
-**dimension.additional_keys entry:**
-
-| Key | Type | Required | Default | Description |
-|-----|------|----------|---------|-------------|
-| `name` | `string` | yes | -- | Output column name for the generated key |
-| `columns` | `list[string]` | yes | -- | Source columns to hash |
-| `algorithm` | `string` | no | `"sha256"` | Hash algorithm |
-| `output` | `string` | no | `"native"` | Output type: `"native"` or `"string"` |
+**dimension.additional_keys entry:** a `GeneratedKey` (see
+[keys.surrogate_key](#keyssurrogate_key)). Its map key is the output column
+unless it sets `name`; `columns` defaults to `business_key`.
 
 **dimension.system_members entry:**
 
@@ -1058,7 +1052,8 @@ for detailed examples.
 !!! note "write/keys interaction"
     When `dimension:` is present, `write.match_keys`,
     `write.on_match`, `write.mode`, `keys.business_key`,
-    `keys.surrogate_key`, and `keys.change_detection` are
+    `keys.surrogate_key`, `keys.change_detection`,
+    `keys.additional_keys`, and `keys.hash_encoding` are
     forbidden — the engine derives these from the dimension
     block, and setting one on the thread fails the config load.
     `write.on_no_match_source` and `write.on_no_match_target`
@@ -1158,21 +1153,56 @@ write:
 
 ## keys
 
-Key management for business keys, surrogate keys, and change detection hashes.
+Key management for business keys, generated keys, and change detection hashes.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `business_key` | `list[string]` | no | `null` | Columns forming the natural business key |
-| `surrogate_key` | `SurrogateKeyConfig` | no | `null` | Surrogate key generation settings |
+| `surrogate_key` | `GeneratedKey` | no | `null` | The thread's surrogate key |
+| `additional_keys` | `dict[string, GeneratedKey]` | no | `null` | Any other generated key columns, such as fact foreign-key hashes, by name |
 | `change_detection` | `ChangeDetectionConfig` | no | `null` | Change detection hash settings |
+| `hash_encoding` | `string` | no | `"canonical"` | How hash inputs are encoded: `"canonical"` or `"legacy"` (see [Hash encoding](#hash-encoding)) |
 
 ### keys.surrogate_key
 
+A `GeneratedKey`: one model for every generated key column, used by
+`keys.surrogate_key`, `keys.additional_keys`, `dimension.surrogate_key` and
+`dimension.additional_keys`.
+
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `name` | `string` | yes | -- | Output column name for the surrogate key |
-| `algorithm` | `string` | no | `"sha256"` | Hash algorithm: `"xxhash64"`, `"sha1"`, `"sha256"`, `"sha384"`, `"sha512"`, `"md5"`, `"crc32"`, `"murmur3"` |
-| `output` | `string` | no | `"native"` | Output type for integer-returning algorithms (xxhash64, crc32, murmur3). `"native"` preserves the algorithm's return type; `"string"` casts to StringType. Has no effect on sha*/md5. |
+| `name` | `string` | surrogate keys | map key | Output column name. An `additional_keys` entry without one outputs to its map key. |
+| `algorithm` | `string` | no | `"sha256"` | Derivation strategy (see the table below) |
+| `columns` | `list[string]` | no | `business_key` | Input columns |
+| `separator` | `string` | `concat` only | `null` | Text `concat` puts between values. Not allowed with any other strategy. |
+| `output` | `string` | no | `"native"` | For integer-returning algorithms (xxhash64, crc32, murmur3) and `copy`: `"native"` keeps the type; `"string"` casts to StringType. No effect on sha*/md5. |
+
+`algorithm` says how the key's value is derived from its columns:
+
+| Strategy | Value | Columns |
+|----------|-------|---------|
+| `sha256` (default), `sha1`, `sha384`, `sha512`, `md5`, `xxhash64`, `crc32`, `murmur3` | A hash of the columns' values | at least one |
+| `concat` | The values joined with `separator`, as a string. Any NULL value makes the key NULL. | at least two |
+| `copy` | The one column's value, unchanged. The source column stays. | exactly one |
+| `none` | Nothing: the column `name` names already holds the key. Only on `dimension.surrogate_key`. | none allowed |
+
+Each rule fails the config load with its own code:
+
+- a wrong column count for the strategy: [`C446`](../diagnostics.md#c446);
+- an empty `columns` list: [`C401`](../diagnostics.md#c401);
+- `none` anywhere but `dimension.surrogate_key`: [`C447`](../diagnostics.md#c447);
+- `columns` on a `none` key, or `separator` on anything but `concat`:
+  [`C404`](../diagnostics.md#c404);
+- `concat` without `separator`, or a key that derives a value but has no
+  `columns` and no `business_key` to default to: [`C403`](../diagnostics.md#c403);
+- two generated columns with the same name: [`C442`](../diagnostics.md#c442).
+
+A column a key reads, or the existing column of a `none` key, that is missing
+at run time fails the thread with [`E125`](../diagnostics.md#e125).
+
+`copy` is not a rename: the source column is kept. To use a pre-existing key
+column under a better name, rename it in a pipeline step and declare it with
+`none`.
 
 !!! note "Algorithm choice"
     `crc32` has a small 32-bit output space with higher collision risk.
@@ -1180,20 +1210,53 @@ Key management for business keys, surrogate keys, and change detection hashes.
     Spark major versions. Neither is recommended for high-cardinality
     surrogate key use cases.
 
-!!! warning "Separator collisions"
-    Key and change-detection columns are joined with `|` before hashing, so
-    value sets that join to the same text hash identically: `('a|b', 'c')`
-    and `('a', 'b|c')` get the same key, and those rows are treated as one
-    entity. This applies to `keys.surrogate_key`, `keys.change_detection`,
-    and their `dimension` equivalents. If a key column can contain `|`,
-    replace or strip it in a pipeline step first.
+### Hash encoding
 
-!!! info "keys vs dimension surrogate key"
-    `keys.surrogate_key` uses `SurrogateKeyConfig` (hash-based, no
-    `columns` field). `target.dimension.surrogate_key` uses
-    `DimensionSurrogateKeyConfig` (requires `columns` for SK
-    generation from business key columns). These are separate
-    types with different fields.
+Every hash a key block computes (surrogate key, additional keys, change
+detection) is taken over an encoding of its input values:
+
+- `canonical` (default): each value is written as `<length>:<text>`, or `~`
+  for NULL, with nothing between values. Two different sets of values never
+  give the same hash input, and NULL never hashes like any text. Values are
+  rendered independently of session settings: timestamps as microseconds
+  since the epoch, decimals without trailing zeros (so a change of declared
+  scale keeps the key), binary as hex.
+- `legacy`: the 1.x encoding, kept byte for byte. Values are cast to text and
+  joined with `|`, and NULL becomes the text `__NULL__`. Value sets that join
+  to the same text hash identically: `('a|b', 'c')` and `('a', 'b|c')` get
+  the same key. Timestamps follow the session time zone.
+
+The two encodings never give the same value, so a table keeps the encoding
+it was written with. Migrating a 1.x project sets `hash_encoding: legacy` on
+every block that hashes ([migration rule 13](../migration-rules.md#13-pin-the-legacy-hash-encoding)).
+`concat`, `copy` and `none` compute no hash and are not affected. See the
+guarantee [`keys.encoding-injective`](../guarantees.md#keys-encoding-injective).
+
+### keys.additional_keys
+
+Generated key columns beside the surrogate key, by name. Each entry is a
+`GeneratedKey`; its map key is the output column unless it sets `name`. A
+fact thread declares one entry per dimension it references:
+
+```yaml
+keys:
+  business_key: [order_id]
+  surrogate_key:
+    name: order_sk
+  additional_keys:
+    customer_fk:
+      columns: [customer_nbr, org]   # the customer dimension's business key
+    product_fk:
+      columns: [sku]
+    order_code:
+      columns: [org, order_id]
+      algorithm: concat
+      separator: "-"
+```
+
+Additional keys are stored columns only; they don't change how rows merge.
+Under a dimension target, declare them in `dimension.additional_keys`
+instead ([`C487`](../diagnostics.md#c487)).
 
 ### keys.change_detection
 

@@ -410,6 +410,43 @@ their original order, at the indent of the `execution:` entries:
   inline weave or thread is not changed; v2 reports each key there with
   `C112`, naming the `telemetry` key that replaces it.
 
+### 13. Pin the legacy hash encoding
+
+v2 computes surrogate keys, additional keys and change-detection hashes with
+the `canonical` hash encoding by default, whose values differ from 1.x. A
+table whose keys 1.x wrote would get new keys for new rows beside the old
+ones, and a history-tracking dimension would version every row. So every
+block that computes key hashes gains `hash_encoding: legacy`, which keeps the
+1.x values exactly. See
+[Key hash encoding](../guides/dimension-modeling.md#key-hash-encoding).
+
+A block computes key hashes when it is:
+
+- a `keys` mapping that declares `surrogate_key` or `change_detection`;
+- a `dimension` mapping under `target`.
+
+Both are read at the document root and in its root `defaults:`. The pinned
+line is the block's first entry, at the indent of its entries, and takes the
+line ending of the block's header line:
+
+```diff
+ keys:
++  hash_encoding: legacy
+   business_key: [order_id]
+   surrogate_key:
+     name: order_sk
+```
+
+- A `keys` mapping with only `business_key` computes no hashes and is not
+  changed.
+- Only a block-style mapping is pinned. A document that has a block computing
+  key hashes in any other place or shape, such as an inline weave's or
+  thread's `keys`, or a flow mapping, is left as v1 and reported, since
+  leaving its keys on the `canonical` encoding would change its stored keys.
+- To move a table to the `canonical` encoding later, remove the line and
+  rebuild the table, or re-key its rows: the two encodings never give the
+  same value.
+
 ### Example
 
 A v1 thread with a root `type:` and its v2 result:
@@ -438,6 +475,19 @@ first key, below the leading comments:
 
  config_version: "2.0"  # set when the thread was created
 ```
+
+### Python names
+
+Configs carry over by the rules above. Code that builds key models in Python
+changes too: three classes merge into `GeneratedKey`, exported from
+`weevr.model`. Its `columns` and `name` are optional, filled by the block that
+declares it.
+
+| 1.x class | Import path | 2.0 |
+|-----------|-------------|-----|
+| `SurrogateKeyConfig` | `weevr.model`, `weevr.model.keys` | `GeneratedKey` |
+| `DimensionSurrogateKeyConfig` | `weevr.model`, `weevr.model.dimension` | `GeneratedKey` |
+| `AdditionalKeyConfig` | `weevr.model.dimension` | `GeneratedKey` |
 
 ## Edit-preserving output
 

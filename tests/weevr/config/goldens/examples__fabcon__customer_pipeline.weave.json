@@ -129,6 +129,9 @@
           },
           "surrogate_key": {
             "algorithm": "xxhash64",
+            "columns": [
+              "customer_id"
+            ],
             "name": "customer_sk"
           }
         },
@@ -173,6 +176,9 @@
           ],
           "surrogate_key": {
             "algorithm": "xxhash64",
+            "columns": [
+              "product_id"
+            ],
             "name": "product_sk"
           }
         },
