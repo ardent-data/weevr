@@ -476,6 +476,19 @@ first key, below the leading comments:
  config_version: "2.0"  # set when the thread was created
 ```
 
+### Python names
+
+Configs carry over by the rules above. Code that builds key models in Python
+changes too: three classes merge into `GeneratedKey`, exported from
+`weevr.model`. Its `columns` and `name` are optional, filled by the block that
+declares it.
+
+| 1.x class | Import path | 2.0 |
+|-----------|-------------|-----|
+| `SurrogateKeyConfig` | `weevr.model`, `weevr.model.keys` | `GeneratedKey` |
+| `DimensionSurrogateKeyConfig` | `weevr.model`, `weevr.model.dimension` | `GeneratedKey` |
+| `AdditionalKeyConfig` | `weevr.model.dimension` | `GeneratedKey` |
+
 ## Edit-preserving output
 
 Only lines a rule names change. Every other line is byte-for-byte

@@ -395,21 +395,28 @@ loom and weave defaults apply (a `ConfigError` naming the thread, from
 
 ## KeyConfig
 
-Business key, surrogate key, and change detection settings.
+Business key, generated keys, change detection, and hash encoding settings.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `business_key` | `list[str]` | `None` | Natural business key columns |
-| `surrogate_key` | `SurrogateKeyConfig` | `None` | Surrogate key generation |
+| `surrogate_key` | `GeneratedKey` | `None` | The thread's surrogate key. `columns` defaults to `business_key`. |
+| `additional_keys` | `dict[str, GeneratedKey]` | `None` | Other generated key columns by name; an entry without `name` outputs to its map key |
 | `change_detection` | `ChangeDetectionConfig` | `None` | Change detection hash |
+| `hash_encoding` | `"canonical" \| "legacy"` | `"canonical"` | How hash inputs are encoded. `legacy` keeps 1.x key values. See [Hash encoding](yaml-schema/thread.md#hash-encoding). |
 
-### SurrogateKeyConfig
+### GeneratedKey
+
+One model for every generated key column: `keys.surrogate_key`,
+`keys.additional_keys`, `dimension.surrogate_key`, `dimension.additional_keys`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `name` | `str` | *required* | Output column name |
-| `algorithm` | `"xxhash64" \| "sha1" \| "sha256" \| "sha384" \| "sha512" \| "md5" \| "crc32" \| "murmur3"` | `"sha256"` | Hash algorithm |
-| `output` | `"native" \| "string"` | `"native"` | Output type for integer-returning algorithms (xxhash64, crc32, murmur3). `native` preserves the return type; `string` casts to StringType. |
+| `name` | `str` | `None` | Output column name. Required for a surrogate key; an `additional_keys` entry defaults to its map key. |
+| `algorithm` | `"sha256" \| "sha1" \| "sha384" \| "sha512" \| "md5" \| "xxhash64" \| "crc32" \| "murmur3" \| "concat" \| "copy" \| "none"` | `"sha256"` | Derivation strategy. `none` only on `dimension.surrogate_key`. See [keys.surrogate_key](yaml-schema/thread.md#keyssurrogate_key). |
+| `columns` | `list[str]` | `None` | Input columns; defaults to the block's `business_key`. Not allowed with `none`. |
+| `separator` | `str` | `None` | Text between `concat` values. Required for `concat`, not allowed otherwise. |
+| `output` | `"native" \| "string"` | `"native"` | Output type for integer-returning algorithms (xxhash64, crc32, murmur3) and `copy`. `native` preserves the type; `string` casts to StringType. |
 
 ### ChangeDetectionConfig
 

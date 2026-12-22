@@ -218,25 +218,112 @@ table, so only insert rows land, and update rows for unseen keys are skipped.
 A dimension target can't be combined with `load.mode: cdc`: the config load
 fails, since the dimension merge ignores the operation column.
 
-!!! warning "Key values containing `|`"
-    Surrogate key and change detection hashes join their columns with `|`,
-    so `('a|b', 'c')` and `('a', 'b|c')` hash identically. See
-    [Separator collisions](../reference/yaml-schema/thread.md#keyssurrogate_key).
+## Pre-computed Keys
+
+Some dimensions arrive with their key already encoded, such as a calendar
+dimension whose `date_id` is `20240229`. Hashing it would throw the encoding
+away. Two strategies keep it:
+
+- `copy` adopts one column's value as a new key column. The source column
+  stays, so use it when both should be kept:
+
+    ```yaml
+    dimension:
+      business_key: [date_id]
+      surrogate_key:
+        name: date_sk
+        algorithm: copy        # columns default to business_key
+    ```
+
+- `none` says the key column already exists and is used as-is; the engine
+  generates nothing. `name` is the existing column, and `columns` is not
+  allowed. It is only valid on a dimension's `surrogate_key`:
+
+    ```yaml
+    steps:
+      - rename:
+          columns: {key_v1: customer_key}
+    target:
+      dimension:
+        business_key: [customer_nbr]
+        surrogate_key:
+          name: customer_key
+          algorithm: none
+    ```
+
+`copy` is not a rename. For a pre-existing key with a poor name, rename it in
+a pipeline step and declare it with `none`, as above.
+
+`none` can't be combined with `seed_system_members`: the key column belongs
+to your data, so the engine won't write sentinel keys such as `-1` into it.
+Seed such rows with [general seed rows](#general-seed-rows) instead.
+
+A `copy` or `concat` key is NULL when its input is. The delete and soft-delete
+protection of system members compares keys null-safely, so a row whose key is
+NULL is never protected by accident.
 
 ## Additional Keys
 
-Generate secondary hash columns alongside the primary SK:
+Generate further key columns alongside the surrogate key, such as a durable
+entity key next to a version key. The map key is the output column, unless the
+entry sets `name`:
 
 ```yaml
 dimension:
+  business_key: [customer_id]
   surrogate_key:
-    name: _sk_entity
-    columns: [customer_id]
+    name: _sk_version
+    columns: [customer_id, name, email]
   additional_keys:
-    version_key:
-      name: _sk_version
-      columns: [customer_id, name, email]
+    _sk_entity: {}               # columns default to business_key
+    region_code:
+      columns: [country, region]
+      algorithm: concat
+      separator: "-"
 ```
+
+Each entry takes any strategy except `none`: a hash algorithm, `concat`
+(two or more columns joined with a `separator`), or `copy`. See
+[keys.surrogate_key](../reference/yaml-schema/thread.md#keyssurrogate_key) for
+every field. A fact thread declares the same map under `keys.additional_keys`,
+one entry per referenced dimension.
+
+!!! info "Additional keys or change detection?"
+    Both hash named sets of columns, but they do different jobs. Additional
+    keys are stored key columns and change nothing about how rows merge.
+    Change-detection groups carry `on_change` and decide whether a row is
+    versioned, overwritten or left alone. If it affects how rows merge, it is
+    change detection; if it is just a column, it is an additional key.
+
+## Key Hash Encoding
+
+Surrogate keys, additional keys and change-detection hashes are computed over
+an encoding of the input values, chosen by `hash_encoding` on the dimension
+(or on a thread's `keys`):
+
+- `canonical` (default): two different sets of values never give the same
+  hash input. NULL never hashes like any text, a `|` inside a value can't
+  make two keys collide, and values don't depend on the session time zone or
+  a decimal's declared scale.
+- `legacy`: the 1.x encoding, byte for byte. Values are joined with `|` and
+  NULL becomes the text `__NULL__`, so `('a|b', 'c')` and `('a', 'b|c')` share
+  a key, and timestamps follow the session time zone.
+
+The two encodings never produce the same values. A table must stay on the
+encoding its keys were written with: new rows keyed with the other one would
+not match the stored keys, and a history-tracking dimension would version
+every row. Migrating a 1.x project sets `hash_encoding: legacy` on every block
+that hashes ([migration rule 13](../reference/migration-rules.md#13-pin-the-legacy-hash-encoding)).
+A config written for a 2.0 preview that writes an existing table needs the
+same line.
+
+To move a table to `canonical`, rebuild it, or re-key its rows and every
+foreign key that refers to them, in one change. If a run wrote with the wrong
+encoding, restore the table to the version before the run (Delta
+`RESTORE TABLE ... TO VERSION AS OF`) and run again with the right setting.
+Each thread's telemetry records the encoding it used (`hash_encoding`) and how
+each key column was derived (`key_strategies`); see
+[Observability](observability.md).
 
 ## SCD Column Customization
 
@@ -304,6 +391,8 @@ Forbidden fields when `dimension:` is present:
 - `keys.business_key` — declared in `dimension:`
 - `keys.surrogate_key` — declared in `dimension:`
 - `keys.change_detection` — declared in `dimension:`
+- `keys.additional_keys` — declared in `dimension:`
+- `keys.hash_encoding` — declared in `dimension:`
 
 Setting any of them on a dimension thread fails the config load, with an
 error naming the field and the thread's file. The check applies to what
