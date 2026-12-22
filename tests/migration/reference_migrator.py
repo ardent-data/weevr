@@ -211,6 +211,7 @@ def _expected(
     expected = _rewrite_tree(copy.deepcopy(raw), tiers)
     _move_audit_tree(expected)
     _move_logging_tree(expected)
+    _pin_tree(expected)
     if converted:
         _convert_tree(expected, *converted)
     if raw.get("type") in KINDS:
@@ -714,6 +715,105 @@ def _move_logging_tree(expected: dict[str, Any]) -> None:
         del expected["execution"]
 
 
+_HASHING_KEYS = ("surrogate_key", "change_detection")
+"""Rule 13: a v1 ``keys`` block that declares one of these computes hashes."""
+_PIN = "hash_encoding: legacy"
+_BLOCK_HEADER = re.compile(r"^(?P<key>[A-Za-z_][\w-]*)\s*:\s*(#.*)?$")
+
+
+def _hashing_keys(node: Any) -> bool:
+    return isinstance(node, dict) and any(key in node for key in _HASHING_KEYS)
+
+
+def _child_header(lines: _Lines, parent: int, key: str) -> int | None:
+    """The line of block-mapping child ``key`` directly under the block at ``parent``."""
+    depth = _depth(lines[parent][0])
+    last = _block_end(lines, parent, depth)
+    children = [i for i in range(parent + 1, last + 1) if _is_content(lines[i][0])]
+    if not children:
+        return None
+    indent = _depth(lines[children[0]][0])
+    for index in children:
+        body = lines[index][0]
+        match = _BLOCK_HEADER.match(body[indent:]) if _depth(body) == indent else None
+        if match and match["key"] == key:
+            return index
+    return None
+
+
+def _root_header(lines: _Lines, key: str) -> int | None:
+    return next(
+        (
+            i
+            for i, (body, _) in enumerate(lines)
+            if (m := _BLOCK_HEADER.match(body)) and m["key"] == key
+        ),
+        None,
+    )
+
+
+def _header_in(lines: _Lines, parent: int | None, key: str) -> int | None:
+    """The block header of ``key`` at the root (``parent`` is ``None``) or under ``parent``."""
+    return _root_header(lines, key) if parent is None else _child_header(lines, parent, key)
+
+
+def _pin_hash_encoding(lines: _Lines, raw: dict[str, Any]) -> _Lines:
+    """Rule 13: pin ``hash_encoding: legacy`` on the root and ``defaults`` hashing blocks.
+
+    The blocks are a ``keys`` mapping that declares ``surrogate_key`` or
+    ``change_detection``, and a ``dimension`` mapping under ``target``, at the
+    document root or in its root ``defaults``. The pin is the block's first entry, at
+    its entries' indent. A block the edit can't reach (an inline weave's or thread's,
+    or a flow mapping) is caught by the equivalence check, which leaves the document
+    as v1 and reports it.
+    """
+    headers: list[int | None] = []
+    scopes: list[tuple[int | None, Any]] = [(None, raw)]
+    defaults = raw.get("defaults")
+    if isinstance(defaults, dict):
+        scopes.append((_root_header(lines, "defaults"), defaults))
+    for parent, node in scopes:
+        if parent is None and node is not raw:
+            return lines  # a defaults: that isn't a block mapping
+        if _hashing_keys(node.get("keys")):
+            headers.append(_header_in(lines, parent, "keys"))
+        target = node.get("target")
+        if isinstance(target, dict) and isinstance(target.get("dimension"), dict):
+            target_line = _header_in(lines, parent, "target")
+            headers.append(
+                None if target_line is None else _child_header(lines, target_line, "dimension")
+            )
+    if any(header is None for header in headers):
+        return lines
+    out = list(lines)
+    for header in sorted((h for h in headers if h is not None), reverse=True):
+        children = [
+            i
+            for i in range(header + 1, _block_end(lines, header, _depth(lines[header][0])) + 1)
+            if _is_content(lines[i][0])
+        ]
+        if not children or lines[children[0]][0].lstrip().startswith("-"):
+            return lines
+        indent = _depth(lines[children[0]][0])
+        out.insert(header + 1, (" " * indent + _PIN, lines[header][1] or "\n"))
+    return out
+
+
+def _pin_tree(node: Any) -> None:
+    """The parsed result of rule 13: every hashing block keeps the legacy encoding."""
+    if isinstance(node, dict):
+        if _hashing_keys(node.get("keys")):
+            node["keys"]["hash_encoding"] = "legacy"
+        target = node.get("target")
+        if isinstance(target, dict) and isinstance(target.get("dimension"), dict):
+            target["dimension"]["hash_encoding"] = "legacy"
+        for value in node.values():
+            _pin_tree(value)
+    elif isinstance(node, list):
+        for item in node:
+            _pin_tree(item)
+
+
 def _params_block(lines: list[tuple[str, str]]) -> tuple[int, int, int] | str | None:
     """The root ``params:`` block: ``(header, last content line, key indent)``.
 
@@ -962,6 +1062,9 @@ def migrate_document(
 
     # Rule 12: move execution.log_level and execution.trace under telemetry.
     lines = _move_logging_keys(lines)
+
+    # Rule 13: pin the legacy hash encoding on blocks that compute key hashes.
+    lines = _pin_hash_encoding(lines, raw)
     pre_conversion = list(lines)
 
     # Rule 3: drop the root type line naming a kind.

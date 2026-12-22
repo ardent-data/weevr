@@ -864,6 +864,101 @@ class TestLoggingKeysRule:
         assert out.endswith("execution:\n  max_parallel_threads: 2\n")
 
 
+def _weave_doc(text: str) -> tuple[str, Report]:
+    report = Report()
+    out = migrate_document(text, ".weave", report=report, file="w.weave")
+    return out, report
+
+
+class TestHashEncodingRule:
+    """Rule 13: blocks that compute key hashes keep the legacy encoding."""
+
+    def _out(self, body: str) -> str:
+        out, report = _thread(_v1(body))
+        assert report.skipped == []
+        assert migrate_document(out, ".thread") == out
+        return out
+
+    def test_a_keys_block_with_a_surrogate_key_is_pinned(self):
+        out = self._out("keys:\n  business_key: [id]\n  surrogate_key:\n    name: sk\n")
+        assert out.endswith(
+            "keys:\n  hash_encoding: legacy\n  business_key: [id]\n  surrogate_key:\n    name: sk\n"
+        )
+
+    def test_a_keys_block_with_only_change_detection_is_pinned(self):
+        out = self._out("keys:  # hashes\n  change_detection:\n    name: h\n    columns: [a]\n")
+        assert "keys:  # hashes\n  hash_encoding: legacy\n  change_detection:\n" in out
+
+    def test_a_keys_block_with_only_a_business_key_is_unchanged(self):
+        out = self._out("keys:\n  business_key: [id]\n")
+        assert "hash_encoding" not in out
+
+    def test_a_dimension_block_is_pinned_at_its_entry_indent(self):
+        out = self._out(
+            "target:\n    alias: gold.d\n    dimension:\n        business_key: [id]\n"
+            "        surrogate_key:\n            name: sk\n"
+        )
+        assert "    dimension:\n        hash_encoding: legacy\n        business_key: [id]\n" in out
+
+    def test_weave_defaults_blocks_are_pinned(self):
+        text = _v1(
+            "defaults:\n  keys:\n    surrogate_key:\n      name: sk\n"
+            "  target:\n    dimension:\n      business_key: [id]\n"
+            "      surrogate_key:\n        name: sk\n"
+            "threads: []\n"
+        )
+        out, report = _weave_doc(text)
+        assert report.skipped == []
+        loaded = yaml.safe_load(out)
+        assert loaded["defaults"]["keys"]["hash_encoding"] == "legacy"
+        assert loaded["defaults"]["target"]["dimension"]["hash_encoding"] == "legacy"
+
+    def test_crlf_line_endings_are_kept(self):
+        text = _v1("keys:\n  surrogate_key:\n    name: sk\n").replace("\n", "\r\n")
+        out, report = _thread(text)
+        assert report.skipped == []
+        assert "\n" not in out.replace("\r\n", "")
+        assert yaml.safe_load(out)["keys"]["hash_encoding"] == "legacy"
+
+    def test_a_flow_keys_block_is_left_as_v1_and_reported(self):
+        text = _v1("keys: {business_key: [id], surrogate_key: {name: sk}}\n")
+        out, report = _thread(text)
+        assert out == text
+        assert report.skipped == ["t.thread"]
+
+    def test_an_inline_threads_hashing_block_is_left_as_v1_and_reported(self):
+        text = _v1(
+            'threads:\n  - name: t\n    config_version: "1.0"\n'
+            "    keys:\n      surrogate_key:\n        name: sk\n"
+        )
+        out, report = _weave_doc(text)
+        assert out == text
+        assert report.skipped == ["w.weave"]
+
+
+class TestHashEncodingGolden:
+    """The fixture's migrated blocks that hash say legacy; the one that doesn't, doesn't."""
+
+    def test_every_hashing_block_of_the_golden_is_pinned(self):
+        dim = yaml.safe_load((V2 / "threads/dims/dim_customer.thread").read_text())
+        sales = yaml.safe_load((V2 / "threads/facts/fact_sales.thread").read_text())
+        returns = yaml.safe_load((V2 / "threads/facts/fact_returns.thread").read_text())
+        weave = yaml.safe_load((V2 / "facts.weave").read_text())
+        assert dim["target"]["dimension"]["hash_encoding"] == "legacy"
+        assert sales["keys"]["hash_encoding"] == "legacy"
+        assert weave["defaults"]["keys"]["hash_encoding"] == "legacy"
+        assert "hash_encoding" not in returns["keys"]
+
+    def test_the_golden_loads_with_the_legacy_encoding(self):
+        from weevr.model import Thread
+
+        dim = yaml.safe_load((V2 / "threads/dims/dim_customer.thread").read_text())
+        dim.pop("kind")
+        thread = Thread.model_validate({"name": "dim_customer", **dim})
+        assert thread.target.dimension is not None
+        assert thread.target.dimension.hash_encoding == "legacy"
+
+
 def _v1_effective(loom: dict[str, Any], weave: dict[str, Any]) -> tuple[str, bool]:
     """The level and trace setting v1 ran a weave with: the loom's execution, then the weave's."""
     merged = {**(loom.get("execution") or {}), **(weave.get("execution") or {})}

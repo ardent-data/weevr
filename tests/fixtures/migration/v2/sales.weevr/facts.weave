@@ -5,6 +5,11 @@ defaults:
   target:
     audit_columns:  # stamped on every fact
       _loaded_by: "'sales'"
+  keys:
+    hash_encoding: legacy
+    business_key: [order_id]
+    surrogate_key:
+      name: order_sk
 
 threads:
   - ref: threads/facts/fact_sales.thread
