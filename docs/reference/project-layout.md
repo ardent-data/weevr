@@ -224,16 +224,17 @@ definition. Its locations are computed without Spark by
 persistence is skipped).
 
 !!! note "Writers"
-    This release defines the run store's locations and names. The components
-    that write execution history, validation results and quarantine adopt
-    them in later releases, and own their table schemas.
+    The [`run_store` sink](../guides/observability.md#built-in-sinks) writes
+    the run files, the execution history and the validation results, whose
+    rows are published as [JSON Schemas](json-schema.md). The quarantine
+    table's name is reserved; nothing writes it yet.
 
 ### Tables and files
 
 | Output | Name |
 |--------|------|
-| Execution history | `execution_history` |
-| Validation results | `validation_results` |
+| Execution history, one row per execute run | `execution_history` |
+| Validation results, one row per evaluated check | `validation_results` |
 | Quarantine | `quarantine` |
 | Run files | `runs/<utc-ts>_<run_id>/` under `Files/` |
 

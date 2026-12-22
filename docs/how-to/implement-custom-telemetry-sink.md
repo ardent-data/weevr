@@ -162,6 +162,46 @@ class TreeArchiveSink:
 what the sinks write. `receive_telemetry` gets the run's finished
 telemetry tree, redacted, or `None` when the run has none.
 
+## Step 5 -- Receive check results (optional)
+
+A sink that keeps data quality outcomes can also implement
+`weevr.telemetry.CheckResultSink`: one more method, `receive_check`, called
+for each validation rule, assertion and quality gate as the run evaluates it.
+
+```python
+from weevr.telemetry import CheckResult, RunContextInfo, RunSummary, TelemetryRecord
+
+
+class FailedCheckSink:
+    """Reports the checks that did not pass when the run closes."""
+
+    name = "failed_checks"
+    level = "minimal"
+
+    def open(self, run: RunContextInfo) -> None:
+        self._failed: list[CheckResult] = []
+
+    def emit(self, record: TelemetryRecord) -> None:
+        pass  # this sink needs only the checks
+
+    def receive_check(self, check: CheckResult) -> None:
+        if check.status != "passed":
+            self._failed.append(check)
+
+    def close(self, summary: RunSummary) -> None:
+        for check in self._failed:
+            label = check.check_name or check.check_type
+            post_alert(f"{check.node_path}: {label} {check.status}")  # your own client
+```
+
+The sink gets every check whatever its `level` and the config's
+`telemetry.spans`, including the one that stopped the run. `status` is
+`passed`, `failed` or `errored`, and `blocking` says whether failing the check
+stops its loom, weave or thread. Strings are redacted. Preview mode evaluates
+no checks to report. To query past results instead, read the
+[check history](../guides/observability.md#check-history) the built-in
+`run_store` sink writes.
+
 ## Post-processing a RunResult
 
 Without a sink, read the finished result. Every `ctx.run()` in execute
@@ -170,9 +210,9 @@ mode returns a `RunResult` whose `telemetry` is a `RunTelemetry`. Its
 
 | Config type | Root node | Contents |
 |---|---|---|
-| Thread | `ThreadNode` | Execution span, validation results, assertion results, row counts, watermark state |
-| Weave | `WeaveNode` | Execution span, per-thread nodes in `threads`, keyed by thread name |
-| Loom | `LoomNode` | Execution span, per-weave nodes in `weaves`, keyed by weave name |
+| Thread | `ThreadNode` | Execution span, validation, assertion and hook results, row counts, watermark state |
+| Weave | `WeaveNode` | Execution span, hook results, per-thread nodes in `threads`, keyed by thread name |
+| Loom | `LoomNode` | Execution span, hook results, per-weave nodes in `weaves`, keyed by weave name |
 
 `telemetry` is `None` outside execute mode and when the config's
 `telemetry.spans` is off.
