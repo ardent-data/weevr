@@ -312,22 +312,65 @@ All hook step types share these fields:
 
 ### quality_gate
 
-Runs a predefined quality check against a data source or target.
+Runs one predefined check against a table, or a Spark SQL expression. Every
+gate takes these fields besides the common ones:
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `check` | `string` | yes | -- | Check type: `"source_freshness"`, `"row_count_delta"`, `"row_count"`, `"table_exists"`, `"expression"` |
-| `source` | `string` | conditional | `null` | Table alias. Required for `source_freshness` and `table_exists`. |
-| `max_age` | `string` | conditional | `null` | Duration string (e.g. `"24h"`). Required for `source_freshness`. |
-| `target` | `string` | conditional | `null` | Table alias. Required for `row_count_delta` and `row_count`. |
-| `max_decrease_pct` | `float` | no | `null` | Max allowed decrease percentage for `row_count_delta` |
-| `max_increase_pct` | `float` | no | `null` | Max allowed increase percentage for `row_count_delta` |
-| `min_delta` | `int` | no | `null` | Minimum absolute row change for `row_count_delta` |
-| `max_delta` | `int` | no | `null` | Maximum absolute row change for `row_count_delta` |
-| `min_count` | `int` | conditional | `null` | Minimum row count for `row_count`. At least one of `min_count` or `max_count` required. |
-| `max_count` | `int` | conditional | `null` | Maximum row count for `row_count` |
-| `sql` | `string` | conditional | `null` | Spark SQL boolean expression for `expression` check. Required for `expression`. |
-| `message` | `string` | no | `null` | Failure message for `expression` check diagnostics |
+| `check` | `string` | yes | -- | Which check to run: `"source_freshness"`, `"table_exists"`, `"row_count_delta"`, `"row_count"` or `"expression"` |
+| `severity` | `string` | no | follows `on_failure` | How bad a failure is, for reporting only: `"info"`, `"warn"` or `"error"`. Unset, it is `"error"` when a failure aborts and `"warn"` when it doesn't. |
+
+Each check has its own fields:
+
+| Check | Key | Type | Required | Description |
+|-------|-----|------|----------|-------------|
+| `source_freshness` | `source` | `string` | yes | Table to check |
+| | `max_age` | `string` | yes | Longest allowed time since the table's last commit: days, hours and minutes in that order (`"24h"`, `"30m"`, `"1d12h"`) |
+| `table_exists` | `source` | `string` | yes | Table to look for |
+| `row_count_delta` | `target` | `string` | yes | Table to count |
+| | `max_decrease_pct` | `float` | one of the four | Maximum allowed decrease, as a percentage |
+| | `max_increase_pct` | `float` | one of the four | Maximum allowed increase, as a percentage |
+| | `min_delta` | `int` | one of the four | Minimum change in rows; negative allows deletes |
+| | `max_delta` | `int` | one of the four | Maximum change in rows |
+| `row_count` | `target` | `string` | yes | Table to count |
+| | `min_count` | `int` | one of the two | Minimum row count |
+| | `max_count` | `int` | one of the two | Maximum row count |
+| `expression` | `sql` | `string` | yes | Spark SQL boolean expression |
+| | `message` | `string` | no | Failure message for diagnostics |
+
+A gate that can't work as written fails at load:
+
+- a field its check doesn't use, such as `max_delta` on `table_exists`:
+  [`C404`](../diagnostics.md#c404), listing the fields the check takes;
+- a key no gate has: [`C110`](../diagnostics.md#c110);
+- a `row_count` or `row_count_delta` with none of its bounds:
+  [`C403`](../diagnostics.md#c403);
+- a `max_age` that isn't a duration: [`C103`](../diagnostics.md#c103).
+
+#### Severity and on_failure
+
+`on_failure` decides what a failed gate does; `severity` says how it is
+reported. They are independent, so a gate can let the run finish and still
+report an error:
+
+```yaml
+post_steps:
+  - type: quality_gate
+    name: orders_loaded
+    check: row_count
+    target: silver.fact_orders
+    min_count: 1
+    on_failure: warn    # the weave carries on
+    severity: error     # reported as an error, not a warning
+```
+
+A failed gate is reported as [`Q101`](../diagnostics.md#q101), and one whose
+check couldn't be evaluated (a missing table, invalid SQL) as
+[`Q102`](../diagnostics.md#q102), on the loom, weave or thread that ran it. A
+gate that stops the run is always reported as an error, whatever its
+`severity`. A gate has no `fatal` severity: use `on_failure: abort`.
+
+#### row_count_delta
 
 `row_count_delta` is post-step only: loading a config with it in `pre_steps` fails. Its
 baseline is the target's row count taken after the scope's pre-steps and before its work

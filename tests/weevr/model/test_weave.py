@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from weevr.model.base import FrozenBase
 from weevr.model.connection import OneLakeConnection
-from weevr.model.hooks import LogMessageStep, QualityGateStep
+from weevr.model.hooks import LogMessageStep, TableExistsGate
 from weevr.model.lookup import Lookup
 from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, ThreadEntry, Weave
@@ -371,7 +371,7 @@ class TestWeaveHookFields:
         )
         assert w.pre_steps is not None
         assert len(w.pre_steps) == 2
-        assert isinstance(w.pre_steps[0], QualityGateStep)
+        assert isinstance(w.pre_steps[0], TableExistsGate)
         assert isinstance(w.pre_steps[1], LogMessageStep)
 
     def test_with_post_steps(self):

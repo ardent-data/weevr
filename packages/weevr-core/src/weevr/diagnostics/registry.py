@@ -155,7 +155,7 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _config(
         "C110",
         "unknown-key",
-        "A key the schema does not define. Reserved for strict schemas.",
+        "A key the block does not define.",
         stability=Stability.EXPERIMENTAL,
     ),
     _config(
@@ -712,6 +712,19 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "key-input-column-missing",
         "A column a key needs (a business key, or a generated key's input or existing column) "
         "is absent at the key step; the missing columns are in `expected`.",
+    ),
+    # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
+    _data(
+        "Q101",
+        "quality-gate-failed",
+        "A quality gate's check did not hold. An error when the gate stopped its loom, weave "
+        "or thread; otherwise at the gate's `severity`.",
+    ),
+    _data(
+        "Q102",
+        "quality-gate-unevaluable",
+        "A quality gate's check could not be evaluated. An error when the gate stopped its loom, "
+        "weave or thread; otherwise at the gate's `severity`.",
     ),
     # Q2xx — validation rules
     _data(

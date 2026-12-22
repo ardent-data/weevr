@@ -365,6 +365,8 @@ class HookError(ExecutionError):
         hook_name: str | None = None,
         hook_type: str | None = None,
         phase: str | None = None,
+        *,
+        diagnostics: Iterable[Diagnostic] | None = None,
     ) -> None:
         """Initialize HookError.
 
@@ -374,8 +376,9 @@ class HookError(ExecutionError):
             hook_name: Name of the hook step that failed.
             hook_type: Step type key (e.g. "quality_gate", "sql_statement").
             phase: Execution phase ("pre" or "post").
+            diagnostics: The coded problems behind this error.
         """
-        super().__init__(message, cause=cause)
+        super().__init__(message, cause=cause, diagnostics=diagnostics)
         self.hook_name = hook_name
         self.hook_type = hook_type
         self.phase = phase

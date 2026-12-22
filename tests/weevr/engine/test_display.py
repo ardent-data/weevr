@@ -1532,6 +1532,34 @@ class TestHtmlSectionRenderers:
         html_out = _render_hook_results_table(hooks)
         assert "threshold exceeded" in html_out
 
+    def test_a_failed_gate_shows_its_severity(self) -> None:
+        from weevr.engine.display import _render_hook_results_table
+        from weevr.telemetry.payloads import GateResult, HookResult, HookStatus
+
+        def _row(passed: bool, status: HookStatus) -> str:
+            gate = GateResult(check="row_count", passed=passed, message="m")
+            hook = HookResult(
+                step_type="quality_gate", status=status, gate_result=gate, severity="error"
+            )
+            return _render_hook_results_table([hook])
+
+        assert "severity: error" in _row(False, HookStatus.WARNED)
+        assert "severity" not in _row(True, HookStatus.PASSED)
+
+    def test_a_gate_that_could_not_run_shows_its_severity_and_reason(self) -> None:
+        from weevr.engine.display import _render_hook_results_table
+        from weevr.telemetry.payloads import HookResult, HookStatus
+
+        hook = HookResult(
+            step_type="quality_gate",
+            status=HookStatus.WARNED,
+            error="no table <x>\nplan text",
+            severity="error",
+        )
+        html_out = _render_hook_results_table([hook])
+        assert "no table &lt;x&gt; (severity: error)" in html_out
+        assert "plan text" not in html_out
+
     def test_lookup_results_table(self) -> None:
         from weevr.engine.display import _render_lookup_results_table
 

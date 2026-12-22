@@ -401,6 +401,7 @@ def execute_weave(
                     collector=collector,
                     parent_span_id=weave_span_id,
                     registry=registry,
+                    diagnostics=weave_diagnostics,
                 )
                 all_hook_results.extend(pre_results)
             except HookError:
@@ -774,6 +775,7 @@ def execute_weave(
                 collector=collector,
                 parent_span_id=weave_span_id,
                 registry=registry,
+                diagnostics=weave_diagnostics,
             )
             all_hook_results.extend(post_results)
 
@@ -879,7 +881,8 @@ def failed_thread_node(
         error: The error text recorded on the node.
 
     Returns:
-        The node, with its measurements, or ``None`` when the run is
+        The node, with its measurements and, after *diagnostics*, the ones
+        its collector kept; ``None`` when the run is
         collector-free or the thread raised before opening its span. With the
         run's sink dispatcher on the collector, the node is reported to it.
     """
@@ -898,7 +901,8 @@ def failed_thread_node(
     node = ThreadNode(
         span=span,
         child_spans=collector.descendants(span.span_id),
-        diagnostics=diagnostics,
+        # What failed the thread comes first, then what it had reported before.
+        diagnostics=[*diagnostics, *collector.diagnostics(span.span_id)],
         status="failure",
         error=error,
     )
@@ -1103,6 +1107,7 @@ def execute_loom(
                 collector=collector,
                 parent_span_id=loom_span_id,
                 registry=loom_registry,
+                diagnostics=loom_diagnostics,
             )
 
         # Baseline for row_count_delta post-steps, before any weave runs.
@@ -1284,6 +1289,7 @@ def execute_loom(
                 collector=collector,
                 parent_span_id=loom_span_id,
                 registry=loom_registry,
+                diagnostics=loom_diagnostics,
             )
 
     except BaseException as exc:

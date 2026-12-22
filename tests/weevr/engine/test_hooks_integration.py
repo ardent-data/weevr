@@ -5,25 +5,37 @@ verifying that quality gates, variables, and lookups work together
 with real Spark operations.
 """
 
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 from pyspark.sql import SparkSession
 
 from spark_helpers import create_delta_table
+from weevr.engine.executor import execute_thread
 from weevr.engine.planner import build_plan
-from weevr.engine.result import ThreadResult
-from weevr.engine.runner import execute_weave
+from weevr.engine.result import LoomResult, ThreadResult
+from weevr.engine.runner import execute_loom, execute_weave
 from weevr.errors.exceptions import HookError, LookupResolutionError
-from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
+from weevr.model.hooks import (
+    ExpressionGate,
+    LogMessageStep,
+    RowCountDeltaGate,
+    RowCountGate,
+    SourceFreshnessGate,
+    SqlStatementStep,
+    TableExistsGate,
+)
 from weevr.model.lookup import Lookup
+from weevr.model.loom import Loom
 from weevr.model.source import Source
 from weevr.model.target import Target
 from weevr.model.thread import Thread
 from weevr.model.variable import VariableSpec
-from weevr.model.weave import ThreadEntry
+from weevr.model.weave import ThreadEntry, Weave
 from weevr.telemetry.collector import SpanCollector
 from weevr.telemetry.span import generate_trace_id
+from weevr.telemetry.tree import LoomNode, ThreadNode, WeaveNode
 
 pytestmark = pytest.mark.spark
 
@@ -73,7 +85,7 @@ class TestHookLifecyclePassthrough:
         spark.read.format("delta").load(tbl_path).createOrReplaceTempView("gate_exists_src")
 
         pre = [
-            QualityGateStep(
+            TableExistsGate(
                 type="quality_gate",
                 check="table_exists",
                 source="gate_exists_src",
@@ -115,7 +127,7 @@ class TestHookPreAbort:
     def test_failing_pre_gate_aborts_weave(self, mock_exec, spark: SparkSession) -> None:
         # table_exists on a non-existent table will fail
         pre = [
-            QualityGateStep(
+            TableExistsGate(
                 type="quality_gate",
                 check="table_exists",
                 source="nonexistent_table_xyz",
@@ -149,7 +161,7 @@ class TestHookPostWarn:
         # Post-step: row_count check with impossible thresholds → will fail
         # but on_failure=warn means we just log
         post = [
-            QualityGateStep(
+            ExpressionGate(
                 type="quality_gate",
                 check="expression",
                 sql="SELECT 1 = 0",
@@ -700,13 +712,13 @@ class TestGatesOnQualifiedTables:
         table = f"{gate_schema}.orders"
         _write_rows(spark, table, 5)
         steps = [
-            QualityGateStep(
+            RowCountGate(
                 type="quality_gate", check="row_count", target=table, min_count=5, max_count=5
             ),
-            QualityGateStep(
+            RowCountDeltaGate(
                 type="quality_gate", check="row_count_delta", target=table, max_delta=0
             ),
-            QualityGateStep(
+            SourceFreshnessGate(
                 type="quality_gate", check="source_freshness", source=table, max_age="1h"
             ),
         ]
@@ -718,8 +730,8 @@ class TestGatesOnQualifiedTables:
         ]
 
 
-def _delta_gate(table: str, **limits) -> QualityGateStep:
-    return QualityGateStep(
+def _delta_gate(table: str, **limits) -> RowCountDeltaGate:
+    return RowCountDeltaGate(
         type="quality_gate",
         check="row_count_delta",
         target=table,
@@ -848,9 +860,6 @@ class TestRowCountDeltaBaseline:
         self, mock_weave, spark: SparkSession, gate_schema: str
     ) -> None:
         from weevr.engine.result import WeaveResult
-        from weevr.engine.runner import execute_loom
-        from weevr.model.loom import Loom
-        from weevr.model.weave import Weave
 
         table = f"{gate_schema}.loom_target"
         _write_rows(spark, table, 1000)
@@ -890,8 +899,6 @@ class TestRowCountDeltaBaseline:
     def test_thread_post_step_uses_pre_thread_count(
         self, spark: SparkSession, gate_schema: str
     ) -> None:
-        from weevr.engine.executor import execute_thread
-
         source = f"{gate_schema}.src"
         target = f"{gate_schema}.thread_target"
         _write_rows(spark, source, 100)
@@ -917,3 +924,132 @@ class TestRowCountDeltaBaseline:
 
         with pytest.raises(Exception, match="decrease"):
             execute_thread(spark, thread)
+
+
+def _soft_gate(**fields: Any) -> dict[str, Any]:
+    """A gate that always fails and lets its scope go on."""
+    return {
+        "type": "quality_gate",
+        "name": "soft",
+        "check": "expression",
+        "sql": "1 = 0",
+        "on_failure": "warn",
+        **fields,
+    }
+
+
+class TestGateDiagnostics:
+    """A failed gate is on the node that ran it, and only a gate that aborts fails the run."""
+
+    @staticmethod
+    def _thread(schema: str, name: str = "copy", **blocks: Any) -> dict[str, Any]:
+        return {
+            "name": name,
+            "config_version": "2.0",
+            "sources": {"s": {"type": "delta", "alias": f"{schema}.src"}},
+            "target": {"alias": f"{schema}.{name}"},
+            "write": {"mode": "overwrite"},
+            **blocks,
+        }
+
+    @staticmethod
+    def _loom(
+        spark: SparkSession, thread: dict[str, Any], loom: Any = None, weave: Any = None
+    ) -> LoomResult:
+        model = Thread.model_validate(thread)
+        return execute_loom(
+            spark,
+            Loom.model_validate(
+                {"config_version": "2.0", "name": "nightly", "weaves": ["w1"], **(loom or {})}
+            ),
+            {
+                "w1": Weave.model_validate(
+                    {"config_version": "2.0", "threads": [model.name], **(weave or {})}
+                )
+            },
+            {"w1": {model.name: model}},
+        )
+
+    def test_every_level_holds_its_own(self, spark: SparkSession, gate_schema: str) -> None:
+        _write_rows(spark, f"{gate_schema}.src", 3)
+        result = self._loom(
+            spark,
+            self._thread(
+                gate_schema,
+                pre_steps=[_soft_gate(name="t-pre", severity="info")],
+                post_steps=[_soft_gate(name="t-post", severity="error")],
+            ),
+            loom={"pre_steps": [_soft_gate(name="l-pre")], "post_steps": [_soft_gate()]},
+            weave={"post_steps": [_soft_gate(severity="error")]},
+        )
+        assert result.status == "success"
+        loom = result.telemetry
+        assert loom is not None
+        weave = loom.weaves["w1"]
+        thread = weave.threads["copy"]
+
+        def _seen(node: LoomNode | WeaveNode | ThreadNode) -> list[tuple[str, str, str | None]]:
+            return [(d.code, d.severity.value, d.node) for d in node.diagnostics]
+
+        assert _seen(loom) == [("Q101", "warning", "nightly")] * 2
+        assert _seen(weave) == [("Q101", "error", "nightly/w1")]
+        assert _seen(thread) == [
+            ("Q101", "info", "nightly/w1/copy"),
+            ("Q101", "error", "nightly/w1/copy"),
+        ]
+
+    def test_a_failed_thread_keeps_its_earlier_gates(
+        self, spark: SparkSession, gate_schema: str
+    ) -> None:
+        _write_rows(spark, f"{gate_schema}.src", 3)
+        result = self._loom(
+            spark,
+            self._thread(
+                gate_schema,
+                pre_steps=[_soft_gate(severity="error")],
+                steps=[{"filter": {"expr": "no_such_column = 1"}}],
+            ),
+        )
+        assert result.telemetry is not None
+        node = result.telemetry.weaves["w1"].threads["copy"]
+        assert node.status == "failure"
+        codes = [d.code for d in node.diagnostics]
+        assert codes[-1] == "Q101"
+        assert codes[0] != "Q101"
+
+    @pytest.mark.parametrize("phase", ["pre_steps", "post_steps"])
+    def test_a_thread_gate_that_aborts_is_the_first_error(
+        self, spark: SparkSession, gate_schema: str, phase: str
+    ) -> None:
+        _write_rows(spark, f"{gate_schema}.src", 3)
+        gates = [_soft_gate(severity="error"), _soft_gate(name="hard", on_failure="abort")]
+        blocks: dict[str, Any] = {phase: gates}
+        result = self._loom(spark, self._thread(gate_schema, **blocks))
+        assert result.telemetry is not None
+        node = result.telemetry.weaves["w1"].threads["copy"]
+        assert [(d.code, "'hard'" in d.message) for d in node.diagnostics] == [
+            ("Q101", True),
+            ("Q101", False),
+        ]
+
+    @pytest.mark.parametrize("level", ["loom", "weave"])
+    def test_a_loom_or_weave_gate_that_aborts_raises_its_code(
+        self, spark: SparkSession, gate_schema: str, level: str
+    ) -> None:
+        _write_rows(spark, f"{gate_schema}.src", 3)
+        blocks = {level: {"pre_steps": [_soft_gate(on_failure="abort", severity="info")]}}
+        with pytest.raises(HookError) as exc_info:
+            self._loom(spark, self._thread(gate_schema), **blocks)
+        path = {"loom": "nightly", "weave": "nightly/w1"}[level]
+        assert [(d.code, d.severity.value, d.node) for d in exc_info.value.diagnostics] == [
+            ("Q101", "error", path)
+        ]
+
+    def test_a_thread_without_spans_still_reports(
+        self, spark: SparkSession, gate_schema: str
+    ) -> None:
+        _write_rows(spark, f"{gate_schema}.src", 3)
+        thread = Thread.model_validate(self._thread(gate_schema, pre_steps=[_soft_gate()]))
+        result = execute_thread(spark, thread)
+        assert result.telemetry is not None
+        assert [d.code for d in result.telemetry.diagnostics] == ["Q101"]

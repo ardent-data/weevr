@@ -48,7 +48,8 @@ post_steps:
     check: row_count
     target: curated.fact_orders
     min_count: 1
-    on_failure: warn
+    on_failure: warn    # keep running...
+    severity: error     # ...but report an empty table as an error
 
   - type: quality_gate
     name: verify_expression

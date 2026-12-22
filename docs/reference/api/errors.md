@@ -592,6 +592,13 @@ Raised when a hook step (in `pre_steps` or `post_steps`) fails and its
   `max_age`, row count outside bounds, table does not exist)
 - A `sql_statement` hook produced an error
 - An `expression` quality gate evaluated to false
+- A gate's check could not be evaluated (its table is missing, its SQL is
+  invalid)
+
+A gate's error carries [`Q101`](../diagnostics.md#q101) when the check did not
+hold and [`Q102`](../diagnostics.md#q102) when it could not be evaluated. The
+error of any other hook step holds no diagnostic itself; the run's result
+reports it as [`E103`](../diagnostics.md#e103).
 
 **Resolution:**
 
@@ -599,7 +606,8 @@ Raised when a hook step (in `pre_steps` or `post_steps`) fails and its
 2. For quality gate failures, verify the underlying data condition
    (source freshness, row counts, table existence)
 3. To make the hook non-blocking, set `on_failure: warn` instead of
-   `abort`
+   `abort`. A gate's `severity` changes only how the failure is reported,
+   never whether it stops the run
 4. For SQL statement errors, test the SQL directly in Spark
 
 **Example:**

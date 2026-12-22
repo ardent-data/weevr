@@ -9,3 +9,6 @@ Steps:
     0  union  none
   w_b
     0  join  lk
+
+Warnings:
+  - Q102 quality-gate-unevaluable: Quality gate 'row_count' could not be evaluated: [TABLE_OR_VIEW_NOT_FOUND] The table or view `<TMP> cannot be found. Verify the spelling and correctness of the schema and catalog.

@@ -16,7 +16,7 @@ from weevr.model.column_set import ColumnSet, ColumnSetSource, ReservedWordConfi
 from weevr.model.dimension import DimensionConfig, ScdDateConfig, SystemMemberConfig
 from weevr.model.export import Export
 from weevr.model.fact import FactConfig
-from weevr.model.hooks import QualityGateStep
+from weevr.model.hooks import RowCountDeltaGate, RowCountGate
 from weevr.model.keys import KeyConfig
 from weevr.model.load import CdcConfig, LoadConfig, WatermarkStoreConfig
 from weevr.model.lookup import Lookup
@@ -243,16 +243,11 @@ EXPORT_CASES = [
 
 _GATE = {"type": "quality_gate"}
 HOOK_CASES = [
-    (QualityGateStep, {**_GATE, "check": "source_freshness", "max_age": "1h"}, "C403", ""),
-    (QualityGateStep, {**_GATE, "check": "source_freshness", "source": "s"}, "C403", ""),
-    (QualityGateStep, {**_GATE, "check": "row_count_delta"}, "C403", ""),
-    (QualityGateStep, {**_GATE, "check": "row_count", "min_count": 1}, "C403", ""),
-    (QualityGateStep, {**_GATE, "check": "row_count", "target": "t"}, "C403", ""),
-    (QualityGateStep, {**_GATE, "check": "table_exists"}, "C403", ""),
-    (QualityGateStep, {**_GATE, "check": "expression"}, "C403", ""),
+    (RowCountGate, {**_GATE, "check": "row_count", "target": "t"}, "C403", ""),
+    (RowCountDeltaGate, {**_GATE, "check": "row_count_delta", "target": "t"}, "C403", ""),
     (
         Thread,
-        _t(pre_steps=[{**_GATE, "check": "row_count_delta", "target": "t"}]),
+        _t(pre_steps=[{**_GATE, "check": "row_count_delta", "target": "t", "max_delta": 1}]),
         "C404",
         "/pre_steps",
     ),

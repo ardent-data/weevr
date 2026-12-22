@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from weevr.diagnostics import diagnostic
+from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.telemetry.results import AssertionResult, AssertionStatus, ValidationResult
 from weevr.telemetry.span import ExecutionSpan, InstrumentationScope, SpanStatus
 from weevr.telemetry.summary import STABILITY_KEY, ModeReason, RunSummary
@@ -258,6 +258,63 @@ class TestFailure:
         assert summary.error.code == "E103"
         assert summary.threads == []
         assert summary.diagnostic_counts.error == 1
+
+
+def _gate_failed(code: str = "Q101", text: str = "soft gate") -> Diagnostic:
+    return diagnostic(code, text, severity=Severity.ERROR)
+
+
+class TestGateAttribution:
+    """A gate that didn't stop its node is reported, never named as the failure."""
+
+    @staticmethod
+    def _run(status: str, thread: ThreadNode, **weave: object) -> RunSummary:
+        node = WeaveNode(
+            span=_span("weave:dim", "w1"),
+            status=status,  # type: ignore[arg-type]
+            threads={"customer": thread},
+            **weave,  # type: ignore[arg-type]
+        )
+        return _summary(RunTelemetry(trace_id=_TRACE, root=node), "weave")
+
+    def test_a_weave_gate_is_not_blamed_for_a_failed_thread(self) -> None:
+        summary = self._run(
+            "failure", _failed_thread("customer", "t1"), diagnostics=[_gate_failed()]
+        )
+        assert summary.error is not None
+        assert (summary.error.code, summary.error.path) == ("E103", "nightly/customer")
+        assert summary.weaves[0].error is not None
+        assert summary.weaves[0].error.code == "E103"
+
+    @pytest.mark.parametrize("code", ["Q101", "Q102"])
+    def test_the_thread_gate_that_aborted_is_blamed(self, code: str) -> None:
+        thread = _failed_thread("customer", "t1").model_copy(
+            update={"diagnostics": [_gate_failed(code, "hard gate"), _gate_failed()]}
+        )
+        summary = self._run("failure", thread, diagnostics=[_gate_failed()])
+        assert summary.error is not None
+        assert (summary.error.code, summary.error.message) == (code, "hard gate")
+        assert summary.threads[0].error == summary.error
+
+    def test_a_thread_failure_comes_before_its_earlier_gate(self) -> None:
+        thread = _failed_thread("customer", "t1")
+        thread = thread.model_copy(update={"diagnostics": [*thread.diagnostics, _gate_failed()]})
+        summary = self._run("failure", thread)
+        assert summary.error is not None
+        assert summary.error.code == "E103"
+
+    def test_a_successful_run_with_failed_gates_has_no_error(self) -> None:
+        thread = _ok_thread("customer", "t1", diagnostics=[_gate_failed()])
+        summary = self._run("success", thread, diagnostics=[_gate_failed(text="other")])
+        assert (summary.status, summary.error) == ("success", None)
+        assert summary.threads[0].error is None
+        assert summary.weaves[0].error is None
+        assert summary.diagnostic_counts.error == 2
+
+    def test_a_gate_that_stopped_the_run_before_its_tree(self) -> None:
+        summary = _summary(None, status="failure", diagnostics=[_gate_failed(text="hard")])
+        assert summary.error is not None
+        assert (summary.error.code, summary.error.message) == ("Q101", "hard")
 
 
 class TestDiagnostics:

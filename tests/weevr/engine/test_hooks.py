@@ -1,18 +1,28 @@
 """Tests for hook step executor."""
 
 import logging
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from weevr.diagnostics import Diagnostic, Severity
 from weevr.engine.hooks import (
     _resolve_params,
     _resolve_text,
     run_hook_steps,
 )
 from weevr.engine.variables import VariableContext
-from weevr.errors.exceptions import HookError
-from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
+from weevr.errors.exceptions import HookError, failure_diagnostics
+from weevr.model.hooks import (
+    ExpressionGate,
+    LogMessageStep,
+    RowCountDeltaGate,
+    RowCountGate,
+    SourceFreshnessGate,
+    SqlStatementStep,
+    TableExistsGate,
+)
 from weevr.model.variable import VariableSpec
 from weevr.telemetry.collector import SpanCollector
 from weevr.telemetry.payloads import HookResult
@@ -212,7 +222,7 @@ class TestRunHookStepsQualityGate:
         """Passing quality gate returns passed status."""
         spark = MagicMock()
         spark.catalog.tableExists.return_value = True
-        step = QualityGateStep(type="quality_gate", check="table_exists", source="db.table")
+        step = TableExistsGate(type="quality_gate", check="table_exists", source="db.table")
         ctx = VariableContext()
 
         results = run_hook_steps(spark, [step], "pre", ctx)
@@ -226,7 +236,7 @@ class TestRunHookStepsQualityGate:
         """Failing gate in pre phase aborts by default (R1)."""
         spark = MagicMock()
         spark.catalog.tableExists.return_value = False
-        step = QualityGateStep(type="quality_gate", check="table_exists", source="db.missing")
+        step = TableExistsGate(type="quality_gate", check="table_exists", source="db.missing")
         ctx = VariableContext()
 
         with pytest.raises(HookError, match="does not exist"):
@@ -236,7 +246,7 @@ class TestRunHookStepsQualityGate:
         """Failing gate in post phase warns by default (R1)."""
         spark = MagicMock()
         spark.catalog.tableExists.return_value = False
-        step = QualityGateStep(type="quality_gate", check="table_exists", source="db.missing")
+        step = TableExistsGate(type="quality_gate", check="table_exists", source="db.missing")
         ctx = VariableContext()
 
         results = run_hook_steps(spark, [step], "post", ctx)
@@ -249,7 +259,7 @@ class TestRunHookStepsQualityGate:
         """Explicit on_failure=warn overrides phase default."""
         spark = MagicMock()
         spark.catalog.tableExists.return_value = False
-        step = QualityGateStep(
+        step = TableExistsGate(
             type="quality_gate",
             check="table_exists",
             source="db.missing",
@@ -265,7 +275,7 @@ class TestRunHookStepsQualityGate:
         """Explicit on_failure=abort in post phase raises."""
         spark = MagicMock()
         spark.catalog.tableExists.return_value = False
-        step = QualityGateStep(
+        step = TableExistsGate(
             type="quality_gate",
             check="table_exists",
             source="db.missing",
@@ -402,7 +412,7 @@ class TestRunHookStepsTelemetry:
         spark = MagicMock()
         spark.catalog.tableExists.return_value = False
         collector = SpanCollector(generate_trace_id())
-        step = QualityGateStep(
+        step = TableExistsGate(
             type="quality_gate",
             check="table_exists",
             source="db.missing",
@@ -423,7 +433,7 @@ class TestRunHookStepsTelemetry:
         spark = MagicMock()
         spark.catalog.tableExists.return_value = False
         collector = SpanCollector(generate_trace_id())
-        step = QualityGateStep(
+        step = TableExistsGate(
             type="quality_gate",
             check="table_exists",
             source="db.missing",
@@ -453,9 +463,7 @@ class TestRunHookStepsGateDispatch:
         """row_count gate dispatches through hook executor."""
         spark = MagicMock()
         self._mock_count(spark, 50)
-        step = QualityGateStep(
-            type="quality_gate", check="row_count", target="db.table", min_count=10
-        )
+        step = RowCountGate(type="quality_gate", check="row_count", target="db.table", min_count=10)
         ctx = VariableContext()
 
         results = run_hook_steps(spark, [step], "pre", ctx)
@@ -469,9 +477,7 @@ class TestRunHookStepsGateDispatch:
         """Failing row_count gate aborts in pre phase."""
         spark = MagicMock()
         self._mock_count(spark, 5)
-        step = QualityGateStep(
-            type="quality_gate", check="row_count", target="db.table", min_count=10
-        )
+        step = RowCountGate(type="quality_gate", check="row_count", target="db.table", min_count=10)
         ctx = VariableContext()
 
         with pytest.raises(HookError):
@@ -481,7 +487,7 @@ class TestRunHookStepsGateDispatch:
         """row_count_delta gate dispatches with row_counts dict."""
         spark = MagicMock()
         self._mock_count(spark, 110)
-        step = QualityGateStep(
+        step = RowCountDeltaGate(
             type="quality_gate",
             check="row_count_delta",
             target="db.table",
@@ -500,7 +506,7 @@ class TestRunHookStepsGateDispatch:
         """Failing row_count_delta gate warns in post phase."""
         spark = MagicMock()
         self._mock_count(spark, 200)
-        step = QualityGateStep(
+        step = RowCountDeltaGate(
             type="quality_gate",
             check="row_count_delta",
             target="db.table",
@@ -516,7 +522,7 @@ class TestRunHookStepsGateDispatch:
         """row_count_delta handles before_count=0 gracefully."""
         spark = MagicMock()
         self._mock_count(spark, 10)
-        step = QualityGateStep(
+        step = RowCountDeltaGate(
             type="quality_gate",
             check="row_count_delta",
             target="db.table",
@@ -536,7 +542,7 @@ class TestRunHookStepsGateDispatch:
         """row_count_delta min_delta threshold works through dispatcher."""
         spark = MagicMock()
         self._mock_count(spark, 102)
-        step = QualityGateStep(
+        step = RowCountDeltaGate(
             type="quality_gate",
             check="row_count_delta",
             target="db.table",
@@ -561,7 +567,7 @@ class TestRunHookStepsGateDispatch:
         mock_row.__getitem__ = MagicMock(return_value=recent)
         spark.sql.return_value.collect.return_value = [mock_row]
 
-        step = QualityGateStep(
+        step = SourceFreshnessGate(
             type="quality_gate",
             check="source_freshness",
             source="db.table",
@@ -586,7 +592,7 @@ class TestRunHookStepsGateDispatch:
         mock_row.__getitem__ = MagicMock(return_value=old)
         spark.sql.return_value.collect.return_value = [mock_row]
 
-        step = QualityGateStep(
+        step = SourceFreshnessGate(
             type="quality_gate",
             check="source_freshness",
             source="db.table",
@@ -604,7 +610,7 @@ class TestRunHookStepsGateDispatch:
         mock_row.__getitem__ = MagicMock(return_value=True)
         spark.sql.return_value.collect.return_value = [mock_row]
 
-        step = QualityGateStep(type="quality_gate", check="expression", sql="1 = 1")
+        step = ExpressionGate(type="quality_gate", check="expression", sql="1 = 1")
         ctx = VariableContext()
 
         results = run_hook_steps(spark, [step], "pre", ctx)
@@ -618,12 +624,14 @@ class TestRunHookStepsGateDispatch:
 class TestSnapshotRowCounts:
     """Pre-run snapshot for row_count_delta post-steps."""
 
-    def _gate(self, target: str, check: str = "row_count_delta") -> QualityGateStep:
+    def _gate(
+        self, target: str, check: str = "row_count_delta"
+    ) -> RowCountDeltaGate | RowCountGate:
         if check == "row_count_delta":
-            return QualityGateStep(
-                type="quality_gate", check=check, target=target, max_decrease_pct=10.0
+            return RowCountDeltaGate(
+                type="quality_gate", check="row_count_delta", target=target, max_decrease_pct=10.0
             )
-        return QualityGateStep(type="quality_gate", check=check, target=target, min_count=1)
+        return RowCountGate(type="quality_gate", check="row_count", target=target, min_count=1)
 
     def test_counts_only_delta_targets_once(self, monkeypatch):
         from weevr.engine import hooks
@@ -713,3 +721,104 @@ class TestHookFailureKeepsCause:
         records = [r for r in caplog.records if r.levelno == logging.WARNING and r.exc_info]
         assert records
         assert records[0].exc_info[1] is original
+
+
+def _table_gate(**fields: Any) -> TableExistsGate:
+    return TableExistsGate(type="quality_gate", check="table_exists", source="db.missing", **fields)
+
+
+def _spark(exists: bool | Exception) -> MagicMock:
+    spark = MagicMock()
+    if isinstance(exists, Exception):
+        spark.catalog.tableExists.side_effect = exists
+    else:
+        spark.catalog.tableExists.return_value = exists
+    return spark
+
+
+class TestGateSeverity:
+    """A failed gate is reported at its severity; on_failure alone decides whether it stops."""
+
+    @pytest.mark.parametrize("phase", ["pre", "post"])
+    @pytest.mark.parametrize("on_failure", [None, "abort", "warn"])
+    @pytest.mark.parametrize("severity", [None, "info", "warn", "error"])
+    def test_matrix(self, severity: Any, on_failure: Any, phase: str) -> None:
+        stops = (on_failure or {"pre": "abort", "post": "warn"}[phase]) == "abort"
+        found: list[Diagnostic] = []
+        step = _table_gate(severity=severity, on_failure=on_failure)
+        if stops:
+            with pytest.raises(HookError) as exc_info:
+                run_hook_steps(_spark(False), [step], phase, VariableContext(), diagnostics=found)
+            [diag] = exc_info.value.diagnostics
+            assert (diag.code, diag.severity) == ("Q101", Severity.ERROR)
+            assert found == []
+            return
+        [result] = run_hook_steps(
+            _spark(False), [step], phase, VariableContext(), diagnostics=found
+        )
+        assert result.status == "warned"
+        assert result.severity == (severity or "warn")
+        [diag] = found
+        expected = {"info": Severity.INFO, "error": Severity.ERROR}.get(severity, Severity.WARNING)
+        assert (diag.code, diag.severity) == ("Q101", expected)
+
+    @pytest.mark.parametrize(
+        ("fields", "effective"),
+        [({}, "error"), ({"on_failure": "warn"}, "warn"), ({"severity": "info"}, "info")],
+    )
+    def test_a_passing_gate_has_a_severity_and_no_diagnostic(
+        self, fields: dict[str, Any], effective: str
+    ) -> None:
+        found: list[Diagnostic] = []
+        [result] = run_hook_steps(
+            _spark(True), [_table_gate(**fields)], "pre", VariableContext(), diagnostics=found
+        )
+        assert result.severity == effective
+        assert found == []
+
+    def test_other_steps_have_no_severity(self) -> None:
+        steps = [LogMessageStep(type="log_message", message="hi")]
+        [result] = run_hook_steps(MagicMock(), steps, "pre", VariableContext())
+        assert result.severity is None
+
+    def test_a_gate_that_cannot_be_evaluated(self) -> None:
+        found: list[Diagnostic] = []
+        run_hook_steps(
+            _spark(RuntimeError("catalog down\n'Plan [x#42L]")),
+            [_table_gate(severity="error")],
+            "post",
+            VariableContext(),
+            diagnostics=found,
+        )
+        [diag] = found
+        assert (diag.code, diag.severity) == ("Q102", Severity.ERROR)
+        assert diag.expected == ("RuntimeError",)
+        assert "#42L" not in diag.message
+        with pytest.raises(HookError) as exc_info:
+            run_hook_steps(
+                _spark(RuntimeError("catalog down")), [_table_gate()], "pre", VariableContext()
+            )
+        assert [d.code for d in exc_info.value.diagnostics] == ["Q102"]
+
+    def test_a_failing_sql_step_keeps_its_code(self) -> None:
+        spark = MagicMock()
+        spark.sql.side_effect = RuntimeError("bad sql")
+        steps = [SqlStatementStep(type="sql_statement", sql="SELECT x")]
+        with pytest.raises(HookError) as exc_info:
+            run_hook_steps(spark, steps, "pre", VariableContext())
+        assert [d.code for d in failure_diagnostics(exc_info.value)] == ["E103"]
+
+    def test_the_collector_keeps_what_did_not_stop_the_scope(self) -> None:
+        collector = SpanCollector(generate_trace_id())
+        found: list[Diagnostic] = []
+        run_hook_steps(
+            _spark(False),
+            [_table_gate()],
+            "post",
+            VariableContext(),
+            collector=collector,
+            parent_span_id="s1",
+            diagnostics=found,
+        )
+        assert collector.diagnostics("s1") == found
+        assert collector.diagnostics("other") == []

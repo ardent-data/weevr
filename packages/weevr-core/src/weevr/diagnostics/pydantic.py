@@ -4,7 +4,8 @@ Each pydantic error becomes one diagnostic, with ``resolved_path`` a JSON
 pointer into the validated document. Union-member labels that pydantic puts
 in error locations (step tags, ``str``, ``literal[False]``) are dropped, and
 the errors of a plain union's members collapse into one wrong-type
-diagnostic for the value.
+diagnostic for the value. A union told apart by a field reports an unknown
+or absent value at that field.
 
 Model validators raise ``PydanticCustomError`` with a registered code as
 its type; the code passes through unchanged. Other validator errors become
@@ -39,6 +40,14 @@ _CONSTRAINTS = frozenset(
     }
 )
 _VALIDATOR_PREFIXES = ("Value error, ", "Assertion failed, ")
+_TAG_FIELDS: dict[str | int, tuple[str, ...]] = {
+    "pre_steps": ("type", "check"),
+    "post_steps": ("type", "check"),
+    "sinks": ("type",),
+}
+"""Blocks of tagged entries, and the fields whose values become union labels, in order."""
+
+_TAG_ERRORS = frozenset({"union_tag_invalid", "union_tag_not_found"})
 _QUOTED = re.compile(r"'((?:[^'\\]|\\.)*)'")
 
 
@@ -75,7 +84,9 @@ def from_validation_error(
 
     diagnostics: list[Diagnostic] = []
     for path, items in groups.items():
-        if len(items) > 1 and all(item.labels for item in items):
+        # A plain union's members each fail under their own label; errors that share
+        # their labels come from one member and are separate problems.
+        if all(item.labels for item in items) and len({item.labels for item in items}) > 1:
             diagnostics.append(_union_mismatch(path, items, file))
         else:
             diagnostics.extend(_convert(item, file) for item in items)
@@ -88,17 +99,57 @@ def _locate(details: ErrorDetails, data: Any) -> _Located:
     labels: list[str] = []
     node = data
     loc = details["loc"]
+    tags: list[str] = []
     for index, segment in enumerate(loc):
+        if tags and segment == tags[0]:
+            labels.append(tags.pop(0))
+            continue
+        tags = []
         child = child_of(node, segment)
         if child is not ABSENT:
             path.append(segment)
             node = child
-        elif index == len(loc) - 1 and isinstance(node, dict):
-            path.append(segment)  # a key the input lacks: a missing field
+            tags = _entry_tags(path, node)
+        elif details["type"] == "missing" and index == len(loc) - 1 and isinstance(node, dict):
+            path.append(segment)  # a key the input lacks
             node = None
         else:
             labels.append(str(segment))
+    field = _discriminator_field(details)
+    if field is not None:
+        path.append(field)
     return _Located(details, tuple(path), tuple(labels))
+
+
+def _entry_tags(path: list[str | int], entry: Any) -> list[str]:
+    """The union labels pydantic puts right after a tagged entry's index or name.
+
+    They are spelled like the entry's own values, so a key of the same name
+    (``check: expression`` with a stray ``expression:``) would otherwise be
+    taken for the label, or the label for the key.
+    """
+    if len(path) < 2 or not isinstance(entry, dict):
+        return []
+    container = path[-2]
+    # Sinks are entries of a mapping; steps are entries of a list.
+    if container != "sinks" and not isinstance(path[-1], int):
+        return []
+    if container == "steps":
+        return [str(key) for key in entry][:1]
+    return [str(entry[field]) for field in _TAG_FIELDS.get(container, ()) if field in entry]
+
+
+def _discriminator_field(details: ErrorDetails) -> str | None:
+    """The field whose value failed to pick a union member, when a field does the picking.
+
+    Pydantic quotes a field discriminator (``'check'``) and writes a callable
+    one as a call (``pick()``); only the first names a key of the document.
+    """
+    if details["type"] not in _TAG_ERRORS:
+        return None
+    name = str((details.get("ctx") or {}).get("discriminator", ""))
+    match = _QUOTED.fullmatch(name)
+    return match.group(1) if match else None
 
 
 def _step_context(path: tuple[str | int, ...]) -> dict[str, Any]:
@@ -115,8 +166,9 @@ def _step_context(path: tuple[str | int, ...]) -> dict[str, Any]:
     return context
 
 
-def _code(error_type: str) -> str:
-    """The registered code for a pydantic error type."""
+def _code(details: ErrorDetails) -> str:
+    """The registered code for a pydantic error."""
+    error_type = details["type"]
     if error_type in REGISTRY:
         return error_type
     if error_type == "missing":
@@ -128,8 +180,10 @@ def _code(error_type: str) -> str:
         return "C102"
     if error_type in {"literal_error", "enum"}:
         return "C103"
-    if error_type in {"union_tag_invalid", "union_tag_not_found"}:
-        return "C104"
+    if error_type in _TAG_ERRORS:
+        if _discriminator_field(details) is None:
+            return "C104"
+        return "C103" if error_type == "union_tag_invalid" else "C101"
     if error_type in _CONSTRAINTS:
         return "C105"
     if error_type == "extra_forbidden":
@@ -145,7 +199,7 @@ def _expected(details: ErrorDetails) -> list[str] | None:
     if details["type"] in REGISTRY:
         expected = ctx.get("expected")
         return [str(value) for value in expected] if isinstance(expected, list) else None
-    if details["type"] in {"union_tag_invalid", "union_tag_not_found"}:
+    if details["type"] in _TAG_ERRORS:
         return _QUOTED.findall(str(ctx.get("expected_tags", ""))) or None
     if details["type"] in {"literal_error", "enum"}:
         text = str(ctx.get("expected", ""))
@@ -171,7 +225,7 @@ def _message(details: ErrorDetails) -> str:
 def _convert(item: _Located, file: str | None) -> Diagnostic:
     """One diagnostic for one located pydantic error."""
     return diagnostic(
-        _code(item.error["type"]),
+        _code(item.error),
         _message(item.error),
         file=file,
         resolved_path=json_pointer(item.path),

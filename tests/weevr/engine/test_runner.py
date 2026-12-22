@@ -1408,10 +1408,10 @@ class TestWeaveHooksIntegration:
     def test_pre_abort_skips_threads(self, mock_exec):
         """HookError from pre-steps prevents thread execution."""
         from weevr.errors.exceptions import HookError
-        from weevr.model.hooks import QualityGateStep
+        from weevr.model.hooks import TableExistsGate
 
         pre = [
-            QualityGateStep(
+            TableExistsGate(
                 type="quality_gate",
                 check="table_exists",
                 source="db.missing",
@@ -1880,11 +1880,11 @@ class TestLoomSeededLookupOwnership:
         the exception path (e.g. a pre-hook failure), not just on success.
         """
         from weevr.errors.exceptions import HookError
-        from weevr.model.hooks import QualityGateStep
+        from weevr.model.hooks import TableExistsGate
 
         loom_df = MagicMock()
         pre = [
-            QualityGateStep(
+            TableExistsGate(
                 type="quality_gate",
                 check="table_exists",
                 source="db.missing",

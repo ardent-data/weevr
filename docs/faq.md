@@ -294,7 +294,9 @@ Three hook step types are available:
 | `log_message` | Emit a log message with variable placeholders |
 
 Each step has an `on_failure` policy (`abort` or `warn`). Pre-steps
-default to `abort`; post-steps default to `warn`.
+default to `abort`; post-steps default to `warn`. A `quality_gate` also takes
+a `severity` (`info`, `warn` or `error`), which sets how its failure is
+reported without changing whether the run stops.
 
 ```yaml
 pre_steps:

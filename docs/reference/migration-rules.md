@@ -447,6 +447,24 @@ line ending of the block's header line:
   rebuild the table, or re-key its rows: the two encodings never give the
   same value.
 
+### Quality gates
+
+`quality_gate` steps keep their v1 shape, and a gate that worked in v1 needs no
+edit. v2 rejects gates that v1 accepted and then ignored or failed midway
+through a run. No rule changes them, because the fix depends on what the author
+meant:
+
+| v1 gate | v2 | Fix |
+|---------|----|-----|
+| A field its check doesn't use (`check: table_exists` with `max_delta`) | `C404` | Remove the field, or use the check it belongs to |
+| A key no gate has (`min_rows:`) | `C110` | Correct or remove the key |
+| `row_count_delta` with no bound, which could never fail | `C403` | Add a bound, or remove the gate |
+| A `max_age` that isn't a duration (`"24 hours"`) | `C103` | Write it as `"24h"`, `"30m"` or `"1d12h"` |
+| A `severity` other than `info`, `warn` or `error`, which v1 ignored | `C103` | Use one of the three; for `fatal`, use `on_failure: abort` to stop the run |
+
+`severity: info`, `warn` or `error` on a gate was ignored in v1 and is
+reported in v2.
+
 ### Example
 
 A v1 thread with a root `type:` and its v2 result:
@@ -478,16 +496,31 @@ first key, below the leading comments:
 
 ### Python names
 
-Configs carry over by the rules above. Code that builds key models in Python
-changes too: three classes merge into `GeneratedKey`, exported from
-`weevr.model`. Its `columns` and `name` are optional, filled by the block that
-declares it.
+Configs carry over by the rules above. Code that builds models in Python
+changes too.
+
+Three key classes merge into `GeneratedKey`, exported from `weevr.model`. Its
+`columns` and `name` are optional, filled by the block that declares it.
 
 | 1.x class | Import path | 2.0 |
 |-----------|-------------|-----|
 | `SurrogateKeyConfig` | `weevr.model`, `weevr.model.keys` | `GeneratedKey` |
 | `DimensionSurrogateKeyConfig` | `weevr.model`, `weevr.model.dimension` | `GeneratedKey` |
 | `AdditionalKeyConfig` | `weevr.model.dimension` | `GeneratedKey` |
+
+`QualityGateStep` becomes a type alias for one class per check. It still
+annotates a gate, but can't be called or passed to `isinstance`:
+
+| 1.x | 2.0, from `weevr.model` |
+|-----|-------------------------|
+| `QualityGateStep(check="source_freshness", ...)` | `SourceFreshnessGate(...)` |
+| `QualityGateStep(check="table_exists", ...)` | `TableExistsGate(...)` |
+| `QualityGateStep(check="row_count_delta", ...)` | `RowCountDeltaGate(...)` |
+| `QualityGateStep(check="row_count", ...)` | `RowCountGate(...)` |
+| `QualityGateStep(check="expression", ...)` | `ExpressionGate(...)` |
+| `isinstance(step, QualityGateStep)` | `isinstance(step, QualityGateBase)` |
+
+Each class still takes `type="quality_gate"` and its own `check`.
 
 ## Edit-preserving output
 

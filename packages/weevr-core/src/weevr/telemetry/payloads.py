@@ -9,6 +9,7 @@ deserialize them.
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from weevr.model.base import FrozenBase
 
@@ -56,6 +57,9 @@ class HookResult(FrozenBase):
         duration_ms: Execution time in milliseconds.
         gate_result: Quality gate result, if applicable.
         error: Error message, if the step failed.
+        severity: How bad the gate's failure is (or would be, for one that
+            passed): its declared severity, else ``error`` when a failure
+            aborts and ``warn`` when it doesn't. ``None`` for other steps.
     """
 
     step_type: str
@@ -65,6 +69,7 @@ class HookResult(FrozenBase):
     duration_ms: float = 0.0
     gate_result: GateResult | None = None
     error: str | None = None
+    severity: Literal["info", "warn", "error"] | None = None
 
 
 class LookupResult(FrozenBase):

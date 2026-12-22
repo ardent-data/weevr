@@ -2556,8 +2556,17 @@ def _render_hook_results_table(hook_results: list[Any] | None) -> str:
         dur = _format_duration(int(getattr(hr, "duration_ms", 0)))
         gate = getattr(hr, "gate_result", None)
         status_html = _status_badge(status)
+        severity = getattr(hr, "severity", None)
+        msg = None
         if gate and not getattr(gate, "passed", True):
             msg = html.escape(str(getattr(gate, "message", "")))
+        elif gate is None and severity and status != "passed":
+            # The check raised: the first line says why, the rest is Spark's plan.
+            reason = str(getattr(hr, "error", None) or "").strip()
+            msg = html.escape(reason.partition("\n")[0])
+        if msg is not None:
+            if severity:
+                msg += f" (severity: {html.escape(str(severity))})"
             status_html += f' <span style="font-size:12px;color:#9b2c2c">{msg}</span>'
         parts.append(
             f'<tr><td style="{_S_TD}">{phase}</td>'

@@ -5,14 +5,23 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.param_types import param_text
+from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.engine.variables import VariableContext
 from weevr.errors import failure_reason
 from weevr.errors.exceptions import ExecutionError, HookError
-from weevr.model.hooks import LogMessageStep, QualityGateStep, SqlStatementStep
+from weevr.model.hooks import (
+    LogMessageStep,
+    QualityGateBase,
+    RowCountDeltaGate,
+    RowCountGate,
+    SourceFreshnessGate,
+    SqlStatementStep,
+    TableExistsGate,
+)
 from weevr.operations.gates import (
     check_expression,
     check_row_count,
@@ -22,15 +31,18 @@ from weevr.operations.gates import (
     snapshot_row_count,
 )
 from weevr.telemetry.collector import SpanCollector, action_span
+from weevr.telemetry.context import current_attribution
 from weevr.telemetry.payloads import GateResult, HookResult, HookStatus
 from weevr.telemetry.span import SpanStatus
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
-    from weevr.model.hooks import HookStep
+    from weevr.model.hooks import HookStep, QualityGateStep
 
 logger = logging.getLogger("weevr.engine.hooks")
+
+GateSeverity = Literal["info", "warn", "error"]
 
 _PARAM_PATTERN = re.compile(r"\$\{param\.([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
@@ -39,6 +51,18 @@ _DEFAULT_ON_FAILURE: dict[str, str] = {
     "pre": "abort",
     "post": "warn",
 }
+
+
+_DIAGNOSTIC_SEVERITY: dict[GateSeverity, Severity] = {
+    "info": Severity.INFO,
+    "warn": Severity.WARNING,
+    "error": Severity.ERROR,
+}
+
+
+def _gate_severity(step: QualityGateBase, on_failure: str) -> GateSeverity:
+    """A gate's declared severity, else the one its effective ``on_failure`` implies."""
+    return step.severity or ("error" if on_failure == "abort" else "warn")
 
 
 def _resolve_params(text: str, params: dict[str, Any]) -> str:
@@ -96,20 +120,12 @@ def _execute_quality_gate(
         GateResult from the appropriate check function.
 
     Raises:
-        HookError: If the check type is unknown.
+        ExecutionError: If a ``row_count_delta`` gate's baseline count failed.
     """
-    check = step.check
-
-    if check == "source_freshness":
-        if step.source is None:
-            raise ExecutionError("source_freshness hook step requires 'source'")
-        if step.max_age is None:
-            raise ExecutionError("source_freshness hook step requires 'max_age'")
+    if isinstance(step, SourceFreshnessGate):
         return check_source_freshness(spark, step.source, step.max_age)
 
-    if check == "row_count_delta":
-        if step.target is None:
-            raise ExecutionError("row_count_delta hook step requires 'target'")
+    if isinstance(step, RowCountDeltaGate):
         if step.target in row_counts and row_counts[step.target] is None:
             raise ExecutionError(
                 f"row_count_delta has no baseline for '{step.target}': the row count "
@@ -126,9 +142,7 @@ def _execute_quality_gate(
             max_delta=step.max_delta,
         )
 
-    if check == "row_count":
-        if step.target is None:
-            raise ExecutionError("row_count hook step requires 'target'")
+    if isinstance(step, RowCountGate):
         return check_row_count(
             spark,
             step.target,
@@ -136,18 +150,10 @@ def _execute_quality_gate(
             max_count=step.max_count,
         )
 
-    if check == "table_exists":
-        if step.source is None:
-            raise ExecutionError("table_exists hook step requires 'source'")
+    if isinstance(step, TableExistsGate):
         return check_table_exists(spark, step.source)
 
-    if check == "expression":
-        if step.sql is None:
-            raise ExecutionError("expression hook step requires 'sql'")
-        return check_expression(spark, step.sql, step.message)
-
-    msg = f"Unknown quality gate check type: {check}"
-    raise HookError(msg, hook_type="quality_gate")
+    return check_expression(spark, step.sql, step.message)
 
 
 def _execute_sql_statement(
@@ -228,9 +234,7 @@ def snapshot_row_counts(
     """
     counts: dict[str, int | None] = {}
     for step in steps or []:
-        if not isinstance(step, QualityGateStep) or step.check != "row_count_delta":
-            continue
-        if step.target is None or step.target in counts:
+        if not isinstance(step, RowCountDeltaGate) or step.target in counts:
             continue
         try:
             with action_span(collector, "snapshot:row_count_delta", parent_span_id):
@@ -251,6 +255,7 @@ def run_hook_steps(
     parent_span_id: str | None = None,
     row_counts: dict[str, int | None] | None = None,
     registry: ConnectionRegistry | None = None,
+    diagnostics: list[Diagnostic] | None = None,
 ) -> list[HookResult]:
     """Execute hook steps sequentially in declared order.
 
@@ -271,12 +276,17 @@ def run_hook_steps(
         registry: The connection registry of the scope the steps run in (loom,
             weave or thread). No step kind reads a connection yet; it is
             passed so one can without changing every call site.
+        diagnostics: The scope's list; each gate that fails without stopping
+            the scope adds one (``Q101``, or ``Q102`` when its check
+            raised). They are also kept on ``collector``, where the node of
+            a thread that fails later finds them.
 
     Returns:
         List of HookResult objects, one per step.
 
     Raises:
-        HookError: If a step fails with ``on_failure: abort``.
+        HookError: If a step fails with ``on_failure: abort``. A gate's
+            carries its ``Q101`` or ``Q102``.
     """
     import time
 
@@ -307,9 +317,10 @@ def run_hook_steps(
         error_msg: str | None = None
         failure: Exception | None = None
         status = HookStatus.PASSED
+        severity = _gate_severity(step, on_failure) if isinstance(step, QualityGateBase) else None
 
         try:
-            if isinstance(step, QualityGateStep):
+            if isinstance(step, QualityGateBase):
                 # A non-optional local keeps pyright narrowing `gate.passed` below; it can't
                 # resolve the cross-wheel GateResult import well enough to narrow `gate_result`.
                 gate = _execute_quality_gate(spark, step, row_counts)
@@ -369,8 +380,35 @@ def run_hook_steps(
             duration_ms=elapsed_ms,
             gate_result=gate_result,
             error=error_msg,
+            severity=severity,
         )
         results.append(result)
+
+        problem = None
+        if isinstance(step, QualityGateBase) and severity and status != HookStatus.PASSED:
+            aborted = status == HookStatus.ABORTED
+            where = current_attribution()
+            gate_name = step_name or step.check
+            if failure is None:
+                code, expected = "Q101", None
+                text = f"Quality gate '{gate_name}' failed: {error_msg}"
+            else:
+                code, expected = "Q102", [type(failure).__name__]
+                reason = failure_reason(failure)
+                text = f"Quality gate '{gate_name}' could not be evaluated: {reason}"
+            problem = diagnostic(
+                code,
+                text,
+                # What stops a run is its error, whatever severity the gate declares.
+                severity=Severity.ERROR if aborted else _DIAGNOSTIC_SEVERITY[severity],
+                node=where.node_path if where is not None else None,
+                expected=expected,
+            )
+            if not aborted:
+                if diagnostics is not None:
+                    diagnostics.append(problem)
+                if collector is not None:
+                    collector.add_diagnostic(parent_span_id, problem)
 
         if status == HookStatus.ABORTED:
             raise HookError(
@@ -379,6 +417,7 @@ def run_hook_steps(
                 hook_type=step_type,
                 phase=phase,
                 cause=failure,
+                diagnostics=[problem] if problem is not None else None,
             ) from failure
 
     return results

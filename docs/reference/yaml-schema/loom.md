@@ -115,7 +115,8 @@ variables:
 
 Hook steps that run before any weave executes (`pre_steps`) or after
 all weaves complete (`post_steps`). The structure is identical to
-[weave-level hooks](weave.md#pre_steps-post_steps-hookstep).
+[weave-level hooks](weave.md#pre_steps-post_steps-hookstep), including the
+fields of each [quality gate](weave.md#quality_gate).
 
 `post_steps` run after all weaves complete, including when a weave
 fails and stops the loom. They do not run if an earlier lifecycle
