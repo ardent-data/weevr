@@ -278,8 +278,8 @@ def run_hook_steps(
             passed so one can without changing every call site.
         diagnostics: The scope's list; each gate that fails without stopping
             the scope adds one (``Q101``, or ``Q102`` when its check
-            raised). They are also kept on ``collector`` for a scope that
-            fails later.
+            raised). They are also kept on ``collector``, where the node of
+            a thread that fails later finds them.
 
     Returns:
         List of HookResult objects, one per step.

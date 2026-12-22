@@ -148,7 +148,8 @@ class WeaveRollup(_SummaryModel):
         threads_skipped: Threads that did not run.
         skip_reason: The condition that skipped the weave; ``None`` when it
             ran.
-        error: The first error raised in the weave; ``None`` when none.
+        error: The first error raised in the weave; ``None`` when none. A
+            quality gate that let the run go on is not counted.
     """
 
     name: str
@@ -272,7 +273,8 @@ class RunSummary(_SummaryModel):
         ended_at: When the root span ended; ``None`` without a tree.
         duration_ms: Duration of the run in milliseconds.
         error: The error that failed the run — the first error raised, at
-            the node that raised it; ``None`` when nothing failed.
+            the node that raised it; ``None`` when nothing failed. A quality
+            gate that let the run go on is not counted.
         weaves: Every weave of the run, in run order; empty for a thread run.
         threads: Every thread of the run, in run order.
         totals: Totals across the threads.
@@ -522,10 +524,7 @@ def _located_failures(
     node: LoomNode | WeaveNode | ThreadNode, path: str
 ) -> list[tuple[str | None, Diagnostic]]:
     """:func:`_failures` of a subtree with the path of the node holding each, depth-first."""
-    kept = {id(d) for d in _failures(node)}
-    found: list[tuple[str | None, Diagnostic]] = [
-        (path, d) for d in node.diagnostics if id(d) in kept
-    ]
+    found: list[tuple[str | None, Diagnostic]] = [(path, d) for d in _failures(node)]
     for name, child in _children(node).items():
         found.extend(_located_failures(child, _join(path, name)))
     return found

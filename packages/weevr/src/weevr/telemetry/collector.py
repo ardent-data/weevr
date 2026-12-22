@@ -224,8 +224,9 @@ class SpanCollector:
     def add_diagnostic(self, span_id: str | None, found: Diagnostic) -> None:
         """Keep a diagnostic for the node whose span is ``span_id``.
 
-        A node that raises is built from its collector alone, so this is how
-        what happened before the failure reaches it.
+        Read when a thread fails: its node is built from its collector alone,
+        so this is how what it reported before the failure reaches it. A loom
+        or weave that raises builds no node.
         """
         self._diagnostics.setdefault(span_id, []).append(found)
 
