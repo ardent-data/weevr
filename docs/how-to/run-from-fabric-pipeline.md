@@ -72,8 +72,8 @@ ctx = Context(spark, "my-project.weevr")
 ```
 
 The run reports to the notebook's default sinks: progress lines in the
-cell, JSON lines in the Spark driver log, and its run files and
-`execution_history` row in the project's Run Store. To change the
+cell, JSON lines in the Spark driver log, and its run files, history row
+and check results in the project's Run Store. To change the
 level of the cell's lines, set `telemetry.level` in the config; see
 [Default sinks](../guides/observability.md#default-sinks).
 

@@ -95,7 +95,8 @@ def validate_dataframe(
 
     Raises:
         DataValidationError: An error- or fatal-severity rule cannot be
-            evaluated. Raised in preview (``compute_results=False``) too.
+            evaluated; it carries that rule's result. Raised in preview
+            (``compute_results=False``) too.
     """
     if not rules:
         return ValidationOutcome(
@@ -132,6 +133,7 @@ def validate_dataframe(
                 raise DataValidationError(
                     text,
                     diagnostics=[diagnostic("Q201", text, expected=[rule.name])],
+                    results=[_unapplied_result(rule)],
                 ) from exc
             message = (
                 f"Validation rule '{rule.name}' ({rule.severity}) cannot be evaluated "
@@ -259,18 +261,21 @@ def _compute_results(
             )
 
     for _, rule in unapplied:
-        results.append(
-            ValidationResult(
-                rule_name=rule.name,
-                expression=str(rule.rule),
-                severity=rule.severity,
-                rows_passed=0,
-                rows_failed=0,
-                applied=False,
-            )
-        )
+        results.append(_unapplied_result(rule))
 
     return results, rows_quarantined
+
+
+def _unapplied_result(rule: ValidationRule) -> ValidationResult:
+    """The result of a rule Spark could not evaluate: no rows, ``applied=False``."""
+    return ValidationResult(
+        rule_name=rule.name,
+        expression=str(rule.rule),
+        severity=rule.severity,
+        rows_passed=0,
+        rows_failed=0,
+        applied=False,
+    )
 
 
 def _drop_tag_columns(

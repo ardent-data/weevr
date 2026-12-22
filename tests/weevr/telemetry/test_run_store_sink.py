@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,14 @@ from pyspark.sql import SparkSession
 from documents import TEST_PROJECT_ID, parts_from_tree, write_document, write_project
 from weevr.config.sources import InMemorySource
 from weevr.context import Context
+from weevr.telemetry.checks import CheckResult, ValidationResultRow
 from weevr.telemetry.environment import FabricRunContext, RunEnvironment, SparkRuntime
 from weevr.telemetry.history import ExecutionHistoryRow
+from weevr.telemetry.sink import CheckResultSink, RunContextInfo
 from weevr.telemetry.sinks.file import LocalFileWriter
 from weevr.telemetry.sinks.remote_files import HadoopFileWriter, run_files_target
-from weevr.telemetry.sinks.run_store import history_schema
+from weevr.telemetry.sinks.rows import row_schema
+from weevr.telemetry.sinks.run_store import RunStoreSink, history_schema
 from weevr.telemetry.summary import RunSummary, RunTotals, SummaryError
 
 OTHER_PROJECT = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
@@ -72,6 +76,166 @@ class TestExecutionHistoryRow:
             "double",
         )
         assert (types["native_enabled"], types["project_id"]) == ("boolean", "string")
+
+
+# ---------------------------------------------------------------------------
+# The validation_results row, and when the sink writes it
+# ---------------------------------------------------------------------------
+
+
+def _check(**fields: Any) -> CheckResult:
+    base: dict[str, Any] = {
+        "check_kind": "gate",
+        "check_type": "row_count",
+        "severity": "warn",
+        "status": "failed",
+        "blocking": False,
+    }
+    return CheckResult(**{**base, **fields})
+
+
+def _info(mode: str = "execute") -> RunContextInfo:
+    return RunContextInfo.model_validate(
+        {
+            "run_id": "r" * 32,
+            "trace_id": "r" * 32,
+            "mode": mode,
+            "config_kind": "thread",
+            "config_name": "t",
+            "started_at": datetime.now(UTC),
+        }
+    )
+
+
+class TestValidationResultRow:
+    def test_flattens_a_check_with_its_run(self) -> None:
+        summary = RunSummary(
+            run_id="r" * 32, config_name="t", config_kind="thread", status="failure"
+        )
+        check = _check(
+            measured_value={"after": 3},
+            threshold=5,
+            check_columns=["id", "größe"],
+            node_kind="thread",
+            node_path="t",
+        )
+        row = ValidationResultRow.from_check(check, summary, project_id=TEST_PROJECT_ID)
+        assert (row.run_id, row.project_id, row.config_name) == ("r" * 32, TEST_PROJECT_ID, "t")
+        assert (row.measured_value, row.threshold, row.check_columns) == (
+            '{"after": 3}',
+            "5",
+            '["id", "größe"]',
+        )
+        assert (row.node_path, row.evaluated_at) == ("t", check.evaluated_at)
+
+    def test_a_value_the_check_lacks_stays_null(self) -> None:
+        summary = RunSummary(config_name="t", config_kind="thread", status="success")
+        row = ValidationResultRow.from_check(
+            _check(), summary, project_id=TEST_PROJECT_ID, run_id="x"
+        )
+        assert (row.run_id, row.measured_value, row.check_columns) == ("x", None, None)
+
+    def test_every_check_field_is_a_column(self) -> None:
+        assert set(CheckResult.model_fields) <= set(ValidationResultRow.model_fields)
+
+    def test_every_column_is_nullable(self) -> None:
+        assert all(not f.is_required() for f in ValidationResultRow.model_fields.values())
+        assert all(field.nullable for field in row_schema(ValidationResultRow).fields)
+
+
+class TestWrites:
+    """What ``close`` attempts, with the writers replaced."""
+
+    @pytest.fixture
+    def written(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+        """The rows appended, by table name; ``fail`` names the writes that raise."""
+        out: dict[str, Any] = {"fail": set()}
+
+        def _append(spark: Any, path: str, rows: Any) -> None:
+            table = Path(path).name
+            out[table] = list(rows)
+            if table in out["fail"]:
+                raise RuntimeError(f"{table} failed")
+
+        monkeypatch.setattr("weevr.telemetry.sinks.run_store._append_rows", _append)
+        return out
+
+    @staticmethod
+    def _sink(tmp_path: Path, mode: str = "execute") -> RunStoreSink:
+        spark = MagicMock(spec=SparkSession)
+        store = Context(spark, str(write_project(tmp_path / "p.weevr"))).run_store
+        assert store is not None
+        sink = RunStoreSink(spark, store)
+        sink.open(_info(mode))
+        return sink
+
+    @staticmethod
+    def _summary(mode: Any = "execute") -> RunSummary:
+        return RunSummary(config_name="t", config_kind="thread", status="success", mode=mode)
+
+    def test_the_sink_takes_checks(self, tmp_path: Path) -> None:
+        assert isinstance(self._sink(tmp_path), CheckResultSink)
+
+    def test_no_checks_no_table(self, tmp_path: Path, written: dict[str, Any]) -> None:
+        sink = self._sink(tmp_path)
+        assert "validation_results" not in [a.name for a in sink.artifacts()]
+        sink.close(self._summary())
+        assert "validation_results" not in written
+        assert len(written["execution_history"]) == 1
+
+    def test_a_reused_sink_starts_each_run_empty(
+        self, tmp_path: Path, written: dict[str, Any]
+    ) -> None:
+        sink = self._sink(tmp_path)
+        sink.receive_check(_check())
+        sink.receive_check(_check())
+        sink.close(self._summary())
+        first_run = written.pop("validation_results")
+        assert len(first_run) == 2
+        sink.open(_info())
+        sink.close(self._summary())
+        assert "validation_results" not in written
+
+    @pytest.mark.parametrize("mode", ["validate", "plan", "preview"])
+    def test_other_modes_keep_nothing(
+        self, tmp_path: Path, written: dict[str, Any], mode: str
+    ) -> None:
+        sink = self._sink(tmp_path, mode)
+        sink.receive_check(_check())
+        assert sink.artifacts() == []
+        sink.close(self._summary(mode))
+        assert written == {"fail": set()}
+
+    @pytest.mark.parametrize(
+        ("fail", "first"),
+        [
+            ({"execution_history"}, "execution_history"),
+            ({"validation_results"}, "validation_results"),
+            ({"execution_history", "validation_results"}, "execution_history"),
+            ({"files", "validation_results"}, "files"),
+        ],
+    )
+    def test_each_write_is_attempted_and_the_first_failure_raised(
+        self,
+        tmp_path: Path,
+        written: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+        fail: set[str],
+        first: str,
+    ) -> None:
+        sink = self._sink(tmp_path)
+        written["fail"] = fail
+        if "files" in fail:
+
+            def _broken(self: Any, summary: Any) -> None:
+                raise RuntimeError("files failed")
+
+            monkeypatch.setattr("weevr.telemetry.sinks.file.FileSink.close", _broken)
+        sink.receive_check(_check())
+        with pytest.raises(RuntimeError) as exc_info:
+            sink.close(self._summary())
+        assert str(exc_info.value) == f"{first} failed"
+        assert {"execution_history", "validation_results"} <= set(written)
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +346,27 @@ def _project(
 
 
 _RUN_STORE = "telemetry:\n  sinks:\n    store:\n      type: run_store\n"
+
+
+_RULE = "validations:\n  - name: known\n    rule: v = '{value}'\n    severity: {severity}\n"
+_COUNT = "assertions:\n  - type: row_count\n    min: 1\n"
+_GATE = (
+    "pre_steps:\n  - type: quality_gate\n    name: hard\n    check: expression\n    sql: 1 = 0\n"
+)
+
+
+def _results_table(root: Path) -> Path:
+    return root / ".weevr" / "run_store" / "Tables" / "weevr_test" / "validation_results"
+
+
+def _results(spark: SparkSession, root: Path) -> list[Any]:
+    frame = spark.read.format("delta").load(str(_results_table(root)))
+    return frame.orderBy("evaluated_at").collect()
+
+
+def _add_to_thread(root: Path, text: str) -> None:
+    with (root / "t.thread").open("a", encoding="utf-8") as out:
+        out.write(text)
 
 
 def _history(spark: SparkSession, root: Path) -> list[Any]:
@@ -313,3 +498,107 @@ class TestRunStoreSink:
         ctx.run("t.thread")
         result = ctx.run("t.thread", mode="validate")
         assert "S201" not in [d.code for d in result.diagnostics]
+
+
+@pytest.mark.spark
+class TestValidationResults:
+    def test_a_run_appends_a_row_per_check(self, spark: SparkSession, tmp_path: Path) -> None:
+        root = _project(spark, tmp_path, _RUN_STORE)
+        _add_to_thread(root, _RULE.format(value="y", severity="warn") + _COUNT)
+        result = Context(spark, str(root)).run("t.thread", correlation_id="job-7")
+
+        assert result.status == "success"
+        rule, count = _results(spark, root)
+        (history,) = _history(spark, root)
+        for row in (rule, count):
+            assert (row["run_id"], row["project_id"], row["correlation_id"], row["node_path"]) == (
+                history["run_id"],
+                TEST_PROJECT_ID,
+                "job-7",
+                "t",
+            )
+        assert (rule["check_kind"], rule["check_name"], rule["status"], rule["rows_failed"]) == (
+            "validation",
+            "known",
+            "failed",
+            1,
+        )
+        assert (count["check_kind"], count["check_type"], count["status"]) == (
+            "assertion",
+            "row_count",
+            "passed",
+        )
+        assert result.run_summary is not None
+        [table] = [a for a in result.run_summary.artifacts if a.name == "validation_results"]
+        assert (table.kind, table.uri) == ("table", str(_results_table(root)))
+
+    @pytest.mark.parametrize(
+        ("block", "name"),
+        [(_GATE, "hard"), (_RULE.format(value="y", severity="fatal"), "known")],
+        ids=["gate", "fatal_rule"],
+    )
+    def test_a_stopped_run_writes_the_check_that_stopped_it(
+        self, spark: SparkSession, tmp_path: Path, block: str, name: str
+    ) -> None:
+        root = _project(spark, tmp_path, _RUN_STORE)
+        _add_to_thread(root, block)
+        assert Context(spark, str(root)).run("t.thread").status == "failure"
+        (row,) = _results(spark, root)
+        assert (row["check_name"], row["status"], row["blocking"]) == (name, "failed", True)
+
+    def test_a_run_without_checks_creates_no_table(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        root = _project(spark, tmp_path, _RUN_STORE)
+        Context(spark, str(root)).run("t.thread")
+        assert not _results_table(root).exists()
+
+    def test_runs_append_and_a_dropped_table_comes_back(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        root = _project(spark, tmp_path, _RUN_STORE)
+        _add_to_thread(root, _COUNT)
+        ctx = Context(spark, str(root))
+        ctx.run("t.thread")
+        ctx.run("t.thread")
+        assert len({row["run_id"] for row in _results(spark, root)}) == 2
+        shutil.rmtree(_results_table(root))
+        ctx.run("t.thread")
+        assert len(_results(spark, root)) == 1
+
+    def test_a_table_lacking_a_column_takes_the_append(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        root = _project(spark, tmp_path, _RUN_STORE)
+        _add_to_thread(root, _COUNT)
+        spark.createDataFrame([("old",)], ["run_id"]).write.format("delta").save(
+            str(_results_table(root))
+        )
+        result = Context(spark, str(root)).run("t.thread")
+        assert "E120" not in [d.code for d in result._run_time_diagnostics()]
+        assert {row["run_id"] == "old": row["status"] for row in _results(spark, root)} == {
+            True: None,
+            False: "passed",
+        }
+
+    def test_a_write_that_fails_leaves_the_run_and_its_history(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        root = _project(spark, tmp_path, _RUN_STORE)
+        _add_to_thread(root, _COUNT)
+        table = _results_table(root)
+        table.parent.mkdir(parents=True)
+        table.write_text("in the way", encoding="utf-8")
+        result = Context(spark, str(root)).run("t.thread")
+        assert result.status == "success"
+        assert "E120" in [d.code for d in result._run_time_diagnostics()]
+        assert len(_history(spark, root)) == 1
+
+    @pytest.mark.parametrize("mode", ["validate", "plan", "preview"])
+    def test_other_modes_write_nothing(
+        self, spark: SparkSession, tmp_path: Path, mode: str
+    ) -> None:
+        root = _project(spark, tmp_path, _RUN_STORE)
+        _add_to_thread(root, _RULE.format(value="y", severity="warn") + _COUNT + _GATE)
+        Context(spark, str(root)).run("t.thread", mode=mode)
+        assert not (root / ".weevr").exists()

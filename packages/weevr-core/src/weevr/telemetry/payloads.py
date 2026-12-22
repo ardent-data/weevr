@@ -60,6 +60,8 @@ class HookResult(FrozenBase):
         severity: How bad the gate's failure is (or would be, for one that
             passed): its declared severity, else ``error`` when a failure
             aborts and ``warn`` when it doesn't. ``None`` for other steps.
+        check: The gate's check type, also when the check raised and there
+            is no ``gate_result``. ``None`` for other steps.
     """
 
     step_type: str
@@ -70,6 +72,7 @@ class HookResult(FrozenBase):
     gate_result: GateResult | None = None
     error: str | None = None
     severity: Literal["info", "warn", "error"] | None = None
+    check: str | None = None
 
 
 class LookupResult(FrozenBase):

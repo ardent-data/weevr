@@ -27,7 +27,7 @@ markers are published in
 | `stdout` | A short opening line, then one JSON line per record | Standard output |
 | `log4j` | One JSON line per record, on the log4j logger `weevr` | The Spark driver log (`sparkdriver.log`, driver stderr, and any Diagnostic Emitter destination) |
 | `file` | `run-summary.json` and `telemetry.json` for each execute run | Under its `path`, else the Run Store's run files |
-| `run_store` | The same two run files, and one row in `execution_history` | The project's [Run Store](../reference/project-layout.md) |
+| `run_store` | The same two run files, one row in `execution_history`, and one row per check in `validation_results` | The project's [Run Store](../reference/project-layout.md) |
 | `delta` | One row per record, and one summary row per run | A Delta table you name |
 | `eventhouse` | One row per record and one per span, in two tables | An Eventhouse KQL database you name |
 | `otlp` | Each run's spans, and its records as log records linked to them | An OpenTelemetry receiver over OTLP/HTTP |
@@ -58,8 +58,10 @@ run warns once with `E121`.
 The `run_store` sink writes each execute run to the project's Run
 Store: its `run-summary.json` and `telemetry.json` in the run's own
 folder, `<run files>/<utc-ts>_<run_id>/` (for example
-`20261204T153012Z_<run_id>`), and one row in the `execution_history`
-table. A failed run is written too. In a lakehouse with schemas the
+`20261204T153012Z_<run_id>`), one row in the `execution_history`
+table, and one row per evaluated check in the `validation_results`
+table (see [Check history](#check-history)). A failed run is written
+too. In a lakehouse with schemas the
 tables take the schema form (`Tables/weevr_<name>/execution_history`);
 in a lakehouse without schemas they take the prefix form
 (`Tables/weevr_<name>_execution_history`), so each is a registered
@@ -81,10 +83,10 @@ Both write execute runs only, and each file whole or not at all. Without
 a Run Store (a project held in memory), a declared `run_store` sink or a
 `file` sink without a `path` is skipped with one `E122` warning. A sink
 that can't write is reported as `E120` and the run's status stands.
-Retention of run files and history rows is left to you. The history
-row's columns are published as
-[`execution-history.json`](../reference/json-schema.md); every row
-carries the project's `id`, and columns are only ever added. Validate
+Retention of run files, history rows and check results is left to you.
+The columns of the two tables are published as
+[`execution-history.json` and `validation-results.json`](../reference/json-schema.md);
+every row carries the project's `id`, and columns are only ever added. Validate
 warns with `S201` when a per-project Run Store schema already holds
 another project's history.
 
@@ -200,7 +202,9 @@ defaults depend on how weevr was invoked:
 
 A declared sink, or one passed to `Context(sinks=[...])`, with a
 default's name replaces that default. `telemetry.defaults: false`
-turns the defaults off and leaves only the declared sinks. A default
+turns the defaults off and leaves only the declared sinks. A `run_store`
+sink declared under any other name runs beside the default one, and each run
+is then written to the Run Store twice; name it `run_store`. A default
 `run_store` sink with no Run Store to write to is left out silently;
 `E122` is only for run files a config asked for.
 
@@ -646,9 +650,9 @@ node depends on what was executed:
 
 | Config type | Root node    | Contents |
 |-------------|--------------|----------|
-| Thread      | `ThreadNode` | Span, validation/assertion results, row counts, watermark state |
-| Weave       | `WeaveNode`  | Span, per-thread nodes, column set results, lookup results |
-| Loom        | `LoomNode`   | Span, per-weave nodes keyed by weave name |
+| Thread      | `ThreadNode` | Span, validation/assertion/hook results, row counts, watermark state |
+| Weave       | `WeaveNode`  | Span, per-thread nodes, hook results, column set results, lookup results |
+| Loom        | `LoomNode`   | Span, hook results, per-weave nodes keyed by weave name |
 
 Moving from the v1 telemetry classes? The
 [telemetry migration table](../reference/telemetry-migration.md) maps
@@ -675,11 +679,16 @@ every v1 field to its new home.
   recorded on the thread's node (`diagnostics`) and listed in
   `RunResult.warnings`. Merge-based paths (dimensions, CDC, merge
   write mode) retain direct counts.
-- **validation_results** -- Per-rule pass/fail counts and severity
+- **validation_results** -- Per-rule pass/fail counts and severity.
+  A failed thread's node has none; the Run Store's
+  [check history](#check-history) does
 - **assertion_results** -- Post-write assertion outcomes; each `status`
   is `passed`, `failed`, or `errored` (the assertion could not be
   evaluated, recorded as `E111` on the thread's node). Assertions report
   only: neither `failed` nor `errored` changes the thread's status
+- **hook_results** -- Outcomes of the thread's own pre- and post-steps,
+  as on a [weave](#weave-telemetry-fields). A failed thread keeps them,
+  including the step that stopped it
 - **load_mode** -- The load mode used (full, incremental, CDC)
 - **watermark_column**, **watermark_previous_value**,
   **watermark_new_value** -- Watermark state for incremental loads
@@ -802,7 +811,8 @@ ends: the result has `status: failure` and no telemetry tree, and the
 diagnostic is in `result.diagnostics`.
 
 A loom or weave with `telemetry.spans` off has no node, so its non-blocking
-gate failures are not in the result.
+gate failures are not in the result. The Run Store's
+[check history](#check-history) keeps every gate either way.
 
 ### Weave telemetry fields
 
@@ -810,8 +820,9 @@ gate failures are not in the result.
 
 - **span** -- The weave's execution span
 - **threads** -- Per-thread nodes keyed by thread name
-- **hook_results** -- Pre/post hook step outcomes. For a quality gate,
-  `severity` is how bad its failure is, declared or taken from `on_failure`
+- **hook_results** -- Pre/post hook step outcomes, in execution order. For
+  a quality gate, `check` is its check type and `severity` is how bad its
+  failure is, declared or taken from `on_failure`
 - **lookup_results** -- Lookup materialization outcomes
 - **column_set_results** -- Column set resolution outcomes
   (`ColumnSetResult` list with name, source_type,
@@ -824,7 +835,8 @@ gate failures are not in the result.
   condition skip, the expression. A skipped thread has no node
 
 `LoomNode` carries the same outcome fields for weaves: `status`,
-`weaves_skipped` and `skip_reasons`. Both node types hold their own
+`weaves_skipped` and `skip_reasons`, and the loom's own steps in
+`hook_results`. Both node types hold their own
 `diagnostics`, and `RunTelemetry.diagnostics` holds run-level ones that
 belong to no node.
 
@@ -931,6 +943,77 @@ run's [environment](#run-environment-and-identity) (experimental).
 The summary carries `version: "1"`. Its JSON Schema is published as
 [`run-summary.json`](../reference/json-schema.md), and the full tree has one
 too. Serialize it with `summary.model_dump_json()`.
+
+## Check history
+
+The `run_store` sink adds one row to the Run Store's `validation_results`
+table for every check an execute run evaluates: each validation rule,
+assertion and quality gate, at every level. It writes them in one append
+when the run closes, and a run that a check stopped is written too, with
+that check. A run without checks writes nothing there. `telemetry.spans` and
+the sink's `level` don't change what is kept.
+
+| Column | Holds |
+|--------|-------|
+| `run_id`, `correlation_id` | The run; `run_id` matches its `execution_history` row |
+| `project_id`, `project_name`, `config_kind`, `config_name` | The project, and the config that ran |
+| `node_kind`, `node_path` | The loom, weave or thread that ran the check (`nightly/sales/orders`) |
+| `check_kind` | `validation`, `assertion` or `gate` |
+| `check_type` | The gate's `check`, the assertion's `type`, or `expression` for a validation rule |
+| `check_name` | The rule's or gate's `name`; null for an assertion and an unnamed gate |
+| `phase` | `pre` or `post` for a gate |
+| `severity` | The check's severity |
+| `status` | `passed`, `failed` or `errored` |
+| `blocking` | Whether failing the check stops its loom, weave or thread |
+| `rows_passed`, `rows_failed` | Row counts of a validation rule |
+| `expression` | The SQL expression, when the check has one |
+| `measured_value`, `threshold` | What a gate measured and compared against, as JSON text |
+| `check_columns` | The columns an assertion checked, as a JSON list |
+| `message` | The outcome in words; for a validation rule, only why it could not be evaluated |
+| `evaluated_at` | When the check was evaluated (UTC) |
+
+**status.** `failed` means the check was evaluated and did not hold.
+`errored` means it could not be evaluated: Spark rejected a rule's
+expression, an assertion's target could not be read or evaluating it
+raised, or a gate's check raised. When an `error` or `fatal` rule can't be evaluated, the thread stops
+before any rule runs, so that rule has a row and the thread's other rules
+have none. When Spark accepts the rules but fails while counting their rows (a
+bad cast in ANSI mode, for example), the thread stops with no validation rows;
+the run's `execution_history` row carries the error.
+
+**blocking.** True for a gate that aborts, a `fatal` rule, and an `error`
+rule that could not be evaluated. It describes the check, not the outcome: a
+`fatal` rule that passed is blocking too. To find what stopped a run, look
+for `blocking` rows that did not pass.
+
+This query lists the checks that did not pass in the last ten runs. It uses
+the schema form, for a project named `sales`:
+
+```sql
+WITH recent AS (
+    SELECT run_id, started_at
+    FROM weevr_sales.execution_history
+    ORDER BY started_at DESC
+    LIMIT 10
+)
+SELECT
+    recent.started_at,
+    v.node_path,
+    v.check_kind,
+    coalesce(v.check_name, v.check_type) AS check_label,
+    v.status,
+    v.severity,
+    v.blocking,
+    v.rows_failed,
+    v.message
+FROM weevr_sales.validation_results AS v
+JOIN recent ON recent.run_id = v.run_id
+WHERE v.status <> 'passed'
+ORDER BY recent.started_at DESC, v.evaluated_at
+```
+
+Strings are redacted and capped like the rest of the run's telemetry
+([Redaction and attribute limits](#redaction-and-attribute-limits)).
 
 ## Commit lineage stamps
 
@@ -1145,7 +1228,9 @@ When a thread fails, use this progression:
    the weave's `threads_skipped`.
 4. **Check validation results** -- If rows were quarantined, review the
    `validation_results` on the thread's telemetry to see which rules
-   failed and how many rows were affected. In a notebook, the result
+   failed and how many rows were affected. When a fatal rule or a gate
+   stopped the thread, look in the Run Store's
+   [check history](#check-history). In a notebook, the result
    display and `result.summary()` also list each thread's pipeline
    steps, with row counts in and out when per-step counting is on.
 5. **Use preview mode** -- Run with `mode="preview"` to execute transforms

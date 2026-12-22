@@ -4,7 +4,7 @@ With no telemetry configured, a run still reports somewhere useful:
 
 - in a notebook (a run inside an IPython kernel): ``cell`` (concise
   progression in the cell), ``log4j`` (JSON lines in the Spark driver log)
-  and ``run_store`` (run files and the ``execution_history`` row);
+  and ``run_store`` (run files, history row and check results);
 - anywhere else (a Spark job definition, ``python -m weevr run``, a plain
   Python process): ``stdout`` (JSON lines on standard output) and
   ``run_store``.

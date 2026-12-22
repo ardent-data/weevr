@@ -18,7 +18,7 @@ Code  Meaning
 Unless the config turns them off (``telemetry.defaults: false``), the run
 reports to the default sinks of a headless run (:mod:`weevr.telemetry.defaults`):
 a short plain opening line naming the run, then one JSON line per record, on
-standard output while it runs, and its run files and ``execution_history`` row
+standard output while it runs, and its run files, history row and check results
 in the project's Run Store when one resolves.
 The defaults don't wait on the config: a config that fails to load still
 streams its failure and, in the Run Store, leaves a failed run's files and

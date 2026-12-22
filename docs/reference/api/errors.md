@@ -763,6 +763,10 @@ target:
 Raised when a validation rule with `fatal` severity has failing rows.
 The thread aborts immediately — no data is written.
 
+Also raised when a rule with `error` or `fatal` severity can't be evaluated
+(`Q201`). Its `results` then holds that rule's `ValidationResult`, with
+`applied` false.
+
 **Common causes:**
 
 - A `fatal`-severity validation rule has one or more failing rows

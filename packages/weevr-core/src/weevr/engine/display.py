@@ -3067,6 +3067,11 @@ def _render_execute_thread_detail(
     if telemetry:
         parts.append(_render_assertion_table(getattr(telemetry, "assertion_results", None)))
 
+    # The thread's own pre- and post-steps
+    hooks_table = _render_hook_results_table(getattr(telemetry, "hook_results", None))
+    if hooks_table:
+        parts.append(hooks_table)
+
     # Output schema
     parts.append(_render_schema_table(getattr(tr, "output_schema", None)))
 
@@ -3255,6 +3260,9 @@ def _render_execute_html(result: Any) -> str:
         # Two-level collapse for loom: weave → thread
         weave_results = getattr(detail, "weave_results", []) or []
         loom_telem = telemetry
+        hooks_table = _render_hook_results_table(getattr(loom_telem, "hook_results", None))
+        if hooks_table:
+            parts.append(hooks_table)
         weave_telem_map = getattr(loom_telem, "weaves", {}) or {}
         for wr in weave_results:
             wname = getattr(wr, "weave_name", "")
@@ -3285,7 +3293,11 @@ def _render_execute_html(result: Any) -> str:
         # Weave or thread: flat per-thread details
         for tr in thread_results:
             tname = getattr(tr, "thread_name", "")
-            t_telem = getattr(tr, "telemetry", None)
+            # The run's tree is redacted; the engine's own thread result is not.
+            in_tree = telemetry
+            if config_type == "weave":
+                in_tree = (getattr(telemetry, "threads", None) or {}).get(tname)
+            t_telem = in_tree or getattr(tr, "telemetry", None)
             t_model = resolved.get(tname)
             parts.append(_render_execute_thread_detail(tr, t_telem, t_model))
 

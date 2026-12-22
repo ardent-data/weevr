@@ -10,7 +10,11 @@ reports what happens through it:
 - the thread, weave and loom runners report their nodes
   (``node_started``/``node_completed``), a thread's planned steps
   (``step_planned``) and, with the node, its step statistics
-  (``step_stats``) and diagnostics (``diagnostic``).
+  (``step_stats``) and diagnostics (``diagnostic``);
+- the span collector passes on each check evaluated under one of its spans
+  (``check_evaluated``), for the sinks that take them
+  (:class:`~weevr.telemetry.sink.CheckResultSink`). A check is not a record:
+  no level applies to it and it is not mirrored to logging.
 
 Every record passes the attribute rule
 (:func:`weevr.telemetry.attributes.apply_record_rules`) before any sink sees
@@ -52,7 +56,8 @@ from typing import TYPE_CHECKING, Any, Concatenate, Literal, ParamSpec, Protocol
 
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import failure_reason
-from weevr.telemetry.attributes import apply_record_rules
+from weevr.telemetry.attributes import apply_document_rules, apply_record_rules
+from weevr.telemetry.checks import CheckResult
 from weevr.telemetry.context import current_attribution
 from weevr.telemetry.environment import RunEnvironment
 from weevr.telemetry.measurement import Measurement
@@ -65,6 +70,7 @@ from weevr.telemetry.record import (
     validate_record,
 )
 from weevr.telemetry.sink import (
+    CheckResultSink,
     RunArtifactSink,
     RunContextInfo,
     TelemetrySink,
@@ -440,6 +446,35 @@ class SinkDispatcher:
                 if isinstance(sink, RunArtifactSink):
                     self._call(index, sink, "receive_telemetry", sink.receive_telemetry, telemetry)
                 self._call(index, sink, "close", sink.close, summary)
+
+    @_guarded
+    def check_evaluated(self, parent_span_id: str | None, check: CheckResult) -> None:
+        """Hand a check to every sink that takes them, redacted and with its node set.
+
+        Args:
+            parent_span_id: The span the check was evaluated under: its
+                node's, or an action's of that node. A span of no reported
+                node leaves the node path to the running code's attribution.
+            check: The check.
+        """
+        with self._lock:
+            takers = [
+                (index, sink)
+                for index, (sink, _) in enumerate(self._sinks)
+                if isinstance(sink, CheckResultSink)
+            ]
+            if not takers:
+                return
+            owner = self._owner_id(parent_span_id)
+            entry = self._nodes.get(owner) if owner is not None else None
+            if entry is not None:
+                node = {"node_kind": entry.kind, "node_path": entry.path}
+            else:
+                where = current_attribution()
+                node = {"node_path": where.node_path if where is not None else None}
+            ruled = apply_document_rules(check.model_copy(update=node), redactor=self._redactor)
+            for index, sink in takers:
+                self._call(index, sink, "receive_check", sink.receive_check, ruled)
 
     @_guarded
     def emit(self, record: TelemetryRecord) -> None:

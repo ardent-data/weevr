@@ -144,9 +144,9 @@ to the result objects returned by `ctx.run()`:
 | Model | Contains | Used for |
 |-------|----------|----------|
 | `RunTelemetry` | `trace_id`, `source_kind`, `correlation_id`, `resource`, `scope`, run-level `diagnostics` + `root` node | The run |
-| `LoomNode` | Loom span + `weaves: dict[str, WeaveNode]` | Loom level |
+| `LoomNode` | Loom span + `weaves: dict[str, WeaveNode]` + hook results | Loom level |
 | `WeaveNode` | Weave span + `threads: dict[str, ThreadNode]` + hook/lookup/column-set results | Weave level |
-| `ThreadNode` | Thread span + full metrics, `steps`, outcome (`status`, `error`, `write_mode`, `target_path`) | Leaf nodes |
+| `ThreadNode` | Thread span + full metrics, `steps`, hook results, outcome (`status`, `error`, `write_mode`, `target_path`) | Leaf nodes |
 
 `RunTelemetry.scope` names the instrumentation (`weevr` and the engine
 version), and `resource` is the OTel resource: the run's identity and
@@ -202,6 +202,14 @@ A `RunArtifactSink` (`run_store`, `file`, `eventhouse`, `otlp`) also
 lists its `artifacts()` for the run summary and receives the run's
 finished, redacted tree before `close`.
 
+A `CheckResultSink` (`run_store`) also receives a `CheckResult` for each
+validation rule, assertion and quality gate, through the thread's, weave's or
+loom's collector as soon as the check is evaluated. A check is not a record:
+it has no level, is not mirrored to logging, and does not depend on
+`telemetry.spans`. Because it is handed over before the check can stop
+anything, a run that a check ends still delivers that check, although a loom
+or weave that raises leaves no node in the tree.
+
 `run_started` is emitted once the config loads, so it carries the run's
 environment, read by `weevr.engine.environment` under the config's
 telemetry settings: the Spark and runtime versions, the Fabric run
@@ -231,9 +239,10 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 | `telemetry/summary.py` | weevr-core | `RunSummary` and its rollup models (`ThreadRollup`, `WeaveRollup`, `RunTotals`) |
 | `telemetry/provenance.py` | weevr-core | Copies load-time param and registry provenance (names and locations, never values) onto the tree |
 | `telemetry/results.py` | weevr-core | `ValidationResult`, `AssertionResult`, `AssertionStatus`, `ExportResult`, `ColumnSetResult` |
+| `telemetry/checks.py` | weevr-core | `CheckResult`, one evaluated check of any kind, and `ValidationResultRow`, its `validation_results` row |
 | `telemetry/record.py` | weevr-core | `TelemetryRecord` (the OTel `LogRecord` mirror), the event vocabulary `EventName` and its specs `EVENTS`, stability markers, `SeverityNumber` |
 | `telemetry/serialize.py` | weevr-core | `to_json_line` / `from_json_line`, the JSON-line form every text sink shares |
-| `telemetry/sink.py` | weevr-core | The `TelemetrySink` and `RunArtifactSink` protocols, `RunContextInfo`, the level-to-severity map |
+| `telemetry/sink.py` | weevr-core | The `TelemetrySink`, `RunArtifactSink` and `CheckResultSink` protocols, `RunContextInfo`, the level-to-severity map |
 | `telemetry/sinks/` | weevr-core | The built-in `cell` (`CellSink`), `stdout` (`StdoutSink`) and local `file` (`FileSink`) sinks, and `build_declared_sinks`, which builds the sinks a config declares |
 | `telemetry/sinks/` | weevr | The Spark-bound sinks: `log4j` (`Log4jSink`), `run_store` (`RunStoreSink`), `delta` (`DeltaSink`), and the OneLake writer for run files; and the network sinks `eventhouse` (`EventhouseSink`, streaming ingestion over `requests`) and `otlp` (`OtlpSink`, the `weevr[otlp]` extra) |
 | `telemetry/defaults.py` | weevr | The default sinks of a run, by invocation (notebook kernel or not) |

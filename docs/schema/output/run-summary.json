@@ -290,7 +290,7 @@
     },
     "RunArtifact": {
       "additionalProperties": false,
-      "description": "One artifact a run wrote: a run file or a Run Store table row.\n\nAttributes:\n    kind: ``file`` for a run file, ``table`` for a Delta table the run\n        appended a row to.\n    name: The file's name (``run-summary.json``, ``telemetry.json``) or\n        the table's (``execution_history``).\n    uri: Where it is: the file's path or URI, or the table's path.",
+      "description": "One artifact a run wrote: a run file, or a Run Store table it added rows to.\n\nAttributes:\n    kind: ``file`` for a run file, ``table`` for a Delta table the run\n        appended rows to.\n    name: The file's name (``run-summary.json``, ``telemetry.json``) or\n        the table's (``execution_history``, ``validation_results``).\n    uri: Where it is: the file's path or URI, or the table's path.",
       "properties": {
         "kind": {
           "enum": [

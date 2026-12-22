@@ -14,6 +14,7 @@ from weevr.engine.variables import VariableContext
 from weevr.errors import failure_reason
 from weevr.errors.exceptions import ExecutionError, HookError
 from weevr.model.hooks import (
+    ExpressionGate,
     LogMessageStep,
     QualityGateBase,
     RowCountDeltaGate,
@@ -30,6 +31,7 @@ from weevr.operations.gates import (
     check_table_exists,
     snapshot_row_count,
 )
+from weevr.telemetry.checks import CheckResult
 from weevr.telemetry.collector import SpanCollector, action_span
 from weevr.telemetry.context import current_attribution
 from weevr.telemetry.payloads import GateResult, HookResult, HookStatus
@@ -268,7 +270,9 @@ def run_hook_steps(
         phase: Execution phase (``"pre"`` or ``"post"``).
         variable_ctx: Variable context for interpolation and set_var.
         params: Optional parameter mapping for ``${param.name}`` resolution.
-        collector: Optional span collector for telemetry.
+        collector: Optional span collector for telemetry. Each result is
+            also kept on it, where the node of a thread that fails finds it,
+            and each gate's outcome goes to the run's sinks through it.
         parent_span_id: Optional parent span ID for hierarchy.
         row_counts: Pre-snapshot row counts for row_count_delta checks, from
             :func:`snapshot_row_counts`. A target missing from it compares
@@ -381,8 +385,19 @@ def run_hook_steps(
             gate_result=gate_result,
             error=error_msg,
             severity=severity,
+            check=step.check if isinstance(step, QualityGateBase) else None,
         )
         results.append(result)
+        if collector is not None:
+            collector.add_hook_result(parent_span_id, result)
+            if isinstance(step, QualityGateBase):
+                check = CheckResult.from_gate(
+                    result,
+                    blocking=on_failure == "abort",
+                    expression=str(step.sql) if isinstance(step, ExpressionGate) else None,
+                    reason=failure_reason(failure) if failure is not None else None,
+                )
+                collector.record_check(parent_span_id, check)
 
         problem = None
         if isinstance(step, QualityGateBase) and severity and status != HookStatus.PASSED:

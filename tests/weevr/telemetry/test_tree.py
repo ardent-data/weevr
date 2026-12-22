@@ -290,6 +290,13 @@ class TestRunTelemetry:
         assert restored.root.weaves["dim"].threads["customer"].child_spans[0].name == "cte:none"
         assert restored.root.weaves["dim"].hook_results[0].status == "passed"
 
+    @pytest.mark.parametrize("node", [_thread("c", "t1"), _loom_tree()], ids=["thread", "loom"])
+    def test_a_node_without_hooks_lists_none(self, node: ThreadNode | LoomNode) -> None:
+        data = json.loads(node.model_dump_json())
+        assert data["hook_results"] == []
+        del data["hook_results"]  # a tree written before the field existed
+        assert type(node).model_validate(data).hook_results == []
+
     def test_unknown_kind_rejected(self) -> None:
         data = json.loads(
             RunTelemetry(trace_id="a" * 32, root=_thread("c", "t1")).model_dump_json()

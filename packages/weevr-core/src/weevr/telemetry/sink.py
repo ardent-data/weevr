@@ -27,6 +27,11 @@ implement :class:`RunArtifactSink`: before ``close`` the engine reads its
 telemetry tree, redacted, through ``receive_telemetry``. Sinks that implement
 only :class:`TelemetrySink` are called exactly as before.
 
+A sink that keeps check outcomes can implement :class:`CheckResultSink`: its
+``receive_check`` gets every validation rule, assertion and quality gate the
+run evaluates, as it is evaluated, whatever the sink's level and the run's
+``telemetry.spans`` setting.
+
 Levels use weevr's log-level vocabulary, each standing for an OTel severity
 threshold (:data:`SINK_LEVEL_SEVERITY`). Lifecycle records and
 ``step_stats`` are INFO (``standard``), ``step_planned`` is DEBUG
@@ -42,6 +47,7 @@ from typing import Protocol, runtime_checkable
 
 from weevr.model.base import FrozenBase
 from weevr.model.execution import LogLevel
+from weevr.telemetry.checks import CheckResult
 from weevr.telemetry.record import SeverityNumber, TelemetryRecord
 from weevr.telemetry.summary import ConfigKind, RunArtifact, RunSummary, SummaryMode
 from weevr.telemetry.tree import RunTelemetry
@@ -198,3 +204,18 @@ class RunArtifactSink(TelemetrySink, Protocol):
 
     def receive_telemetry(self, telemetry: RunTelemetry | None) -> None:
         """Called once before ``close`` with the run's redacted tree; ``None`` without one."""
+
+
+@runtime_checkable
+class CheckResultSink(TelemetrySink, Protocol):
+    """A sink that also receives each check the run evaluates.
+
+    The engine calls ``receive_check`` between ``open`` and ``close``, once
+    per evaluated check, redacted and in each node's evaluation order; checks
+    of threads running in parallel interleave. A check that stops its node is
+    delivered before the node fails. A failure in the call is isolated as in
+    every other phase (``E120``).
+    """
+
+    def receive_check(self, check: CheckResult) -> None:
+        """Called for each validation rule, assertion and quality gate evaluated."""

@@ -881,8 +881,8 @@ def failed_thread_node(
         error: The error text recorded on the node.
 
     Returns:
-        The node, with its measurements and, after *diagnostics*, the ones
-        its collector kept; ``None`` when the run is
+        The node, with its measurements, the hook results its collector kept
+        and, after *diagnostics*, the diagnostics it kept; ``None`` when the run is
         collector-free or the thread raised before opening its span. With the
         run's sink dispatcher on the collector, the node is reported to it.
     """
@@ -903,6 +903,7 @@ def failed_thread_node(
         child_spans=collector.descendants(span.span_id),
         # What failed the thread comes first, then what it had reported before.
         diagnostics=[*diagnostics, *collector.diagnostics(span.span_id)],
+        hook_results=collector.hook_results(span.span_id),
         status="failure",
         error=error,
     )
@@ -1092,22 +1093,25 @@ def execute_loom(
     loom_cached_lookup_dfs: dict[str, Any] = {}
     # Collects loom-level diagnostics raised during execution; they land on the loom's node.
     loom_diagnostics: list[Diagnostic] = []
+    loom_hook_results: list[HookResult] = []
     _loom_raised = False
     _loom_error: str | None = None
 
     try:
         # Loom pre_steps
         if loom.pre_steps:
-            run_hook_steps(
-                spark,
-                list(loom.pre_steps),
-                "pre",
-                loom_variable_ctx,
-                params=params,
-                collector=collector,
-                parent_span_id=loom_span_id,
-                registry=loom_registry,
-                diagnostics=loom_diagnostics,
+            loom_hook_results.extend(
+                run_hook_steps(
+                    spark,
+                    list(loom.pre_steps),
+                    "pre",
+                    loom_variable_ctx,
+                    params=params,
+                    collector=collector,
+                    parent_span_id=loom_span_id,
+                    registry=loom_registry,
+                    diagnostics=loom_diagnostics,
+                )
             )
 
         # Baseline for row_count_delta post-steps, before any weave runs.
@@ -1279,17 +1283,19 @@ def execute_loom(
 
         # Loom post_steps
         if loom.post_steps:
-            run_hook_steps(
-                spark,
-                list(loom.post_steps),
-                "post",
-                loom_variable_ctx,
-                params=params,
-                row_counts=loom_post_row_counts,
-                collector=collector,
-                parent_span_id=loom_span_id,
-                registry=loom_registry,
-                diagnostics=loom_diagnostics,
+            loom_hook_results.extend(
+                run_hook_steps(
+                    spark,
+                    list(loom.post_steps),
+                    "post",
+                    loom_variable_ctx,
+                    params=params,
+                    row_counts=loom_post_row_counts,
+                    collector=collector,
+                    parent_span_id=loom_span_id,
+                    registry=loom_registry,
+                    diagnostics=loom_diagnostics,
+                )
             )
 
     except BaseException as exc:
@@ -1343,6 +1349,7 @@ def execute_loom(
             collector,
             resolved_params=params,
             diagnostics=loom_diagnostics,
+            hook_results=loom_hook_results,
             status=loom_status,
         )
         if not loom_spans:
@@ -1404,6 +1411,7 @@ def _build_loom_telemetry(
     collector: SpanCollector,
     resolved_params: dict[str, Any] | None = None,
     diagnostics: list[Diagnostic] | None = None,
+    hook_results: list[HookResult] | None = None,
     status: Literal["success", "failure", "partial"] | None = None,
 ) -> LoomNode:
     """Build the loom's telemetry node from its weave results.
@@ -1443,6 +1451,7 @@ def _build_loom_telemetry(
             loom_span.span_id, exclude={w.span.span_id for w in weaves.values()}
         ),
         weaves=weaves,
+        hook_results=hook_results or [],
         resolved_params=resolved_params,
         diagnostics=diagnostics or [],
         status=status,
