@@ -4,6 +4,7 @@ import pytest
 
 from weevr.diagnostics import diagnostic
 from weevr.telemetry.collector import SpanBuilder, SpanCollector
+from weevr.telemetry.payloads import HookResult
 from weevr.telemetry.span import SpanStatus, generate_trace_id
 
 
@@ -251,3 +252,12 @@ def test_merge_carries_diagnostics() -> None:
     thread.add_diagnostic("s1", found)
     weave.merge(thread)
     assert weave.diagnostics("s1") == [found]
+
+
+def test_merge_carries_hook_results() -> None:
+    thread, weave = SpanCollector("t" * 32), SpanCollector("t" * 32)
+    ran = HookResult(step_type="log_message", phase="pre")
+    thread.add_hook_result("s1", ran)
+    weave.merge(thread)
+    assert weave.hook_results("s1") == [ran]
+    assert weave.hook_results("s2") == []

@@ -656,7 +656,7 @@
       "type": "object"
     },
     "HookResult": {
-      "description": "Result of a single hook step execution.\n\nAttributes:\n    step_type: Hook step type (quality_gate, sql_statement, log_message).\n    step_name: Optional human-readable name for the step.\n    phase: Execution phase (pre or post).\n    status: Outcome status.\n    duration_ms: Execution time in milliseconds.\n    gate_result: Quality gate result, if applicable.\n    error: Error message, if the step failed.\n    severity: How bad the gate's failure is (or would be, for one that\n        passed): its declared severity, else ``error`` when a failure\n        aborts and ``warn`` when it doesn't. ``None`` for other steps.",
+      "description": "Result of a single hook step execution.\n\nAttributes:\n    step_type: Hook step type (quality_gate, sql_statement, log_message).\n    step_name: Optional human-readable name for the step.\n    phase: Execution phase (pre or post).\n    status: Outcome status.\n    duration_ms: Execution time in milliseconds.\n    gate_result: Quality gate result, if applicable.\n    error: Error message, if the step failed.\n    severity: How bad the gate's failure is (or would be, for one that\n        passed): its declared severity, else ``error`` when a failure\n        aborts and ``warn`` when it doesn't. ``None`` for other steps.\n    check: The gate's check type, also when the check raised and there\n        is no ``gate_result``. ``None`` for other steps.",
       "properties": {
         "step_type": {
           "title": "Step Type",
@@ -727,6 +727,18 @@
           ],
           "default": null,
           "title": "Severity"
+        },
+        "check": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Check"
         }
       },
       "required": [
@@ -907,7 +919,7 @@
       "type": "object"
     },
     "LoomNode": {
-      "description": "Telemetry of one loom execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"loom\"``.\n    weaves: Per-weave nodes keyed by weave name.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (loom-level runs).\n    param_provenance: By param name, where the run root's value came\n        from; see :attr:`ThreadNode.param_provenance`.\n    status: Outcome of the loom: ``\"success\"``, ``\"failure\"`` or\n        ``\"partial\"``; ``None`` for a node built outside the engine.\n    weaves_skipped: Names of the weaves their condition skipped, in\n        loom order. They have no node.\n    skip_reasons: By weave name, the condition expression that skipped\n        the weave.",
+      "description": "Telemetry of one loom execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"loom\"``.\n    weaves: Per-weave nodes keyed by weave name.\n    hook_results: Results of the loom's own pre- and post-steps, in\n        execution order.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (loom-level runs).\n    param_provenance: By param name, where the run root's value came\n        from; see :attr:`ThreadNode.param_provenance`.\n    status: Outcome of the loom: ``\"success\"``, ``\"failure\"`` or\n        ``\"partial\"``; ``None`` for a node built outside the engine.\n    weaves_skipped: Names of the weaves their condition skipped, in\n        loom order. They have no node.\n    skip_reasons: By weave name, the condition expression that skipped\n        the weave.",
       "properties": {
         "span": {
           "$ref": "#/$defs/ExecutionSpan"
@@ -949,6 +961,14 @@
           "default": {},
           "title": "Weaves",
           "type": "object"
+        },
+        "hook_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HookResult"
+          },
+          "title": "Hook Results",
+          "type": "array"
         },
         "resolved_params": {
           "anyOf": [
@@ -1626,7 +1646,7 @@
       "type": "object"
     },
     "ThreadNode": {
-      "description": "Telemetry of one thread execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"thread\"``.\n    validation_results: Results of pre-write validation rules.\n    assertion_results: Results of post-write assertions.\n    rows_read: Total rows read from sources.\n    rows_written: Rows written to the target, or ``None`` when a\n        successful write's count could not be attributed (unknown).\n    rows_quarantined: Source rows sent to quarantine: rows that failed at\n        least one error-severity rule, each counted once. The quarantine\n        table holds one row per failed rule, so it can hold more.\n    rows_after_transforms: Row count after transforms, before validation.\n    load_mode: Load mode used (full, incremental_watermark, etc.).\n    watermark_column: Watermark column name, if applicable.\n    watermark_previous_value: Prior HWM value before this run.\n    watermark_new_value: New HWM value captured during this run.\n    watermark_persisted: Whether watermark state was successfully persisted.\n    watermark_first_run: Whether this was the first run (no prior state).\n    cdc_inserts: Target rows the CDC merge inserted.\n    cdc_updates: Target rows the CDC merge updated.\n    cdc_deletes: Target rows the CDC merge deleted or soft-deleted.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (thread-level runs).\n    param_provenance: By param name, where the run root's value came\n        from (names and locations, never values). Set on the outermost\n        node of a run started through ``Context.run``; ``None``\n        otherwise.\n    audit_columns_applied: Names of audit columns injected into the output\n        DataFrame for this thread.\n    export_results: Per-export write results, one per export configured\n        on the thread.\n    warp_name: The warp enforced on the target, if any.\n    warp_source: ``\"explicit\"`` when the target names its warp,\n        ``\"auto\"`` when one was discovered; ``None`` without a warp.\n    warp_enforcement: Warp enforcement mode applied.\n    drift_detected: Whether schema drift was detected against the target.\n    drift_columns: Columns present in the output but not the target.\n    drift_missing_columns: Columns present in the target but not the output.\n    drift_mode: Configured schema drift handling mode.\n    drift_action_taken: What the engine did about the drift.\n    key_strategies: Each generated key column (surrogate and additional\n        keys) mapped to its derivation strategy (a hash algorithm,\n        ``concat``, ``copy`` or ``none``); ``None`` when the thread\n        generates no key columns.\n    hash_encoding: The ``hash_encoding`` its key and change-detection\n        hashes used; ``None`` when the thread computes no hash.\n    steps: The thread's pipeline steps in plan order \u2014 ``with:`` CTE\n        steps first, then the main pipeline; row counts only when\n        per-step counting is on.\n    status: Outcome of the thread: ``\"success\"`` or ``\"failure\"``\n        (a skipped thread has no node; its weave lists it in\n        ``threads_skipped``). ``None`` for a node built outside the\n        engine.\n    error: The error text of a failed thread (the coded error is in\n        ``diagnostics``); ``None`` otherwise.\n    write_mode: The write mode used (``overwrite``, ``append``,\n        ``merge``); ``None`` when the thread did not write.\n    target_path: Physical path of the table written; ``None`` when the\n        thread did not write.\n    output_schema: Column names and Spark type strings of the output,\n        captured before the write; ``None`` when not captured.\n\nA thread's connections and the other registry entries it sees carry\ntheir declaring tier as ``weevr.registry.<block>.<name>.tier``\nattributes on its span (``weevr.registry.connections.<name>.tier`` for\na connection), set when the run's tree is assembled by ``Context.run``.",
+      "description": "Telemetry of one thread execution.\n\nAttributes:\n    kind: Node discriminator, always ``\"thread\"``.\n    validation_results: Results of pre-write validation rules.\n    assertion_results: Results of post-write assertions.\n    hook_results: Results of the thread's own pre- and post-steps, in\n        execution order; a failed thread's include the step that\n        stopped it.\n    rows_read: Total rows read from sources.\n    rows_written: Rows written to the target, or ``None`` when a\n        successful write's count could not be attributed (unknown).\n    rows_quarantined: Source rows sent to quarantine: rows that failed at\n        least one error-severity rule, each counted once. The quarantine\n        table holds one row per failed rule, so it can hold more.\n    rows_after_transforms: Row count after transforms, before validation.\n    load_mode: Load mode used (full, incremental_watermark, etc.).\n    watermark_column: Watermark column name, if applicable.\n    watermark_previous_value: Prior HWM value before this run.\n    watermark_new_value: New HWM value captured during this run.\n    watermark_persisted: Whether watermark state was successfully persisted.\n    watermark_first_run: Whether this was the first run (no prior state).\n    cdc_inserts: Target rows the CDC merge inserted.\n    cdc_updates: Target rows the CDC merge updated.\n    cdc_deletes: Target rows the CDC merge deleted or soft-deleted.\n    resolved_params: Runtime parameter values that drove this execution.\n        Populated on the outermost node only (thread-level runs).\n    param_provenance: By param name, where the run root's value came\n        from (names and locations, never values). Set on the outermost\n        node of a run started through ``Context.run``; ``None``\n        otherwise.\n    audit_columns_applied: Names of audit columns injected into the output\n        DataFrame for this thread.\n    export_results: Per-export write results, one per export configured\n        on the thread.\n    warp_name: The warp enforced on the target, if any.\n    warp_source: ``\"explicit\"`` when the target names its warp,\n        ``\"auto\"`` when one was discovered; ``None`` without a warp.\n    warp_enforcement: Warp enforcement mode applied.\n    drift_detected: Whether schema drift was detected against the target.\n    drift_columns: Columns present in the output but not the target.\n    drift_missing_columns: Columns present in the target but not the output.\n    drift_mode: Configured schema drift handling mode.\n    drift_action_taken: What the engine did about the drift.\n    key_strategies: Each generated key column (surrogate and additional\n        keys) mapped to its derivation strategy (a hash algorithm,\n        ``concat``, ``copy`` or ``none``); ``None`` when the thread\n        generates no key columns.\n    hash_encoding: The ``hash_encoding`` its key and change-detection\n        hashes used; ``None`` when the thread computes no hash.\n    steps: The thread's pipeline steps in plan order \u2014 ``with:`` CTE\n        steps first, then the main pipeline; row counts only when\n        per-step counting is on.\n    status: Outcome of the thread: ``\"success\"`` or ``\"failure\"``\n        (a skipped thread has no node; its weave lists it in\n        ``threads_skipped``). ``None`` for a node built outside the\n        engine.\n    error: The error text of a failed thread (the coded error is in\n        ``diagnostics``); ``None`` otherwise.\n    write_mode: The write mode used (``overwrite``, ``append``,\n        ``merge``); ``None`` when the thread did not write.\n    target_path: Physical path of the table written; ``None`` when the\n        thread did not write.\n    output_schema: Column names and Spark type strings of the output,\n        captured before the write; ``None`` when not captured.\n\nA thread's connections and the other registry entries it sees carry\ntheir declaring tier as ``weevr.registry.<block>.<name>.tier``\nattributes on its span (``weevr.registry.connections.<name>.tier`` for\na connection), set when the run's tree is assembled by ``Context.run``.",
       "properties": {
         "span": {
           "$ref": "#/$defs/ExecutionSpan"
@@ -1675,6 +1695,14 @@
             "$ref": "#/$defs/AssertionResult"
           },
           "title": "Assertion Results",
+          "type": "array"
+        },
+        "hook_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HookResult"
+          },
+          "title": "Hook Results",
           "type": "array"
         },
         "rows_read": {

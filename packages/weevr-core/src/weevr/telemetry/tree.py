@@ -297,6 +297,9 @@ class ThreadNode(_Node):
         kind: Node discriminator, always ``"thread"``.
         validation_results: Results of pre-write validation rules.
         assertion_results: Results of post-write assertions.
+        hook_results: Results of the thread's own pre- and post-steps, in
+            execution order; a failed thread's include the step that
+            stopped it.
         rows_read: Total rows read from sources.
         rows_written: Rows written to the target, or ``None`` when a
             successful write's count could not be attributed (unknown).
@@ -363,6 +366,7 @@ class ThreadNode(_Node):
     kind: Literal["thread"] = "thread"
     validation_results: list[ValidationResult] = []
     assertion_results: list[AssertionResult] = []
+    hook_results: list[HookResult] = []
     rows_read: int = 0
     rows_written: int | None = 0
     rows_quarantined: int = 0
@@ -446,6 +450,8 @@ class LoomNode(_Node):
     Attributes:
         kind: Node discriminator, always ``"loom"``.
         weaves: Per-weave nodes keyed by weave name.
+        hook_results: Results of the loom's own pre- and post-steps, in
+            execution order.
         resolved_params: Runtime parameter values that drove this execution.
             Populated on the outermost node only (loom-level runs).
         param_provenance: By param name, where the run root's value came
@@ -460,6 +466,7 @@ class LoomNode(_Node):
 
     kind: Literal["loom"] = "loom"
     weaves: dict[str, WeaveNode] = {}
+    hook_results: list[HookResult] = []
     resolved_params: dict[str, Any] | None = None
     param_provenance: dict[str, ParamOrigin] | None = None
     status: Literal["success", "failure", "partial"] | None = None

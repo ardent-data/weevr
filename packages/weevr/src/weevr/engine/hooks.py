@@ -268,7 +268,8 @@ def run_hook_steps(
         phase: Execution phase (``"pre"`` or ``"post"``).
         variable_ctx: Variable context for interpolation and set_var.
         params: Optional parameter mapping for ``${param.name}`` resolution.
-        collector: Optional span collector for telemetry.
+        collector: Optional span collector for telemetry. Each result is
+            also kept on it, where the node of a thread that fails finds it.
         parent_span_id: Optional parent span ID for hierarchy.
         row_counts: Pre-snapshot row counts for row_count_delta checks, from
             :func:`snapshot_row_counts`. A target missing from it compares
@@ -381,8 +382,11 @@ def run_hook_steps(
             gate_result=gate_result,
             error=error_msg,
             severity=severity,
+            check=step.check if isinstance(step, QualityGateBase) else None,
         )
         results.append(result)
+        if collector is not None:
+            collector.add_hook_result(parent_span_id, result)
 
         problem = None
         if isinstance(step, QualityGateBase) and severity and status != HookStatus.PASSED:

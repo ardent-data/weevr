@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -913,6 +914,7 @@ def _fake_thread_node(
     span: object | None = None,
     validation_results: list[object] | None = None,
     assertion_results: list[object] | None = None,
+    hook_results: Sequence[object] = (),
     resolved_params: dict[str, object] | None = None,
 ) -> object:
     """Build a duck-typed ThreadNode."""
@@ -928,6 +930,7 @@ def _fake_thread_node(
             "load_mode": load_mode,
             "validation_results": validation_results or [],
             "assertion_results": assertion_results or [],
+            "hook_results": list(hook_results),
             "resolved_params": resolved_params,
             "watermark_column": None,
             "cdc_inserts": None,
@@ -1878,6 +1881,32 @@ class TestCollapsibleLayout:
         html_out = render_result_html(result)
         # Nested details: weave level + thread level
         assert html_out.count("<details") >= 2
+
+    def test_hook_results_at_every_level(self) -> None:
+        from weevr.telemetry.payloads import HookResult
+
+        def _hooks(name: str) -> list[HookResult]:
+            return [HookResult(step_type="log_message", step_name=name, phase="pre")]
+
+        thread_node = _fake_thread_node(hook_results=_hooks("in-thread"))
+        tr = _fake_thread_result(thread_name="dim_a", telemetry=thread_node)
+        weave = type("WR", (), {"thread_results": [tr], "weave_name": "dims", "status": "success"})
+        weave_node = type("WN", (), {"hook_results": _hooks("in-weave")})()
+        root = type("LN", (), {"hook_results": _hooks("in-loom"), "weaves": {"dims": weave_node}})
+        fields = {
+            "mode": "execute",
+            "status": "success",
+            "config_type": "loom",
+            "config_name": "pipeline",
+            "duration_ms": 500,
+            "detail": type("LR", (), {"weave_results": [weave()]})(),
+            "warnings": [],
+            "telemetry": type("T", (), {"root": root()})(),
+            "thread_models": {},
+            "execution_plan": None,
+        }
+        html_out = render_result_html(type("R", (), fields)())
+        assert html_out.index("in-loom") < html_out.index("in-weave") < html_out.index("in-thread")
 
 
 class TestModeMatrix:

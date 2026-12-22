@@ -101,6 +101,7 @@ from weevr.telemetry.context import (
     restores_attribution,
     set_attribution,
 )
+from weevr.telemetry.payloads import HookResult
 from weevr.telemetry.results import ExportResult
 from weevr.telemetry.span import (
     ExecutionSpan,
@@ -362,6 +363,7 @@ def execute_thread(
     cleanup = _ThreadCleanup()
     # Pre-step gates that failed without stopping the thread.
     gate_diagnostics: list[Diagnostic] = []
+    hook_results: list[HookResult] = []
     previous_description = _set_job_description(
         spark, f"weevr {loom_name}/{weave_name}/{thread.name}"
     )
@@ -395,16 +397,18 @@ def execute_thread(
 
             # Run thread-level pre_steps
             if thread.pre_steps:
-                run_hook_steps(
-                    spark,
-                    thread.pre_steps,
-                    "pre",
-                    thread_variable_ctx,
-                    params=resolved_params,
-                    collector=collector,
-                    parent_span_id=thread_span_id,
-                    registry=registry,
-                    diagnostics=gate_diagnostics,
+                hook_results.extend(
+                    run_hook_steps(
+                        spark,
+                        thread.pre_steps,
+                        "pre",
+                        thread_variable_ctx,
+                        params=resolved_params,
+                        collector=collector,
+                        parent_span_id=thread_span_id,
+                        registry=registry,
+                        diagnostics=gate_diagnostics,
+                    )
                 )
         except Exception as exc:
             _finish_error_span(span_builder, collector, failure_reason(exc))
@@ -650,17 +654,19 @@ def execute_thread(
 
             # Run thread-level post_steps (after core execution, before result)
             if thread.post_steps:
-                run_hook_steps(
-                    spark,
-                    thread.post_steps,
-                    "post",
-                    thread_variable_ctx,
-                    params=resolved_params,
-                    collector=collector,
-                    parent_span_id=thread_span_id,
-                    row_counts=post_row_counts,
-                    registry=registry,
-                    diagnostics=thread_diagnostics,
+                hook_results.extend(
+                    run_hook_steps(
+                        spark,
+                        thread.post_steps,
+                        "post",
+                        thread_variable_ctx,
+                        params=resolved_params,
+                        collector=collector,
+                        parent_span_id=thread_span_id,
+                        row_counts=post_row_counts,
+                        registry=registry,
+                        diagnostics=thread_diagnostics,
+                    )
                 )
 
             # Step 18 — build result. Harvest step observations — fulfilled
@@ -687,6 +693,7 @@ def execute_thread(
                 collector=collector,
                 steps=steps,
                 diagnostics=thread_diagnostics,
+                hook_results=hook_results,
                 load_mode=load_mode,
                 watermark_column=thread.load.watermark_column if thread.load else None,
                 watermark_previous_value=prior_state.last_value if prior_state else None,
@@ -2531,6 +2538,7 @@ def _build_telemetry(
     hash_encoding: str | None = None,
     steps: list[StepRecord] | None = None,
     diagnostics: list[Diagnostic] | None = None,
+    hook_results: list[HookResult] | None = None,
     write_mode: str | None = None,
     target_path: str | None = None,
     output_schema: list[tuple[str, str]] | None = None,
@@ -2563,6 +2571,7 @@ def _build_telemetry(
         child_spans=child_spans,
         validation_results=validation_results,
         assertion_results=assertion_results,
+        hook_results=hook_results or [],
         rows_read=rows_read,
         rows_written=rows_written,
         rows_quarantined=rows_quarantined,

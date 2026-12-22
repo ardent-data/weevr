@@ -1045,6 +1045,69 @@ class TestGateDiagnostics:
             ("Q101", "error", path)
         ]
 
+    def test_every_level_lists_its_hook_results(
+        self, spark: SparkSession, gate_schema: str
+    ) -> None:
+        _write_rows(spark, f"{gate_schema}.src", 3)
+        log = {"type": "log_message", "name": "note", "message": "hi"}
+        result = self._loom(
+            spark,
+            self._thread(gate_schema, pre_steps=[_soft_gate(name="t-pre")], post_steps=[log]),
+            loom={"pre_steps": [log], "post_steps": [_soft_gate(name="l-post")]},
+            weave={"pre_steps": [_soft_gate(name="w-pre")]},
+        )
+        loom = result.telemetry
+        assert loom is not None
+        weave = loom.weaves["w1"]
+
+        def _seen(node: LoomNode | WeaveNode | ThreadNode) -> list[tuple[str, str | None, Any]]:
+            return [(r.phase, r.step_name, r.check) for r in node.hook_results]
+
+        assert _seen(loom) == [("pre", "note", None), ("post", "l-post", "expression")]
+        assert _seen(weave) == [("pre", "w-pre", "expression")]
+        assert _seen(weave.threads["copy"]) == [
+            ("pre", "t-pre", "expression"),
+            ("post", "note", None),
+        ]
+
+    @pytest.mark.parametrize("phase", ["pre_steps", "post_steps"])
+    def test_a_failed_thread_keeps_the_gate_that_stopped_it(
+        self, spark: SparkSession, gate_schema: str, phase: str
+    ) -> None:
+        _write_rows(spark, f"{gate_schema}.src", 3)
+        blocks: dict[str, Any] = {
+            phase: [_soft_gate(), _soft_gate(name="hard", sql="no_fn()", on_failure="abort")]
+        }
+        result = self._loom(spark, self._thread(gate_schema, **blocks))
+        assert result.telemetry is not None
+        node = result.telemetry.weaves["w1"].threads["copy"]
+        assert [(r.step_name, r.check, r.status.value) for r in node.hook_results] == [
+            ("soft", "expression", "warned"),
+            ("hard", "expression", "aborted"),
+        ]
+        assert node.hook_results[1].gate_result is None
+
+    def test_parallel_threads_hold_only_their_own_results(
+        self, spark: SparkSession, gate_schema: str
+    ) -> None:
+        _write_rows(spark, f"{gate_schema}.src", 3)
+        names = ["a", "b", "c"]
+        threads = {
+            n: Thread.model_validate(
+                self._thread(gate_schema, n, pre_steps=[_soft_gate(name=f"gate-{n}")])
+            )
+            for n in names
+        }
+        entries = [ThreadEntry(name=n) for n in names]
+        plan = build_plan("w", threads, entries)
+        collector = SpanCollector(generate_trace_id())
+        result = execute_weave(spark, plan, threads, collector=collector)
+        assert result.telemetry is not None
+        assert {
+            n: [r.step_name for r in node.hook_results]
+            for n, node in result.telemetry.threads.items()
+        } == {n: [f"gate-{n}"] for n in names}
+
     def test_a_thread_without_spans_still_reports(
         self, spark: SparkSession, gate_schema: str
     ) -> None:
@@ -1053,3 +1116,4 @@ class TestGateDiagnostics:
         result = execute_thread(spark, thread)
         assert result.telemetry is not None
         assert [d.code for d in result.telemetry.diagnostics] == ["Q101"]
+        assert [r.step_name for r in result.telemetry.hook_results] == ["soft"]

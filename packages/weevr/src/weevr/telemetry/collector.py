@@ -25,6 +25,7 @@ from weevr.telemetry.span import (
 if TYPE_CHECKING:
     from weevr.diagnostics import Diagnostic
     from weevr.telemetry.dispatch import SinkDispatcher
+    from weevr.telemetry.payloads import HookResult
 
 NODE_SPAN_PREFIXES = ("loom:", "weave:", "thread:")
 """Name prefixes of node spans; every other span is an action span."""
@@ -170,6 +171,7 @@ class SpanCollector:
         self._run_attributes = dict(run_attributes or {})
         self._spans: list[ExecutionSpan] = []
         self._diagnostics: dict[str | None, list[Diagnostic]] = {}
+        self._hook_results: dict[str | None, list[HookResult]] = {}
         self._children_index: tuple[int, dict[str, list[ExecutionSpan]]] | None = None
 
     @property
@@ -212,7 +214,7 @@ class SpanCollector:
             self._dispatch.action_completed(span)
 
     def merge(self, other: SpanCollector) -> None:
-        """Merge spans and diagnostics from another collector into this one.
+        """Merge spans, diagnostics and hook results from another collector into this one.
 
         Used to combine thread-level collectors into the weave-level collector
         after thread completion.
@@ -220,6 +222,8 @@ class SpanCollector:
         self._spans.extend(other._spans)
         for span_id, found in other._diagnostics.items():
             self._diagnostics.setdefault(span_id, []).extend(found)
+        for span_id, results in other._hook_results.items():
+            self._hook_results.setdefault(span_id, []).extend(results)
 
     def add_diagnostic(self, span_id: str | None, found: Diagnostic) -> None:
         """Keep a diagnostic for the node whose span is ``span_id``.
@@ -233,6 +237,17 @@ class SpanCollector:
     def diagnostics(self, span_id: str | None) -> list[Diagnostic]:
         """The diagnostics kept for the node whose span is ``span_id``, in order."""
         return list(self._diagnostics.get(span_id, ()))
+
+    def add_hook_result(self, span_id: str | None, result: HookResult) -> None:
+        """Keep a hook step's result for the node whose span is ``span_id``.
+
+        Read when a thread fails, as :meth:`add_diagnostic` is.
+        """
+        self._hook_results.setdefault(span_id, []).append(result)
+
+    def hook_results(self, span_id: str | None) -> list[HookResult]:
+        """The hook results kept for the node whose span is ``span_id``, in order."""
+        return list(self._hook_results.get(span_id, ()))
 
     def get_spans(self) -> list[ExecutionSpan]:
         """Return all collected spans."""
