@@ -781,13 +781,32 @@ Of these, only the first-write insert count currently reaches the
 telemetry surface (as the thread's `rows_written`); the per-outcome
 split is not yet exposed on `ThreadNode`.
 
+### Quality gate diagnostics
+
+A quality gate that fails without stopping its loom, weave or thread adds a
+diagnostic to that node: `Q101` when the check did not hold, `Q102` when it
+could not be evaluated. The gate's `severity` sets the diagnostic's, so an
+`info` gate shows on the node only, a `warn` gate shows in `result.warnings`, and an
+`error` gate shows in `result.diagnostics` while the run still succeeds:
+
+```python
+for diag in result.telemetry.root.diagnostics:
+    if diag.code in ("Q101", "Q102"):
+        print(diag.severity, diag.node, diag.message)
+```
+
+A gate that stops the run raises instead, and its diagnostic is the run's
+error. A loom or weave with `telemetry.spans` off has no node, so its
+non-blocking gate failures are not in the result.
+
 ### Weave telemetry fields
 
 `WeaveNode` includes:
 
 - **span** -- The weave's execution span
 - **threads** -- Per-thread nodes keyed by thread name
-- **hook_results** -- Pre/post hook step outcomes
+- **hook_results** -- Pre/post hook step outcomes. For a quality gate,
+  `severity` is how bad its failure is, declared or taken from `on_failure`
 - **lookup_results** -- Lookup materialization outcomes
 - **column_set_results** -- Column set resolution outcomes
   (`ColumnSetResult` list with name, source_type,
@@ -876,7 +895,8 @@ A summary holds:
   `source_kind`, `engine_version`, `config_version`
 - **Outcome and timing** -- `status` (`success`, `failure` or
   `partial`), `started_at`, `ended_at`, `duration_ms`, and `error`,
-  the first error raised and the node that raised it
+  the first error raised and the node that raised it. A failed quality gate
+  that let the run go on is listed under diagnostics, never here
 - **Per-weave and per-thread entries** -- `weaves` and `threads` lists in run order. Each entry
   has its slash-separated node `path`, status, duration, and for a
   thread its row counts, load and write mode, target, and the number

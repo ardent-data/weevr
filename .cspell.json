@@ -42,6 +42,7 @@
     "idempotently",
     "idempotency",
     "inspectable",
+    "isinstance",
     "isoformat",
     "isort",
     "Kimball",

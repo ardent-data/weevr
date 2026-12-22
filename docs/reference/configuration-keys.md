@@ -817,23 +817,35 @@ Used in `pre_steps` and `post_steps` at loom, weave, or thread level.
 
 ### QualityGateStep
 
+One model per `check`. All of them take:
+
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | `"quality_gate"` | *required* | Step type discriminator |
+| `check` | see below | *required* | Which check to run; selects the model |
 | `name` | `str` | `None` | Step name for telemetry |
-| `on_failure` | `"abort" \| "warn"` | phase default | Failure behavior |
-| `check` | `str` | *required* | Check type: `source_freshness`, `row_count_delta`, `row_count`, `table_exists`, `expression` |
-| `source` | `str` | `None` | Table alias (for `source_freshness`, `table_exists`) |
-| `max_age` | `str` | `None` | Duration string (for `source_freshness`) |
-| `target` | `str` | `None` | Table alias (for `row_count_delta`, `row_count`) |
-| `max_decrease_pct` | `float` | `None` | Max decrease % (for `row_count_delta`) |
-| `max_increase_pct` | `float` | `None` | Max increase % (for `row_count_delta`) |
-| `min_delta` | `int` | `None` | Min absolute row change (for `row_count_delta`) |
-| `max_delta` | `int` | `None` | Max absolute row change (for `row_count_delta`) |
-| `min_count` | `int` | `None` | Min row count (for `row_count`) |
-| `max_count` | `int` | `None` | Max row count (for `row_count`) |
-| `sql` | `str` | `None` | SQL expression (for `expression`) |
-| `message` | `str` | `None` | Failure message (for `expression`) |
+| `on_failure` | `"abort" \| "warn"` | phase default | Whether a failure stops the run |
+| `severity` | `"info" \| "warn" \| "error"` | follows `on_failure` | How a failure is reported: `error` for abort, `warn` for warn when unset |
+
+Each check adds its own fields, and rejects those of the others:
+
+| `check` | Model | Field | Type | Default |
+|---------|-------|-------|------|---------|
+| `source_freshness` | `SourceFreshnessGate` | `source` | `str` | *required* |
+| | | `max_age` | `str` (duration) | *required* |
+| `table_exists` | `TableExistsGate` | `source` | `str` | *required* |
+| `row_count_delta` | `RowCountDeltaGate` | `target` | `str` | *required* |
+| | | `max_decrease_pct` | `float` | `None` |
+| | | `max_increase_pct` | `float` | `None` |
+| | | `min_delta` | `int` | `None` |
+| | | `max_delta` | `int` | `None` |
+| `row_count` | `RowCountGate` | `target` | `str` | *required* |
+| | | `min_count` | `int` | `None` |
+| | | `max_count` | `int` | `None` |
+| `expression` | `ExpressionGate` | `sql` | `str` | *required* |
+| | | `message` | `str` | `None` |
+
+`row_count_delta` and `row_count` need at least one of their optional bounds.
 
 `row_count_delta` is post-step only: loading a config with it in `pre_steps` fails. Its
 baseline is the target's row count taken after the scope's pre-steps and before its work
