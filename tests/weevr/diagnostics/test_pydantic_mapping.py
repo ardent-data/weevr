@@ -204,6 +204,56 @@ class TestRuleErrorPaths:
         ]
 
 
+class TestKeyNamedLikeATag:
+    """A key spelled like the entry's type or check is still told apart from the union's label."""
+
+    @pytest.mark.parametrize(
+        ("step", "expected"),
+        [
+            (
+                {"type": "quality_gate", "check": "expression", "expression": "1 = 1"},
+                {("C101", "/sql"), ("C110", "/expression")},
+            ),
+            (
+                {"type": "quality_gate", "check": "table_exists", "table_exists": "x"},
+                {("C101", "/source"), ("C110", "/table_exists")},
+            ),
+            (
+                {
+                    "type": "quality_gate",
+                    "check": "row_count",
+                    "row_count": 5,
+                    "target": 3,
+                    "min_count": 1,
+                },
+                {("C102", "/target"), ("C110", "/row_count")},
+            ),
+            ({"type": "quality_gate", "quality_gate": 1}, {("C101", "/check")}),
+            ({"type": "log_message", "log_message": "hi"}, {("C101", "/message")}),
+        ],
+    )
+    @pytest.mark.parametrize("phase", ["pre_steps", "post_steps"])
+    def test_hook_step(
+        self, phase: str, step: dict[str, Any], expected: set[tuple[str, str]]
+    ) -> None:
+        found = _diagnostics(Thread, _thread(**{phase: [step]}))
+        assert {(d.code, d.resolved_path) for d in found} == {
+            (code, f"/{phase}/0{path}") for code, path in expected
+        }
+
+    def test_telemetry_sink(self) -> None:
+        sinks = {"run": {"type": "file", "file": "x", "level": "loud"}}
+        found = _diagnostics(Thread, _thread(telemetry={"sinks": sinks}))
+        assert {(d.code, d.resolved_path) for d in found} == {
+            ("C110", "/telemetry/sinks/run/file"),
+            ("C103", "/telemetry/sinks/run/level"),
+        }
+
+    def test_pipeline_step(self) -> None:
+        diag = _one(Thread, _thread(steps=[{"filter": {"filter": "a = 1"}}]))
+        assert (diag.code, diag.resolved_path) == ("C101", "/steps/0/filter/expr")
+
+
 def _discriminator(error: ValidationError) -> str:
     """The discriminator pydantic names in its first error."""
     return str((error.errors()[0].get("ctx") or {})["discriminator"])

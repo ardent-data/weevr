@@ -40,6 +40,13 @@ _CONSTRAINTS = frozenset(
     }
 )
 _VALIDATOR_PREFIXES = ("Value error, ", "Assertion failed, ")
+_TAG_FIELDS: dict[str | int, tuple[str, ...]] = {
+    "pre_steps": ("type", "check"),
+    "post_steps": ("type", "check"),
+    "sinks": ("type",),
+}
+"""Blocks of tagged entries, and the fields whose values become union labels, in order."""
+
 _TAG_ERRORS = frozenset({"union_tag_invalid", "union_tag_not_found"})
 _QUOTED = re.compile(r"'((?:[^'\\]|\\.)*)'")
 
@@ -92,11 +99,17 @@ def _locate(details: ErrorDetails, data: Any) -> _Located:
     labels: list[str] = []
     node = data
     loc = details["loc"]
+    tags: list[str] = []
     for index, segment in enumerate(loc):
+        if tags and segment == tags[0]:
+            labels.append(tags.pop(0))
+            continue
+        tags = []
         child = child_of(node, segment)
         if child is not ABSENT:
             path.append(segment)
             node = child
+            tags = _entry_tags(path, node)
         elif details["type"] == "missing" and index == len(loc) - 1 and isinstance(node, dict):
             path.append(segment)  # a key the input lacks
             node = None
@@ -106,6 +119,24 @@ def _locate(details: ErrorDetails, data: Any) -> _Located:
     if field is not None:
         path.append(field)
     return _Located(details, tuple(path), tuple(labels))
+
+
+def _entry_tags(path: list[str | int], entry: Any) -> list[str]:
+    """The union labels pydantic puts right after a tagged entry's index or name.
+
+    They are spelled like the entry's own values, so a key of the same name
+    (``check: expression`` with a stray ``expression:``) would otherwise be
+    taken for the label, or the label for the key.
+    """
+    if len(path) < 2 or not isinstance(entry, dict):
+        return []
+    container = path[-2]
+    # Sinks are entries of a mapping; steps are entries of a list.
+    if container != "sinks" and not isinstance(path[-1], int):
+        return []
+    if container == "steps":
+        return [str(key) for key in entry][:1]
+    return [str(entry[field]) for field in _TAG_FIELDS.get(container, ()) if field in entry]
 
 
 def _discriminator_field(details: ErrorDetails) -> str | None:

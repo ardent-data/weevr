@@ -206,6 +206,17 @@ class TestForeignFields:
         assert [d.code for d in diagnostics] == ["C403", "C404"]
         assert diagnostics[0].expected == ("min_count", "max_count")
 
+    def test_errors_with_context_survive_beside_it(self) -> None:
+        gate = _gate("table_exists", source="", on_failure="stop", max_delta=1)
+        found = {(d.code, d.resolved_path): d for d in _problems(gate)}
+        assert set(found) == {
+            ("C105", "/post_steps/0/source"),
+            ("C103", "/post_steps/0/on_failure"),
+            ("C404", "/post_steps/0"),
+        }
+        assert found["C103", "/post_steps/0/on_failure"].expected == ("abort", "warn")
+        assert "1" in found["C105", "/post_steps/0/source"].message
+
     def test_a_constructor_rejects_it_too(self) -> None:
         with pytest.raises(ValidationError) as exc_info:
             TableExistsGate(
