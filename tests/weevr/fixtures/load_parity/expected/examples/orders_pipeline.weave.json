@@ -42,7 +42,7 @@
         "min_count": 1,
         "name": "check_min_rows",
         "on_failure": "warn",
-        "severity": null,
+        "severity": "error",
         "target": "curated.fact_orders",
         "type": "quality_gate"
       },
