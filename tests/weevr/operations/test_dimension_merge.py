@@ -953,7 +953,7 @@ class TestNoMatchSourceStandard:
         path = tmp_delta_path("dim_nms_delete")
         dim = _make_dim()
         builder = DimensionMergeBuilder(
-            dim, write_overrides=_write_overrides(on_no_match_source="delete")
+            dim, write_overrides=_write_overrides(on_no_match_source="hard_delete")
         )
 
         rows = [
@@ -1014,7 +1014,7 @@ class TestNoMatchSourceStandard:
             ],
         )
         builder = DimensionMergeBuilder(
-            dim, write_overrides=_write_overrides(on_no_match_source="delete")
+            dim, write_overrides=_write_overrides(on_no_match_source="hard_delete")
         )
 
         rows = [{"customer_id": "C1", "name": "Alice"}]
@@ -1093,7 +1093,7 @@ class TestNoMatchSourceVersioned:
         path = tmp_delta_path("dim_nms_v_delete")
         dim = self._dim()
         builder = DimensionMergeBuilder(
-            dim, write_overrides=_write_overrides(on_no_match_source="delete")
+            dim, write_overrides=_write_overrides(on_no_match_source="hard_delete")
         )
         self._seed_history(spark, path, dim, builder)
 
@@ -1163,7 +1163,7 @@ class TestNoMatchSourceVersioned:
             ],
         )
         builder = DimensionMergeBuilder(
-            dim, write_overrides=_write_overrides(on_no_match_source="delete")
+            dim, write_overrides=_write_overrides(on_no_match_source="hard_delete")
         )
         self._seed_history(spark, path, dim, builder)
 
@@ -1572,7 +1572,7 @@ class TestReappearAfterDelete:
     """A versioned entity hard-deleted for leaving the source gets a new version on return."""
 
     SCHEMA = "customer_id string, name string"
-    DELETE = _write_overrides(on_no_match_source="delete")
+    DELETE = _write_overrides(on_no_match_source="hard_delete")
 
     def _run(self, spark, path, dim, batches):  # type: ignore[no-untyped-def]
         results = []
@@ -1970,7 +1970,7 @@ class TestNoneSurrogateKey:
         path = tmp_delta_path("dim_none_sk")
         dim = self._dim()
         builder = DimensionMergeBuilder(
-            dim, write_overrides=_write_overrides(on_no_match_source="delete")
+            dim, write_overrides=_write_overrides(on_no_match_source="hard_delete")
         )
         first = [
             {"customer_id": "C1", "customer_key": 101, "name": "Alice"},
@@ -2033,7 +2033,7 @@ class TestSystemMemberGuardWithNullKeys:
             }
         )
         builder = DimensionMergeBuilder(
-            dim, write_overrides=_write_overrides(on_no_match_source="delete")
+            dim, write_overrides=_write_overrides(on_no_match_source="hard_delete")
         )
         schema = "customer_id STRING, legacy_code STRING, region STRING, name STRING"
         first = spark.createDataFrame(

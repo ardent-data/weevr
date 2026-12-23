@@ -414,8 +414,8 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _config(
         "C488",
         "merge-delete-partial-load",
-        "A thread sets write.on_no_match_source to delete or soft_delete but does not load in "
-        "full, so each run would remove every target row outside its batch.",
+        "A thread sets write.on_no_match_source to hard_delete or soft_delete but does not "
+        "load in full, so each run would remove every target row outside its batch.",
     ),
     _config_warning(
         "C490",

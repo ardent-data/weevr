@@ -24,7 +24,7 @@ De-duplicate the batch on the match keys first, for example with a source
 
 `merge.delete-needs-a-full-batch`
 
-`on_no_match_source: delete` or `soft_delete` acts on every target row missing
+`on_no_match_source: hard_delete` or `soft_delete` acts on every target row missing
 from the batch, so it is only allowed with `load.mode: full` (or no `load`
 block). A thread that combines it with an incremental or CDC load fails when
 its config loads, with [C488](diagnostics.md#c488), before any data is read.
@@ -168,7 +168,7 @@ row with `_is_current` true.
 
 With `track_history: true`, later versions and deletes leave the key's closed
 rows in place: a new version closes only the current row, and
-`on_no_match_source: delete` removes only current rows.
+`on_no_match_source: hard_delete` removes only current rows.
 
 ### A change to or from null is a change {#scd2-null-change-is-a-change}
 

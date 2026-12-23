@@ -368,7 +368,7 @@ write:
   soft_delete_value: true  # default; boolean
 ```
 
-On versioned dimensions (`track_history: true`), `delete` and `soft_delete`
+On versioned dimensions (`track_history: true`), `hard_delete` and `soft_delete`
 apply to the **current row only**. Closed history rows are never deleted and
 never re-stamped — an entity that disappears from the source keeps its full
 version history; only its current row is removed or flagged. Seeded system
@@ -382,7 +382,7 @@ that is unset). The source doesn't need to carry the column.
 
 An entity that comes back after it left the source is current again:
 
-- On a versioned dimension, it gets a new current version. After `delete`,
+- On a versioned dimension, it gets a new current version. After `hard_delete`,
   the new version follows its closed history; after `soft_delete`, the
   flagged row is closed at that run's time and the new version is active.
 - On a standard dimension, a deleted entity is inserted again and a

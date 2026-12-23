@@ -56,7 +56,7 @@ class TestAutoModeNewTarget:
     def test_auto_new_with_drop_removes_column(self, source_df, spark: SparkSession) -> None:
         target = Target(
             path="/nonexistent/target",
-            columns={"status": ColumnMapping(drop=True)},
+            columns={"status": ColumnMapping(discard=True)},
         )
         result = apply_target_mapping(source_df, target, spark)
         assert "status" not in result.columns
@@ -217,7 +217,7 @@ class TestExplicitMode:
             columns={
                 "id": ColumnMapping(),
                 "name": ColumnMapping(),
-                "amount": ColumnMapping(drop=True),
+                "amount": ColumnMapping(discard=True),
             },
         )
         result = apply_target_mapping(source_df, target, spark)
@@ -418,7 +418,7 @@ class TestWriteTargetMerge:
             mode="merge",
             match_keys=["id"],
             on_match="update",
-            on_no_match_source="delete",
+            on_no_match_source="hard_delete",
         )
         write_target(spark, incoming, target, write_config, path)
         result = spark.read.format("delta").load(path)

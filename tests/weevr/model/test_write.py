@@ -67,7 +67,7 @@ class TestWriteConfig:
             mode="merge",
             match_keys=["id", "date"],
             on_match="ignore",
-            on_no_match_source="delete",
+            on_no_match_source="hard_delete",
         )
         assert WriteConfig.model_validate(w.model_dump()) == w
 

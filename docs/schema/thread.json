@@ -607,7 +607,7 @@
       "type": "object"
     },
     "ColumnMapping": {
-      "description": "Mapping specification for a single target column.\n\nCross-field validation:\n- ``expr`` and ``drop=True`` are mutually exclusive.",
+      "description": "Mapping specification for a single target column.\n\nCross-field validation:\n- ``expr`` and ``discard=True`` are mutually exclusive.",
       "properties": {
         "expr": {
           "anyOf": [
@@ -640,10 +640,10 @@
           "description": "Default value when the source column is null.",
           "title": "Default"
         },
-        "drop": {
+        "discard": {
           "default": false,
-          "description": "When True, exclude this column from the output.",
-          "title": "Drop",
+          "description": "When True, leave this column out of what is loaded into the target.",
+          "title": "Discard",
           "type": "boolean"
         }
       },
@@ -5303,9 +5303,9 @@
         },
         "on_no_match_source": {
           "default": "ignore",
-          "description": "Action for target rows with no source match in merge mode. 'soft_delete' requires soft_delete_column.",
+          "description": "Action for target rows with no source match in merge mode. 'hard_delete' removes them; 'soft_delete' keeps them and flags them as deleted. 'soft_delete' requires soft_delete_column.",
           "enum": [
-            "delete",
+            "hard_delete",
             "soft_delete",
             "ignore"
           ],

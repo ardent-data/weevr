@@ -20,6 +20,7 @@ from weevr.model.pipeline import (
     StringOpsParams,
 )
 from weevr.model.validation import Assertion, ValidationRule
+from weevr.model.write import WriteConfig
 
 _COLUMN_OP = {"columns": ["a"], "expr": "trim({col})"}
 
@@ -40,6 +41,7 @@ RETIRED_OPTIONS: list[tuple[Any, dict[str, Any], str, str]] = [
     (MapParams, {"column": "a", "values": {"x": "y"}}, "on_unmapped", "validate"),
     (ResolveParams, {}, "on_duplicate", "error"),
     (ResolveBatchItem, {"name": "a", "lookup": "b"}, "on_duplicate", "error"),
+    (WriteConfig, {"mode": "merge", "match_keys": ["id"]}, "on_no_match_source", "delete"),
     (ValidationRule, {"name": "r", "expr": "x > 0"}, "severity", "fatal"),
     (Assertion, {"type": "row_count"}, "severity", "fatal"),
 ]

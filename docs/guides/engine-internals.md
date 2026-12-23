@@ -284,8 +284,8 @@ write -> finalize
 7. Evaluate validation rules; quarantine or abort on failures
 8. Apply column and table naming normalization, including
    reserved word protection (if configured). Seven strategies
-   are available: `quote`, `prefix`, `suffix`, `error`,
-   `rename`, `revert`, and `drop`. See
+   are available: `quote`, `prefix`, `suffix`, `abort`,
+   `rename`, `revert`, and `discard`. See
    [configuration keys](../reference/configuration-keys.md#reservedwordconfig)
    for details.
 9. Compute business keys and change detection hashes. For a dimension

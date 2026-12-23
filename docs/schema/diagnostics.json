@@ -678,7 +678,7 @@
       "severity": "error",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A thread sets write.on_no_match_source to delete or soft_delete but does not load in full, so each run would remove every target row outside its batch.",
+      "summary": "A thread sets write.on_no_match_source to hard_delete or soft_delete but does not load in full, so each run would remove every target row outside its batch.",
       "docs_anchor": "c488"
     },
     {

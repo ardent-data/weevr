@@ -16,7 +16,7 @@ class TestColumnMapping:
         assert cm.expr is None
         assert cm.type is None
         assert cm.default is None
-        assert cm.drop is False
+        assert cm.discard is False
 
     def test_with_expr(self):
         """ColumnMapping with a SparkExpr."""
@@ -34,14 +34,14 @@ class TestColumnMapping:
         assert cm.default == 0
 
     def test_drop_flag(self):
-        """ColumnMapping with drop=True."""
-        cm = ColumnMapping(drop=True)
-        assert cm.drop is True
+        """ColumnMapping with discard=True."""
+        cm = ColumnMapping(discard=True)
+        assert cm.discard is True
 
     def test_expr_and_drop_raises(self):
-        """expr and drop=True together raise ValidationError."""
+        """expr and discard=True together raise ValidationError."""
         with pytest.raises(ValidationError, match="mutually exclusive"):
-            ColumnMapping(expr=SparkExpr("col + 1"), drop=True)
+            ColumnMapping(expr=SparkExpr("col + 1"), discard=True)
 
     def test_frozen(self):
         """ColumnMapping is immutable."""

@@ -1634,7 +1634,7 @@ class TestLoadConfigCdcRules:
 class TestLoadConfigMergeDeleteLoadRule:
     """Merge deletes on a partial load fail at load, also through a cascaded write."""
 
-    WRITE = {"mode": "merge", "match_keys": ["id"], "on_no_match_source": "delete"}
+    WRITE = {"mode": "merge", "match_keys": ["id"], "on_no_match_source": "hard_delete"}
     INCREMENTAL = {"mode": "incremental_parameter"}
 
     @staticmethod

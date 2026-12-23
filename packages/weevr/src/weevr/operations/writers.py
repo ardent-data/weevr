@@ -73,7 +73,7 @@ def apply_target_mapping(
     # Apply column-level transformations and collect drop markers.
     if target.columns:
         for col_name, mapping in target.columns.items():
-            if mapping.drop:
+            if mapping.discard:
                 cols_to_drop.add(col_name)
                 continue
 
@@ -364,7 +364,7 @@ def _execute_merge(
             set={write_config.soft_delete_column: F.lit(write_config.soft_delete_value)}
         )
         has_when_clause = True
-    if write_config.on_no_match_source == "delete":
+    if write_config.on_no_match_source == "hard_delete":
         merger = merger.whenNotMatchedBySourceDelete()
         has_when_clause = True
     # on_no_match_source == "ignore": no delete clause → unmatched target rows kept

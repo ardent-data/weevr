@@ -236,7 +236,7 @@ each match outcome is independently configurable
 |---|---|---|
 | `on_match` | `update`, `ignore` | `update` |
 | `on_no_match_target` | `insert`, `ignore` | `insert` |
-| `on_no_match_source` | `delete`, `soft_delete`, `ignore` | `ignore` |
+| `on_no_match_source` | `hard_delete`, `soft_delete`, `ignore` | `ignore` |
 
 For soft deletes, specify the marker column and value:
 
@@ -256,7 +256,7 @@ active rows keep whatever value the source supplied (often `null`),
 which is the right choice if downstream queries treat `null` as "not
 deleted".
 
-`delete` and `soft_delete` act on every target row that isn't in the
+`hard_delete` and `soft_delete` act on every target row that isn't in the
 run's batch, so they need a batch that is the whole source:
 `load.mode: full` (or no `load` block). With an incremental or CDC load,
 the batch holds only the changes, and every other row would be deleted

@@ -799,7 +799,7 @@ def _apply_not_matched_by_source(
             )
         )
 
-    if write_config.on_no_match_source == "delete":
+    if write_config.on_no_match_source == "hard_delete":
         condition = " AND ".join(conditions) if conditions else None
         merger = merger.whenNotMatchedBySourceDelete(condition=condition)
     elif write_config.on_no_match_source == "soft_delete":

@@ -964,10 +964,10 @@ instead of a path.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `expr` | `SparkExpr` | no | `null` | Spark SQL expression for the column value. Mutually exclusive with `drop`. |
+| `expr` | `SparkExpr` | no | `null` | Spark SQL expression for the column value. Mutually exclusive with `discard`. |
 | `type` | `string` | no | `null` | Target data type (cast applied on write) |
 | `default` | `any` | no | `null` | Default value when the source column is null |
-| `drop` | `bool` | no | `false` | Drop this column from output. Mutually exclusive with `expr`. |
+| `discard` | `bool` | no | `false` | Leave this column out of what is loaded into the target. Mutually exclusive with `expr`. |
 
 ### target.naming (NamingConfig)
 
@@ -992,7 +992,7 @@ target:
     total_amount:
       type: "decimal(18,2)"
     _internal_flag:
-      drop: true
+      discard: true
   naming:
     columns: snake_case
 ```
@@ -1057,7 +1057,7 @@ unless it sets `name`; `columns` defaults to `business_key`.
     forbidden — the engine derives these from the dimension
     block, and setting one on the thread fails the config load.
     `write.on_no_match_source` and `write.on_no_match_target`
-    remain available as overrides (`delete` and `soft_delete`
+    remain available as overrides (`hard_delete` and `soft_delete`
     need `load.mode: full`). A dimension target can't be
     combined with `load.mode: cdc`.
 
@@ -1132,7 +1132,7 @@ Controls how data is written to the target.
 | `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. Each batch must hold each key once, or the run fails before the write. |
 | `on_match` | `string` | no | `"update"` | Merge behavior when a match is found: `"update"` or `"ignore"` |
 | `on_no_match_target` | `string` | no | `"insert"` | Merge behavior for new source rows: `"insert"` or `"ignore"` |
-| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"delete"`, `"soft_delete"`, `"ignore"`. `"delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. |
+| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"hard_delete"`, `"soft_delete"`, `"ignore"`. `"hard_delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. |
 | `soft_delete_column` | `string` | no | `null` | Column to flag soft deletes. Required when `on_no_match_source` is `"soft_delete"`. |
 | `soft_delete_value` | `bool` | no | `true` | Value written to the soft delete column when a row is soft-deleted. |
 | `soft_delete_active_value` | `bool` | no | `null` | Value written to the soft delete column for active rows (matched updates and new inserts). When omitted, those rows receive `null`. |

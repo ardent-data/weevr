@@ -456,8 +456,8 @@ A thread with a dimension target sets a keys field that belongs in the dimension
 
 `merge-delete-partial-load` · error · stable
 
-A thread sets write.on_no_match_source to delete or soft_delete but does not load in full, so each
-run would remove every target row outside its batch.
+A thread sets write.on_no_match_source to hard_delete or soft_delete but does not load in full, so
+each run would remove every target row outside its batch.
 
 ### C490
 
