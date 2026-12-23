@@ -73,5 +73,5 @@ def apply_concat(df: DataFrame, params: ConcatParams) -> StepResult:
         expr = F.trim(expr)
     expr = F.when(expr.isNull() | (expr == F.lit("")), F.lit(None).cast("string")).otherwise(expr)
 
-    result = df.withColumn(params.target, expr)
+    result = df.withColumn(params.output_column, expr)
     return StepResult(result)

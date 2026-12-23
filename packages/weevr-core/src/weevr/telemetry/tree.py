@@ -59,7 +59,7 @@ type NodeDiagnostic = Annotated[
 
 _LABEL_FIELDS = (
     "name",
-    "target",
+    "output_column",
     "column",
     "source",
     "sources",

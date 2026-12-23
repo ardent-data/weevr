@@ -5,12 +5,20 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from weevr.diagnostics.pydantic import from_validation_error
 from weevr.model.column_set import ColumnSet, ReservedWordConfig
 from weevr.model.naming import NamingConfig
-from weevr.model.pipeline import DateOpsParams, ResolveBatchItem, ResolveParams, StringOpsParams
+from weevr.model.pipeline import (
+    DateOpsParams,
+    FormatSpec,
+    MapParams,
+    ResolveBatchItem,
+    ResolveParams,
+    StringOpsParams,
+)
 from weevr.model.validation import Assertion, ValidationRule
 
 _COLUMN_OP = {"columns": ["a"], "expr": "trim({col})"}
@@ -27,6 +35,9 @@ RETIRED_OPTIONS: list[tuple[Any, dict[str, Any], str, str]] = [
     (ReservedWordConfig, {"strategy": "rename", "rename_map": {"a": "b"}}, "fallback", "drop"),
     (StringOpsParams, _COLUMN_OP, "on_empty", "error"),
     (DateOpsParams, _COLUMN_OP, "on_empty", "error"),
+    (FormatSpec, {"pattern": "{1:3}"}, "on_short", "null"),
+    (MapParams, {"column": "a", "values": {"x": "y"}}, "on_unmapped", "null"),
+    (MapParams, {"column": "a", "values": {"x": "y"}}, "on_unmapped", "validate"),
     (ResolveParams, {}, "on_duplicate", "error"),
     (ResolveBatchItem, {"name": "a", "lookup": "b"}, "on_duplicate", "error"),
     (ValidationRule, {"name": "r", "expr": "x > 0"}, "severity", "fatal"),
@@ -44,3 +55,20 @@ def test_retired_option_values_are_rejected(
     data = {**fields, option: value}
     found = from_validation_error(caught.value, data)
     assert ("C103", f"/{option}") in [(d.code, d.pointer or d.resolved_path) for d in found]
+
+
+@pytest.mark.parametrize(
+    ("model", "text", "option", "value"),
+    [
+        (
+            MapParams,
+            "{column: a, values: {x: y}, on_unmapped: set_null}",
+            "on_unmapped",
+            "set_null",
+        ),
+        (FormatSpec, "{pattern: '{1:3}', on_short: set_null}", "on_short", "set_null"),
+    ],
+)
+def test_no_option_needs_quotes_in_yaml(model: Any, text: str, option: str, value: str) -> None:
+    """An option spelled ``null`` would be read as no value."""
+    assert getattr(model.model_validate(yaml.safe_load(text)), option) == value

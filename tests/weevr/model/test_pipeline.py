@@ -859,13 +859,15 @@ class TestConcatParamsValidation:
         from weevr.model.pipeline import ConcatParams
 
         with pytest.raises(ValidationError, match="null_literal"):
-            ConcatParams(target="out", columns=["a", "b"], null_mode="literal", null_literal="")
+            ConcatParams(
+                output_column="out", columns=["a", "b"], null_mode="literal", null_literal=""
+            )
 
     def test_null_literal_with_skip_mode_ok(self):
         """Empty null_literal with skip mode is fine (not used)."""
         from weevr.model.pipeline import ConcatParams
 
-        p = ConcatParams(target="out", columns=["a", "b"], null_mode="skip", null_literal="")
+        p = ConcatParams(output_column="out", columns=["a", "b"], null_mode="skip", null_literal="")
         assert p.null_literal == ""
 
 

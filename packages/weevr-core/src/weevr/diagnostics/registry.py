@@ -713,6 +713,11 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A column a key needs (a business key, or a generated key's input or existing column) "
         "is absent at the key step; the missing columns are in `expected`.",
     ),
+    _platform_warning(
+        "E126",
+        "unmapped-values",
+        "A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

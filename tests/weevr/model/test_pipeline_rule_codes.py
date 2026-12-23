@@ -44,11 +44,15 @@ CASES: list[tuple[str, str, dict[str, Any]]] = [
     ("C401", "fill_null", {"columns": {}}),
     ("C401", "coalesce", {"columns": {}}),
     ("C401", "coalesce", {"columns": {"c": []}}),
-    ("C401", "concat", {"target": "t", "columns": []}),
+    ("C401", "concat", {"output_column": "t", "columns": []}),
     ("C401", "map", {"column": "c", "values": {}}),
     ("C401", "format", {"c": {"pattern": ""}}),
     ("C401", "resolve", {"batch": []}),
-    ("C402", "map", {"column": "c", "values": {"a": "b"}, "default": "x", "unmapped": "null"}),
+    (
+        "C402",
+        "map",
+        {"column": "c", "values": {"a": "b"}, "default": "x", "on_unmapped": "set_null"},
+    ),
     ("C402", "format", {"c": {"pattern": "x", "number": "0"}}),
     (
         "C402",
@@ -68,7 +72,7 @@ CASES: list[tuple[str, str, dict[str, Any]]] = [
     (
         "C403",
         "concat",
-        {"target": "t", "columns": ["a"], "null_mode": "literal", "null_literal": ""},
+        {"output_column": "t", "columns": ["a"], "null_mode": "literal", "null_literal": ""},
     ),
     ("C403", "format", {"c": {}}),
     ("C403", "resolve", {k: v for k, v in RESOLVE_OK.items() if k != "pk"}),

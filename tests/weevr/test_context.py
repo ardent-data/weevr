@@ -2673,7 +2673,7 @@ class TestPreviewStepStats:
         monkeypatch: pytest.MonkeyPatch,
         step_rows: bool,
     ) -> None:
-        # Uses a validate-mode map step: preview does not materialize
+        # Uses a warning map step: preview does not materialize
         # lookups (pre-existing limitation), so resolve steps cannot run
         # there — map stats exercise the same harvest path.
         src = str(tmp_path / "src_pstats")
@@ -2698,7 +2698,7 @@ steps:
       column: code
       values:
         A: alpha
-      unmapped: validate
+      on_unmapped: warn
 target:
   path: "{tgt}"
 write:
@@ -2720,6 +2720,7 @@ telemetry:
         # Sample-scoped: the count reflects the 10-row sample, not the
         # 40-row source (which holds 20 unmapped rows)
         assert 0 < stats["code"]["unmapped_count"] <= 10
+        assert [d.code for d in result.diagnostics if d.step_type == "map"] == ["E126"]
         if step_rows:
             # Sample-scoped too: at most the 10 sampled rows
             assert steps[0].rows_in is not None and 0 < steps[0].rows_in <= 10
@@ -2775,7 +2776,7 @@ steps:
       column: code
       values:
         A: alpha
-      unmapped: validate
+      on_unmapped: warn
 target:
   path: "{tgt}"
 write:

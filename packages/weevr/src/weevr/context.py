@@ -1977,6 +1977,7 @@ class Context:
             ObservationReader,
             timeout_diagnostic,
         )
+        from weevr.operations.pipeline.value_mapping import unmapped_value_warnings
         from weevr.operations.readers import read_sources
         from weevr.operations.validation import validate_dataframe
         from weevr.operations.writers import apply_target_mapping
@@ -2095,6 +2096,7 @@ class Context:
                         steps = obs_registry.harvest_steps(reader)
                         if steps:
                             meta["steps"] = steps
+                        run_problems.extend(unmapped_value_warnings(steps, thread_name))
                     except Exception as exc:
                         run_problems.append(
                             diagnostic(

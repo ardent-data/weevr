@@ -1981,7 +1981,7 @@ class TestCteObservationScoping:
             [{"id": 1, "code": "A"}, {"id": 2, "code": "X"}, {"id": 3, "code": "A"}]
         )
         sources_map = {"orders": orders}
-        map_step = {"map": {"column": "code", "values": {"A": "alpha"}, "unmapped": "validate"}}
+        map_step = {"map": {"column": "code", "values": {"A": "alpha"}, "on_unmapped": "warn"}}
 
         thread = Thread.model_validate(
             {

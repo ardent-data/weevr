@@ -40,7 +40,7 @@ _MAP_STEPS: list[Step] = [
     *_STEPS,
     DeriveStep.model_validate({"derive": {"columns": {"code": "'A'"}}}),
     MapStep.model_validate(
-        {"map": {"column": "code", "values": {"A": "alpha"}, "unmapped": "validate"}}
+        {"map": {"column": "code", "values": {"A": "alpha"}, "on_unmapped": "warn"}}
     ),
 ]
 
@@ -135,6 +135,59 @@ class TestThreadSteps:
         assert bare.telemetry.steps[0].rows_out is None  # type: ignore[union-attr]
         assert with_steps.jobs > 0  # the counter sees the run's jobs
         assert with_steps.jobs == without_steps.jobs
+
+
+def _mapped(spark: SparkSession, codes: list[str | None], path: str, target: str) -> Thread:
+    """A thread whose first step maps ``code``, listing only ``A``, under ``on_unmapped: warn``."""
+    rows = [{"id": i, "code": code} for i, code in enumerate(codes)]
+    spark.createDataFrame(rows, "id INT, code STRING").write.format("delta").save(path)
+    step = {"map": {"column": "code", "values": {"A": "alpha"}, "on_unmapped": "warn"}}
+    return _thread(path, target, steps=[MapStep.model_validate(step)])
+
+
+class TestUnmappedWarning:
+    """``on_unmapped: warn`` keeps the values and reports how many there were."""
+
+    def test_unmapped_values_are_kept_and_reported_once(
+        self, spark: SparkSession, tmp_delta_path: Any
+    ) -> None:
+        target = tmp_delta_path("kept")
+        thread = _mapped(spark, ["A", "X", "Y", None], tmp_delta_path("src"), target)
+        result = execute_thread(spark, thread)
+
+        [found] = [d for d in result.telemetry.diagnostics if d.code == "E126"]  # type: ignore[union-attr]
+        assert (found.severity.value, found.step_index, found.step_type) == ("warning", 0, "map")
+        assert "2 values" in found.message and "'code'" in found.message
+        assert found.node == (thread.qualified_key or thread.name)
+        written = {r["code"] for r in spark.read.format("delta").load(target).collect()}
+        assert written == {"alpha", "X", "Y", None}
+
+    def test_no_warning_when_every_value_is_mapped(
+        self, spark: SparkSession, tmp_delta_path: Any
+    ) -> None:
+        thread = _mapped(spark, ["A", None], tmp_delta_path("src"), tmp_delta_path("out"))
+        result = execute_thread(spark, thread)
+        assert [d.code for d in result.telemetry.diagnostics] == []  # type: ignore[union-attr]
+
+    def test_the_warning_starts_no_spark_job(
+        self,
+        spark: SparkSession,
+        tmp_delta_path: Any,
+        job_counter: Any,
+    ) -> None:
+        source = tmp_delta_path("src")
+        thread = _mapped(spark, ["A", "X"], source, tmp_delta_path("warm"))
+        execute_thread(spark, thread)
+        jobs = []
+        for on_unmapped in ("warn", "keep"):
+            step = {"map": {"column": "code", "values": {"A": "alpha"}, "on_unmapped": on_unmapped}}
+            again = _thread(
+                source, tmp_delta_path(on_unmapped), steps=[MapStep.model_validate(step)]
+            )
+            with job_counter() as counted:
+                execute_thread(spark, again)
+            jobs.append(counted.jobs)
+        assert jobs[0] == jobs[1] > 0
 
 
 class TestStepRowsOffByDefault:

@@ -55,8 +55,8 @@ def _build_pattern_expr(col: Column, pattern: str, on_short: str) -> Column:
     # NULL source → NULL output always applies
     expr = F.when(col.isNull(), F.lit(None).cast("string")).otherwise(expr)
 
-    # on_short=null: guard against strings shorter than required
-    if on_short == "null" and max_pos > 0:
+    # on_short=set_null: guard against strings shorter than required
+    if on_short == "set_null" and max_pos > 0:
         expr = F.when(
             col.isNotNull() & (F.length(col) >= F.lit(max_pos)),
             expr,

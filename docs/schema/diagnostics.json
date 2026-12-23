@@ -982,6 +982,16 @@
       "docs_anchor": "e125"
     },
     {
+      "code": "E126",
+      "name": "unmapped-values",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.",
+      "docs_anchor": "e126"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

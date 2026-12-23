@@ -1222,7 +1222,7 @@ class TestBroadcastPolicy:
 
 
 class TestObservedMapAndFallbackStats:
-    """Map validate-mode and missing-lookup fallback stats go lazy."""
+    """Map warn-mode and missing-lookup fallback stats go lazy."""
 
     def test_map_unmapped_count_parity(self, spark: SparkSession, spark_action_counter) -> None:
         from weevr.model.pipeline import MapParams
@@ -1230,7 +1230,7 @@ class TestObservedMapAndFallbackStats:
         from weevr.operations.pipeline.value_mapping import apply_map
 
         df = spark.createDataFrame([("A",), ("B",), ("Z",), (None,)], _fact_schema("code"))
-        params = MapParams(column="code", values={"A": "1", "B": "2"}, unmapped="validate")
+        params = MapParams(column="code", values={"A": "1", "B": "2"}, on_unmapped="warn")
 
         eager = apply_map(df, params)
         assert eager.metadata["unmapped_count"] == 1  # Z; nulls excluded

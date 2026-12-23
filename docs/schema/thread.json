@@ -826,8 +826,8 @@
     "ConcatParams": {
       "description": "Parameters for the concat step.\n\nConcatenates multiple columns into a single string column with\nconfigurable null handling, separator, and trimming.",
       "properties": {
-        "target": {
-          "title": "Target",
+        "output_column": {
+          "title": "Output Column",
           "type": "string"
         },
         "columns": {
@@ -869,7 +869,7 @@
         }
       },
       "required": [
-        "target",
+        "output_column",
         "columns"
       ],
       "title": "ConcatParams",
@@ -1968,9 +1968,9 @@
           "title": "Date"
         },
         "on_short": {
-          "default": "null",
+          "default": "set_null",
           "enum": [
-            "null",
+            "set_null",
             "partial"
           ],
           "title": "On Short",
@@ -2604,7 +2604,7 @@
           "title": "Column",
           "type": "string"
         },
-        "target": {
+        "output_column": {
           "anyOf": [
             {
               "type": "string"
@@ -2614,7 +2614,7 @@
             }
           ],
           "default": null,
-          "title": "Target"
+          "title": "Output Column"
         },
         "values": {
           "additionalProperties": true,
@@ -2625,18 +2625,18 @@
           "default": null,
           "title": "Default"
         },
-        "on_null": {
+        "null_value": {
           "default": null,
-          "title": "On Null"
+          "title": "Null Value"
         },
-        "unmapped": {
+        "on_unmapped": {
           "default": "keep",
           "enum": [
             "keep",
-            "null",
-            "validate"
+            "set_null",
+            "warn"
           ],
-          "title": "Unmapped",
+          "title": "On Unmapped",
           "type": "string"
         },
         "case_sensitive": {

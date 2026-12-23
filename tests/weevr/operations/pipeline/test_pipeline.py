@@ -194,7 +194,9 @@ class TestRunPipelineExtendedHandlers:
 
     def test_concat_step_dispatched(self, base_df) -> None:
         steps: list[Step] = [
-            ConcatStep(concat=ConcatParams(target="full", columns=["id", "name"], separator="-"))
+            ConcatStep(
+                concat=ConcatParams(output_column="full", columns=["id", "name"], separator="-")
+            )
         ]
         result = run_pipeline(base_df, steps, {})
         assert "full" in result.columns
@@ -232,7 +234,7 @@ class TestRunPipelineExtendedHandlers:
                 map=MapParams(
                     column="status",
                     values={"active": "A", "pending": "P"},
-                    unmapped="validate",
+                    on_unmapped="warn",
                 )
             )
         ]

@@ -686,7 +686,7 @@ Null handling, separator, and trimming are configurable.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `target` | `string` | yes | -- | Output column name |
+| `output_column` | `string` | yes | -- | Output column name |
 | `columns` | `list[string]` | yes | -- | Ordered source columns. Must not be empty. |
 | `separator` | `string` | no | `""` | String inserted between column values |
 | `null_mode` | `string` | no | `"skip"` | How nulls are handled: `"skip"`, `"empty"`, or `"literal"` |
@@ -699,7 +699,7 @@ When all input columns are null or blank, the result is `NULL`.
 
 ```yaml
 - concat:
-    target: full_address
+    output_column: full_address
     columns: [street, city, state, zip]
     separator: ", "
     null_mode: skip
@@ -713,20 +713,20 @@ Map discrete values in a column using a lookup dictionary.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `column` | `string` | yes | -- | Source column to map |
-| `target` | `string` | no | source column | Output column name |
+| `output_column` | `string` | no | source column | Output column name |
 | `values` | `dict[string, any]` | yes | -- | Value mapping dictionary. Must not be empty. |
-| `default` | `any` | no | `null` | Value for unmapped inputs. Mutually exclusive with `unmapped: null\|validate`. |
-| `on_null` | `any` | no | `null` | Value when source is null. Falls back to `default` if not set. |
-| `unmapped` | `string` | no | `"keep"` | Behavior for unmapped values: `"keep"`, `"null"`, or `"validate"` |
+| `default` | `any` | no | `null` | Value for unmapped inputs. Mutually exclusive with `on_unmapped: set_null` and `warn`. |
+| `null_value` | `any` | no | `null` | Value when source is null. Falls back to `default` if not set. |
+| `on_unmapped` | `string` | no | `"keep"` | What happens to a value the mapping doesn't list: `"keep"` leaves it as is, `"set_null"` replaces it with null, `"warn"` leaves it and reports how many there were ([`E126`](../diagnostics.md#e126)) |
 | `case_sensitive` | `boolean` | no | `true` | Whether value matching is case-sensitive |
 
-Null handling cascade: `on_null` (if set) then `default`
+Null handling cascade: `null_value` (if set) then `default`
 (if set) then null passthrough.
 
 ```yaml
 - map:
     column: status_code
-    target: status_label
+    output_column: status_label
     values:
       A: Active
       I: Inactive
@@ -748,7 +748,7 @@ Each key is a target column name with a format specification.
 | `pattern` | `string` | cond. | -- | String pattern with `{pos:len}` placeholders (1-indexed) |
 | `number` | `string` | cond. | -- | Java DecimalFormat pattern |
 | `date` | `string` | cond. | -- | Java SimpleDateFormat pattern |
-| `on_short` | `string` | no | `"null"` | Behavior when source is shorter than pattern: `"null"` or `"partial"` |
+| `on_short` | `string` | no | `"set_null"` | Behavior when source is shorter than pattern: `"set_null"` or `"partial"` |
 | `strict_types` | `boolean` | no | `false` | Reject type mismatches instead of auto-casting. For `number`, every numeric type is accepted (including `decimal`, `short`, `byte`) and formatted from its own value |
 
 Exactly one of `pattern`, `number`, or `date` must be set

@@ -16,7 +16,7 @@ class TestApplyConcat:
     def test_basic_concat(self, spark: SparkSession):
         """Three string columns joined with comma separator, no nulls."""
         df = spark.createDataFrame([("Alice", "Bob", "Carol")], ["a", "b", "c"])
-        params = ConcatParams(target="result", columns=["a", "b", "c"], separator=", ")
+        params = ConcatParams(output_column="result", columns=["a", "b", "c"], separator=", ")
         step_result = apply_concat(df, params)
         row = step_result.df.collect()[0]
         assert row["result"] == "Alice, Bob, Carol"
@@ -32,7 +32,7 @@ class TestApplyConcat:
         )
         df = spark.createDataFrame([("Alice", None, "Carol")], schema)
         params = ConcatParams(
-            target="result", columns=["a", "b", "c"], separator=", ", null_mode="skip"
+            output_column="result", columns=["a", "b", "c"], separator=", ", null_mode="skip"
         )
         step_result = apply_concat(df, params)
         row = step_result.df.collect()[0]
@@ -49,7 +49,7 @@ class TestApplyConcat:
         )
         df = spark.createDataFrame([("Alice", None, "Carol")], schema)
         params = ConcatParams(
-            target="result", columns=["a", "b", "c"], separator=", ", null_mode="empty"
+            output_column="result", columns=["a", "b", "c"], separator=", ", null_mode="empty"
         )
         step_result = apply_concat(df, params)
         row = step_result.df.collect()[0]
@@ -66,7 +66,7 @@ class TestApplyConcat:
         )
         df = spark.createDataFrame([("Alice", None, "Carol")], schema)
         params = ConcatParams(
-            target="result",
+            output_column="result",
             columns=["a", "b", "c"],
             separator=", ",
             null_mode="literal",
@@ -79,7 +79,9 @@ class TestApplyConcat:
     def test_trim_inputs(self, spark: SparkSession):
         """Columns with leading/trailing whitespace are trimmed before join."""
         df = spark.createDataFrame([("  Alice  ", "  Bob  ", "  Carol  ")], ["a", "b", "c"])
-        params = ConcatParams(target="result", columns=["a", "b", "c"], separator=", ", trim=True)
+        params = ConcatParams(
+            output_column="result", columns=["a", "b", "c"], separator=", ", trim=True
+        )
         step_result = apply_concat(df, params)
         row = step_result.df.collect()[0]
         assert row["result"] == "Alice, Bob, Carol"
@@ -94,7 +96,7 @@ class TestApplyConcat:
         )
         df = spark.createDataFrame([("Alice", None)], schema)
         params = ConcatParams(
-            target="result",
+            output_column="result",
             columns=["a", "b"],
             separator=", ",
             null_mode="skip",
@@ -115,7 +117,7 @@ class TestApplyConcat:
         )
         df = spark.createDataFrame([("Alice", "   ", "Carol")], schema)
         params = ConcatParams(
-            target="result",
+            output_column="result",
             columns=["a", "b", "c"],
             separator=", ",
             null_mode="skip",
@@ -136,7 +138,7 @@ class TestApplyConcat:
         )
         df = spark.createDataFrame([("Alice", None, "Carol")], schema)
         params = ConcatParams(
-            target="result",
+            output_column="result",
             columns=["a", "b", "c"],
             separator="-",
             null_mode="skip",
@@ -155,7 +157,9 @@ class TestApplyConcat:
             ]
         )
         df = spark.createDataFrame([(None, None)], schema)
-        params = ConcatParams(target="result", columns=["a", "b"], separator=", ", null_mode="skip")
+        params = ConcatParams(
+            output_column="result", columns=["a", "b"], separator=", ", null_mode="skip"
+        )
         step_result = apply_concat(df, params)
         row = step_result.df.collect()[0]
         assert row["result"] is None
@@ -163,7 +167,7 @@ class TestApplyConcat:
     def test_single_column(self, spark: SparkSession):
         """Single column passthrough with trim applied."""
         df = spark.createDataFrame([("  hello  ",)], ["a"])
-        params = ConcatParams(target="result", columns=["a"], separator="", trim=True)
+        params = ConcatParams(output_column="result", columns=["a"], separator="", trim=True)
         step_result = apply_concat(df, params)
         row = step_result.df.collect()[0]
         assert row["result"] == "hello"
@@ -177,7 +181,7 @@ class TestApplyConcat:
             ]
         )
         df = spark.createDataFrame([("Alice", 30)], schema)
-        params = ConcatParams(target="result", columns=["name", "age"], separator="-")
+        params = ConcatParams(output_column="result", columns=["name", "age"], separator="-")
         step_result = apply_concat(df, params)
         row = step_result.df.collect()[0]
         assert row["result"] == "Alice-30"
@@ -185,7 +189,7 @@ class TestApplyConcat:
     def test_default_separator_empty(self, spark: SparkSession):
         """No separator results in columns directly concatenated."""
         df = spark.createDataFrame([("foo", "bar", "baz")], ["a", "b", "c"])
-        params = ConcatParams(target="result", columns=["a", "b", "c"], separator="")
+        params = ConcatParams(output_column="result", columns=["a", "b", "c"], separator="")
         step_result = apply_concat(df, params)
         row = step_result.df.collect()[0]
         assert row["result"] == "foobarbaz"

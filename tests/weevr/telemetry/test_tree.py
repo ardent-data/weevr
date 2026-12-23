@@ -173,6 +173,11 @@ class TestStepRecord:
         assert "where" not in record.settings
         assert record.settings["lookup"] == "dim"
 
+    @pytest.mark.parametrize("step_type", ["map", "concat"])
+    def test_label_names_the_output_column(self, step_type: str) -> None:
+        settings = {"column": "code", "columns": ["a", "b"], "output_column": "label"}
+        assert _step_label(step_type, settings) == "label"
+
     def test_label_names_list_of_dict_items_instead_of_reprs(self) -> None:
         label = _step_label(
             "window", {"functions": [{"name": "rn", "expr": "row_number()"}, {"name": "tot"}]}

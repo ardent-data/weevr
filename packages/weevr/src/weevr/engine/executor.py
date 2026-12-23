@@ -68,6 +68,7 @@ from weevr.operations.pipeline._observations import (
     read_observation,
     timeout_diagnostic,
 )
+from weevr.operations.pipeline.value_mapping import unmapped_value_warnings
 from weevr.operations.quarantine import write_quarantine
 from weevr.operations.readers import (
     apply_source_dedup,
@@ -688,6 +689,9 @@ def execute_thread(
             )
             if harvest_timeout is not None:
                 thread_diagnostics.append(harvest_timeout)
+            thread_diagnostics.extend(
+                _for_thread(thread, node_path, unmapped_value_warnings(steps, node_path))
+            )
             drift_report = written.drift_report
             key_strategies, hash_encoding = _key_telemetry(thread)
             telemetry = _build_telemetry(

@@ -540,7 +540,7 @@ class ConcatParams(FrozenBase):
     configurable null handling, separator, and trimming.
     """
 
-    target: str
+    output_column: str
     columns: list[str]
     separator: str = ""
     null_mode: Literal["skip", "empty", "literal"] = "skip"
@@ -577,11 +577,11 @@ class MapParams(FrozenBase):
     """
 
     column: str
-    target: str | None = None
+    output_column: str | None = None
     values: dict[str, Any]
     default: Any = None
-    on_null: Any = None
-    unmapped: Literal["keep", "null", "validate"] = "keep"
+    null_value: Any = None
+    on_unmapped: Literal["keep", "set_null", "warn"] = "keep"
     case_sensitive: bool = True
 
     @field_validator("values")
@@ -593,10 +593,10 @@ class MapParams(FrozenBase):
 
     @model_validator(mode="after")
     def _default_unmapped_exclusive(self) -> "MapParams":
-        if self.default is not None and self.unmapped in ("null", "validate"):
+        if self.default is not None and self.on_unmapped != "keep":
             raise rule_error(
                 "C402",
-                "default and unmapped modes 'null'/'validate' are mutually "
+                f"default and on_unmapped: {self.on_unmapped} are mutually "
                 "exclusive — default already handles unmapped values",
             )
         return self
@@ -622,7 +622,7 @@ class FormatSpec(FrozenBase):
     pattern: str | None = None
     number: str | None = None
     date: str | None = None
-    on_short: Literal["null", "partial"] = "null"
+    on_short: Literal["set_null", "partial"] = "set_null"
     strict_types: bool = False
 
     @model_validator(mode="after")

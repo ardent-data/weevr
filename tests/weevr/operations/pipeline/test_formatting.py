@@ -29,11 +29,11 @@ class TestApplyFormat:
         result = apply_format(df, params)
         assert result.df.collect()[0].phone == "(123)456-7890"
 
-    def test_pattern_on_short_null(self, spark: SparkSession):
-        """Short string with on_short=null → NULL."""
+    def test_pattern_on_short_set_null(self, spark: SparkSession):
+        """Short string with on_short=set_null → NULL."""
         df = spark.createDataFrame([("12",)], ["phone"])
         params = FormatParams(
-            columns={"phone": FormatSpec(pattern="({1:3}){4:3}-{7:4}", on_short="null")}
+            columns={"phone": FormatSpec(pattern="({1:3}){4:3}-{7:4}", on_short="set_null")}
         )
         result = apply_format(df, params)
         assert result.df.collect()[0].phone is None

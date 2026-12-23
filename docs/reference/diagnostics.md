@@ -648,6 +648,12 @@ A post-write advisory check could not run; the exception class is in `expected`.
 A column a key needs (a business key, or a generated key's input or existing column) is absent at
 the key step; the missing columns are in `expected`.
 
+### E126
+
+`unmapped-values` · warning · stable
+
+A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.
+
 ## P1xx — Variables and parameters
 
 ### P101
