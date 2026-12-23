@@ -512,7 +512,8 @@ cell under **Value** means the value stays.
 - `map` with `unmapped: validate` only counted the values its mapping doesn't
   list. `on_unmapped: warn` still keeps them and now also reports how many there
   were ([`E126`](diagnostics.md#e126)).
-- **Every setting in this table whose value is a reference must be reported.** The
+- **A setting whose words changed must be reported when its value is a
+  reference.** Those are the rows with an entry under **Value**. The
   migration doesn't read param values, so `on_collision: ${x}` keeps its text while
   the value behind it may still be a v1 word. That value can come from a param's
   default, a params file, a pin or a runtime param. Report the document, the

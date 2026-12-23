@@ -396,7 +396,7 @@ class Review:
 
 @dataclass(frozen=True)
 class Parameterized:
-    """A renamed setting whose value is a reference, so its v1 word can sit out of sight.
+    """A setting whose words changed and whose value is a reference: check what supplies it.
 
     The migration reads no param values. Whatever supplies this one (a param's
     default, a params file, a pin, a runtime param) may still hold a v1 word.
@@ -405,8 +405,9 @@ class Parameterized:
         file: The document's path relative to the project root.
         setting: The setting's path in the document.
         value: Its value, with references already rewritten.
-        migrated: Whether the document was migrated. ``False`` for a validation
-            rule's ``severity``, which has no v2 form until its value is known.
+        migrated: Whether the document was migrated. A validation rule's
+            ``severity`` always leaves it as v1: it has no v2 form until its
+            value is known.
     """
 
     file: str
@@ -650,7 +651,7 @@ class Report:
             the line edits did not mean what the rules say (for example a bare
             reference in a mapping key).
         reviews: The settings rule 14 changed that never did what their name says.
-        parameterized: The settings rule 14 renames whose value is a reference:
+        parameterized: The settings whose words changed and whose value is a reference:
             check what supplies each.
     """
 
@@ -1471,11 +1472,12 @@ def migrate_document(
         joined = _rename_vocabulary(joined)
         expected = _rename_tree(expected, found)
     blocked = any(not p.migrated for p in found.parameterized)
+    migrated = not blocked and _means(joined, expected)
     if report is not None:
         report.parameterized.extend(
-            replace(p, file=file, migrated=not blocked) for p in found.parameterized
+            replace(p, file=file, migrated=migrated) for p in found.parameterized
         )
-    if blocked or not _means(joined, expected):
+    if not migrated:
         if report is not None:
             report.skipped.append(file)
         return text

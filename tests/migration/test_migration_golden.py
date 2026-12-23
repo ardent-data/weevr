@@ -1156,6 +1156,19 @@ class TestVocabulary:
             ("naming.on_collision", False),
         }
 
+    def test_a_document_an_edit_cannot_reach_says_its_references_were_not_migrated(self):
+        text = (
+            'config_version: "1.0"\n'
+            "x: &shared {severity: fatal}\n"
+            "validations:\n  - {<<: *shared, name: v, rule: a}\n"
+            "naming: {on_collision: '${c}'}\n"
+        )
+        report = Report()
+        assert migrate_document(text, ".thread", report=report, file="t") == text
+        assert [(p.setting, p.migrated) for p in report.parameterized] == [
+            ("naming.on_collision", False)
+        ]
+
     def test_a_reference_in_a_setting_whose_words_did_not_change_is_not_reported(self):
         body = "steps:\n  - map: {column: a, values: {x: y}, target: '${param.t}'}\n"
         out, report = self._out(body)
