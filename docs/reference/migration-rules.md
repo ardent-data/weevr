@@ -479,6 +479,7 @@ cell under **Value** means the value stays.
 | `naming.reserved_words.strategy` | | `drop` | `discard` |
 | `naming.reserved_words.fallback` | | `error` | `abort` |
 | `naming.reserved_words.fallback` | | `drop` | `discard` |
+| `steps.*.map.unmapped` | `on_unmapped` | `keep` | |
 | `steps.*.map.unmapped` | `on_unmapped` | `null` | `set_null` |
 | `steps.*.map.unmapped` | `on_unmapped` | `validate` | `warn` |
 | `steps.*.map.on_null` | `null_value` | | |
@@ -492,26 +493,35 @@ cell under **Value** means the value stays.
 | `steps.*.resolve.on_duplicate` | | `error` | `abort` |
 | `write.on_no_match_source` | | `delete` | `hard_delete` |
 | `target.columns.*.drop` | `discard` | | |
+| `target.warp_enforcement` | `on_warp_violation` | `warn` | |
 | `target.warp_enforcement` | `on_warp_violation` | `enforce` | `abort` |
 | `target.warp_enforcement` | `on_warp_violation` | `off` | `ignore` |
 | `target.dimension.history_filter` | removed | | |
 | `failure.on_failure` | `on_failure` | `continue` | `skip_downstream` |
 
-`target.naming` follows the `naming` rows, and `resolve.batch` items follow the
-`resolve` rows.
+`target.naming` follows the `naming` rows, `resolve.batch` items follow the
+`resolve` rows, and `format.columns.*` follows the `format.*` row.
 
 - **Two settings are reported for review,** because their v1 names promised
   something v1 never did. `severity: fatal` on an assertion never stopped a
   thread: assertions run after the write and only report. `on_failure: continue`
   always skipped the failed thread's dependents, as `skip_downstream` does.
-- `failure:` holds only `on_failure`, so the setting takes the block's place and a
-  comment between the two lines moves above it. `history_filter` had no effect,
-  so its line is removed.
+- `failure:` holds only `on_failure`, so the setting takes the block's place and
+  a comment between the two lines moves above it. An empty `failure: {}` is
+  removed. `history_filter` had no effect, so its line is removed.
 - `map` with `unmapped: validate` only counted the values its mapping doesn't
   list. `on_unmapped: warn` still keeps them and now also reports how many there
   were ([`E126`](diagnostics.md#e126)).
-- A value given as a reference (`on_failure: ${x}`) keeps its text; change the
-  param's value yourself.
+- **Every setting in this table whose value is a reference must be reported.** The
+  migration doesn't read param values, so `on_collision: ${x}` keeps its text while
+  the value behind it may still be a v1 word. That value can come from a param's
+  default, a params file, a pin or a runtime param. Report the document, the
+  setting and the reference, and change the value wherever it is supplied. A v1
+  word that is missed fails the v2 load with `C103`.
+- **A rule whose `severity` is a reference leaves its document as v1.** Whether it
+  becomes `warn`, `quarantine` or `abort` depends on the value, and a wrong guess
+  would change what happens to the rows without an error. Report it, set
+  `on_failure` by hand, then migrate the document.
 - A document with a renamed setting an edit can't reach, such as one shared
   through a YAML merge key, is left as v1 and reported.
 

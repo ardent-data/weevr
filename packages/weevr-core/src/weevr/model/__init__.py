@@ -83,7 +83,6 @@ __all__ = [
     "Loom",
     "Project",
     "RunStore",
-    # Failure handling
     # Weave thread entry
     "ThreadEntry",
     "ConditionSpec",

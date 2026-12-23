@@ -109,7 +109,7 @@ same thing everywhere:
 |------|---------|
 | `abort` | Stop now. The thread, weave or loom that declares the setting is reported as failed |
 | `warn` | Report it and carry on |
-| `ignore` | Carry on without acting on it |
+| `ignore` | Carry on without reporting it |
 | `keep` | Leave the value or column as it is |
 | `set_null` | Replace the value with null |
 | `quarantine` | Set the row aside and load the rest |
@@ -658,7 +658,7 @@ reserved_words:
 reserved_words:
   strategy: revert
 
-# Drop — remove colliding columns:
+# Discard — leave out colliding columns:
 reserved_words:
   strategy: discard
 

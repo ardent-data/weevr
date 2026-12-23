@@ -210,7 +210,7 @@ class ColumnSet(FrozenBase):
         description=(
             "Behaviour when the column set cannot be resolved (e.g. source unavailable)."
             " ``abort`` raises; ``warn`` logs and continues; "
-            "``ignore`` skips the rename step."
+            "``ignore`` skips the rename step without reporting it."
         ),
     )
 

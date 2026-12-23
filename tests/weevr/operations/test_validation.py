@@ -1,5 +1,7 @@
 """Tests for single-pass DataFrame validation routed by each rule's action."""
 
+from typing import Any
+
 import pytest
 from pyspark.sql import SparkSession
 
@@ -301,17 +303,17 @@ class TestQuarantinedSourceRows:
         """The count rides on the per-rule results aggregation: same jobs as without it."""
         df = spark.createDataFrame([(1, -5), (2, 3)], "id int, amount int")
 
-        def rules(severity: str) -> list[ValidationRule]:
+        def rules(on_failure: Any) -> list[ValidationRule]:
             return [
-                ValidationRule(expr=SparkExpr("amount > 0"), severity=severity, name="amt_pos"),
-                ValidationRule(expr=SparkExpr("id > 1"), severity=severity, name="id_gt"),
+                ValidationRule(expr=SparkExpr("amount > 0"), on_failure=on_failure, name="amt_pos"),
+                ValidationRule(expr=SparkExpr("id > 1"), on_failure=on_failure, name="id_gt"),
             ]
 
         with job_counter() as without_count:
-            validate_dataframe(df, rules("warn"))
+            plain = validate_dataframe(df, rules("warn"))
         with job_counter() as with_count:
-            outcome = validate_dataframe(df, rules("error"))
-        assert outcome.rows_quarantined == 1
+            outcome = validate_dataframe(df, rules("quarantine"))
+        assert (plain.rows_quarantined, outcome.rows_quarantined) == (0, 1)
         assert with_count.jobs == without_count.jobs
 
 

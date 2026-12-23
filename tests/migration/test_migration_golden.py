@@ -1017,7 +1017,8 @@ def _simple_rows() -> set[tuple[str, str, str, str]]:
             continue
         if path[-3:-1] == ("columns", "*") and path[0] == "steps":
             continue  # the long spelling of a format step
-        for old, new in rename.values.items() or [("", "")]:
+        changed = [*rename.values.items(), *((value, "") for value in rename.kept)]
+        for old, new in changed or [("", "")]:
             rows.add((".".join(path), rename.key or "", old, new))
     return rows
 
@@ -1059,12 +1060,16 @@ class TestVocabulary:
             if file.suffix in (".thread", ".weave", ".loom"):
                 walk(yaml.safe_load(file.read_text(encoding="utf-8")))
         tails = {(path[-2:], value) for path, value in used}
-        wanted = {(tuple(setting.split(".")[-2:]), old) for setting, _, old, _ in _simple_rows()}
+        wanted = {
+            (tuple(setting.split(".")[-2:]), old)
+            for setting, _, old, new in _simple_rows()
+            if new or not old
+        }
         assert wanted - tails == set()
 
     def test_the_golden_run_reports_what_never_did_what_it_said(self, tmp_path: Path):
         report = migrate_project(V1, tmp_path / "sales.weevr", project_id=PROJECT_ID)
-        assert report.skipped == []
+        assert (report.skipped, report.parameterized) == ([], [])
         assert [(r.file, r.setting, r.old, r.new) for r in report.reviews] == [
             ("threads/facts/fact_payments.thread", "assertions.0.severity", "fatal", "error"),
             ("threads/facts/fact_payments.thread", "failure", "continue", "skip_downstream"),
@@ -1102,10 +1107,64 @@ class TestVocabulary:
             "  - name: v\r\n    expr: x > 0\r\n    on_failure: warn\r\n    severity: info"
         )
 
-    def test_a_reference_as_a_value_is_kept(self):
-        out, report = self._out("naming: {columns: snake_case, on_collision: '${param.c}'}\n")
-        assert "on_collision: '${param.c}'" in out
+    @pytest.mark.parametrize(
+        ("body", "setting", "kept"),
+        [
+            (
+                "naming: {on_collision: '${c}'}\n",
+                "naming.on_collision",
+                "on_collision: '${param.c}'",
+            ),
+            (
+                "defaults:\n  target:\n    warp_enforcement: ${w:-enforce}\n",
+                "defaults.target.warp_enforcement",
+                "on_warp_violation: ${param.w:-enforce}",
+            ),
+            (
+                "with:\n  a:\n    from: s\n    steps:\n"
+                "      - resolve: {batch: [{name: k, on_duplicate: '${param.d}'}]}\n",
+                "with.a.steps.0.resolve.batch.0.on_duplicate",
+                "on_duplicate: '${param.d}'",
+            ),
+            ("failure:\n  on_failure: ${f}\n", "failure.on_failure", "on_failure: ${param.f}"),
+        ],
+    )
+    def test_a_renamed_setting_with_a_reference_is_migrated_and_reported(
+        self, body: str, setting: str, kept: str
+    ):
+        """The value sits in a param the migration can't read, so a reader has to check it."""
+        out, report = self._out(body)
+        assert kept in out
         assert report.skipped == []
+        assert [(p.file, p.setting, p.migrated) for p in report.parameterized] == [
+            ("t", setting, True)
+        ]
+        assert report.parameterized[0].value in kept
+
+    def test_a_severity_reference_leaves_the_document_as_v1_and_is_reported(self):
+        """Its value decides the action, and a guess would quarantine rows v1 loaded."""
+        text = (
+            'config_version: "1.0"\n'
+            "validations:\n  - {name: v, rule: x > 0, severity: '${sev}'}\n"
+            "naming: {on_collision: '${c}'}\n"
+        )
+        report = Report()
+        assert migrate_document(text, ".thread", report=report, file="t") == text
+        assert report.skipped == ["t"]
+        assert {(p.setting, p.migrated) for p in report.parameterized} == {
+            ("validations.0.severity", False),
+            ("naming.on_collision", False),
+        }
+
+    def test_a_reference_in_a_setting_whose_words_did_not_change_is_not_reported(self):
+        body = "steps:\n  - map: {column: a, values: {x: y}, target: '${param.t}'}\n"
+        out, report = self._out(body)
+        assert "output_column: '${param.t}'" in out
+        assert report.parameterized == []
+
+    def test_an_empty_failure_block_is_removed(self):
+        body = "failure: {}\ntarget: {alias: a.b}\n"
+        assert self._out(body)[0] == "target: {alias: a.b}\n"
 
     @pytest.mark.parametrize(
         "body",

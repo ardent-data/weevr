@@ -234,7 +234,7 @@ by the thread's own write (append, overwrite, merge, CDC merge and dimension
 merge). Evolution is additive only: weevr never drops columns or changes
 column types, so adding a column never removes data already in the table.
 
-### Rows failing an error rule are quarantined {#validation-error-rows-quarantined}
+### Rows failing a quarantine rule are quarantined {#validation-error-rows-quarantined}
 
 `validation.error-rows-quarantined`
 

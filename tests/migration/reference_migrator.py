@@ -296,12 +296,14 @@ class Rename:
         key: Its new key; ``None`` keeps the old one.
         values: Its option values that changed, old to new.
         review: Values whose meaning a reader should check, among ``values``.
+        kept: Values that stay, stated because the key they belong to changes.
     """
 
     path: tuple[str, ...]
     key: str | None = None
     values: Mapping[str, str] = field(default_factory=dict)
     review: frozenset[str] = frozenset()
+    kept: tuple[str, ...] = ()
 
 
 _STOP = {"error": "abort"}
@@ -316,7 +318,12 @@ _RESOLVE = (
     Rename(("on_duplicate",), values=_STOP),
 )
 _STEPS = (
-    Rename(("map", "unmapped"), key="on_unmapped", values={"null": "set_null", "validate": "warn"}),
+    Rename(
+        ("map", "unmapped"),
+        key="on_unmapped",
+        values={"null": "set_null", "validate": "warn"},
+        kept=("keep",),
+    ),
     Rename(("map", "on_null"), key="null_value"),
     Rename(("map", "target"), key="output_column"),
     Rename(("concat", "target"), key="output_column"),
@@ -349,6 +356,7 @@ RENAMES: tuple[Rename, ...] = (
         ("target", "warp_enforcement"),
         key="on_warp_violation",
         values={"enforce": "abort", "off": "ignore"},
+        kept=("warn",),
     ),
 )
 """The renames that change one key or one value, by where they sit in a scope.
@@ -386,6 +394,39 @@ class Review:
     new: str
 
 
+@dataclass(frozen=True)
+class Parameterized:
+    """A renamed setting whose value is a reference, so its v1 word can sit out of sight.
+
+    The migration reads no param values. Whatever supplies this one (a param's
+    default, a params file, a pin, a runtime param) may still hold a v1 word.
+
+    Attributes:
+        file: The document's path relative to the project root.
+        setting: The setting's path in the document.
+        value: Its value, with references already rewritten.
+        migrated: Whether the document was migrated. ``False`` for a validation
+            rule's ``severity``, which has no v2 form until its value is known.
+    """
+
+    file: str
+    setting: str
+    value: str
+    migrated: bool = True
+
+
+@dataclass
+class _Found:
+    """What rule 14 came across that a reader should look at."""
+
+    reviews: list[Review] = field(default_factory=list)
+    parameterized: list[Parameterized] = field(default_factory=list)
+
+
+def _is_reference(value: Any) -> bool:
+    return isinstance(value, str) and "${" in value
+
+
 def _matches(path: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
     return len(path) == len(pattern) and all(
         want in (ANY, got) for got, want in zip(path, pattern, strict=True)
@@ -416,10 +457,10 @@ def _is_expression_gate(path: tuple[str, ...], node: Mapping[str, Any]) -> bool:
     )
 
 
-def _rename_tree(node: Any, path: tuple[str, ...] = (), found: list[Review] | None = None) -> Any:
-    """The parsed result of rule 14. ``found`` collects the changes to review."""
+def _rename_tree(node: Any, found: _Found, path: tuple[str, ...] = ()) -> Any:
+    """The parsed result of rule 14. ``found`` collects what to report."""
     if isinstance(node, list):
-        return [_rename_tree(item, (*path, str(i)), found) for i, item in enumerate(node)]
+        return [_rename_tree(item, found, (*path, str(i))) for i, item in enumerate(node)]
     if not isinstance(node, dict):
         return node
     here = _scope_path(path)
@@ -427,8 +468,10 @@ def _rename_tree(node: Any, path: tuple[str, ...] = (), found: list[Review] | No
     out: dict[Any, Any] = {}
 
     def review(key: Any, old: Any, new: Any) -> None:
-        if found is not None:
-            found.append(Review("", ".".join((*path, str(key))), old, new))
+        found.reviews.append(Review("", ".".join((*path, str(key))), old, new))
+
+    def parameterized(at: tuple[str, ...], value: str, *, migrated: bool = True) -> None:
+        found.parameterized.append(Parameterized("", ".".join(at), value, migrated))
 
     for key, value in node.items():
         at = (*path, str(key))
@@ -439,23 +482,29 @@ def _rename_tree(node: Any, path: tuple[str, ...] = (), found: list[Review] | No
                 if policy == _REVIEWED_POLICY:
                     policy = "skip_downstream"
                     review(key, _REVIEWED_POLICY, policy)
+                elif _is_reference(policy):
+                    parameterized((*at, "on_failure"), policy)
                 out["on_failure"] = policy
             continue
         if inner == ("target", "dimension", "history_filter"):
             continue
-        if _matches(inner, ("validations", ANY, "severity")) and value in _RULE_ACTIONS:
-            out.update(_RULE_ACTIONS[value])
+        if _matches(inner, ("validations", ANY, "severity")):
+            if _is_reference(value):
+                parameterized(at, value, migrated=False)
+            out.update(_RULE_ACTIONS.get(value, {key: value}))
             continue
         if gate and key == "sql":
             out["expr"] = value
             continue
         rename = _find_rename(inner)
         if rename is None:
-            out[key] = _rename_tree(value, at, found)
+            out[key] = _rename_tree(value, found, at)
             continue
         new = rename.values.get(value, value) if isinstance(value, str) else value
         if isinstance(value, str) and value in rename.review:
             review(key, value, new)
+        if rename.values and _is_reference(value):
+            parameterized(at, value)
         out[rename.key or key] = new
     return out
 
@@ -557,7 +606,10 @@ def _rename_edits(text: str, node: yaml.Node, path: tuple[str, ...] = ()) -> Ite
         at = (*path, str(key.value))
         inner = _scope_path(at)
         if inner == ("failure",) and isinstance(value, yaml.MappingNode):
-            yield from _flatten_failure(text, key, value)
+            if value.value:
+                yield from _flatten_failure(text, key, value)
+            else:
+                yield _remove_entry(text, node, position)
         elif inner == ("target", "dimension", "history_filter"):
             yield _remove_entry(text, node, position)
         elif _matches(inner, ("validations", ANY, "severity")) and _scalar(value) in _RULE_ACTIONS:
@@ -598,11 +650,14 @@ class Report:
             the line edits did not mean what the rules say (for example a bare
             reference in a mapping key).
         reviews: The settings rule 14 changed that never did what their name says.
+        parameterized: The settings rule 14 renames whose value is a reference:
+            check what supplies each.
     """
 
     rewrites: list[Rewrite] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     reviews: list[Review] = field(default_factory=list)
+    parameterized: list[Parameterized] = field(default_factory=list)
 
     @property
     def fallbacks(self) -> list[Rewrite]:
@@ -1410,18 +1465,23 @@ def migrate_document(
     # The line edits must mean exactly what the rules say; otherwise not migrated.
     pending = (pre_conversion, converted) if converted else None
     expected = _expected(raw, kind, rewritten, chain, pending)
-    reviews: list[Review] = []
+    found = _Found()
     if _means(joined, expected) and kind not in ("params", "warp"):
         # Rule 14: rename the option and key vocabulary.
         joined = _rename_vocabulary(joined)
-        expected = _rename_tree(expected, found=reviews)
-    if not _means(joined, expected):
+        expected = _rename_tree(expected, found)
+    blocked = any(not p.migrated for p in found.parameterized)
+    if report is not None:
+        report.parameterized.extend(
+            replace(p, file=file, migrated=not blocked) for p in found.parameterized
+        )
+    if blocked or not _means(joined, expected):
         if report is not None:
             report.skipped.append(file)
         return text
     if report is not None:
         report.rewrites.extend(rewrites)
-        report.reviews.extend(replace(r, file=file) for r in reviews)
+        report.reviews.extend(replace(r, file=file) for r in found.reviews)
     return bom + joined
 
 

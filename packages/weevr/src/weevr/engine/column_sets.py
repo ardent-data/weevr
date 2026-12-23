@@ -226,6 +226,33 @@ def _read_yaml_rows(spark: SparkSession, path: str | None, required: list[str]) 
     return spark.createDataFrame(values, schema)
 
 
+def _unresolved(
+    name: str, on_failure: str, message: str, cause: Exception | None = None
+) -> dict[str, str] | None:
+    """Apply ``on_failure`` to a column set whose mapping can't be read.
+
+    Args:
+        name: The column set's name.
+        on_failure: ``abort``, ``warn`` or ``ignore``.
+        message: What went wrong.
+        cause: The exception behind it, if any.
+
+    Returns:
+        An empty mapping under ``warn``; ``None`` under ``ignore``, which skips
+        the rename and leaves only a debug line.
+
+    Raises:
+        ExecutionError: Under ``abort``.
+    """
+    if on_failure == "abort":
+        raise ExecutionError(message, cause=cause, source_name=name) from cause
+    if on_failure == "warn":
+        logger.warning(message)
+        return {}
+    logger.debug(message)
+    return None
+
+
 def _resolve_from_source(
     spark: SparkSession,
     name: str,
@@ -283,29 +310,15 @@ def _resolve_from_source(
 
     except ConfigError:
         raise
-    except ExecutionError as exc:
-        # Wrap ExecutionError from read_source with the column set name so
-        # that configs with many column sets surface triage context in the
-        # error. Honours on_failure the same way as the generic Exception
-        # branch below.
-        msg = f"Failed to resolve column set '{name}': {exc}"
-        if on_failure == "abort":
-            raise ExecutionError(msg, cause=exc, source_name=name) from exc
-        logger.warning(msg)
-        return {} if on_failure == "warn" else None
     except Exception as exc:
-        msg = f"Failed to resolve column set '{name}': {exc}"
-        if on_failure == "abort":
-            raise ExecutionError(msg, cause=exc, source_name=name) from exc
-        logger.warning(msg)
-        return {} if on_failure == "warn" else None
+        # An ExecutionError from read_source is wrapped too, so the message names
+        # the column set in a config that has many.
+        return _unresolved(
+            name, on_failure, f"Failed to resolve column set '{name}': {exc}", cause=exc
+        )
 
     if not rows:
-        msg = f"Column set '{name}': source returned 0 rows (empty)"
-        if on_failure == "abort":
-            raise ExecutionError(msg, source_name=name)
-        logger.warning(msg)
-        return {} if on_failure == "warn" else None
+        return _unresolved(name, on_failure, f"Column set '{name}': source returned 0 rows (empty)")
 
     # Build the mapping and check for duplicate from-column values
     mapping: dict[str, str] = {}

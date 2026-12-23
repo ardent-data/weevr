@@ -716,7 +716,7 @@ every v1 field to its new home.
   [Per-step row counts](#per-step-row-counts)); otherwise they are
   null. Steps get no spans and carry no timings, because a step is a
   lazy transformation. `extras` holds step-specific
-  statistics (resolve match rates, validate-mode map counts) keyed
+  statistics (resolve match rates, map counts under `on_unmapped: warn`) keyed
   by stat name; it is experimental and its keys and value shapes
   may change in a minor release. Collection is best-effort: an
   observation read that fails leaves its count `None`, and a read
@@ -806,7 +806,7 @@ for diag in result.telemetry.all_diagnostics():
 
 A gate with `on_failure: abort` ends its scope, and its diagnostic is always an
 error. In a thread, the thread fails, its node holds the diagnostic, and the
-thread's `failure` policy decides what else runs. In a loom or weave, the run
+thread's `on_failure` decides what else runs. In a loom or weave, the run
 ends: the result has `status: failure` and no telemetry tree, and the
 diagnostic is in `result.diagnostics`.
 
