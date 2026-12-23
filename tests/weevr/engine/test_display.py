@@ -1856,8 +1856,6 @@ class TestCollapsibleLayout:
         # <details style="..."> without open attribute
         assert '<details style="' in html_out
         # The details tag should NOT have " open" for successful threads
-        import re
-
         details_tags = re.findall(r"<details[^>]*>", html_out)
         assert all(" open" not in tag for tag in details_tags)
 
