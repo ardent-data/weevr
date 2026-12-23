@@ -48,12 +48,12 @@
         "type": "csv"
       }
     ],
-    "failure": null,
     "keys": null,
     "kind": "thread",
     "load": null,
     "lookups": null,
     "name": "stg_orders_with_exports",
+    "on_failure": "abort_weave",
     "params": null,
     "post_steps": null,
     "pre_steps": null,

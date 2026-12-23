@@ -20,7 +20,6 @@
     "defaults": null,
     "execution": null,
     "exports": null,
-    "failure": null,
     "keys": null,
     "kind": "thread",
     "load": null,
@@ -51,6 +50,7 @@
       }
     },
     "name": "base",
+    "on_failure": "abort_weave",
     "params": null,
     "post_steps": null,
     "pre_steps": null,

@@ -352,13 +352,12 @@ legend: {
 }
 ```
 
-Each thread has a configurable failure policy:
+`on_failure` on the thread decides what its failure does to the rest:
 
-| Policy | Behavior |
+| `on_failure` | Behavior |
 |--------|----------|
 | `abort_weave` | All remaining threads in the weave are skipped (default) |
-| `skip_downstream` | Only transitive dependents of the failed thread are skipped |
-| `continue` | Same as skip_downstream — other independent threads proceed |
+| `skip_downstream` | Only transitive dependents of the failed thread are skipped; independent threads proceed |
 
 Transitive dependents are computed via BFS over the reverse dependency graph.
 

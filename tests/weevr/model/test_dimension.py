@@ -267,7 +267,6 @@ class TestDimensionConfigMinimal:
         assert d.seed_system_members is False
         assert d.system_members is None
         assert d.label_column is None
-        assert d.history_filter is True
 
     def test_default_scd_columns_applied(self):
         """ScdColumnConfig defaults are applied when columns section omitted."""
@@ -352,14 +351,12 @@ class TestDimensionConfigFull:
                 {"sk": -2, "code": "NA", "label": "Not Applicable"},
             ],
             label_column="_label",
-            history_filter=False,
         )
         assert d.business_key == ["customer_id"]
         assert d.track_history is True
         assert d.seed_system_members is True
         assert len(d.system_members) == 2  # type: ignore[arg-type]
         assert d.label_column == "_label"
-        assert d.history_filter is False
         assert d.previous_columns == {"_prev_name": "customer_name"}
 
     def test_round_trip(self):

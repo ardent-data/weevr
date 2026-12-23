@@ -12,7 +12,6 @@
     "defaults": null,
     "execution": null,
     "exports": null,
-    "failure": null,
     "keys": {
       "additional_keys": null,
       "business_key": [
@@ -34,6 +33,7 @@
     "load": null,
     "lookups": null,
     "name": "dim_product",
+    "on_failure": "abort_weave",
     "params": null,
     "post_steps": null,
     "pre_steps": null,

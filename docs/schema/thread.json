@@ -1098,7 +1098,7 @@
       "type": "object"
     },
     "DimensionConfig": {
-      "description": "Full configuration for a dimension analytical target.\n\nDefines the surrogate key, business key, optional SCD tracking, change\ndetection groups, additional keys, system members, and SCD column/date\nboundaries for a dimension table produced by the weevr engine.\n\nAttributes:\n    business_key: One or more source columns that form the natural key.\n    surrogate_key: Surrogate key generation configuration.\n    track_history: When ``True``, the target is an SCD Type 2 table and\n        groups with ``on_change: version`` produce new history rows.\n    previous_columns: Map of output column name \u2192 source column name for\n        capturing the previous value of selected attributes.\n    change_detection: Named map of change detection groups. Each key is the\n        group name (used as the output hash column name unless the group\n        config provides its own ``name``).\n    hash_encoding: How hash inputs are encoded: ``canonical`` (default) or\n        ``legacy`` (the 1.x encoding, for tables whose keys 1.x wrote).\n    additional_keys: Named map of additional generated keys. An entry's output\n        column is its ``name``, else its map key; ``columns`` defaults to\n        ``business_key``.\n    columns: SCD tracking column names. Defaults to ``_valid_from``,\n        ``_valid_to``, ``_is_current``.\n    dates: SCD boundary dates. Defaults to ``1970-01-01`` / ``9999-12-31``.\n    seed_system_members: When ``True``, the engine inserts ``system_members``\n        rows during the first load.\n    system_members: Reserved sentinel rows with negative SK values.\n    label_column: Optional column name for a human-readable row label.\n    history_filter: Accepted for configuration compatibility; has no\n        effect. Versioned merges always operate on current rows.",
+      "description": "Full configuration for a dimension analytical target.\n\nDefines the surrogate key, business key, optional SCD tracking, change\ndetection groups, additional keys, system members, and SCD column/date\nboundaries for a dimension table produced by the weevr engine.\n\nAttributes:\n    business_key: One or more source columns that form the natural key.\n    surrogate_key: Surrogate key generation configuration.\n    track_history: When ``True``, the target is an SCD Type 2 table and\n        groups with ``on_change: version`` produce new history rows.\n    previous_columns: Map of output column name \u2192 source column name for\n        capturing the previous value of selected attributes.\n    change_detection: Named map of change detection groups. Each key is the\n        group name (used as the output hash column name unless the group\n        config provides its own ``name``).\n    hash_encoding: How hash inputs are encoded: ``canonical`` (default) or\n        ``legacy`` (the 1.x encoding, for tables whose keys 1.x wrote).\n    additional_keys: Named map of additional generated keys. An entry's output\n        column is its ``name``, else its map key; ``columns`` defaults to\n        ``business_key``.\n    columns: SCD tracking column names. Defaults to ``_valid_from``,\n        ``_valid_to``, ``_is_current``.\n    dates: SCD boundary dates. Defaults to ``1970-01-01`` / ``9999-12-31``.\n    seed_system_members: When ``True``, the engine inserts ``system_members``\n        rows during the first load.\n    system_members: Reserved sentinel rows with negative SK values.\n    label_column: Optional column name for a human-readable row label.",
       "properties": {
         "business_key": {
           "description": "One or more source columns that form the natural key.",
@@ -1227,12 +1227,6 @@
           "default": null,
           "description": "Optional column name for a human-readable row label.",
           "title": "Label Column"
-        },
-        "history_filter": {
-          "default": true,
-          "description": "Accepted for configuration compatibility; has no effect. Versioned merges always operate on current rows.",
-          "title": "History Filter",
-          "type": "boolean"
         }
       },
       "required": [
@@ -1692,24 +1686,6 @@
         "foreign_keys"
       ],
       "title": "FactConfig",
-      "type": "object"
-    },
-    "FailureConfig": {
-      "description": "Per-thread failure handling policy.\n\nControls what happens to remaining threads in a weave when this thread fails.\n\nAttributes:\n    on_failure: One of ``\"abort_weave\"`` (default), ``\"skip_downstream\"``,\n        or ``\"continue\"``. See SPEC \u00a714.2 for semantics.",
-      "properties": {
-        "on_failure": {
-          "default": "abort_weave",
-          "description": "Policy applied to remaining threads when this thread fails. One of ``abort_weave``, ``skip_downstream``, or ``continue``.",
-          "enum": [
-            "skip_downstream",
-            "continue",
-            "abort_weave"
-          ],
-          "title": "On Failure",
-          "type": "string"
-        }
-      },
-      "title": "FailureConfig",
       "type": "object"
     },
     "FileSinkDeclaration": {
@@ -5622,17 +5598,15 @@
       "description": "Default values inherited by nested configuration blocks.",
       "title": "Defaults"
     },
-    "failure": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/FailureConfig"
-        },
-        {
-          "type": "null"
-        }
+    "on_failure": {
+      "default": "abort_weave",
+      "description": "What this thread's failure does to the rest of its weave. ``abort_weave`` skips every thread that has not run; ``skip_downstream`` skips only the threads that depend on it.",
+      "enum": [
+        "abort_weave",
+        "skip_downstream"
       ],
-      "default": null,
-      "description": "Per-thread failure handling policy."
+      "title": "On Failure",
+      "type": "string"
     },
     "execution": {
       "anyOf": [

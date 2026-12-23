@@ -417,23 +417,16 @@ class TestVersionedLifecycle:
         assert v2["_prev_name"] == "Alicia"
         assert v3["_prev_name"] is None
 
-    def test_history_filter_false_matches_default_and_reruns_as_no_op(
+    def test_rerunning_the_latest_state_is_a_no_op(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
         change_detection = {"names": {"columns": ["name"], "on_change": "version"}}
-        default_path = tmp_delta_path("dim_lifecycle_default")
-        nofilter_path = tmp_delta_path("dim_lifecycle_nofilter")
-        default_dim = _make_dim(
+        path = tmp_delta_path("dim_lifecycle")
+        dim = _make_dim(
             track_history=True,
             change_detection=change_detection,  # type: ignore[arg-type]
         )
-        nofilter_dim = _make_dim(
-            track_history=True,
-            history_filter=False,
-            change_detection=change_detection,  # type: ignore[arg-type]
-        )
-        self._run_three_writes(spark, default_path, default_dim)
-        self._run_three_writes(spark, nofilter_path, nofilter_dim)
+        self._run_three_writes(spark, path, dim)
 
         scd_cols = ["customer_id", "name", "_sk", "_valid_from", "_valid_to", "_is_current"]
 
@@ -441,27 +434,24 @@ class TestVersionedLifecycle:
             rows = spark.read.format("delta").load(path).orderBy("_valid_from").collect()
             return [{c: r[c] for c in scd_cols} for r in rows]
 
-        nofilter_rows = read_scd_rows(nofilter_path)
-        # history_filter must not change merge semantics: the lifecycle
-        # outcome matches the default config row-for-row on SCD columns
-        assert nofilter_rows == read_scd_rows(default_path)
-        assert len(nofilter_rows) == 3
-        assert [r["_is_current"] for r in nofilter_rows] == [False, False, True]
-        assert [r["_valid_to"] for r in nofilter_rows] == ["2026-02-01", "2026-03-01", "9999-12-31"]
+        rows = read_scd_rows(path)
+        assert len(rows) == 3
+        assert [r["_is_current"] for r in rows] == [False, False, True]
+        assert [r["_valid_to"] for r in rows] == ["2026-02-01", "2026-03-01", "9999-12-31"]
         # _sk is a business-key hash shared by every version; the RC5
         # fan-out precondition is multiple current rows on that one key,
         # ruled out by the single True above
-        assert len({r["_sk"] for r in nofilter_rows}) == 1
+        assert len({r["_sk"] for r in rows}) == 1
 
         # Rerun the latest state unchanged — must be a no-op
         self._write(
             spark,
-            nofilter_path,
-            nofilter_dim,
+            path,
+            dim,
             [{"customer_id": "C1", "name": "Alize"}],
             "2026-04-01",
         )
-        assert read_scd_rows(nofilter_path) == nofilter_rows
+        assert read_scd_rows(path) == rows
 
 
 _OW_SCHEMA = StructType(
@@ -878,43 +868,6 @@ class TestPreviousColumns:
         row = target.collect()[0]
         assert row["name"] == "Alicia"
         assert row["_prev_name"] == "Alice"
-
-
-@pytest.mark.spark
-class TestHistoryFilter:
-    """history_filter is accepted but inert.
-
-    Detection and the close clause always operate on current rows; the
-    flag is retained for configuration compatibility only. This guards
-    the config surface: setting it must neither fail validation nor
-    change versioning. Merge-semantics parity across the flag's values
-    is covered by TestVersionedLifecycle.
-    """
-
-    def test_flag_accepted_and_versioning_unchanged(
-        self, spark: SparkSession, tmp_delta_path
-    ) -> None:
-        path = tmp_delta_path("dim_no_filter")
-        dim = _make_dim(
-            track_history=True,
-            history_filter=False,
-            change_detection={  # type: ignore[arg-type]
-                "cd": {"columns": "auto", "on_change": "version"},
-            },
-        )
-        builder = DimensionMergeBuilder(dim)
-
-        # First run
-        src1 = _prepare_source(spark, [{"customer_id": "C1", "name": "Alice"}], dim, "2026-01-01")
-        execute_dimension_merge(spark, src1, builder, path, "2026-01-01")
-
-        # Second run — normal close-and-insert versioning
-        src2 = _prepare_source(spark, [{"customer_id": "C1", "name": "Alicia"}], dim, "2026-02-01")
-        execute_dimension_merge(spark, src2, builder, path, "2026-02-01")
-
-        target = spark.read.format("delta").load(path)
-        assert target.count() == 2
-        assert target.filter(F.col("_is_current") == True).count() == 1  # noqa: E712
 
 
 @pytest.mark.spark

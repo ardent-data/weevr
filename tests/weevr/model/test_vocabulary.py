@@ -20,6 +20,7 @@ from weevr.model.pipeline import (
     StringOpsParams,
 )
 from weevr.model.target import Target
+from weevr.model.thread import Thread
 from weevr.model.validation import Assertion, ValidationRule
 from weevr.model.write import WriteConfig
 
@@ -42,6 +43,12 @@ RETIRED_OPTIONS: list[tuple[Any, dict[str, Any], str, str]] = [
     (MapParams, {"column": "a", "values": {"x": "y"}}, "on_unmapped", "validate"),
     (ResolveParams, {}, "on_duplicate", "error"),
     (ResolveBatchItem, {"name": "a", "lookup": "b"}, "on_duplicate", "error"),
+    (
+        Thread,
+        {"config_version": "2.0", "sources": {}, "target": {"alias": "a.b"}},
+        "on_failure",
+        "continue",
+    ),
     (Target, {"alias": "a.b"}, "on_warp_violation", "enforce"),
     (Target, {"alias": "a.b"}, "on_warp_violation", "off"),
     (WriteConfig, {"mode": "merge", "match_keys": ["id"]}, "on_no_match_source", "delete"),

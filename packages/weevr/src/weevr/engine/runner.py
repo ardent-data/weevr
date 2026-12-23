@@ -735,14 +735,7 @@ def execute_weave(
                         )
                         logger.error("Thread '%s' failed: %s", name, exc, exc_info=exc)
 
-                        # Resolve on_failure: use thread config, fall back to abort_weave
-                        thread_cfg = threads[name]
-                        on_failure = (
-                            thread_cfg.failure.on_failure
-                            if thread_cfg.failure is not None
-                            else "abort_weave"
-                        )
-
+                        on_failure = threads[name].on_failure
                         downstream = _get_transitive_dependents(name, plan.dependents)
 
                         if on_failure == "abort_weave":
@@ -752,7 +745,7 @@ def execute_weave(
                                 "Thread '%s' abort_weave — remaining threads skipped", name
                             )
                         else:
-                            # skip_downstream or continue: skip transitive dependents only
+                            # skip_downstream: skip transitive dependents only
                             for dep in downstream:
                                 if thread_states[dep] == "pending":
                                     thread_states[dep] = "skipped"

@@ -82,10 +82,6 @@ behavior: Behavior {
     on_failure: str
     severity: str
   }
-  FailureConfig: FailureConfig {
-    shape: class
-    on_failure: str
-  }
   Export: Export {
     shape: class
     name: str
@@ -99,7 +95,6 @@ data_flow.Thread -> behavior.WriteConfig: "0..1" {style.stroke: "#388E3C"}
 data_flow.Thread -> behavior.LoadConfig: "0..1" {style.stroke: "#388E3C"}
 data_flow.Thread -> behavior.KeyConfig: "0..1" {style.stroke: "#388E3C"}
 data_flow.Thread -> behavior.ValidationRule: "0..*" {style.stroke: "#388E3C"}
-data_flow.Thread -> behavior.FailureConfig: "0..1" {style.stroke: "#388E3C"}
 data_flow.Thread -> behavior.Export: "0..*" {style.stroke: "#388E3C"}
 ```
 
@@ -164,7 +159,7 @@ The top-level configuration unit for a single data pipeline.
 | `params` | `dict[str, ParamSpec]` | `None` | Parameter declarations |
 | `strict_params` | `bool` | `None` | Make `P120` and `P113` errors for references in this config and below (nearest setting wins, unset inherits). `P121` follows only the loaded config's setting. See [Params](../guides/params.md#strict-params). |
 | `defaults` | `dict[str, Any]` | `None` | Inherited defaults |
-| `failure` | `FailureConfig` | `None` | Failure handling policy |
+| `on_failure` | `"abort_weave" \| "skip_downstream"` | `"abort_weave"` | What this thread's failure does to the rest of its weave |
 | `execution` | `ExecutionConfig` | `None` | Declared but not applied at thread scope (warned) |
 | `telemetry` | `TelemetryConfig` | `None` | Telemetry settings, applied when the thread is the config you run. Inside a weave, its sinks are not added and they and its other keys warn `C494` |
 | `cache` | `bool` | `None` | Cache DataFrame before writing |
@@ -523,16 +518,6 @@ rejected; a missing `type` fails with `C101`, an unknown one with
 | `endpoint` | `str` | `None` | `otlp` only: base URL of the OTLP/HTTP receiver (`/v1/traces` and `/v1/logs` are appended); unset means the `OTEL_EXPORTER_OTLP_*` environment variables |
 | `traces_endpoint` | `str` | `None` | `otlp` only: full URL spans are sent to, in place of `endpoint`'s `/v1/traces` |
 | `logs_endpoint` | `str` | `None` | `otlp` only: full URL records are sent to, in place of `endpoint`'s `/v1/logs` |
-
----
-
-## FailureConfig
-
-Per-thread failure handling policy.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `on_failure` | `"abort_weave" \| "skip_downstream" \| "continue"` | `"abort_weave"` | Failure policy |
 
 ---
 

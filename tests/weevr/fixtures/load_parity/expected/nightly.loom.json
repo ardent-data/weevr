@@ -72,12 +72,12 @@
           "max_parallel_threads": null
         },
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "ops_audit",
+        "on_failure": "abort_weave",
         "params": null,
         "post_steps": null,
         "pre_steps": null,
@@ -146,12 +146,12 @@
           "max_parallel_threads": null
         },
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "ops_summary",
+        "on_failure": "abort_weave",
         "params": null,
         "post_steps": null,
         "pre_steps": null,
@@ -222,12 +222,12 @@
           "max_parallel_threads": null
         },
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "orders_east",
+        "on_failure": "abort_weave",
         "params": {
           "region": {
             "default": null,
@@ -319,12 +319,12 @@
           "max_parallel_threads": null
         },
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "orders_west",
+        "on_failure": "abort_weave",
         "params": {
           "region": {
             "default": null,
@@ -416,12 +416,12 @@
           "max_parallel_threads": null
         },
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "stg_orders",
+        "on_failure": "abort_weave",
         "params": null,
         "post_steps": null,
         "pre_steps": null,

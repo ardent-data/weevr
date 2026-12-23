@@ -32,7 +32,7 @@ Threads can be used as **parameterized templates** via `as` and `params` on
 | `params` | `dict[string, ParamSpec]` | no | `null` | Typed parameter declarations. See [params](#params). |
 | `strict_params` | `bool` | no | `null` | `true` makes `P120` and `P113` errors for references in this thread; each reference follows the nearest setting, and unset inherits. `P121` is judged once per load: this setting makes it an error only when this thread is the config you load. See [Params guide: Strict params](../../guides/params.md#strict-params). |
 | `defaults` | `dict[string, any]` | no | `null` | Default values inherited by nested structures |
-| `failure` | `FailureConfig` | no | `null` | Per-thread failure handling policy |
+| `on_failure` | `string` | no | `"abort_weave"` | What this thread's failure does to the rest of its weave (see [on_failure](#on_failure)) |
 | `execution` | `ExecutionConfig` | no | `null` | Declared but **not applied** at thread scope (a run-start warning names the unapplied fields). Declare execution settings on the loom or weave top level instead. |
 | `telemetry` | `TelemetryConfig` | no | `null` | Telemetry settings: sinks, level, spans, redaction. Applied when the thread is the config you run; inside a weave its sinks are not added, and they and its other keys warn [`C494`](../diagnostics.md#c494). See [The telemetry block](../../guides/observability.md#the-telemetry-block). |
 | `cache` | `bool` | no | `null` | Whether to cache the final DataFrame before writing |
@@ -1018,7 +1018,6 @@ for detailed examples.
 | `seed_system_members` | `bool` | no | `false` | Insert Kimball sentinel rows on first write |
 | `system_members` | `list[SystemMemberConfig]` | no | defaults | Custom sentinel rows (`sk`, `code`, `label`). `sk` must be a negative integer. Defaults: -1/unknown, -2/not_applicable |
 | `label_column` | `string` | no | `null` | Column for system member labels |
-| `history_filter` | `bool` | no | `true` | No effect; merges always scope to current rows |
 
 **dimension.surrogate_key:** a `GeneratedKey` (see
 [keys.surrogate_key](#keyssurrogate_key)). `name` is required; `columns`
@@ -1487,22 +1486,17 @@ assertions:
 
 ---
 
-## failure
+## on_failure
 
-Per-thread failure handling policy. Controls what happens to remaining threads
-in a weave when this thread fails.
+What happens to the remaining threads in the weave when this thread fails. Set it
+on the thread, or for every thread below a scope in that scope's `defaults:`.
 
-| Key | Type | Required | Default | Description |
-|-----|------|----------|---------|-------------|
-| `on_failure` | `string` | no | `"abort_weave"` | Policy: `"abort_weave"`, `"skip_downstream"`, `"continue"` |
-
-- `abort_weave` -- Stop all remaining threads in the weave immediately.
-- `skip_downstream` -- Skip only threads that depend on the failed thread.
-- `continue` -- Continue executing unrelated threads.
+- `abort_weave` (default) -- Skip every thread that hasn't run.
+- `skip_downstream` -- Skip only the threads that depend on the failed thread;
+  independent threads run.
 
 ```yaml
-failure:
-  on_failure: skip_downstream
+on_failure: skip_downstream
 ```
 
 ---
@@ -1785,8 +1779,7 @@ assertions:
   - type: unique
     columns: [order_id]
 
-failure:
-  on_failure: skip_downstream
+on_failure: skip_downstream
 
 tags: [orders, curated]
 ```
