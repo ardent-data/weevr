@@ -44,8 +44,8 @@ steps:
         signup_date: "date"
 
 # Pre-write validation rules
-# Rows failing 'error' rules are routed to quarantine with metadata.
-# Rows failing 'fatal' rules halt execution entirely.
+# Rows failing a 'quarantine' rule go to the quarantine table with metadata.
+# A row failing an 'abort' rule stops the thread before it writes.
 validations:
   - name: email_not_null
     expr: "email IS NOT NULL"

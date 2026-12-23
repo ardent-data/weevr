@@ -100,6 +100,40 @@ data_flow.Thread -> behavior.Export: "0..*" {style.stroke: "#388E3C"}
 
 ---
 
+## Option words
+
+Options that say what weevr does use one set of words, and each word means the
+same thing everywhere:
+
+| Word | Meaning |
+|------|---------|
+| `abort` | Stop now. The thread, weave or loom that declares the setting is reported as failed |
+| `warn` | Report it and carry on |
+| `ignore` | Carry on without acting on it |
+| `keep` | Leave the value or column as it is |
+| `set_null` | Replace the value with null |
+| `quarantine` | Set the row aside and load the rest |
+| `discard` | Leave a column out of what is loaded into the target |
+| `hard_delete` | Remove a row that is already in the target |
+| `soft_delete` | Keep a row that is already in the target and flag it as deleted |
+| `abort_weave`, `skip_downstream` | What a failed thread does to the rest of its weave |
+
+- **`on_<event>: <action>`** reads "when this happens, do that":
+  `on_duplicate: warn`.
+- **An option names what it acts on only when the setting doesn't.**
+  `set_null` says what is set; `on_no_match_source: hard_delete` is already about
+  rows.
+- **`severity`** (`info`, `warn` or `error`) says how bad something is in reports.
+  It never decides what happens.
+- `drop` removes a column inside `steps:`. It never touches a target table.
+- `expr` is always a Spark SQL expression, and `sql` a full statement.
+
+Some settings also have words of their own, such as `version` and `overwrite` for a
+dimension's `on_change`. `on_drift` still has its own words too.
+
+Names from 1.x are in the
+[migration rules](migration-rules.md#14-rename-options-and-keys).
+
 ## Project
 
 The project document, `weevr.yaml` (`kind: project`). See
