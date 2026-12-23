@@ -11,6 +11,7 @@ from weevr.diagnostics.pydantic import from_validation_error
 from weevr.model.column_set import ColumnSet, ReservedWordConfig
 from weevr.model.naming import NamingConfig
 from weevr.model.pipeline import DateOpsParams, ResolveBatchItem, ResolveParams, StringOpsParams
+from weevr.model.validation import Assertion, ValidationRule
 
 _COLUMN_OP = {"columns": ["a"], "expr": "trim({col})"}
 
@@ -28,6 +29,8 @@ RETIRED_OPTIONS: list[tuple[Any, dict[str, Any], str, str]] = [
     (DateOpsParams, _COLUMN_OP, "on_empty", "error"),
     (ResolveParams, {}, "on_duplicate", "error"),
     (ResolveBatchItem, {"name": "a", "lookup": "b"}, "on_duplicate", "error"),
+    (ValidationRule, {"name": "r", "expr": "x > 0"}, "severity", "fatal"),
+    (Assertion, {"type": "row_count"}, "severity", "fatal"),
 ]
 """Option values 1.x accepted: model, the other fields it needs, field, value."""
 

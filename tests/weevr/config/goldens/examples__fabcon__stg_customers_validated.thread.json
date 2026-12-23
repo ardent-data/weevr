@@ -75,13 +75,13 @@
     },
     "validations": [
       {
-        "name": "email_not_null",
-        "rule": "email IS NOT NULL"
+        "expr": "email IS NOT NULL",
+        "name": "email_not_null"
       },
       {
+        "expr": "customer_id > 0",
         "name": "customer_id_positive",
-        "rule": "customer_id > 0",
-        "severity": "fatal"
+        "on_failure": "abort"
       }
     ],
     "write": {}

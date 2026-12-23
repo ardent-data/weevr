@@ -5,9 +5,9 @@ from typing import Literal
 
 from weevr.model.base import FrozenBase
 
-# Reuse the severity literal from model/validation.py to avoid circular imports.
-# Both modules define severity as the same literal union.
-Severity = Literal["info", "warn", "error", "fatal"]
+# The same literals as model/validation.py, repeated to avoid a circular import.
+Severity = Literal["info", "warn", "error"]
+RuleAction = Literal["warn", "quarantine", "abort"]
 
 
 class ValidationResult(FrozenBase):
@@ -16,7 +16,8 @@ class ValidationResult(FrozenBase):
     Attributes:
         rule_name: Name of the validation rule.
         expression: The Spark SQL expression that was evaluated.
-        severity: Severity level of the rule.
+        on_failure: What the rule does with rows that fail.
+        severity: How a failure is reported.
         rows_passed: Number of rows that passed the rule.
         rows_failed: Number of rows that failed the rule.
         applied: False if the rule expression itself errored during evaluation.
@@ -24,6 +25,7 @@ class ValidationResult(FrozenBase):
 
     rule_name: str
     expression: str
+    on_failure: RuleAction
     severity: Severity
     rows_passed: int
     rows_failed: int

@@ -3458,11 +3458,11 @@ sources:
     alias: "{src}"
 validations:
   - name: positive_val
-    rule: "id IS NULL OR id >= 0"
-    severity: error
+    expr: "id IS NULL OR id >= 0"
+    on_failure: quarantine
   - name: id_present
-    rule: "id IS NOT NULL"
-    severity: fatal
+    expr: "id IS NOT NULL"
+    on_failure: abort
 target:
   path: "{tgt}"
 write:
@@ -3515,8 +3515,8 @@ sources:
     alias: "{src}"
 validations:
   - name: renamed_col
-    rule: "amount_usd > 0"
-    severity: error
+    expr: "amount_usd > 0"
+    on_failure: quarantine
 target:
   path: "{tgt}"
 write:
@@ -3551,8 +3551,8 @@ sources:
     alias: "{src}"
 validations:
   - name: renamed_col
-    rule: "amount_usd > 0"
-    severity: warn
+    expr: "amount_usd > 0"
+    on_failure: warn
 target:
   path: "{tgt}"
 write:

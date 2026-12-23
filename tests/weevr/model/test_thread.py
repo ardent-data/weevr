@@ -104,7 +104,7 @@ class TestThreadConstruction:
         """validations list items are hydrated into ValidationRule models."""
         data = {
             **_MINIMAL,
-            "validations": [{"rule": "id IS NOT NULL", "name": "id_not_null"}],
+            "validations": [{"expr": "id IS NOT NULL", "name": "id_not_null"}],
         }
         t = Thread.model_validate(data)
         assert t.validations is not None
@@ -147,7 +147,7 @@ class TestThreadConstruction:
                 "watermark_column": "ts",
                 "watermark_type": "timestamp",
             },
-            "validations": [{"rule": "id IS NOT NULL", "name": "r1"}],
+            "validations": [{"expr": "id IS NOT NULL", "name": "r1"}],
             "assertions": [{"type": "unique", "columns": ["id"]}],
             "tags": ["nightly"],
             "defaults": {"write": {"mode": "append"}},

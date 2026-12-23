@@ -315,7 +315,7 @@ def execute_thread(
 
     Raises:
         ExecutionError: If any step fails, with ``thread_name`` set on the error.
-        DataValidationError: If a fatal-severity validation rule fails.
+        DataValidationError: If a validation rule with ``on_failure: abort`` fails.
         ExportError: If an export with ``on_failure: abort`` fails.
     """
     registry = registry if registry is not None else ConnectionRegistry(thread.connections)
@@ -633,7 +633,7 @@ def execute_thread(
                 assertion_results = assertions.results
                 if collector is not None:
                     for declared, result in zip(thread.assertions, assertion_results, strict=True):
-                        expression = str(declared.expression) if declared.expression else None
+                        expression = str(declared.expr) if declared.expr else None
                         collector.record_check(
                             thread_span_id, CheckResult.from_assertion(result, expression)
                         )
@@ -1457,7 +1457,7 @@ def _validate_and_key(
     under ``parent_span_id``.
 
     Raises:
-        DataValidationError: If a fatal-severity rule fails (before any write).
+        DataValidationError: If a rule with ``on_failure: abort`` fails (before any write).
         ExecutionError: If a fact target's schema is invalid.
     """
     validation_results: list[Any] = []
@@ -1480,16 +1480,16 @@ def _validate_and_key(
                 _record_rules(collector, parent_span_id, exc.results, exc.diagnostics)
                 raise
             validation_results = outcome.validation_results
-            # Before a fatal rule stops the thread, so its result and its siblings' are kept.
+            # Before an aborting rule stops the thread, so its result and its siblings' are kept.
             _record_rules(collector, parent_span_id, validation_results, outcome.diagnostics)
             # Q202 on the thread's node, prefixed so the message names the thread.
             unapplied = _for_thread(
                 thread, thread.qualified_key or thread.name, outcome.diagnostics
             )
 
-            if outcome.has_fatal:
+            if outcome.must_abort:
                 raise DataValidationError(
-                    f"Fatal validation failure in thread '{thread.name}'",
+                    f"A validation rule with on_failure: abort failed in thread '{thread.name}'",
                 )
 
             # Write quarantine rows if present. The union computes once:

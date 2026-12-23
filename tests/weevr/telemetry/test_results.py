@@ -16,6 +16,7 @@ class TestValidationResult:
         vr = ValidationResult(
             rule_name="null_email",
             expression="email IS NOT NULL",
+            on_failure="quarantine",
             severity="error",
             rows_passed=95,
             rows_failed=5,
@@ -28,6 +29,7 @@ class TestValidationResult:
         vr = ValidationResult(
             rule_name="bad_expr",
             expression="INVALID SQL",
+            on_failure="quarantine",
             severity="error",
             rows_passed=0,
             rows_failed=0,
@@ -39,6 +41,7 @@ class TestValidationResult:
         vr = ValidationResult(
             rule_name="test",
             expression="x > 0",
+            on_failure="warn",
             severity="warn",
             rows_passed=10,
             rows_failed=0,
@@ -61,13 +64,13 @@ class TestAssertionResult:
     def test_with_columns(self) -> None:
         ar = AssertionResult(
             assertion_type="column_not_null",
-            severity="fatal",
+            severity="error",
             status="failed",
             details="Column 'email' has 3 nulls",
             columns=["email"],
         )
         assert ar.columns == ["email"]
-        assert ar.severity == "fatal"
+        assert ar.severity == "error"
         assert ar.status is AssertionStatus.FAILED
 
     def test_status_values(self) -> None:

@@ -730,12 +730,13 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _data(
         "Q201",
         "validation-rule-unevaluable",
-        "An error or fatal validation rule cannot be evaluated by Spark.",
+        "A validation rule that quarantines or aborts cannot be evaluated by Spark.",
     ),
     _data_warning(
         "Q202",
         "validation-rule-unapplied",
-        "A warn or info validation rule cannot be evaluated by Spark, so it was not applied.",
+        "A validation rule with `on_failure: warn` cannot be evaluated by Spark, so it was not "
+        "applied.",
     ),
 )
 

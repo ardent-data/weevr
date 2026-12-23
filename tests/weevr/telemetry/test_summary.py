@@ -157,6 +157,7 @@ class TestRollups:
                 ValidationResult(
                     rule_name="pos",
                     expression="v>0",
+                    on_failure="quarantine",
                     severity="error",
                     rows_passed=2,
                     rows_failed=1,
@@ -164,6 +165,7 @@ class TestRollups:
                 ValidationResult(
                     rule_name="ok",
                     expression="1=1",
+                    on_failure="warn",
                     severity="warn",
                     rows_passed=3,
                     rows_failed=0,

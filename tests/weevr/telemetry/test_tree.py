@@ -96,6 +96,7 @@ class TestThreadNode:
                 ValidationResult(
                     rule_name="r",
                     expression="x > 0",
+                    on_failure="quarantine",
                     severity="error",
                     rows_passed=9,
                     rows_failed=1,

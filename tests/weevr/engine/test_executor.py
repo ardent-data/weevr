@@ -311,7 +311,9 @@ class TestExecuteThreadValidation:
         tgt = tmp_delta_path("val_tgt")
         create_delta_table(spark, src, [{"id": 1, "amount": 100}, {"id": 2, "amount": -5}])
 
-        rules = [ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive")]
+        rules = [
+            ValidationRule(expr=SparkExpr("amount > 0"), on_failure="quarantine", name="positive")
+        ]
         thread = _make_thread("val_thread", src, tgt, validations=rules)
         result = execute_thread(spark, thread)
 
@@ -332,7 +334,7 @@ class TestExecuteThreadValidation:
         create_delta_table(spark, src, [{"id": 1, "amount": -5}])
 
         rules = [
-            ValidationRule(rule=SparkExpr("amount > 0"), severity="fatal", name="must_positive")
+            ValidationRule(expr=SparkExpr("amount > 0"), on_failure="abort", name="must_positive")
         ]
         thread = _make_thread("fatal_thread", src, tgt, validations=rules)
 
@@ -347,7 +349,9 @@ class TestExecuteThreadValidation:
         create_delta_table(spark, src, [{"id": 1, "amount": 100}])
 
         rules = [
-            ValidationRule(rule=SparkExpr("amount_usd > 0"), severity="error", name="renamed_col")
+            ValidationRule(
+                expr=SparkExpr("amount_usd > 0"), on_failure="quarantine", name="renamed_col"
+            )
         ]
         thread = _make_thread("unevaluable_thread", src, tgt, validations=rules)
 
@@ -365,8 +369,8 @@ class TestExecuteThreadValidation:
         create_delta_table(spark, src, [{"id": 1, "amount": 100}, {"id": 2, "amount": -5}])
 
         rules = [
-            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive"),
-            ValidationRule(rule=SparkExpr("amount_usd > 0"), severity="warn", name="renamed_col"),
+            ValidationRule(expr=SparkExpr("amount > 0"), on_failure="quarantine", name="positive"),
+            ValidationRule(expr=SparkExpr("amount_usd > 0"), on_failure="warn", name="renamed_col"),
         ]
         thread = _make_thread("unevaluable_warn_thread", src, tgt, validations=rules)
         result = execute_thread(spark, thread)
@@ -392,8 +396,8 @@ class TestExecuteThreadValidation:
             ],
         )
         rules = [
-            ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="amt_pos"),
-            ValidationRule(rule=SparkExpr("id = 2"), severity="error", name="only_two"),
+            ValidationRule(expr=SparkExpr("amount > 0"), on_failure="quarantine", name="amt_pos"),
+            ValidationRule(expr=SparkExpr("id = 2"), on_failure="quarantine", name="only_two"),
         ]
         thread = _make_thread("multi_rule_thread", src, tgt, validations=rules)
         result = execute_thread(spark, thread)
@@ -428,7 +432,7 @@ class TestExecuteThreadAssertions:
         self, spark: SparkSession, tmp_delta_path, two_row_src
     ) -> None:
         # Assertions report; they never change the thread's status, even at
-        # error severity. No diagnostic: the assertion was evaluated.
+        # severity error. No diagnostic: the assertion was evaluated.
         tgt = tmp_delta_path("assert_fail_tgt")
         assertions = [Assertion(type="row_count", max=1, severity="error")]
         thread = _make_thread("assert_fail", two_row_src, tgt, assertions=assertions)
@@ -447,7 +451,7 @@ class TestExecuteThreadAssertions:
         # thread's status alone.
         tgt = tmp_delta_path("assert_err_tgt")
         assertions = [
-            Assertion(type="expression", expression=SparkExpr("INVALID_SQL !!!"), severity="error"),
+            Assertion(type="expression", expr=SparkExpr("INVALID_SQL !!!"), severity="error"),
             Assertion(type="row_count", min=1),
         ]
         thread = _make_thread("assert_err", two_row_src, tgt, assertions=assertions)
@@ -2111,7 +2115,7 @@ class TestCaptureSamplesGate:
                 "config_version": "2.0",
                 "sources": {"main": {"type": "delta", "alias": src}},
                 "steps": [],
-                "validations": [{"rule": "id > 0", "severity": "error", "name": "pos"}],
+                "validations": [{"expr": "id > 0", "on_failure": "quarantine", "name": "pos"}],
                 "target": {"path": tgt},
                 "write": {"mode": "overwrite"},
             }
@@ -2348,7 +2352,7 @@ class TestPersistBoundaries:
             "steps": [],
             "target": {"path": tgt},
             "write": {"mode": "overwrite"},
-            "validations": [{"rule": "v >= 0", "severity": "error", "name": "v_nonneg"}],
+            "validations": [{"expr": "v >= 0", "on_failure": "quarantine", "name": "v_nonneg"}],
         }
         result = execute_thread(spark, Thread.model_validate(cfg))
         assert result.status == "success", result.error
@@ -2403,8 +2407,8 @@ class TestFindingsRegression:
                     },
                 },
                 "validations": [
-                    {"rule": "v >= 0", "severity": "error", "name": "v_ok"},
-                    {"rule": "w >= 0", "severity": "error", "name": "w_ok"},
+                    {"expr": "v >= 0", "on_failure": "quarantine", "name": "v_ok"},
+                    {"expr": "w >= 0", "on_failure": "quarantine", "name": "w_ok"},
                 ],
             }
         )

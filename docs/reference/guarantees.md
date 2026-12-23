@@ -238,8 +238,8 @@ column types, so adding a column never removes data already in the table.
 
 `validation.error-rows-quarantined`
 
-A row that fails any `error`-severity validation rule is written to the
-quarantine table and left out of the target; rows that pass every `error` rule
+A row that fails any validation rule with `on_failure: quarantine` is written to the
+quarantine table and left out of the target; rows that pass every such rule
 reach the target (see
 [Add validation rules](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior)).
 

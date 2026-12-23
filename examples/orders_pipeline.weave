@@ -54,7 +54,7 @@ post_steps:
   - type: quality_gate
     name: verify_expression
     check: expression
-    sql: "SELECT COUNT(*) > 0 FROM curated.fact_orders WHERE order_date IS NOT NULL"
+    expr: "SELECT COUNT(*) > 0 FROM curated.fact_orders WHERE order_date IS NOT NULL"
     on_failure: warn
 
   - type: log_message

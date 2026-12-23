@@ -9,7 +9,7 @@
         "columns": [
           "customer_id"
         ],
-        "expression": null,
+        "expr": null,
         "max": null,
         "max_rate": null,
         "message": null,
@@ -25,7 +25,7 @@
           "customer_id",
           "full_name"
         ],
-        "expression": null,
+        "expr": null,
         "max": null,
         "max_rate": null,
         "message": null,
@@ -38,7 +38,7 @@
       {
         "column": null,
         "columns": null,
-        "expression": null,
+        "expr": null,
         "max": null,
         "max_rate": null,
         "message": null,
@@ -151,14 +151,16 @@
     "template_ref": null,
     "validations": [
       {
+        "expr": "email IS NOT NULL",
         "name": "email_not_null",
-        "rule": "email IS NOT NULL",
-        "severity": "error"
+        "on_failure": "quarantine",
+        "severity": null
       },
       {
+        "expr": "customer_id > 0",
         "name": "customer_id_positive",
-        "rule": "customer_id > 0",
-        "severity": "fatal"
+        "on_failure": "abort",
+        "severity": null
       }
     ],
     "variables": null,

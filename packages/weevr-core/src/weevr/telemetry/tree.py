@@ -304,7 +304,7 @@ class ThreadNode(_Node):
         rows_written: Rows written to the target, or ``None`` when a
             successful write's count could not be attributed (unknown).
         rows_quarantined: Source rows sent to quarantine: rows that failed at
-            least one error-severity rule, each counted once. The quarantine
+            least one quarantine rule, each counted once. The quarantine
             table holds one row per failed rule, so it can hold more.
         rows_after_transforms: Row count after transforms, before validation.
         load_mode: Load mode used (full, incremental_watermark, etc.).

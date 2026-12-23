@@ -62,12 +62,11 @@
         },
         "severity": {
           "default": "warn",
-          "description": "Severity level when the assertion fails.",
+          "description": "How bad a failure is, for reporting only: an assertion runs after the write and never stops its thread.",
           "enum": [
             "info",
             "warn",
-            "error",
-            "fatal"
+            "error"
           ],
           "title": "Severity",
           "type": "string"
@@ -114,7 +113,7 @@
           "description": "Maximum row count threshold for the ``row_count`` assertion type.",
           "title": "Max"
         },
-        "expression": {
+        "expr": {
           "anyOf": [
             {
               "type": "string"
@@ -125,7 +124,7 @@
           ],
           "default": null,
           "description": "Spark SQL boolean expression for the ``expression`` assertion type.",
-          "title": "Expression"
+          "title": "Expr"
         },
         "column": {
           "anyOf": [
@@ -1579,7 +1578,7 @@
     },
     "ExpressionGate": {
       "additionalProperties": false,
-      "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    sql: The expression.\n    message: Text for the result when the expression is not true.",
+      "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    expr: The expression.\n    message: Text for the result when the expression is not true.",
       "properties": {
         "type": {
           "const": "quality_gate",
@@ -1641,10 +1640,10 @@
           "title": "Check",
           "type": "string"
         },
-        "sql": {
+        "expr": {
           "description": "Spark SQL boolean expression.",
           "minLength": 1,
-          "title": "Sql",
+          "title": "Expr",
           "type": "string"
         },
         "message": {
@@ -1664,7 +1663,7 @@
       "required": [
         "type",
         "check",
-        "sql"
+        "expr"
       ],
       "title": "ExpressionGate",
       "type": "object"
@@ -5034,34 +5033,51 @@
       "type": "object"
     },
     "ValidationRule": {
-      "description": "A pre-write data quality rule evaluated as a Spark SQL expression.",
+      "description": "A pre-write data quality rule evaluated as a Spark SQL expression.\n\n``on_failure`` decides what happens to the rows that fail; ``severity``\nonly says how the failure is reported.",
       "properties": {
-        "rule": {
-          "description": "Spark SQL boolean expression that must evaluate to true.",
-          "title": "Rule",
-          "type": "string"
-        },
-        "severity": {
-          "default": "error",
-          "description": "Severity level when the rule fails.",
-          "enum": [
-            "info",
-            "warn",
-            "error",
-            "fatal"
-          ],
-          "title": "Severity",
-          "type": "string"
-        },
         "name": {
           "description": "Unique identifier for the validation rule.",
           "title": "Name",
           "type": "string"
+        },
+        "expr": {
+          "description": "Spark SQL boolean expression that must evaluate to true.",
+          "title": "Expr",
+          "type": "string"
+        },
+        "on_failure": {
+          "default": "quarantine",
+          "description": "What happens when rows fail. ``warn`` reports them and loads every row; ``quarantine`` sets the failing rows aside and loads the rest; ``abort`` stops the thread before it writes.",
+          "enum": [
+            "warn",
+            "quarantine",
+            "abort"
+          ],
+          "title": "On Failure",
+          "type": "string"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "warn",
+                "error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How bad a failure is, for reporting only. Unset follows ``on_failure``: ``warn`` for warn, else ``error``.",
+          "title": "Severity"
         }
       },
       "required": [
-        "rule",
-        "name"
+        "name",
+        "expr"
       ],
       "title": "ValidationRule",
       "type": "object"

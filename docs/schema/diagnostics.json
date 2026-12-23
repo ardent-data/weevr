@@ -1118,7 +1118,7 @@
       "severity": "error",
       "stability": "stable",
       "removed_in": null,
-      "summary": "An error or fatal validation rule cannot be evaluated by Spark.",
+      "summary": "A validation rule that quarantines or aborts cannot be evaluated by Spark.",
       "docs_anchor": "q201"
     },
     {
@@ -1128,7 +1128,7 @@
       "severity": "warning",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A warn or info validation rule cannot be evaluated by Spark, so it was not applied.",
+      "summary": "A validation rule with `on_failure: warn` cannot be evaluated by Spark, so it was not applied.",
       "docs_anchor": "q202"
     },
     {

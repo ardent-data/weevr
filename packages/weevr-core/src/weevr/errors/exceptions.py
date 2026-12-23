@@ -534,14 +534,14 @@ class SchemaDriftError(ExecutionError):
 
 
 class DataValidationError(WeevError):
-    """Raised when a fatal-severity validation rule has failing rows, or a rule can't be evaluated.
+    """Raised when rows fail an aborting validation rule, or a rule can't be evaluated.
 
-    When any row fails a validation rule declared with ``severity: fatal``,
-    the thread aborts immediately without writing data. Downgrade to
-    ``severity: error`` to quarantine failing rows instead of aborting.
+    When any row fails a validation rule declared with ``on_failure: abort``,
+    the thread stops without writing data. Use ``on_failure: quarantine`` to
+    set the failing rows aside and load the rest.
 
-    Also raised, before any data is read, when an error- or fatal-severity
-    rule's expression cannot be evaluated (an unknown column or function, a
+    Also raised, before any data is read, when the expression of a rule
+    that quarantines or aborts cannot be evaluated (an unknown column or function, a
     syntax error). The message names the rule and Spark's reason.
     """
 

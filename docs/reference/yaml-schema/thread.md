@@ -1428,17 +1428,18 @@ expression against the DataFrame before it is written.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `name` | `string` | yes | -- | Human-readable rule name |
-| `rule` | `SparkExpr` | yes | -- | Spark SQL boolean expression |
-| `severity` | `string` | no | `"error"` | Severity level: `"info"`, `"warn"`, `"error"`, `"fatal"` |
+| `expr` | `SparkExpr` | yes | -- | Spark SQL boolean expression |
+| `on_failure` | `string` | no | `"quarantine"` | What happens when rows fail: `"warn"` reports and loads every row, `"quarantine"` sets the failing rows aside, `"abort"` stops the thread before it writes |
+| `severity` | `string` | no | follows `on_failure` | How a failure is reported: `"info"`, `"warn"` or `"error"`. Unset, it is `"warn"` for `on_failure: warn`, else `"error"` |
 
 ```yaml
 validations:
   - name: positive_amount
-    rule: "amount > 0"
-    severity: error
+    expr: "amount > 0"
+    on_failure: quarantine
   - name: valid_status
-    rule: "status IN ('active', 'inactive', 'pending')"
-    severity: warn
+    expr: "status IN ('active', 'inactive', 'pending')"
+    on_failure: warn
 ```
 
 ---
@@ -1450,11 +1451,11 @@ Post-execution assertions evaluated against the target dataset after writing.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `type` | `string` | yes | -- | Assertion type: `"row_count"`, `"column_not_null"`, `"unique"`, `"expression"`, `"fk_sentinel_rate"` |
-| `severity` | `string` | no | `"warn"` | Severity level: `"info"`, `"warn"`, `"error"`, `"fatal"` |
+| `severity` | `string` | no | `"warn"` | How a failure is reported: `"info"`, `"warn"` or `"error"`. An assertion never stops its thread |
 | `columns` | `list[string]` | no | `null` | Columns for `column_not_null`, `unique`, and `fk_sentinel_rate` assertions |
 | `min` | `int` | no | `null` | Minimum value for `row_count` assertions |
 | `max` | `int` | no | `null` | Maximum value for `row_count` assertions |
-| `expression` | `SparkExpr` | no | `null` | Spark SQL expression for `expression` assertions |
+| `expr` | `SparkExpr` | no | `null` | Spark SQL expression for `expression` assertions |
 | `column` | `string` | cond. | `null` | Single column for `fk_sentinel_rate` (mutually exclusive with `columns`) |
 | `sentinel` | `int` or `string` | cond. | `null` | Single sentinel value for `fk_sentinel_rate` (mutually exclusive with `sentinels`) |
 | `sentinels` | `dict[string, SentinelGroup]` | cond. | `null` | Named sentinel groups for `fk_sentinel_rate`. Each value is either a raw integer sentinel, a system-member code string (e.g. `"invalid"`), or a `{value, max_rate}` dict. |
@@ -1471,11 +1472,11 @@ assertions:
     severity: error
   - type: column_not_null
     columns: [order_id, customer_id]
-    severity: fatal
+    severity: error
   - type: unique
     columns: [order_id]
   - type: expression
-    expression: "count(CASE WHEN amount < 0 THEN 1 END) = 0"
+    expr: "count(CASE WHEN amount < 0 THEN 1 END) = 0"
     severity: warn
   - type: fk_sentinel_rate
     column: plant_id
@@ -1774,8 +1775,8 @@ load:
 
 validations:
   - name: positive_total
-    rule: "total_amount >= 0"
-    severity: error
+    expr: "total_amount >= 0"
+    on_failure: quarantine
 
 assertions:
   - type: row_count

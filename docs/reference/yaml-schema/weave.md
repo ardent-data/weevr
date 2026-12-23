@@ -335,7 +335,7 @@ Each check has its own fields:
 | `row_count` | `target` | `string` | yes | Table to count |
 | | `min_count` | `int` | one of the two | Minimum row count |
 | | `max_count` | `int` | one of the two | Maximum row count |
-| `expression` | `sql` | `string` | yes | Spark SQL boolean expression |
+| `expression` | `expr` | `SparkExpr` | yes | Spark SQL boolean expression |
 | | `message` | `string` | no | Failure message for diagnostics |
 
 A gate that can't work as written fails at load:
@@ -368,7 +368,7 @@ A failed gate is reported as [`Q101`](../diagnostics.md#q101), and one whose
 check couldn't be evaluated (a missing table, invalid SQL) as
 [`Q102`](../diagnostics.md#q102), on the loom, weave or thread that ran it. A
 gate that stops the run is always reported as an error, whatever its
-`severity`. A gate has no `fatal` severity: use `on_failure: abort`.
+`severity`. No severity stops a run: use `on_failure: abort`.
 
 #### row_count_delta
 

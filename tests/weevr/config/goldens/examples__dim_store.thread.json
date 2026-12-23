@@ -58,14 +58,14 @@
     },
     "validations": [
       {
+        "expr": "store_id IS NOT NULL",
         "name": "store_id_not_null",
-        "rule": "store_id IS NOT NULL",
-        "severity": "fatal"
+        "on_failure": "abort"
       },
       {
+        "expr": "square_footage > 0",
         "name": "square_footage_positive",
-        "rule": "square_footage > 0",
-        "severity": "warn"
+        "on_failure": "warn"
       }
     ],
     "write": {}

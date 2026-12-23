@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
+from weevr.diagnostics.pydantic import from_validation_error
 from weevr.model.types import SparkExpr
 from weevr.model.validation import Assertion, ValidationRule
 
@@ -11,17 +12,19 @@ class TestValidationRule:
     """Test ValidationRule model."""
 
     def test_minimal_rule(self):
-        """ValidationRule with rule and name."""
-        vr = ValidationRule(rule=SparkExpr("id IS NOT NULL"), name="id_not_null")
-        assert vr.rule == "id IS NOT NULL"
+        """ValidationRule with expr and name."""
+        vr = ValidationRule(expr=SparkExpr("id IS NOT NULL"), name="id_not_null")
+        assert vr.expr == "id IS NOT NULL"
         assert vr.name == "id_not_null"
-        assert vr.severity == "error"
+        assert vr.on_failure == "quarantine"
+        assert vr.severity is None
+        assert vr.effective_severity() == "error"
 
     def test_all_severities(self):
-        """ValidationRule accepts all four severity levels."""
-        for severity in ("info", "warn", "error", "fatal"):
+        """ValidationRule accepts every severity."""
+        for severity in ("info", "warn", "error"):
             vr = ValidationRule(
-                rule=SparkExpr("x > 0"),
+                expr=SparkExpr("x > 0"),
                 name="test",
                 severity=severity,  # type: ignore[arg-type]
             )
@@ -31,26 +34,45 @@ class TestValidationRule:
         """Unknown severity raises ValidationError."""
         with pytest.raises(ValidationError):
             ValidationRule(
-                rule=SparkExpr("x > 0"),
+                expr=SparkExpr("x > 0"),
                 name="test",
                 severity="critical",  # type: ignore[arg-type]
             )
 
-    def test_rule_is_sparkexpr(self):
-        """Rule field is typed as SparkExpr (str)."""
-        vr = ValidationRule(rule=SparkExpr("amount > 0"), name="positive_amount")
-        assert isinstance(vr.rule, str)
+    def test_expr_is_sparkexpr(self):
+        """expr is typed as SparkExpr (str)."""
+        vr = ValidationRule(expr=SparkExpr("amount > 0"), name="positive_amount")
+        assert isinstance(vr.expr, str)
 
     def test_frozen(self):
         """ValidationRule is immutable."""
-        vr = ValidationRule(rule=SparkExpr("x > 0"), name="r")
+        vr = ValidationRule(expr=SparkExpr("x > 0"), name="r")
         with pytest.raises(ValidationError):
             vr.name = "other"  # type: ignore[misc]
 
     def test_round_trip(self):
         """ValidationRule round-trips."""
-        vr = ValidationRule(rule=SparkExpr("col IS NOT NULL"), name="not_null", severity="warn")
+        vr = ValidationRule(expr=SparkExpr("col IS NOT NULL"), name="not_null", on_failure="warn")
         assert ValidationRule.model_validate(vr.model_dump()) == vr
+
+
+class TestValidationRuleActions:
+    """``on_failure`` is the action; ``severity`` is a label that follows it."""
+
+    @pytest.mark.parametrize(
+        ("on_failure", "expected"),
+        [("warn", "warn"), ("quarantine", "error"), ("abort", "error")],
+    )
+    def test_unset_severity_follows_on_failure(self, on_failure, expected):
+        vr = ValidationRule(expr=SparkExpr("x > 0"), name="r", on_failure=on_failure)
+        assert vr.effective_severity() == expected
+
+    @pytest.mark.parametrize("on_failure", ["warn", "quarantine", "abort"])
+    def test_a_declared_severity_wins(self, on_failure):
+        vr = ValidationRule(
+            expr=SparkExpr("x > 0"), name="r", on_failure=on_failure, severity="info"
+        )
+        assert vr.effective_severity() == "info"
 
 
 class TestAssertion:
@@ -90,28 +112,37 @@ class TestAssertion:
         assert a.severity == "warn"
 
     def test_severity_all_levels(self):
-        """Assertion accepts all four severity levels."""
-        for sev in ("info", "warn", "error", "fatal"):
+        """Assertion accepts every severity."""
+        for sev in ("info", "warn", "error"):
             a = Assertion(type="row_count", severity=sev)  # type: ignore[arg-type]
             assert a.severity == sev
+
+    def test_fatal_is_rejected_with_a_way_to_stop(self):
+        """An assertion only reports, so the hint names what can stop a run."""
+        data = {"type": "row_count", "severity": "fatal"}
+        with pytest.raises(ValidationError) as caught:
+            Assertion.model_validate(data)
+        [diag] = from_validation_error(caught.value, data)
+        assert (diag.code, diag.expected) == ("C103", ("info", "warn", "error"))
+        assert diag.hint is not None and "on_failure: abort" in diag.hint
 
     def test_expression_assertion(self):
         """Expression assertion with custom Spark SQL expression."""
         a = Assertion(
             type="expression",
-            expression=SparkExpr("COUNT(*) > 0"),
+            expr=SparkExpr("COUNT(*) > 0"),
             severity="error",
         )
         assert a.type == "expression"
-        assert a.expression == "COUNT(*) > 0"
+        assert a.expr == "COUNT(*) > 0"
 
     def test_optional_fields_default_none(self):
-        """columns, min, max, expression default to None."""
+        """columns, min, max, expr default to None."""
         a = Assertion(type="row_count")
         assert a.columns is None
         assert a.min is None
         assert a.max is None
-        assert a.expression is None
+        assert a.expr is None
 
     def test_frozen(self):
         """Assertion is immutable."""

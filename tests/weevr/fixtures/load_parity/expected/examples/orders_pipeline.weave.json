@@ -48,11 +48,11 @@
       },
       {
         "check": "expression",
+        "expr": "SELECT COUNT(*) > 0 FROM curated.fact_orders WHERE order_date IS NOT NULL",
         "message": null,
         "name": "verify_expression",
         "on_failure": "warn",
         "severity": null,
-        "sql": "SELECT COUNT(*) > 0 FROM curated.fact_orders WHERE order_date IS NOT NULL",
         "type": "quality_gate"
       },
       {

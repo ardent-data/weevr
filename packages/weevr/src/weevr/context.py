@@ -2057,9 +2057,9 @@ class Context:
 
                 if thread.validations:
                     # Preview discards the per-rule results, so skip their
-                    # aggregation. Consequence (chosen behavior): no fatal
-                    # detection here — sampled data failing a fatal rule
-                    # still renders the error-split view.
+                    # aggregation. Consequence (chosen behavior): nothing
+                    # aborts here — sampled data failing an aborting rule
+                    # still renders the quarantine-split view.
                     outcome = validate_dataframe(df, thread.validations, compute_results=False)
                     df = outcome.clean_df
 

@@ -610,7 +610,7 @@ class TestRunHookStepsGateDispatch:
         mock_row.__getitem__ = MagicMock(return_value=True)
         spark.sql.return_value.collect.return_value = [mock_row]
 
-        step = ExpressionGate(type="quality_gate", check="expression", sql="1 = 1")
+        step = ExpressionGate(type="quality_gate", check="expression", expr="1 = 1")
         ctx = VariableContext()
 
         results = run_hook_steps(spark, [step], "pre", ctx)

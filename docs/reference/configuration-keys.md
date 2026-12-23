@@ -78,7 +78,8 @@ behavior: Behavior {
   ValidationRule: ValidationRule {
     shape: class
     name: str
-    rule: expr
+    expr: SparkExpr
+    on_failure: str
     severity: str
   }
   FailureConfig: FailureConfig {
@@ -436,8 +437,9 @@ Pre-write data quality rules.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `name` | `str` | *required* | Rule name |
-| `rule` | `SparkExpr` | *required* | Spark SQL boolean expression |
-| `severity` | `"info" \| "warn" \| "error" \| "fatal"` | `"error"` | Failure severity |
+| `expr` | `SparkExpr` | *required* | Spark SQL boolean expression |
+| `on_failure` | `"warn" \| "quarantine" \| "abort"` | `"quarantine"` | What happens when rows fail |
+| `severity` | `"info" \| "warn" \| "error"` | follows `on_failure` | How a failure is reported: `warn` for warn, else `error` when unset |
 
 ---
 
@@ -448,12 +450,12 @@ Post-execution assertions on the target dataset.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | `"row_count" \| "column_not_null" \| "unique" \| "expression" \| "fk_sentinel_rate"` | *required* | Assertion type |
-| `severity` | `"info" \| "warn" \| "error" \| "fatal"` | `"warn"` | Failure severity |
+| `severity` | `"info" \| "warn" \| "error"` | `"warn"` | How a failure is reported; an assertion never stops its thread |
 | `columns` | `list[str]` | `None` | Columns for `column_not_null`, `unique`, and `fk_sentinel_rate` |
 | `column` | `str` | `None` | Single FK column for `fk_sentinel_rate` (mutually exclusive with `columns`) |
 | `min` | `int` | `None` | Minimum for `row_count` |
 | `max` | `int` | `None` | Maximum for `row_count` |
-| `expression` | `SparkExpr` | `None` | Expression for `expression` type |
+| `expr` | `SparkExpr` | `None` | Expression for `expression` type |
 | `sentinel` | `int \| str` | `None` | Single sentinel value for `fk_sentinel_rate` (mutually exclusive with `sentinels`) |
 | `sentinels` | `dict[str, SentinelGroup]` | `None` | Named sentinel groups for `fk_sentinel_rate` (mutually exclusive with `sentinel`) |
 | `max_rate` | `float` | `None` | Maximum acceptable sentinel rate (0.0-1.0) for `fk_sentinel_rate` |
@@ -842,7 +844,7 @@ Each check adds its own fields, and rejects those of the others:
 | `row_count` | `RowCountGate` | `target` | `str` | *required* |
 | | | `min_count` | `int` | `None` |
 | | | `max_count` | `int` | `None` |
-| `expression` | `ExpressionGate` | `sql` | `str` | *required* |
+| `expression` | `ExpressionGate` | `expr` | `SparkExpr` | *required* |
 | | | `message` | `str` | `None` |
 
 `row_count_delta` and `row_count` need at least one of their optional bounds.

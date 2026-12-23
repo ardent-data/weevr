@@ -46,8 +46,8 @@ class CheckResult(FrozenBase):
         status: ``passed``, ``failed`` (evaluated and did not hold) or
             ``errored`` (could not be evaluated).
         blocking: Whether failing the check stops its node: true for a gate
-            that aborts, a ``fatal`` rule and an ``error`` rule that could
-            not be evaluated.
+            or rule that aborts, and for a rule that quarantines when it
+            could not be evaluated.
         rows_passed: Rows that passed a validation rule; ``None`` for the
             other kinds and for a rule that could not be evaluated.
         rows_failed: Rows that failed it, likewise.
@@ -100,8 +100,8 @@ class CheckResult(FrozenBase):
             check_name=result.rule_name,
             severity=result.severity,
             status=status,
-            blocking=result.severity == "fatal"
-            or (result.severity == "error" and not result.applied),
+            blocking=result.on_failure == "abort"
+            or (result.on_failure == "quarantine" and not result.applied),
             rows_passed=result.rows_passed if result.applied else None,
             rows_failed=result.rows_failed if result.applied else None,
             expression=result.expression,

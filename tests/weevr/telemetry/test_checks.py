@@ -64,25 +64,32 @@ class _CheckSink(_PlainSink):
 
 class TestFromValidation:
     @pytest.mark.parametrize(
-        ("severity", "failed", "applied", "status", "blocking"),
+        ("on_failure", "failed", "applied", "status", "blocking"),
         [
-            ("fatal", 1, True, "failed", True),
-            ("fatal", 0, True, "passed", True),
-            ("fatal", 0, False, "errored", True),
-            ("error", 1, True, "failed", False),
-            ("error", 0, False, "errored", True),
+            ("abort", 1, True, "failed", True),
+            ("abort", 0, True, "passed", True),
+            ("abort", 0, False, "errored", True),
+            ("quarantine", 1, True, "failed", False),
+            ("quarantine", 0, False, "errored", True),
             ("warn", 1, True, "failed", False),
             ("warn", 0, False, "errored", False),
-            ("info", 0, True, "passed", False),
         ],
     )
+    @pytest.mark.parametrize("severity", ["info", "warn", "error"])
     def test_status_and_blocking(
-        self, severity: Any, failed: int, applied: bool, status: str, blocking: bool
+        self,
+        on_failure: Any,
+        severity: Any,
+        failed: int,
+        applied: bool,
+        status: str,
+        blocking: bool,
     ) -> None:
         check = CheckResult.from_validation(
             ValidationResult(
                 rule_name="r",
                 expression="v > 0",
+                on_failure=on_failure,
                 severity=severity,
                 rows_passed=2,
                 rows_failed=failed,
@@ -94,7 +101,7 @@ class TestFromValidation:
             "r",
             "v > 0",
         )
-        assert (check.status, check.blocking) == (status, blocking)
+        assert (check.status, check.blocking, check.severity) == (status, blocking, severity)
         assert (check.rows_passed, check.rows_failed) == ((2, failed) if applied else (None, None))
 
 
@@ -102,7 +109,7 @@ class TestFromAssertion:
     @pytest.mark.parametrize("status", list(AssertionStatus))
     def test_never_blocks(self, status: AssertionStatus) -> None:
         result = AssertionResult(
-            assertion_type="unique", severity="fatal", status=status, details="d", columns=["id"]
+            assertion_type="unique", severity="error", status=status, details="d", columns=["id"]
         )
         check = CheckResult.from_assertion(result)
         assert (check.check_kind, check.check_type, check.check_name) == (
@@ -146,7 +153,12 @@ class TestFromGate:
 def _rule(expression: str = "v > 0") -> CheckResult:
     return CheckResult.from_validation(
         ValidationResult(
-            rule_name="r", expression=expression, severity="warn", rows_passed=1, rows_failed=0
+            rule_name="r",
+            expression=expression,
+            on_failure="warn",
+            severity="warn",
+            rows_passed=1,
+            rows_failed=0,
         )
     )
 
@@ -206,19 +218,19 @@ class TestDelivery:
 # ---------------------------------------------------------------------------
 
 
-def _gate(name: str, sql: str = "1 = 0", **fields: Any) -> dict[str, Any]:
+def _gate(name: str, expr: str = "1 = 0", **fields: Any) -> dict[str, Any]:
     return {
         "type": "quality_gate",
         "name": name,
         "check": "expression",
-        "sql": sql,
+        "expr": expr,
         "on_failure": "warn",
         **fields,
     }
 
 
-def _rule_config(name: str, rule: str, severity: str) -> dict[str, Any]:
-    return {"name": name, "rule": rule, "severity": severity}
+def _rule_config(name: str, expr: str, on_failure: str) -> dict[str, Any]:
+    return {"name": name, "expr": expr, "on_failure": on_failure}
 
 
 @pytest.mark.spark
@@ -273,10 +285,10 @@ class TestRuns:
         thread = {
             "validations": [
                 _rule_config("positive", "v > 0", "warn"),
-                _rule_config("ghost", "no_such > 0", "info"),
+                _rule_config("ghost", "no_such > 0", "warn"),
             ],
-            "assertions": [{"type": "expression", "expression": "count(*) = 2"}],
-            "post_steps": [_gate("t-post", sql="1 = 1")],
+            "assertions": [{"type": "expression", "expr": "count(*) = 2"}],
+            "post_steps": [_gate("t-post", expr="1 = 1")],
         }
         result, sink = self._run(
             spark,
@@ -284,7 +296,7 @@ class TestRuns:
             source,
             {"a": thread},
             loom={"pre_steps": [_gate("l-pre")]},
-            weave={"post_steps": [_gate("w-post", sql="no_fn()")]},
+            weave={"post_steps": [_gate("w-post", expr="no_fn()")]},
             spans=spans,
         )
         assert result.status == "success"
@@ -323,12 +335,12 @@ class TestRuns:
         assert sink.seen() == [(path, "soft", "failed"), (path, "hard", "failed")]
         assert [c.blocking for c in sink.checks] == [False, True]
 
-    def test_a_fatal_rule_is_delivered_with_its_siblings(
+    def test_an_aborting_rule_is_delivered_with_its_siblings(
         self, spark: SparkSession, tmp_path: Path, source: Path
     ) -> None:
         rules = [
-            _rule_config("positive", "v > 0", "fatal"),
-            _rule_config("has_id", "id > 0", "error"),
+            _rule_config("positive", "v > 0", "abort"),
+            _rule_config("has_id", "id > 0", "quarantine"),
         ]
         result, sink = self._run(spark, tmp_path, source, {"a": {"validations": rules}})
         assert result.status == "failure"
@@ -337,13 +349,13 @@ class TestRuns:
             ("has_id", "passed", 0),
         ]
 
-    @pytest.mark.parametrize("severity", ["error", "fatal"])
+    @pytest.mark.parametrize("on_failure", ["quarantine", "abort"])
     def test_an_unevaluable_rule_is_delivered_alone(
-        self, spark: SparkSession, tmp_path: Path, source: Path, severity: str
+        self, spark: SparkSession, tmp_path: Path, source: Path, on_failure: str
     ) -> None:
         rules = [
-            _rule_config("has_id", "id > 0", "error"),
-            _rule_config("ghost", "no_such > 0", severity),
+            _rule_config("has_id", "id > 0", "quarantine"),
+            _rule_config("ghost", "no_such > 0", on_failure),
         ]
         result, sink = self._run(spark, tmp_path, source, {"a": {"validations": rules}})
         assert result.status == "failure"

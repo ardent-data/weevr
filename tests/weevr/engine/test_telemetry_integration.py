@@ -94,7 +94,9 @@ class TestWeaveExecutionIntegration:
         tgt = tmp_delta_path("weave_val_tgt")
         create_delta_table(spark, src, [{"id": 1, "amount": 100}, {"id": 2, "amount": -5}])
 
-        rules = [ValidationRule(rule=SparkExpr("amount > 0"), severity="error", name="positive")]
+        rules = [
+            ValidationRule(expr=SparkExpr("amount > 0"), on_failure="quarantine", name="positive")
+        ]
         assertions = [Assertion(type="row_count", min=1)]
         thread = _make_thread("val_thread", src, tgt, validations=rules, assertions=assertions)
         threads = {"val_thread": thread}
@@ -130,7 +132,7 @@ class TestWeaveExecutionIntegration:
         assert q_df.count() == 1
 
     def test_weave_row_count_reconciliation(self, spark: SparkSession, tmp_delta_path) -> None:
-        """rows_read == rows_written + rows_quarantined for error-severity rules."""
+        """rows_read == rows_written + rows_quarantined for quarantine rules."""
         src = tmp_delta_path("recon_src")
         tgt = tmp_delta_path("recon_tgt")
         create_delta_table(
@@ -144,7 +146,9 @@ class TestWeaveExecutionIntegration:
             ],
         )
 
-        rules = [ValidationRule(rule=SparkExpr("val > 0"), severity="error", name="positive_val")]
+        rules = [
+            ValidationRule(expr=SparkExpr("val > 0"), on_failure="quarantine", name="positive_val")
+        ]
         thread = _make_thread("recon_thread", src, tgt, validations=rules)
         threads = {"recon_thread": thread}
 
@@ -215,7 +219,9 @@ class TestLoomExecutionIntegration:
         )
 
         rules = [
-            ValidationRule(rule=SparkExpr("score >= 0"), severity="error", name="non_negative")
+            ValidationRule(
+                expr=SparkExpr("score >= 0"), on_failure="quarantine", name="non_negative"
+            )
         ]
         assertions = [Assertion(type="row_count", min=1, max=100)]
 
@@ -255,14 +261,16 @@ class TestLoomExecutionIntegration:
 
 
 class TestFatalValidationIntegration:
-    """Fatal validation aborts thread, span has ERROR status."""
+    """An aborting rule stops the thread, span has ERROR status."""
 
     def test_fatal_validation_error_span_status(self, spark: SparkSession, tmp_delta_path) -> None:
         src = tmp_delta_path("fatal_src")
         tgt = tmp_delta_path("fatal_tgt")
         create_delta_table(spark, src, [{"id": 1, "val": -5}])
 
-        rules = [ValidationRule(rule=SparkExpr("val > 0"), severity="fatal", name="must_positive")]
+        rules = [
+            ValidationRule(expr=SparkExpr("val > 0"), on_failure="abort", name="must_positive")
+        ]
 
         collector = SpanCollector(generate_trace_id())
         thread = _make_thread("fatal_thread", src, tgt, validations=rules)

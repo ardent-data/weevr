@@ -398,7 +398,7 @@
     },
     "ExpressionGate": {
       "additionalProperties": false,
-      "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    sql: The expression.\n    message: Text for the result when the expression is not true.",
+      "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    expr: The expression.\n    message: Text for the result when the expression is not true.",
       "properties": {
         "type": {
           "const": "quality_gate",
@@ -460,10 +460,10 @@
           "title": "Check",
           "type": "string"
         },
-        "sql": {
+        "expr": {
           "description": "Spark SQL boolean expression.",
           "minLength": 1,
-          "title": "Sql",
+          "title": "Expr",
           "type": "string"
         },
         "message": {
@@ -483,7 +483,7 @@
       "required": [
         "type",
         "check",
-        "sql"
+        "expr"
       ],
       "title": "ExpressionGate",
       "type": "object"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from datetime import UTC
@@ -26,6 +27,8 @@ from weevr.engine.display import (
 )
 from weevr.engine.planner import ExecutionPlan
 from weevr.model.thread import Thread
+from weevr.model.types import SparkExpr
+from weevr.model.validation import Assertion, ValidationRule
 
 _SAMPLE_SVG = '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'
 
@@ -1091,7 +1094,7 @@ class TestRenderFlowSvg:
 
     def test_validation_node_present(self) -> None:
         """Thread with validations shows validation gate and quarantine nodes."""
-        thread = _fake_thread(validations=[{"rule": "test"}])
+        thread = _fake_thread(validations=[{"expr": "test"}])
         svg = render_flow_svg(thread)
         assert 'class="flow-validation"' in svg
         assert 'class="flow-quarantine"' in svg
@@ -1140,7 +1143,7 @@ class TestRenderFlowSvg:
         """Thread with validations, assertions, and exports renders all nodes."""
         exports: list[object] = [type("E", (), {"name": "backup", "type": "delta"})()]
         thread = _fake_thread(
-            validations=[{"rule": "test"}],
+            validations=[{"expr": "test"}],
             assertions=[{"type": "row_count"}],
             exports=exports,
         )
@@ -1222,7 +1225,7 @@ class TestRenderFlowSvgCTE:
         exports: list[object] = [type("E", (), {"name": "archive", "type": "parquet"})()]
         thread = _fake_thread(
             with_={"prep": cte},
-            validations=[{"rule": "test"}],
+            validations=[{"expr": "test"}],
             exports=exports,
         )
         svg = render_flow_svg(thread)
@@ -2021,22 +2024,15 @@ class TestModeMatrix:
         assert "CDC Breakdown" not in html_out
 
     def test_validate_mode_with_assertions(self) -> None:
-        v_rule = type(
-            "V", (), {"name": "not_null", "expression": "id IS NOT NULL", "severity": "error"}
-        )()
-        a_def = type(
-            "A",
-            (),
-            {
-                "type": "row_count",
-                "severity": "error",
-                "columns": None,
-                "expression": None,
-                "min": 1,
-                "max": None,
-            },
-        )()
-        thread_model = type("TM", (), {"validations": [v_rule], "assertions": [a_def]})()
+        rules = [
+            ValidationRule(name="not_null", expr=SparkExpr("id IS NOT NULL")),
+            ValidationRule(name="soft", expr=SparkExpr("v > 0"), on_failure="warn"),
+        ]
+        checks = [
+            Assertion(type="row_count", severity="error", min=1),
+            Assertion(type="expression", expr=SparkExpr("count(*) = 2")),
+        ]
+        thread_model = type("TM", (), {"validations": rules, "assertions": checks})()
         result = type(
             "R",
             (),
@@ -2053,9 +2049,16 @@ class TestModeMatrix:
         )()
         html_out = render_result_html(result)
         assert "Validation Rules" in html_out
-        assert "not_null" in html_out
+        cells = [re.sub("<[^>]+>", "|", row) for row in html_out.split("<tr>")]
+        for expected in (
+            ("not_null", "id IS NOT NULL", "quarantine", "error"),
+            ("soft", "v &gt; 0", "warn", "warn"),
+        ):
+            assert any(all(f"|{cell}|" in row for cell in expected) for row in cells), expected
+        assert "None" not in html_out
         assert "Assertions" in html_out
         assert "row_count" in html_out
+        assert "expr=count(*) = 2" in html_out
 
     def test_plan_mode_with_flow_diagrams(self) -> None:
         plan = _make_plan(threads=["a"], execution_order=[["a"]])

@@ -744,13 +744,13 @@ thread; otherwise at the gate's `severity`.
 
 `validation-rule-unevaluable` · error · stable
 
-An error or fatal validation rule cannot be evaluated by Spark.
+A validation rule that quarantines or aborts cannot be evaluated by Spark.
 
 ### Q202
 
 `validation-rule-unapplied` · warning · stable
 
-A warn or info validation rule cannot be evaluated by Spark, so it was not applied.
+A validation rule with `on_failure: warn` cannot be evaluated by Spark, so it was not applied.
 
 ## R1xx — Lookups and column sets
 

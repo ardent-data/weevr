@@ -10,14 +10,33 @@ from weevr.model.types import SparkExpr
 
 
 class ValidationRule(FrozenBase):
-    """A pre-write data quality rule evaluated as a Spark SQL expression."""
+    """A pre-write data quality rule evaluated as a Spark SQL expression.
 
-    rule: SparkExpr = Field(description="Spark SQL boolean expression that must evaluate to true.")
-    severity: Literal["info", "warn", "error", "fatal"] = Field(
-        default="error",
-        description="Severity level when the rule fails.",
-    )
+    ``on_failure`` decides what happens to the rows that fail; ``severity``
+    only says how the failure is reported.
+    """
+
     name: str = Field(description="Unique identifier for the validation rule.")
+    expr: SparkExpr = Field(description="Spark SQL boolean expression that must evaluate to true.")
+    on_failure: Literal["warn", "quarantine", "abort"] = Field(
+        default="quarantine",
+        description=(
+            "What happens when rows fail. ``warn`` reports them and loads every row; "
+            "``quarantine`` sets the failing rows aside and loads the rest; ``abort`` stops "
+            "the thread before it writes."
+        ),
+    )
+    severity: Literal["info", "warn", "error"] | None = Field(
+        default=None,
+        description=(
+            "How bad a failure is, for reporting only. Unset follows ``on_failure``: ``warn`` "
+            "for warn, else ``error``."
+        ),
+    )
+
+    def effective_severity(self) -> Literal["info", "warn", "error"]:
+        """The declared severity, else the one ``on_failure`` implies."""
+        return self.severity or ("warn" if self.on_failure == "warn" else "error")
 
 
 class SentinelGroup(FrozenBase):
@@ -51,9 +70,12 @@ class Assertion(FrozenBase):
     type: Literal["row_count", "column_not_null", "unique", "expression", "fk_sentinel_rate"] = (
         Field(description="Assertion type that determines which fields are required.")
     )
-    severity: Literal["info", "warn", "error", "fatal"] = Field(
+    severity: Literal["info", "warn", "error"] = Field(
         default="warn",
-        description="Severity level when the assertion fails.",
+        description=(
+            "How bad a failure is, for reporting only: an assertion runs after the write and "
+            "never stops its thread."
+        ),
     )
     columns: list[str] | None = Field(
         default=None,
@@ -70,7 +92,7 @@ class Assertion(FrozenBase):
         default=None,
         description="Maximum row count threshold for the ``row_count`` assertion type.",
     )
-    expression: SparkExpr | None = Field(
+    expr: SparkExpr | None = Field(
         default=None,
         description="Spark SQL boolean expression for the ``expression`` assertion type.",
     )
@@ -99,6 +121,22 @@ class Assertion(FrozenBase):
         default=None,
         description="Optional failure message appended to the assertion error output.",
     )
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _reports_only(cls, value: Any) -> Any:
+        """Reject ``fatal``: an assertion only reports."""
+        if value == "fatal":
+            raise rule_error(
+                "C103",
+                "An assertion has no 'fatal' severity",
+                expected=["info", "warn", "error"],
+                hint=(
+                    "Assertions run after the write and only report. To stop on a failed check, "
+                    "use a validation rule or a quality gate with on_failure: abort."
+                ),
+            )
+        return value
 
     @field_validator("sentinels", mode="before")
     @classmethod

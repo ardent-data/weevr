@@ -975,15 +975,15 @@ the sink's `level` don't change what is kept.
 **status.** `failed` means the check was evaluated and did not hold.
 `errored` means it could not be evaluated: Spark rejected a rule's
 expression, an assertion's target could not be read or evaluating it
-raised, or a gate's check raised. When an `error` or `fatal` rule can't be evaluated, the thread stops
-before any rule runs, so that rule has a row and the thread's other rules
+raised, or a gate's check raised. When a rule that quarantines or aborts can't
+be evaluated, the thread stops before any rule runs, so that rule has a row and the thread's other rules
 have none. When Spark accepts the rules but fails while counting their rows (a
 bad cast in ANSI mode, for example), the thread stops with no validation rows;
 the run's `execution_history` row carries the error.
 
-**blocking.** True for a gate that aborts, a `fatal` rule, and an `error`
-rule that could not be evaluated. It describes the check, not the outcome: a
-`fatal` rule that passed is blocking too. To find what stopped a run, look
+**blocking.** True for a gate or rule that aborts, and for a quarantine
+rule that could not be evaluated. It describes the check, not the outcome: an
+aborting rule that passed is blocking too. To find what stopped a run, look
 for `blocking` rows that did not pass.
 
 This query lists the checks that did not pass in the last ten runs. It uses
@@ -1228,7 +1228,7 @@ When a thread fails, use this progression:
    the weave's `threads_skipped`.
 4. **Check validation results** -- If rows were quarantined, review the
    `validation_results` on the thread's telemetry to see which rules
-   failed and how many rows were affected. When a fatal rule or a gate
+   failed and how many rows were affected. When a rule or a gate
    stopped the thread, look in the Run Store's
    [check history](#check-history). In a notebook, the result
    display and `result.summary()` also list each thread's pipeline

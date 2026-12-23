@@ -113,7 +113,9 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> _Runs:
             sources={"main": Source(type="delta", alias=src)},
             steps=[],
             target=Target(path=tgt),
-            validations=[ValidationRule(rule=SparkExpr("v > 0"), severity="error", name="pos")],
+            validations=[
+                ValidationRule(expr=SparkExpr("v > 0"), on_failure="quarantine", name="pos")
+            ],
             assertions=[Assertion(type="row_count", min=1)],
         )
 
@@ -156,7 +158,7 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> _Runs:
                 },
                 "steps": [{"union": {"sources": ["none"]}}],
                 "target": {"path": tgt_a},
-                "validations": [{"rule": "v > 0", "severity": "error", "name": "pos"}],
+                "validations": [{"expr": "v > 0", "on_failure": "quarantine", "name": "pos"}],
                 "assertions": [{"type": "row_count", "min": 1}],
             }
         )

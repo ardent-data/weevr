@@ -1,8 +1,8 @@
 # Add Validation Rules
 
 **Goal:** Define pre-write validation rules on a thread to catch data quality
-issues before they reach the target table. Configure severity levels to control
-whether bad rows are logged, quarantined, or cause the thread to abort.
+issues before they reach the target table. Choose for each rule
+whether bad rows are reported, quarantined, or stop the thread.
 
 ## Prerequisites
 
@@ -10,22 +10,26 @@ whether bad rows are logged, quarantined, or cause the thread to abort.
 - Understanding of Spark SQL expression syntax (rules are evaluated as boolean
   expressions)
 
-## Severity levels
+## What happens when a rule fails
 
-Each validation rule has a severity that determines what happens when rows fail:
+Each validation rule has an `on_failure` action that decides what happens to
+the rows that fail:
 
-| Severity | Behavior |
+| `on_failure` | Behavior |
 |---|---|
-| `info` | Logged in telemetry. No effect on data flow. |
-| `warn` | Logged with elevated visibility. No effect on data flow. |
-| `error` | Failing rows are quarantined to `{target}_quarantine`. Clean rows proceed. |
-| `fatal` | Any failure aborts the thread. No data is written. |
+| `warn` | The failure is reported. Every row is loaded. |
+| `quarantine` (default) | Failing rows go to `{target}_quarantine`. Clean rows are loaded. |
+| `abort` | Any failing row stops the thread. No data is written. |
+
+`severity` (`info`, `warn` or `error`) only labels the result in telemetry and
+reports. It never changes what happens to a row. Leave it out and it follows
+the action: `warn` for `on_failure: warn`, otherwise `error`.
 
 A rule that Spark can't evaluate (it names a column the data doesn't
 have, an unknown function, or has a syntax error) is never skipped
-silently. At `error` or `fatal` severity the thread fails before any
+silently. Under `quarantine` or `abort` the thread fails before any
 data is read or written, with an error naming the rule and Spark's
-reason. At `warn` or `info` severity the thread runs, the rule is
+reason. Under `warn` the thread runs, the rule is
 reported as not applied, and a warning naming it is logged and added to
 the result's warnings. Preview behaves the same way.
 
@@ -36,34 +40,29 @@ eval: Evaluate Rules {
   style.font-size: 18
 }
 
-info: info severity {
-  style.fill: "#E3F2FD"
-  action: Log to telemetry
-}
-warn: warn severity {
+warn: "on_failure: warn" {
   style.fill: "#FFF3E0"
-  action: Log with elevated visibility
+  action: Report and load every row
 }
-err: error severity {
+quarantine: "on_failure: quarantine" {
   style.fill: "#FFEBEE"
-  quarantine: Write to quarantine table
+  aside: Write failing rows to quarantine table
   proceed: Clean rows proceed to target
 }
-fatal_sev: fatal severity {
+abort: "on_failure: abort" {
   style.fill: "#F8D7DA"
-  abort_action: Abort thread — no data written
+  stop: Stop the thread — no data written
 }
 
-eval -> info: rows pass or fail
 eval -> warn: rows pass or fail
-eval -> err: rows fail
-eval -> fatal_sev: any row fails
+eval -> quarantine: rows fail
+eval -> abort: any row fails
 ```
 
 ## Step 1 -- Add validation rules to a thread
 
-Add a `validations` section to your thread YAML. Each rule needs a `name`, a
-`rule` expression (Spark SQL boolean), and a `severity`:
+Add a `validations` section to your thread YAML. Each rule needs a `name`
+and an `expr` (a Spark SQL boolean expression), and can set `on_failure`:
 
 ```yaml
 kind: thread
@@ -81,16 +80,17 @@ steps:
 
 validations:
   - name: email_not_null
-    rule: "email IS NOT NULL"
-    severity: error
+    expr: "email IS NOT NULL"
+    on_failure: quarantine
   - name: positive_balance
-    rule: "balance >= 0"
-    severity: fatal
+    expr: "balance >= 0"
+    on_failure: abort
   - name: phone_length
-    rule: "LENGTH(phone) >= 10"
-    severity: warn
+    expr: "LENGTH(phone) >= 10"
+    on_failure: warn
   - name: valid_status
-    rule: "status IN ('active', 'inactive', 'suspended')"
+    expr: "status IN ('active', 'inactive', 'suspended')"
+    on_failure: warn
     severity: info
 
 target:
@@ -101,11 +101,11 @@ write:
 ```
 
 Rules are evaluated in a single pass over the DataFrame. Each row is tagged
-with pass/fail for every rule, then routed based on severity.
+with pass/fail for every rule, then routed by the rule's `on_failure` action.
 
 ## Step 2 -- Understand quarantine behavior
 
-When a rule with `error` severity fails, the offending rows are split from the
+When a rule with `on_failure: quarantine` fails, the offending rows are split from the
 main DataFrame and written to a quarantine Delta table at
 `{target_path}_quarantine`. The quarantine table includes metadata columns:
 
@@ -113,29 +113,33 @@ main DataFrame and written to a quarantine Delta table at
 |---|---|
 | `__rule_name` | Name of the failed validation rule |
 | `__rule_expression` | The Spark SQL expression that was evaluated |
-| `__severity` | Severity level of the rule |
+| `__severity` | Severity the failure is reported with |
 | `__quarantine_ts` | Timestamp when the row was quarantined |
 
 All original data columns are preserved alongside these metadata columns, making
 it straightforward to inspect and reprocess quarantined records.
 
 The table holds one row per failed rule, so a source row that fails two
-`error` rules appears twice, once for each rule.
+quarantine rules appears twice, once for each rule.
 
-!!! warning "Fatal rules abort early"
-    If any `fatal`-severity rule has failing rows, the entire thread aborts
+!!! warning "Aborting rules stop early"
+    If any `on_failure: abort` rule has failing rows, the thread stops
     immediately. No data is written to the target or quarantine table. Use
-    `fatal` for invariants that indicate corrupted or fundamentally invalid
+    `abort` for invariants that indicate corrupted or fundamentally invalid
     source data.
 
     Preview mode is the one exception: it skips the per-rule result
-    computation, so fatal rules are not detected there and sampled data is
-    always shown with error-severity rows split out — the view you are
-    previewing for. Execute mode still aborts.
+    computation, so a failing `abort` rule doesn't stop it and sampled data is
+    always shown with quarantined rows split out — the view you are
+    previewing for. Execute mode still stops.
 
 ## Step 3 -- Add post-execution assertions
 
-Assertions validate outcomes after data is written. They check properties of
+Assertions validate outcomes after data is written. They only report: no
+assertion stops a thread, whatever its `severity`. To stop on a failed check, use a
+validation rule before the write, or a
+[quality gate](../reference/yaml-schema/weave.md#severity-and-on_failure) with
+`on_failure: abort`. They check properties of
 the final target dataset:
 
 ```yaml

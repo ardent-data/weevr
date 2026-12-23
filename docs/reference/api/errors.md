@@ -760,23 +760,23 @@ target:
 
 ### DataValidationError
 
-Raised when a validation rule with `fatal` severity has failing rows.
-The thread aborts immediately — no data is written.
+Raised when rows fail a validation rule with `on_failure: abort`.
+The thread stops immediately — no data is written.
 
-Also raised when a rule with `error` or `fatal` severity can't be evaluated
+Also raised when a rule that quarantines or aborts can't be evaluated
 (`Q201`). Its `results` then holds that rule's `ValidationResult`, with
 `applied` false.
 
 **Common causes:**
 
-- A `fatal`-severity validation rule has one or more failing rows
+- One or more rows fail a rule with `on_failure: abort`
 - Source data violates an invariant that should never occur
 
 **Resolution:**
 
 1. Inspect the source data for the failing condition
 2. Check the validation rule expression for correctness
-3. Consider downgrading severity to `error` (quarantine) if the rule
+3. Consider `on_failure: quarantine` if the rule
    should allow partial writes
 
 **Example:**
@@ -785,13 +785,13 @@ Also raised when a rule with `error` or `fatal` severity can't be evaluated
 validations:
   # This will abort the thread if ANY row has a null customer_id
   - name: customer_id_required
-    rule: "customer_id IS NOT NULL"
-    severity: fatal
+    expr: "customer_id IS NOT NULL"
+    on_failure: abort
 
-  # Downgrade to error to quarantine bad rows instead of aborting
+  # Set bad rows aside instead of stopping
   - name: customer_id_required
-    rule: "customer_id IS NOT NULL"
-    severity: error  # bad rows go to quarantine table
+    expr: "customer_id IS NOT NULL"
+    on_failure: quarantine  # bad rows go to quarantine table
 ```
 
 **Related:** [Add Validation Rules](../../how-to/add-validation-rules.md)
