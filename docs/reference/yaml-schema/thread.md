@@ -779,8 +779,8 @@ SCD2 narrowing, batch mode, and include columns.
 | `lookup` | `string` | yes* | -- | Named lookup reference |
 | `match` | `string`, `list`, or `dict` | yes* | -- | BK column mapping (sugar: string/list/dict) |
 | `pk` | `string` | yes* | -- | Surrogate key column in lookup |
-| `on_invalid` | `int` | no | `-4` | Sentinel for incomplete BK |
-| `on_unknown` | `int` | no | `-1` | Sentinel for no match |
+| `invalid_value` | `int` | no | `-4` | Sentinel for incomplete BK |
+| `unknown_value` | `int` | no | `-1` | Sentinel for no match |
 | `on_duplicate` | `string` | no | `"warn"` | `"abort"`, `"warn"`, `"first"` |
 | `on_failure` | `string` | no | `"abort"` | `"abort"`, `"warn"` |
 | `normalize` | `string` | no | `null` | `"trim_lower"`, `"trim_upper"`, `"trim"`, `"none"` |
@@ -794,7 +794,7 @@ SCD2 narrowing, batch mode, and include columns.
 *Required in single mode. In batch mode, `name`, `lookup`, and `match` are
 rejected at the top level; set them on each batch item. `pk` is optional at
 the top level. These top-level fields serve as shared defaults merged into
-each batch item: `pk`, `on_invalid`, `on_unknown`, `on_duplicate`,
+each batch item: `pk`, `invalid_value`, `unknown_value`, `on_duplicate`,
 `on_failure`, `normalize`, `drop_source_columns`, `include`,
 `include_prefix`, `effective`, and `where`.
 
@@ -830,7 +830,7 @@ to every included column's final name — the renamed name when a dict or
 object rename is used (`region_name: region` with `include_prefix: dim_`
 produces `dim_region`). `include_prefix` requires `include` to be set.
 
-`on_invalid` and `on_unknown` must be different values; equal sentinels
+`invalid_value` and `unknown_value` must be different values; equal sentinels
 are rejected because they would make the resolution stats ambiguous.
 
 **`effective` (EffectiveConfig):** narrows the lookup to the matching SCD2
@@ -858,8 +858,8 @@ detailed examples of all modes and features.
     lookup: dim_plant
     match: plant_code
     pk: id
-    on_invalid: -4
-    on_unknown: -1
+    invalid_value: -4
+    unknown_value: -1
 
 # With include columns
 - resolve:

@@ -81,7 +81,7 @@ CASES: list[tuple[str, str, dict[str, Any]]] = [
     ("C403", "resolve", {**RESOLVE_OK, "effective": {}}),
     ("C404", "fill_null", {"columns": {"a": 0}, "code": "unknown"}),
     ("C405", "unpivot", {"columns": ["a"], "name_column": "n", "value_column": "n"}),
-    ("C405", "resolve", {**RESOLVE_OK, "on_invalid": -1, "on_unknown": -1}),
+    ("C405", "resolve", {**RESOLVE_OK, "invalid_value": -1, "unknown_value": -1}),
     (
         "C406",
         "window",

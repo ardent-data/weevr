@@ -815,8 +815,8 @@ class ResolveBatchItem(FrozenBase):
     lookup: str
     match: dict[str, str]
     pk: str | None = None
-    on_invalid: int | None = None
-    on_unknown: int | None = None
+    invalid_value: int | None = None
+    unknown_value: int | None = None
     on_duplicate: Literal["abort", "warn", "first"] | None = None
     on_failure: Literal["abort", "warn"] | None = None
     normalize: Literal["trim_lower", "trim_upper", "trim", "none"] | None = None
@@ -854,8 +854,8 @@ class ResolveParams(FrozenBase):
     lookup: str | None = None
     match: dict[str, str] | None = None
     pk: str | None = None
-    on_invalid: int = -4
-    on_unknown: int = -1
+    invalid_value: int = -4
+    unknown_value: int = -1
     on_duplicate: Literal["abort", "warn", "first"] = "warn"
     on_failure: Literal["abort", "warn"] = "abort"
     normalize: Literal["trim_lower", "trim_upper", "trim", "none"] | None = None
@@ -902,11 +902,11 @@ class ResolveParams(FrozenBase):
         if self.include_prefix is not None and self.include is None:
             raise rule_error("C403", "include_prefix requires include to be set")
 
-        if self.on_invalid == self.on_unknown:
+        if self.invalid_value == self.unknown_value:
             raise rule_error(
                 "C405",
-                f"on_invalid ({self.on_invalid}) and on_unknown "
-                f"({self.on_unknown}) must be different values — "
+                f"invalid_value ({self.invalid_value}) and unknown_value "
+                f"({self.unknown_value}) must be different values — "
                 f"equal sentinels prevent accurate resolution stats",
             )
 
@@ -926,8 +926,8 @@ class ResolveParams(FrozenBase):
         shared_defaults: dict[str, Any] = {}
         for field_name in (
             "pk",
-            "on_invalid",
-            "on_unknown",
+            "invalid_value",
+            "unknown_value",
             "on_duplicate",
             "on_failure",
             "normalize",

@@ -160,6 +160,7 @@
           "effective": null,
           "include": null,
           "include_prefix": null,
+          "invalid_value": -4,
           "lookup": "dim_plant",
           "match": {
             "plant_code": "plant_code"
@@ -168,9 +169,8 @@
           "normalize": null,
           "on_duplicate": "warn",
           "on_failure": "abort",
-          "on_invalid": -4,
-          "on_unknown": -1,
           "pk": "id",
+          "unknown_value": -1,
           "where": null
         }
       },
@@ -181,6 +181,7 @@
           "effective": null,
           "include": null,
           "include_prefix": null,
+          "invalid_value": -4,
           "lookup": "dim_customer",
           "match": {
             "customer_code": "natural_id",
@@ -190,9 +191,8 @@
           "normalize": "trim_lower",
           "on_duplicate": "warn",
           "on_failure": "abort",
-          "on_invalid": -4,
-          "on_unknown": -1,
           "pk": "id",
+          "unknown_value": -1,
           "where": null
         }
       },
@@ -214,6 +214,7 @@
             "category"
           ],
           "include_prefix": "product_",
+          "invalid_value": -4,
           "lookup": "dim_product",
           "match": {
             "product_code": "product_code"
@@ -222,9 +223,8 @@
           "normalize": null,
           "on_duplicate": "warn",
           "on_failure": "abort",
-          "on_invalid": -4,
-          "on_unknown": -1,
           "pk": "id",
+          "unknown_value": -1,
           "where": null
         }
       }

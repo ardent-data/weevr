@@ -638,7 +638,7 @@ def resolve_lookup_diagnostics(
     Returns:
         One diagnostic per undefined name: ``R120`` (error), or ``R121``
         (warning) for a single-mode step with ``on_failure: warn``, which
-        runs on and assigns ``on_unknown`` to every row. Each carries the
+        runs on and assigns ``unknown_value`` to every row. Each carries the
         available names as ``expected``.
     """
     found: list[Diagnostic] = []

@@ -1012,8 +1012,8 @@ class TestResolveParams:
         from weevr.model.pipeline import ResolveParams
 
         p = ResolveParams(name="fk", lookup="dim", match="bk", pk="id")  # type: ignore[arg-type]
-        assert p.on_invalid == -4
-        assert p.on_unknown == -1
+        assert p.invalid_value == -4
+        assert p.unknown_value == -1
         assert p.on_duplicate == "warn"
         assert p.on_failure == "abort"
         assert p.normalize is None
@@ -1110,7 +1110,7 @@ class TestResolveParams:
 
         p = ResolveParams(
             pk="id",
-            on_invalid=-4,
+            invalid_value=-4,
             batch=[  # type: ignore[list-item]
                 {"name": "fk1", "lookup": "dim1", "match": "bk1"},
                 {"name": "fk2", "lookup": "dim2", "match": "bk2"},
@@ -1120,7 +1120,7 @@ class TestResolveParams:
         assert len(p.batch) == 2
 
     def test_on_invalid_equals_on_unknown_raises(self):
-        """Equal sentinel values for on_invalid and on_unknown raise."""
+        """Equal sentinel values for invalid_value and unknown_value raise."""
         from weevr.model.pipeline import ResolveParams
 
         with pytest.raises(ValidationError, match="must be different"):
@@ -1129,8 +1129,8 @@ class TestResolveParams:
                 lookup="dim",
                 match={"bk": "bk"},
                 pk="id",
-                on_invalid=-1,
-                on_unknown=-1,
+                invalid_value=-1,
+                unknown_value=-1,
             )
 
 
@@ -1161,11 +1161,11 @@ class TestResolveBatchItem:
             lookup="dim",
             match="bk",  # type: ignore[arg-type]
             pk="sk",
-            on_invalid=-9,
+            invalid_value=-9,
             effective={"current": "is_active"},  # type: ignore[arg-type]
         )
         assert item.pk == "sk"
-        assert item.on_invalid == -9
+        assert item.invalid_value == -9
         assert item.effective is not None
 
 
@@ -1208,7 +1208,7 @@ class TestBatchDefaultMerging:
 
         p = ResolveParams(
             pk="id",
-            on_invalid=-4,
+            invalid_value=-4,
             batch=[  # type: ignore[list-item]
                 {"name": "fk1", "lookup": "dim1", "match": "bk1"},
                 {"name": "fk2", "lookup": "dim2", "match": "bk2"},
@@ -1235,18 +1235,18 @@ class TestBatchDefaultMerging:
         assert items[1].pk == "id"
 
     def test_shared_on_invalid_applied(self):
-        """Shared on_invalid applied to items without it."""
+        """Shared invalid_value applied to items without it."""
         from weevr.model.pipeline import ResolveParams
 
         p = ResolveParams(
             pk="id",
-            on_invalid=-9,
+            invalid_value=-9,
             batch=[  # type: ignore[list-item]
                 {"name": "fk1", "lookup": "dim1", "match": "bk1"},
             ],
         )
         items = p.resolve_batch_items()
-        assert items[0].on_invalid == -9
+        assert items[0].invalid_value == -9
 
     def test_item_effective_overrides_shared(self):
         """Item-level effective overrides shared effective."""
@@ -1277,23 +1277,23 @@ class TestBatchDefaultMerging:
 
         p = ResolveParams(
             pk="shared_pk",
-            on_invalid=-99,
-            on_unknown=-88,
+            invalid_value=-99,
+            unknown_value=-88,
             batch=[  # type: ignore[list-item]
                 {
                     "name": "fk1",
                     "lookup": "dim1",
                     "match": "bk1",
                     "pk": "item_pk",
-                    "on_invalid": -1,
-                    "on_unknown": -2,
+                    "invalid_value": -1,
+                    "unknown_value": -2,
                 },
             ],
         )
         items = p.resolve_batch_items()
         assert items[0].pk == "item_pk"
-        assert items[0].on_invalid == -1
-        assert items[0].on_unknown == -2
+        assert items[0].invalid_value == -1
+        assert items[0].unknown_value == -2
 
     def test_items_inherit_on_duplicate(self):
         """Items inherit shared on_duplicate when not set."""

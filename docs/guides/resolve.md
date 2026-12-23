@@ -91,8 +91,8 @@ instead of nulls:
 
 | Scenario | Default | Config field |
 |----------|---------|--------------|
-| Null/blank source column | `-4` | `on_invalid` |
-| No match in lookup | `-1` | `on_unknown` |
+| Null/blank source column | `-4` | `invalid_value` |
+| No match in lookup | `-1` | `unknown_value` |
 
 These align with system member codes from dimension seeding.
 
@@ -102,8 +102,8 @@ These align with system member codes from dimension seeding.
     lookup: dim_plant
     match: plant_code
     pk: id
-    on_invalid: -4
-    on_unknown: -1
+    invalid_value: -4
+    unknown_value: -1
 ```
 
 ## SCD2 resolution — effective block
@@ -237,8 +237,8 @@ Resolve multiple FKs in one step with shared defaults:
 ```yaml
 - resolve:
     pk: id
-    on_invalid: -4
-    on_unknown: -1
+    invalid_value: -4
+    unknown_value: -1
     batch:
       - name: plant_id
         lookup: dim_plant
@@ -255,7 +255,7 @@ Resolve multiple FKs in one step with shared defaults:
           current: is_current
 ```
 
-Shared defaults (`pk`, `on_invalid`, etc.) apply to all items.
+Shared defaults (`pk`, `invalid_value`, etc.) apply to all items.
 Item-level values override the shared default. When
 `drop_source_columns: true`, source columns are dropped only
 after all FKs complete.
@@ -266,7 +266,7 @@ Control behavior when a lookup cannot be found (single mode):
 
 ```yaml
 on_failure: abort   # default — fail the thread
-on_failure: warn    # assign on_unknown to all rows, continue
+on_failure: warn    # assign unknown_value to all rows, continue
 ```
 
 In batch mode, a missing lookup always aborts regardless of
@@ -319,8 +319,8 @@ experimental):
 
 - `total` — total fact rows processed
 - `matched` — rows with a successful FK match
-- `unknown` — rows assigned `on_unknown` sentinel
-- `invalid` — rows assigned `on_invalid` sentinel
+- `unknown` — rows assigned `unknown_value` sentinel
+- `invalid` — rows assigned `invalid_value` sentinel
 - `duplicates` — rows with multiple matches (before dedup)
 - `match_rate` — percentage of matched rows
 

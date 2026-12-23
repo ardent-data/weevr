@@ -3149,7 +3149,7 @@
             "default": null,
             "title": "Pk"
           },
-          "on_invalid": {
+          "invalid_value": {
             "anyOf": [
               {
                 "type": "integer"
@@ -3159,9 +3159,9 @@
               }
             ],
             "default": null,
-            "title": "On Invalid"
+            "title": "Invalid Value"
           },
-          "on_unknown": {
+          "unknown_value": {
             "anyOf": [
               {
                 "type": "integer"
@@ -3171,7 +3171,7 @@
               }
             ],
             "default": null,
-            "title": "On Unknown"
+            "title": "Unknown Value"
           },
           "on_duplicate": {
             "anyOf": [
@@ -3355,14 +3355,14 @@
             "default": null,
             "title": "Pk"
           },
-          "on_invalid": {
+          "invalid_value": {
             "default": -4,
-            "title": "On Invalid",
+            "title": "Invalid Value",
             "type": "integer"
           },
-          "on_unknown": {
+          "unknown_value": {
             "default": -1,
-            "title": "On Unknown",
+            "title": "Unknown Value",
             "type": "integer"
           },
           "on_duplicate": {

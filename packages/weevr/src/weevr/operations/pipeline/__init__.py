@@ -200,12 +200,12 @@ def run_pipeline(
             if params.on_failure == "warn":
                 _logger.warning(
                     "Resolve '%s': lookup '%s' not found; "
-                    "assigning on_unknown sentinel (%d) to all rows.",
+                    "assigning unknown_value sentinel (%d) to all rows.",
                     params.name,
                     lookup_name,
-                    params.on_unknown,
+                    params.unknown_value,
                 )
-                fallback_df = result.withColumn(params.name, F.lit(params.on_unknown))
+                fallback_df = result.withColumn(params.name, F.lit(params.unknown_value))
                 if observations is not None:
                     # Total arrives with the terminal action; every row is
                     # unknown by construction, the rest of the stats are

@@ -235,7 +235,7 @@ class TestReadOnce:
 
 
 class TestUndefined:
-    """A name visible nowhere: abort fails the load, warn runs with on_unknown."""
+    """A name visible nowhere: abort fails the load, warn runs with unknown_value."""
 
     def test_abort_fails_the_load(self, project: Project) -> None:
         project.thread(project.src, [{"resolve": {**RESOLVE, "lookup": "nope"}}])

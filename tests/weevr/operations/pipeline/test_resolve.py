@@ -12,7 +12,7 @@ from pyspark.sql.types import (
 )
 
 from weevr.errors.exceptions import ExecutionError
-from weevr.model.pipeline import ResolveParams, Step
+from weevr.model.pipeline import ResolveParams, ResolveStep, Step
 from weevr.operations.pipeline import ObservationRegistry, StepResult
 from weevr.operations.pipeline.resolve import apply_resolve
 
@@ -76,7 +76,7 @@ class TestApplyResolveSingleFK:
         assert rows == {"A": 1, "B": 2, "C": 3}
 
     def test_unknown_bk(self, spark: SparkSession):
-        """BK not found in dim gets on_unknown sentinel."""
+        """BK not found in dim gets unknown_value sentinel."""
         fact = spark.createDataFrame([("A",), ("Z",)], _fact_schema("bk"))
         dim = _dim_df(spark)
         params = ResolveParams(
@@ -84,7 +84,7 @@ class TestApplyResolveSingleFK:
             lookup="dim_plant",
             match={"bk": "natural_id"},
             pk="id",
-            on_unknown=-1,
+            unknown_value=-1,
         )
         result = _resolve(fact, params, dim)
         rows = {r["bk"]: r["plant_id"] for r in result.df.collect()}
@@ -92,7 +92,7 @@ class TestApplyResolveSingleFK:
         assert rows["Z"] == -1
 
     def test_invalid_bk_null(self, spark: SparkSession):
-        """Null BK gets on_invalid sentinel."""
+        """Null BK gets invalid_value sentinel."""
         fact = spark.createDataFrame([("A",), (None,)], _fact_schema("bk"))
         dim = _dim_df(spark)
         params = ResolveParams(
@@ -100,7 +100,7 @@ class TestApplyResolveSingleFK:
             lookup="dim_plant",
             match={"bk": "natural_id"},
             pk="id",
-            on_invalid=-4,
+            invalid_value=-4,
         )
         result = _resolve(fact, params, dim)
         rows = result.df.collect()
@@ -110,7 +110,7 @@ class TestApplyResolveSingleFK:
         assert invalid[0]["plant_id"] == -4
 
     def test_invalid_bk_blank(self, spark: SparkSession):
-        """Blank/whitespace BK gets on_invalid sentinel."""
+        """Blank/whitespace BK gets invalid_value sentinel."""
         fact = spark.createDataFrame([("A",), ("  ",)], _fact_schema("bk"))
         dim = _dim_df(spark)
         params = ResolveParams(
@@ -118,7 +118,7 @@ class TestApplyResolveSingleFK:
             lookup="dim_plant",
             match={"bk": "natural_id"},
             pk="id",
-            on_invalid=-4,
+            invalid_value=-4,
         )
         result = _resolve(fact, params, dim)
         rows = result.df.collect()
@@ -664,6 +664,48 @@ class TestApplyResolveBatch:
         assert stats["fk1"]["total"] == 1
 
 
+class TestFallbackValues:
+    """The configured keys are written, not the defaults."""
+
+    def _fks(self, spark: SparkSession, settings: dict[str, Any]) -> dict[str | None, Any]:
+        from weevr.operations.pipeline import run_pipeline
+
+        fact = spark.createDataFrame([("A",), ("Z",), (None,)], _fact_schema("bk"))
+        step = ResolveStep.model_validate({"resolve": settings})
+        result = run_pipeline(fact, [step], {}, lookups={"dim": _dim_df(spark)})
+        return {row["bk"]: tuple(row)[1:] for row in result.collect()}
+
+    def test_single(self, spark: SparkSession) -> None:
+        found = self._fks(
+            spark,
+            {
+                "name": "fk",
+                "lookup": "dim",
+                "match": {"bk": "natural_id"},
+                "pk": "id",
+                "invalid_value": -40,
+                "unknown_value": -10,
+            },
+        )
+        assert found == {"A": (1,), "Z": (-10,), None: (-40,)}
+
+    def test_batch_items_inherit_and_override(self, spark: SparkSession) -> None:
+        item = {"lookup": "dim", "match": {"bk": "natural_id"}}
+        found = self._fks(
+            spark,
+            {
+                "pk": "id",
+                "invalid_value": -40,
+                "unknown_value": -10,
+                "batch": [
+                    {"name": "shared", **item},
+                    {"name": "own", **item, "invalid_value": -41, "unknown_value": -11},
+                ],
+            },
+        )
+        assert found == {"A": (1, 1), "Z": (-10, -11), None: (-40, -41)}
+
+
 # ---------------------------------------------------------------------------
 # on_failure handling via pipeline dispatch (Task 9)
 # ---------------------------------------------------------------------------
@@ -687,7 +729,7 @@ class TestResolveOnFailure:
             run_pipeline(fact, [step], {}, lookups={})
 
     def test_on_failure_warn_assigns_sentinel(self, spark: SparkSession):
-        """on_failure=warn assigns on_unknown sentinel when lookup missing."""
+        """on_failure=warn assigns unknown_value sentinel when lookup missing."""
         from pydantic import TypeAdapter
 
         from weevr.operations.pipeline import run_pipeline
@@ -701,7 +743,7 @@ class TestResolveOnFailure:
                     "match": "bk",
                     "pk": "id",
                     "on_failure": "warn",
-                    "on_unknown": -1,
+                    "unknown_value": -1,
                 }
             }
         )
@@ -736,7 +778,7 @@ class TestResolveEdgeCases:
         assert stats["matched"] == 0
 
     def test_empty_lookup_all_unknown(self, spark: SparkSession):
-        """Empty lookup DF produces all on_unknown sentinels."""
+        """Empty lookup DF produces all unknown_value sentinels."""
         fact = spark.createDataFrame([("A",), ("B",)], _fact_schema("bk"))
         dim = spark.createDataFrame(
             [],
@@ -752,7 +794,7 @@ class TestResolveEdgeCases:
             lookup="dim",
             match={"bk": "natural_id"},
             pk="id",
-            on_unknown=-1,
+            unknown_value=-1,
         )
         result = _resolve(fact, params, dim)
         rows = result.df.collect()
@@ -760,7 +802,7 @@ class TestResolveEdgeCases:
         assert all(r["fk"] == -1 for r in rows)
 
     def test_all_bks_invalid(self, spark: SparkSession):
-        """All null BKs produce all on_invalid sentinels."""
+        """All null BKs produce all invalid_value sentinels."""
         fact = spark.createDataFrame([(None,), (None,)], _fact_schema("bk"))
         dim = _dim_df(spark)
         params = ResolveParams(
@@ -768,7 +810,7 @@ class TestResolveEdgeCases:
             lookup="dim",
             match={"bk": "natural_id"},
             pk="id",
-            on_invalid=-4,
+            invalid_value=-4,
         )
         result = apply_resolve(fact, params, dim)
         rows = result.df.collect()
@@ -816,7 +858,7 @@ class TestResolveEdgeCases:
         assert result.df.collect()[0]["fk"] == 99
 
     def test_compound_bk_partial_null(self, spark: SparkSession):
-        """Compound BK with one null column in a pair gets on_invalid."""
+        """Compound BK with one null column in a pair gets invalid_value."""
         fact = spark.createDataFrame(
             [("A", None), ("A", "1")],
             StructType(
@@ -841,7 +883,7 @@ class TestResolveEdgeCases:
             lookup="dim",
             match={"region": "region_code", "plant": "plant_code"},
             pk="id",
-            on_invalid=-4,
+            invalid_value=-4,
         )
         result = _resolve(fact, params, dim)
         rows = result.df.collect()
@@ -1248,7 +1290,6 @@ class TestObservedMapAndFallbackStats:
     def test_missing_lookup_fallback_count_observed(
         self, spark: SparkSession, spark_action_counter
     ) -> None:
-        from weevr.model.pipeline import ResolveStep
         from weevr.operations.pipeline import ObservationRegistry, run_pipeline
 
         df = spark.createDataFrame([("A",), ("B",)], _fact_schema("bk"))
