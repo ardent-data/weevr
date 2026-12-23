@@ -172,7 +172,7 @@ def run_pipeline(
                     result,
                     step.rename,
                     column_set_mapping=column_sets[cs_name],
-                    on_unmapped=cs_def.on_unmapped if cs_def is not None else "pass_through",
+                    on_unmapped=cs_def.on_unmapped if cs_def is not None else "keep",
                     on_extra=cs_def.on_extra if cs_def is not None else "ignore",
                 )
             )

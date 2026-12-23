@@ -180,7 +180,7 @@
           "naming": {
             "columns": "snake_case",
             "exclude": [],
-            "on_collision": "error",
+            "on_collision": "abort",
             "reserved_words": null,
             "tables": null
           },
@@ -296,7 +296,7 @@
           "naming": {
             "columns": "snake_case",
             "exclude": [],
-            "on_collision": "error",
+            "on_collision": "abort",
             "reserved_words": null,
             "tables": null
           },
@@ -429,7 +429,7 @@
           "naming": {
             "columns": "snake_case",
             "exclude": [],
-            "on_collision": "error",
+            "on_collision": "abort",
             "reserved_words": null,
             "tables": null
           },
@@ -534,7 +534,7 @@
           "naming": {
             "columns": "snake_case",
             "exclude": [],
-            "on_collision": "error",
+            "on_collision": "abort",
             "reserved_words": null,
             "tables": null
           },
@@ -721,7 +721,7 @@
           "naming": {
             "columns": "snake_case",
             "exclude": [],
-            "on_collision": "error",
+            "on_collision": "abort",
             "reserved_words": null,
             "tables": null
           },

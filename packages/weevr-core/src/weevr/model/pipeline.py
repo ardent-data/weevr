@@ -817,7 +817,7 @@ class ResolveBatchItem(FrozenBase):
     pk: str | None = None
     on_invalid: int | None = None
     on_unknown: int | None = None
-    on_duplicate: Literal["error", "warn", "first"] | None = None
+    on_duplicate: Literal["abort", "warn", "first"] | None = None
     on_failure: Literal["abort", "warn"] | None = None
     normalize: Literal["trim_lower", "trim_upper", "trim", "none"] | None = None
     drop_source_columns: bool | None = None
@@ -856,7 +856,7 @@ class ResolveParams(FrozenBase):
     pk: str | None = None
     on_invalid: int = -4
     on_unknown: int = -1
-    on_duplicate: Literal["error", "warn", "first"] = "warn"
+    on_duplicate: Literal["abort", "warn", "first"] = "warn"
     on_failure: Literal["abort", "warn"] = "abort"
     normalize: Literal["trim_lower", "trim_upper", "trim", "none"] | None = None
     drop_source_columns: bool = False
@@ -973,7 +973,7 @@ class StringOpsParams(FrozenBase):
 
     columns: list[str]
     expr: str
-    on_empty: Literal["warn", "error"] = "warn"
+    on_empty: Literal["warn", "abort"] = "warn"
 
     @field_validator("expr")
     @classmethod
@@ -992,7 +992,7 @@ class DateOpsParams(FrozenBase):
 
     columns: list[str]
     expr: str
-    on_empty: Literal["warn", "error"] = "warn"
+    on_empty: Literal["warn", "abort"] = "warn"
 
     @field_validator("expr")
     @classmethod

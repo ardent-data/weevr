@@ -188,7 +188,7 @@ def apply_resolve(
         dup_count = joined.filter(F.col(dup_marker) > 1).count()
 
         if dup_count > 0:
-            if params.on_duplicate == "error":
+            if params.on_duplicate == "abort":
                 raise ExecutionError(
                     f"Duplicate matches found during resolve of '{params.name}': "
                     f"{dup_count} extra match(es). Use on_duplicate='warn' or "

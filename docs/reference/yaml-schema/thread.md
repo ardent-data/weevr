@@ -654,7 +654,7 @@ The `{col}` placeholder is replaced with each column name.
 |-----|------|----------|---------|-------------|
 | `columns` | `list[string]` | yes | -- | Columns to transform |
 | `expr` | `string` | yes | -- | Expression template containing `{col}` placeholder |
-| `on_empty` | `string` | no | `"warn"` | Behavior when column list is empty: `"warn"` or `"error"` |
+| `on_empty` | `string` | no | `"warn"` | Behavior when column list is empty: `"warn"` or `"abort"` |
 
 ```yaml
 - string_ops:
@@ -671,7 +671,7 @@ columns. The `{col}` placeholder is replaced with each column name.
 |-----|------|----------|---------|-------------|
 | `columns` | `list[string]` | yes | -- | Columns to transform |
 | `expr` | `string` | yes | -- | Expression template containing `{col}` placeholder |
-| `on_empty` | `string` | no | `"warn"` | Behavior when column list is empty: `"warn"` or `"error"` |
+| `on_empty` | `string` | no | `"warn"` | Behavior when column list is empty: `"warn"` or `"abort"` |
 
 ```yaml
 - date_ops:
@@ -781,7 +781,7 @@ SCD2 narrowing, batch mode, and include columns.
 | `pk` | `string` | yes* | -- | Surrogate key column in lookup |
 | `on_invalid` | `int` | no | `-4` | Sentinel for incomplete BK |
 | `on_unknown` | `int` | no | `-1` | Sentinel for no match |
-| `on_duplicate` | `string` | no | `"warn"` | `"error"`, `"warn"`, `"first"` |
+| `on_duplicate` | `string` | no | `"warn"` | `"abort"`, `"warn"`, `"first"` |
 | `on_failure` | `string` | no | `"abort"` | `"abort"`, `"warn"` |
 | `normalize` | `string` | no | `null` | `"trim_lower"`, `"trim_upper"`, `"trim"`, `"none"` |
 | `drop_source_columns` | `bool` | no | `false` | Drop source columns after resolve |
@@ -976,7 +976,7 @@ instead of a path.
 | `columns` | `NamingPattern` | no | `null` | Pattern for column names |
 | `tables` | `NamingPattern` | no | `null` | Pattern for table names |
 | `exclude` | `list[string]` | no | `[]` | Column names or glob patterns to exclude from normalization |
-| `on_collision` | `string` | no | `"error"` | Behavior when the final column names (after normalization and reserved word protection) contain duplicates: `"error"` or `"suffix"` |
+| `on_collision` | `string` | no | `"abort"` | Behavior when the final column names (after normalization and reserved word protection) contain duplicates: `"abort"` or `"suffix"` |
 | `reserved_words` | `ReservedWordConfig` | no | `null` | Reserved word protection. See [Weave schema: naming](../yaml-schema/weave.md#naming-namingconfig) for details. |
 
 Supported patterns: `snake_case`, `camelCase`, `PascalCase`,
@@ -1598,7 +1598,7 @@ column_sets:
     source:
       type: yaml
       path: mappings/thread_overrides.yaml
-    on_unmapped: pass_through
+    on_unmapped: keep
 ```
 
 ---

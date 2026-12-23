@@ -60,7 +60,7 @@
       "type": "string"
     },
     "ColumnSetResult": {
-      "description": "Result of a single column set resolution.\n\nAttributes:\n    name: Column set name.\n    source_type: Resolution source \u2014 ``\"delta\"``, ``\"yaml\"``, or ``\"param\"``.\n    mappings_loaded: Number of from\u2192to entries resolved from the source.\n    skipped: True when on_failure=skip and the source was empty or unreadable.",
+      "description": "Result of a single column set resolution.\n\nAttributes:\n    name: Column set name.\n    source_type: Resolution source \u2014 ``\"delta\"``, ``\"yaml\"``, or ``\"param\"``.\n    mappings_loaded: Number of from\u2192to entries resolved from the source.\n    skipped: True when on_failure=ignore and the source was empty or unreadable.",
       "properties": {
         "name": {
           "title": "Name",

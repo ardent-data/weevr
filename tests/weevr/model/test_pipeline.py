@@ -688,10 +688,10 @@ class TestStringOpsParams:
         p = StringOpsParams(columns=["name"], expr="trim({col})")
         assert p.on_empty == "warn"
 
-    def test_on_empty_error(self):
-        """on_empty accepts 'error'."""
-        p = StringOpsParams(columns=["name"], expr="upper({col})", on_empty="error")
-        assert p.on_empty == "error"
+    def test_on_empty_abort(self):
+        """on_empty accepts 'abort'."""
+        p = StringOpsParams(columns=["name"], expr="upper({col})", on_empty="abort")
+        assert p.on_empty == "abort"
 
     def test_missing_col_placeholder_raises(self):
         """Expression without {col} raises ValidationError."""
@@ -707,10 +707,10 @@ class TestDateOpsParams:
         p = DateOpsParams(columns=["created_at"], expr="date_format({col}, 'yyyy-MM-dd')")
         assert p.on_empty == "warn"
 
-    def test_on_empty_error(self):
-        """on_empty accepts 'error'."""
-        p = DateOpsParams(columns=["ts"], expr="year({col})", on_empty="error")
-        assert p.on_empty == "error"
+    def test_on_empty_abort(self):
+        """on_empty accepts 'abort'."""
+        p = DateOpsParams(columns=["ts"], expr="year({col})", on_empty="abort")
+        assert p.on_empty == "abort"
 
     def test_missing_col_placeholder_raises(self):
         """Expression without {col} raises ValidationError."""
@@ -1299,13 +1299,13 @@ class TestBatchDefaultMerging:
 
         p = ResolveParams(
             pk="id",
-            on_duplicate="error",
+            on_duplicate="abort",
             batch=[  # type: ignore[list-item]
                 {"name": "fk1", "lookup": "dim1", "match": "bk1"},
             ],
         )
         items = p.resolve_batch_items()
-        assert items[0].on_duplicate == "error"
+        assert items[0].on_duplicate == "abort"
 
     def test_missing_pk_on_item_and_shared_raises(self):
         """Item without pk and no shared pk raises ValueError."""

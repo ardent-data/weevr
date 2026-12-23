@@ -217,13 +217,13 @@ class TestApplyRename:
         assert "from_set" not in result.columns
         assert "id" not in result.columns
 
-    def test_rename_on_unmapped_pass_through(self, sample_df) -> None:
+    def test_rename_on_unmapped_keep(self, sample_df) -> None:
         params = RenameParams(columns={})
         result = apply_rename(
             sample_df,
             params,
             column_set_mapping={"id": "identifier"},
-            on_unmapped="pass_through",
+            on_unmapped="keep",
         )
         # Unmapped columns preserved as-is
         assert "name" in result.columns
@@ -231,14 +231,14 @@ class TestApplyRename:
         assert "active" in result.columns
         assert "identifier" in result.columns
 
-    def test_rename_on_unmapped_error(self, sample_df) -> None:
+    def test_rename_on_unmapped_abort(self, sample_df) -> None:
         params = RenameParams(columns={})
         with pytest.raises(ConfigError, match="unmapped"):
             apply_rename(
                 sample_df,
                 params,
                 column_set_mapping={"id": "identifier"},
-                on_unmapped="error",
+                on_unmapped="abort",
             )
 
     def test_rename_on_extra_warn(self, sample_df, caplog) -> None:
@@ -254,14 +254,14 @@ class TestApplyRename:
             )
         assert any("nonexistent" in r.message for r in caplog.records)
 
-    def test_rename_on_extra_error(self, sample_df) -> None:
+    def test_rename_on_extra_abort(self, sample_df) -> None:
         params = RenameParams(columns={})
         with pytest.raises(ConfigError, match="nonexistent"):
             apply_rename(
                 sample_df,
                 params,
                 column_set_mapping={"id": "identifier", "nonexistent": "ghost"},
-                on_extra="error",
+                on_extra="abort",
             )
 
     def test_rename_column_set_logs_counts(self, sample_df, caplog) -> None:

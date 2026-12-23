@@ -226,7 +226,7 @@ When multiple lookup rows match a single fact row:
 
 ```yaml
 on_duplicate: warn    # default — log warning, take first
-on_duplicate: error   # raise an exception
+on_duplicate: abort   # stop the thread
 on_duplicate: first   # take first silently
 ```
 
@@ -331,5 +331,5 @@ Duplicate handling is likewise decided by a dimension-sized check
 against the lookup side: when the lookup's join keys are
 duplicate-free (the common case), the per-row duplicate machinery
 is skipped entirely. `on_duplicate` outcomes are unchanged —
-`error` still fires only when a fact row actually matches a
+`abort` still fires only when a fact row actually matches a
 duplicated key, before the write.

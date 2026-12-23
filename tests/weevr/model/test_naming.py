@@ -64,7 +64,7 @@ class TestNamingConfig:
         assert cfg.columns is None
         assert cfg.tables is None
         assert cfg.exclude == []
-        assert cfg.on_collision == "error"
+        assert cfg.on_collision == "abort"
         assert cfg.reserved_words is None
 
     def test_columns_pattern(self):
@@ -90,17 +90,17 @@ class TestNamingConfig:
     def test_on_collision_default(self):
         """on_collision defaults to 'error'."""
         cfg = NamingConfig()
-        assert cfg.on_collision == "error"
+        assert cfg.on_collision == "abort"
 
     def test_on_collision_suffix(self):
         """on_collision accepts 'suffix'."""
         cfg = NamingConfig(on_collision="suffix")
         assert cfg.on_collision == "suffix"
 
-    def test_on_collision_error_explicit(self):
-        """on_collision accepts 'error' explicitly."""
-        cfg = NamingConfig(on_collision="error")
-        assert cfg.on_collision == "error"
+    def test_on_collision_abort_explicit(self):
+        """on_collision accepts 'abort' explicitly."""
+        cfg = NamingConfig(on_collision="abort")
+        assert cfg.on_collision == "abort"
 
     def test_reserved_words_none_by_default(self):
         """reserved_words defaults to None."""

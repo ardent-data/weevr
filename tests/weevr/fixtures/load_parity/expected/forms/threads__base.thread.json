@@ -10,7 +10,7 @@
       "thread_map": {
         "on_extra": "ignore",
         "on_failure": "abort",
-        "on_unmapped": "pass_through",
+        "on_unmapped": "keep",
         "param": "thread_map",
         "source": null
       }
@@ -166,7 +166,7 @@
         "thread_map": {
           "on_extra": "ignore",
           "on_failure": "abort",
-          "on_unmapped": "pass_through",
+          "on_unmapped": "keep",
           "param": "thread_map",
           "source": null
         }

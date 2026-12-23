@@ -205,7 +205,7 @@ class TestNormalizeTableNameReservedWords:
 
         config = NamingConfig(
             tables=NamingPattern.SNAKE_CASE,
-            reserved_words=ReservedWordConfig(strategy="error"),
+            reserved_words=ReservedWordConfig(strategy="abort"),
         )
         with pytest.raises(ConfigError, match="select"):
             normalize_table_name("Select", config)
@@ -298,13 +298,13 @@ class TestNormalizeTableNameNewStrategies:
 
         config = NamingConfig(
             tables=NamingPattern.SNAKE_CASE,
-            reserved_words=ReservedWordConfig(strategy="drop"),
+            reserved_words=ReservedWordConfig(strategy="discard"),
         )
-        with pytest.raises(ConfigError, match="drop.*table"):
+        with pytest.raises(ConfigError, match="discard.*table"):
             normalize_table_name("Select", config)
 
     def test_rename_fallback_drop_raises(self):
-        """Rename with fallback=drop raises ConfigError for table names."""
+        """Rename with fallback=discard raises ConfigError for table names."""
         from weevr.model.column_set import ReservedWordConfig
 
         config = NamingConfig(
@@ -312,10 +312,10 @@ class TestNormalizeTableNameNewStrategies:
             reserved_words=ReservedWordConfig(
                 strategy="rename",
                 rename_map={"select": "select_table"},
-                fallback="drop",
+                fallback="discard",
             ),
         )
-        with pytest.raises(ConfigError, match="drop.*table"):
+        with pytest.raises(ConfigError, match="discard.*table"):
             normalize_table_name("Order", config)
 
 
@@ -400,8 +400,8 @@ class TestNormalizeColumnsSpark:
     @pytest.mark.parametrize(
         "reserved_words",
         [
-            {"strategy": "drop"},
-            {"strategy": "rename", "rename_map": {"other": "x"}, "fallback": "drop"},
+            {"strategy": "discard"},
+            {"strategy": "rename", "rename_map": {"other": "x"}, "fallback": "discard"},
         ],
     )
     def test_drop_keeps_case_variant_columns_apart(self, spark, reserved_words):
@@ -415,7 +415,9 @@ class TestNormalizeColumnsSpark:
 
     def test_drop_without_case_variants_is_unchanged(self, spark):
         df = spark.createDataFrame([(0, 1, 2)], ["id", "Order", "Total"])
-        config = NamingConfig(columns=NamingPattern.SNAKE_CASE, reserved_words={"strategy": "drop"})
+        config = NamingConfig(
+            columns=NamingPattern.SNAKE_CASE, reserved_words={"strategy": "discard"}
+        )
         result = normalize_columns(df, config)
         assert result.columns == ["id", "total"]
         assert list(result.collect()[0]) == [0, 2]
@@ -425,7 +427,7 @@ class TestNormalizeColumnsSpark:
         [
             {},
             {"on_collision": "suffix"},
-            {"on_collision": "suffix", "reserved_words": {"strategy": "drop"}},
+            {"on_collision": "suffix", "reserved_words": {"strategy": "discard"}},
         ],
     )
     def test_exact_duplicate_names_are_rejected(self, spark, config):
@@ -438,10 +440,10 @@ class TestNormalizeColumnsSpark:
         df = spark.createDataFrame([(1, 2)], ["a", "b"]).toDF("amount", "amount")
         assert normalize_columns(df, NamingConfig()).columns == ["amount", "amount"]
 
-    def test_on_collision_error_raises(self, spark):
+    def test_on_collision_abort_raises(self, spark):
         # httpStatus and http_status both normalise to http_status
         df = spark.createDataFrame([(1, 2)], ["httpStatus", "http_status"])
-        config = NamingConfig(columns=NamingPattern.SNAKE_CASE, on_collision="error")
+        config = NamingConfig(columns=NamingPattern.SNAKE_CASE, on_collision="abort")
         with pytest.raises(ConfigError, match="duplicate"):
             normalize_columns(df, config)
 
@@ -522,13 +524,13 @@ class TestNormalizeColumnsReservedWords:
         assert result.columns == ["select"]
 
     def test_error_strategy_raises(self, spark):
-        # "error" strategy raises ConfigError listing conflicting names
+        # "abort" strategy raises ConfigError listing conflicting names
         df = spark.createDataFrame([(1,)], ["from"])
         from weevr.model.column_set import ReservedWordConfig
 
         config = NamingConfig(
             columns=NamingPattern.SNAKE_CASE,
-            reserved_words=ReservedWordConfig(strategy="error"),
+            reserved_words=ReservedWordConfig(strategy="abort"),
         )
         with pytest.raises(ConfigError, match="from"):
             normalize_columns(df, config)
@@ -583,7 +585,7 @@ class TestNormalizeColumnsReservedWords:
 
         config = NamingConfig(
             columns=NamingPattern.SNAKE_CASE,
-            reserved_words=ReservedWordConfig(strategy="error"),
+            reserved_words=ReservedWordConfig(strategy="abort"),
         )
         with pytest.raises(ConfigError) as exc_info:
             normalize_columns(df, config)
@@ -663,7 +665,7 @@ class TestNormalizeColumnsReservedWords:
 
         config = NamingConfig(
             columns=NamingPattern.SNAKE_CASE,
-            reserved_words=ReservedWordConfig(strategy="drop"),
+            reserved_words=ReservedWordConfig(strategy="discard"),
         )
         result = normalize_columns(df, config)
         assert result.columns == ["amount", "total"]
@@ -675,7 +677,7 @@ class TestNormalizeColumnsReservedWords:
 
         config = NamingConfig(
             columns=NamingPattern.SNAKE_CASE,
-            reserved_words=ReservedWordConfig(strategy="drop"),
+            reserved_words=ReservedWordConfig(strategy="discard"),
         )
         result = normalize_columns(df, config)
         assert result.columns == ["amount"]
@@ -704,11 +706,11 @@ class TestNormalizeColumnsReservedWords:
 
         config = NamingConfig(
             columns=NamingPattern.SNAKE_CASE,
-            reserved_words=ReservedWordConfig(strategy="drop"),
+            reserved_words=ReservedWordConfig(strategy="discard"),
         )
         with caplog.at_level(logging.WARNING):
             normalize_columns(df, config)
-        assert any("drop" in msg.lower() for msg in caplog.messages)
+        assert any("discard" in msg.lower() for msg in caplog.messages)
 
     def test_rename_strategy_mapped(self, spark):
         """Rename strategy applies rename_map for collisions."""
@@ -741,8 +743,8 @@ class TestNormalizeColumnsReservedWords:
         result = normalize_columns(df, config)
         assert result.columns == ["select_col", "from"]
 
-    def test_rename_strategy_fallback_error(self, spark):
-        """Rename strategy with fallback=error raises for unmapped collisions."""
+    def test_rename_strategy_fallback_abort(self, spark):
+        """Rename strategy with fallback=abort raises for unmapped collisions."""
         df = spark.createDataFrame([(1, 2)], ["select", "from"])
         from weevr.model.column_set import ReservedWordConfig
 
@@ -751,7 +753,7 @@ class TestNormalizeColumnsReservedWords:
             reserved_words=ReservedWordConfig(
                 strategy="rename",
                 rename_map={"select": "select_col"},
-                fallback="error",
+                fallback="abort",
             ),
         )
         with pytest.raises(ConfigError, match="from"):
@@ -822,7 +824,7 @@ class TestNormalizeColumnsFinalNameCollisions:
     def test_suffix_strategy_collision_raises_on_error(self, spark):
         # "order" is protected to "order_col", which already exists
         df = spark.createDataFrame([(1, 2)], ["order", "order_col"])
-        config = self._config("error", strategy="suffix")
+        config = self._config("abort", strategy="suffix")
         with pytest.raises(ConfigError, match=r"duplicate.*order_col.*\['order', 'order_col'\]"):
             normalize_columns(df, config)
 
@@ -835,7 +837,7 @@ class TestNormalizeColumnsFinalNameCollisions:
 
     def test_rename_strategy_collision_raises_on_error(self, spark):
         df = spark.createDataFrame([(1, 2)], ["select", "select_col"])
-        config = self._config("error", strategy="rename", rename_map={"select": "select_col"})
+        config = self._config("abort", strategy="rename", rename_map={"select": "select_col"})
         with pytest.raises(ConfigError, match="duplicate"):
             normalize_columns(df, config)
 
@@ -858,18 +860,18 @@ class TestNormalizeColumnsFinalNameCollisions:
 
     def test_dropped_columns_do_not_collide(self, spark):
         df = spark.createDataFrame([(1, 2)], ["select", "amount"])
-        result = normalize_columns(df, self._config("error", strategy="drop"))
+        result = normalize_columns(df, self._config("abort", strategy="discard"))
         assert result.columns == ["amount"]
 
     def test_unique_names_unchanged_with_suffix_and_drop(self, spark):
         # Pre-existing behavior: normalization suffix runs before protection
         df = spark.createDataFrame([(1, 2)], ["select", "select_"])
-        result = normalize_columns(df, self._config("suffix", strategy="drop"))
+        result = normalize_columns(df, self._config("suffix", strategy="discard"))
         assert result.columns == ["select_2"]
 
     def test_unique_names_unchanged_with_prefix(self, spark):
         df = spark.createDataFrame([(1, 2)], ["order", "order_col"])
-        result = normalize_columns(df, self._config("error", strategy="prefix", prefix="x_"))
+        result = normalize_columns(df, self._config("abort", strategy="prefix", prefix="x_"))
         assert result.columns == ["x_order", "order_col"]
 
     def test_final_suffix_logs_warning(self, spark, caplog):

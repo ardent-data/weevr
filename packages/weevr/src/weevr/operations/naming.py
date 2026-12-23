@@ -149,12 +149,12 @@ def _resolve_prefix(
     return updated
 
 
-def _resolve_error(
+def _resolve_abort(
     renames: dict[str, str],
     config: ReservedWordConfig,
     effective_words: frozenset[str],
 ) -> dict[str, str | None]:
-    """Error strategy: raise ConfigError listing all colliding names."""
+    """Abort strategy: raise ConfigError listing all colliding names."""
     conflicts: list[str] = []
     updated: dict[str, str | None] = {}
     for original, output in renames.items():
@@ -203,17 +203,17 @@ def _resolve_revert(
     return updated
 
 
-def _resolve_drop(
+def _resolve_discard(
     renames: dict[str, str],
     config: ReservedWordConfig,
     effective_words: frozenset[str],
 ) -> dict[str, str | None]:
-    """Drop strategy: remove colliding columns (None sentinel)."""
+    """Discard strategy: leave out colliding columns (None sentinel)."""
     updated: dict[str, str | None] = {}
     for original, output in renames.items():
         if output.lower() in effective_words:
             _log.warning(
-                "Reserved word protection: dropped column '%s' (reserved word '%s')",
+                "Reserved word protection: discarded column '%s' (reserved word '%s')",
                 original,
                 output,
             )
@@ -267,11 +267,11 @@ _STRATEGY_DISPATCH: dict[
 ] = {
     "quote": _resolve_quote,
     "prefix": _resolve_prefix,
-    "error": _resolve_error,
+    "abort": _resolve_abort,
     "suffix": _resolve_suffix,
     "rename": _resolve_rename,
     "revert": _resolve_revert,
-    "drop": _resolve_drop,
+    "discard": _resolve_discard,
 }
 
 
@@ -289,10 +289,10 @@ def _apply_reserved_word_protection(
 
     Returns:
         Updated renames dict with reserved word conflicts resolved. ``None``
-        values indicate columns to be dropped (``strategy="drop"``).
+        values indicate columns to be discarded (``strategy="discard"``).
 
     Raises:
-        ConfigError: If ``strategy="error"`` and any output names are reserved words.
+        ConfigError: If ``strategy="abort"`` and any output names are reserved words.
     """
     effective_words = resolve_effective_words(config)
     strategy_fn = _STRATEGY_DISPATCH[config.strategy]
@@ -337,13 +337,13 @@ def _resolve_final_collisions(kept: dict[str, str], on_collision: str) -> dict[s
 
     Args:
         kept: Mapping of original column name to final output name.
-        on_collision: ``"error"`` or ``"suffix"``.
+        on_collision: ``"abort"`` or ``"suffix"``.
 
     Returns:
         Mapping with unique output names.
 
     Raises:
-        ConfigError: If duplicates remain and ``on_collision`` is ``"error"``.
+        ConfigError: If duplicates remain and ``on_collision`` is ``"abort"``.
     """
     seen: dict[str, list[str]] = {}
     for old, new in kept.items():
@@ -352,7 +352,7 @@ def _resolve_final_collisions(kept: dict[str, str], on_collision: str) -> dict[s
     if not duplicates:
         return kept
 
-    if on_collision == "error":
+    if on_collision == "abort":
         details = "; ".join(f"'{new}' from {srcs}" for new, srcs in duplicates.items())
         raise ConfigError(f"Reserved word protection produces duplicate columns: {details}")
     return _suffix_duplicates(kept, duplicates)
@@ -370,7 +370,7 @@ def normalize_columns(df: DataFrame, config: NamingConfig) -> DataFrame:
 
     Raises:
         ConfigError: If the DataFrame already has duplicate column names, or
-            normalization produces them and ``on_collision`` is ``"error"``.
+            normalization produces them and ``on_collision`` is ``"abort"``.
     """
     if config.columns is None or config.columns == NamingPattern.NONE:
         return df
@@ -400,7 +400,7 @@ def normalize_columns(df: DataFrame, config: NamingConfig) -> DataFrame:
     duplicates = {new: sources for new, sources in seen.items() if len(sources) > 1}
 
     if duplicates:
-        if config.on_collision == "error":
+        if config.on_collision == "abort":
             details = "; ".join(f"'{new}' from {srcs}" for new, srcs in duplicates.items())
             raise ConfigError(f"Naming normalization produces duplicate columns: {details}")
 
@@ -408,7 +408,7 @@ def normalize_columns(df: DataFrame, config: NamingConfig) -> DataFrame:
 
     if config.reserved_words is not None:
         protected = _apply_reserved_word_protection(renames, config.reserved_words)
-        # Filter out dropped columns (None sentinel from drop strategy)
+        # Filter out discarded columns (None sentinel from the discard strategy)
         kept = {k: v for k, v in protected.items() if v is not None}
         # Protection can land a name on another column's name — on_collision
         # governs the final names, so check again
@@ -447,7 +447,7 @@ def normalize_table_name(name: str, config: NamingConfig) -> str:
 
     Raises:
         ConfigError: If the normalized name is a reserved word and
-            ``strategy="error"``.
+            ``strategy="abort"``.
     """
     if config.tables is None or config.tables == NamingPattern.NONE:
         result = name
@@ -455,16 +455,19 @@ def normalize_table_name(name: str, config: NamingConfig) -> str:
         result = normalize_name(name, config.tables)
 
     if config.reserved_words is not None:
-        if config.reserved_words.strategy == "drop":
-            raise ConfigError("Reserved word strategy 'drop' is not valid for table names")
-        if config.reserved_words.strategy == "rename" and config.reserved_words.fallback == "drop":
-            raise ConfigError("Reserved word fallback 'drop' is not valid for table names")
+        if config.reserved_words.strategy == "discard":
+            raise ConfigError("Reserved word strategy 'discard' is not valid for table names")
+        if (
+            config.reserved_words.strategy == "rename"
+            and config.reserved_words.fallback == "discard"
+        ):
+            raise ConfigError("Reserved word fallback 'discard' is not valid for table names")
         effective_words = resolve_effective_words(config.reserved_words)
         if result.lower() in effective_words:
             # Build a single-entry renames dict for dispatch
             renames = {name: result}
             strategy_fn = _STRATEGY_DISPATCH[config.reserved_words.strategy]
             resolved = strategy_fn(renames, config.reserved_words, effective_words)
-            result = resolved[name] or result  # None shouldn't happen (drop blocked above)
+            result = resolved[name] or result  # None shouldn't happen (discard blocked above)
 
     return result

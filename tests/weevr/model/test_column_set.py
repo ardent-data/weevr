@@ -99,9 +99,9 @@ class TestColumnSet:
             ColumnSet()
 
     def test_default_on_unmapped(self):
-        """on_unmapped defaults to 'pass_through'."""
+        """on_unmapped defaults to 'keep'."""
         cs = ColumnSet(param="p")
-        assert cs.on_unmapped == "pass_through"
+        assert cs.on_unmapped == "keep"
 
     def test_default_on_extra(self):
         """on_extra defaults to 'ignore'."""
@@ -113,30 +113,30 @@ class TestColumnSet:
         cs = ColumnSet(param="p")
         assert cs.on_failure == "abort"
 
-    def test_on_unmapped_error(self):
-        """on_unmapped accepts 'error'."""
-        cs = ColumnSet(param="p", on_unmapped="error")
-        assert cs.on_unmapped == "error"
+    def test_on_unmapped_abort(self):
+        """on_unmapped accepts 'abort'."""
+        cs = ColumnSet(param="p", on_unmapped="abort")
+        assert cs.on_unmapped == "abort"
 
     def test_on_extra_warn(self):
         """on_extra accepts 'warn'."""
         cs = ColumnSet(param="p", on_extra="warn")
         assert cs.on_extra == "warn"
 
-    def test_on_extra_error(self):
-        """on_extra accepts 'error'."""
-        cs = ColumnSet(param="p", on_extra="error")
-        assert cs.on_extra == "error"
+    def test_on_extra_abort(self):
+        """on_extra accepts 'abort'."""
+        cs = ColumnSet(param="p", on_extra="abort")
+        assert cs.on_extra == "abort"
 
     def test_on_failure_warn(self):
         """on_failure accepts 'warn'."""
         cs = ColumnSet(param="p", on_failure="warn")
         assert cs.on_failure == "warn"
 
-    def test_on_failure_skip(self):
-        """on_failure accepts 'skip'."""
-        cs = ColumnSet(param="p", on_failure="skip")
-        assert cs.on_failure == "skip"
+    def test_on_failure_ignore(self):
+        """on_failure accepts 'ignore'."""
+        cs = ColumnSet(param="p", on_failure="ignore")
+        assert cs.on_failure == "ignore"
 
     def test_frozen(self):
         """ColumnSet is immutable."""
@@ -154,17 +154,17 @@ class TestColumnSet:
                 "to_column": "target_name",
                 "filter": "active = true",
             },
-            "on_unmapped": "error",
+            "on_unmapped": "abort",
             "on_extra": "warn",
-            "on_failure": "skip",
+            "on_failure": "ignore",
         }
         cs = ColumnSet(**data)
         assert cs.source is not None
         assert cs.source.type == "delta"
         assert cs.source.alias == "silver.col_map"
-        assert cs.on_unmapped == "error"
+        assert cs.on_unmapped == "abort"
         assert cs.on_extra == "warn"
-        assert cs.on_failure == "skip"
+        assert cs.on_failure == "ignore"
 
 
 class TestWeaveColumnSets:
@@ -274,8 +274,8 @@ class TestReservedWordConfig:
 
     def test_error_strategy(self):
         """Error strategy is accepted."""
-        cfg = ReservedWordConfig(strategy="error")
-        assert cfg.strategy == "error"
+        cfg = ReservedWordConfig(strategy="abort")
+        assert cfg.strategy == "abort"
 
     def test_extend_and_exclude(self):
         """Custom extend and exclude lists are stored correctly."""
@@ -345,8 +345,8 @@ class TestReservedWordConfigNewStrategies:
 
     def test_drop_strategy_accepted(self):
         """Drop strategy constructs successfully."""
-        cfg = ReservedWordConfig(strategy="drop")
-        assert cfg.strategy == "drop"
+        cfg = ReservedWordConfig(strategy="discard")
+        assert cfg.strategy == "discard"
 
     def test_rename_strategy_with_map(self):
         """Rename strategy with rename_map constructs successfully."""
@@ -377,9 +377,9 @@ class TestReservedWordConfigNewStrategies:
         cfg = ReservedWordConfig(
             strategy="rename",
             rename_map={"order": "order_name"},
-            fallback="error",
+            fallback="abort",
         )
-        assert cfg.fallback == "error"
+        assert cfg.fallback == "abort"
 
     def test_fallback_rename_raises(self):
         """Fallback='rename' raises ValidationError (no nesting)."""
@@ -416,7 +416,7 @@ class TestReservedWordConfigNewStrategies:
 
     def test_all_seven_strategies_accepted(self):
         """All 7 strategy values are accepted."""
-        for strategy in ("prefix", "quote", "error", "suffix", "rename", "revert", "drop"):
+        for strategy in ("prefix", "quote", "abort", "suffix", "rename", "revert", "discard"):
             if strategy == "rename":
                 cfg = ReservedWordConfig(strategy=strategy, rename_map={"a": "b"})
             else:
@@ -427,7 +427,7 @@ class TestReservedWordConfigNewStrategies:
         """Existing prefix/quote/error strategies still work."""
         assert ReservedWordConfig(strategy="quote").strategy == "quote"
         assert ReservedWordConfig(strategy="prefix").prefix == "_"
-        assert ReservedWordConfig(strategy="error").strategy == "error"
+        assert ReservedWordConfig(strategy="abort").strategy == "abort"
 
 
 class TestReservedWordPreset:

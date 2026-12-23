@@ -292,8 +292,8 @@ class TestApplyResolveSingleFK:
         assert len(rows) == 1
         assert rows[0]["plant_id"] in (1, 2)
 
-    def test_on_duplicate_error(self, spark: SparkSession):
-        """on_duplicate=error raises on multiple matches."""
+    def test_on_duplicate_abort(self, spark: SparkSession):
+        """on_duplicate=abort raises on multiple matches."""
         fact = spark.createDataFrame([("A",)], _fact_schema("bk"))
         dim = spark.createDataFrame(
             [(1, "A"), (2, "A")],
@@ -309,7 +309,7 @@ class TestApplyResolveSingleFK:
             lookup="dim_plant",
             match={"bk": "natural_id"},
             pk="id",
-            on_duplicate="error",
+            on_duplicate="abort",
         )
         with pytest.raises(Exception, match="[Dd]uplicate"):
             _resolve(fact, params, dim)
@@ -1008,7 +1008,7 @@ class TestDuplicateGateSemantics:
             on_duplicate=on_duplicate,  # type: ignore[arg-type]
         )
 
-    @pytest.mark.parametrize("mode", ["error", "warn", "first"])
+    @pytest.mark.parametrize("mode", ["abort", "warn", "first"])
     def test_clean_lookup_never_triggers(self, spark: SparkSession, mode: str) -> None:
         fact = spark.createDataFrame([("A",), ("C",)], _fact_schema("bk"))
         result = _resolve(fact, self._params(mode), _dim_df(spark))
@@ -1019,7 +1019,7 @@ class TestDuplicateGateSemantics:
         # The lookup carries duplicated 'B' keys, but no fact row references
         # 'B' — error must NOT fire; 'A' resolves normally.
         fact = spark.createDataFrame([("A",)], _fact_schema("bk"))
-        result = _resolve(fact, self._params("error"), self._dup_dim(spark))
+        result = _resolve(fact, self._params("abort"), self._dup_dim(spark))
         rows = result.df.collect()
         assert len(rows) == 1
         assert rows[0]["fk"] == 1
@@ -1027,7 +1027,7 @@ class TestDuplicateGateSemantics:
     def test_error_fires_on_matched_duplicate(self, spark: SparkSession) -> None:
         fact = spark.createDataFrame([("B",)], _fact_schema("bk"))
         with pytest.raises(Exception, match="[Dd]uplicate"):
-            _resolve(fact, self._params("error"), self._dup_dim(spark))
+            _resolve(fact, self._params("abort"), self._dup_dim(spark))
 
     def test_warn_takes_first_and_keeps_row_count(self, spark: SparkSession) -> None:
         fact = spark.createDataFrame([("A",), ("B",)], _fact_schema("bk"))
@@ -1073,7 +1073,7 @@ class TestDuplicateGateSemantics:
             lookup="dim",
             match={"bk": "natural_id"},
             pk="id",
-            on_duplicate="error",
+            on_duplicate="abort",
             effective=EffectiveConfig(date_column="event_date", **{"from": "vf", "to": "vt"}),
         )
         result = _resolve(fact, params, dim)

@@ -92,7 +92,7 @@ class ColumnSetResult(FrozenBase):
         name: Column set name.
         source_type: Resolution source — ``"delta"``, ``"yaml"``, or ``"param"``.
         mappings_loaded: Number of from→to entries resolved from the source.
-        skipped: True when on_failure=skip and the source was empty or unreadable.
+        skipped: True when on_failure=ignore and the source was empty or unreadable.
     """
 
     name: str

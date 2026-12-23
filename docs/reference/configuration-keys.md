@@ -559,7 +559,7 @@ loom/weave/thread/target.
 | `columns` | `NamingPattern` | `None` | Column naming pattern |
 | `tables` | `NamingPattern` | `None` | Table naming pattern |
 | `exclude` | `list[str]` | `[]` | Names or patterns excluded from normalization |
-| `on_collision` | `Literal["suffix", "error"]` | `"error"` | Duplicate name handling for the final column names, after normalization and reserved word protection. `"suffix"` keeps the first column in source order and gives later ones the lowest free `_2`, `_3`, ... |
+| `on_collision` | `Literal["suffix", "abort"]` | `"abort"` | Duplicate name handling for the final column names, after normalization and reserved word protection. `"suffix"` keeps the first column in source order and gives later ones the lowest free `_2`, `_3`, ... |
 | `reserved_words` | `ReservedWordConfig` | `None` | Reserved word protection config |
 
 Supported `NamingPattern` values: `snake_case`, `camelCase`,
@@ -586,12 +586,12 @@ Supported `NamingPattern` values: `snake_case`, `camelCase`,
 | `quote` | Keep name as-is; Spark backtick-quotes in SQL |
 | `prefix` | Prepend `prefix` to colliding names |
 | `suffix` | Append `suffix` to colliding names |
-| `error` | Raise `ConfigError` listing all collisions |
+| `abort` | Stop the thread with a `ConfigError` listing all collisions |
 | `rename` | Apply `rename_map`; unmapped use `fallback` |
 | `revert` | Discard the rename, keep pre-normalization name |
-| `drop` | Remove colliding columns (not valid for tables) |
+| `discard` | Leave out colliding columns (not valid for tables) |
 
-The `drop` strategy is not valid for table names — neither as a
+The `discard` strategy is not valid for table names — neither as a
 direct `strategy` nor as a `fallback`. Both raise `ConfigError`
 at runtime in `normalize_table_name`.
 
@@ -631,7 +631,7 @@ reserved_words:
   rename_map:
     order: order_name
     select: select_col
-  fallback: error      # unmapped collisions fail
+  fallback: abort      # unmapped collisions stop the thread
 
 # Revert — keep original name on collision:
 reserved_words:
@@ -639,7 +639,7 @@ reserved_words:
 
 # Drop — remove colliding columns:
 reserved_words:
-  strategy: drop
+  strategy: discard
 
 # Power BI convenience alias (= dax + m):
 reserved_words:
@@ -767,9 +767,9 @@ Named column mapping sourced from Delta, YAML, or runtime parameters.
 |-------|------|---------|-------------|
 | `source` | `ColumnSetSource` | `None` | External source definition |
 | `param` | `str` | `None` | Runtime parameter name (mutually exclusive with `source`) |
-| `on_unmapped` | `Literal["pass_through", "error"]` | `"pass_through"` | Behavior for unmapped DataFrame columns |
-| `on_extra` | `Literal["ignore", "warn", "error"]` | `"ignore"` | Behavior for extra mapping keys |
-| `on_failure` | `Literal["abort", "warn", "skip"]` | `"abort"` | Behavior on source read failure |
+| `on_unmapped` | `Literal["keep", "abort"]` | `"keep"` | Behavior for unmapped DataFrame columns |
+| `on_extra` | `Literal["ignore", "warn", "abort"]` | `"ignore"` | Behavior for extra mapping keys |
+| `on_failure` | `Literal["abort", "warn", "ignore"]` | `"abort"` | Behavior on source read failure |
 
 ### ColumnSetSource
 

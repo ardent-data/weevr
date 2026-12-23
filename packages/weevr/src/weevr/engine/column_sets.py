@@ -58,7 +58,7 @@ def resolve_column_set(
 
     Returns:
         Mapping of from-column name to to-column name, or ``None`` when
-        ``on_failure="skip"`` and the source is empty or unreadable.
+        ``on_failure="ignore"`` and the source is empty or unreadable.
 
     Raises:
         ConfigError: If a param value is not a dict, a param key is missing, or
@@ -247,7 +247,7 @@ def _resolve_from_source(
 
     Returns:
         Resolved mapping dict, an empty dict (on_failure=warn), or
-        ``None`` (on_failure=skip).
+        ``None`` (on_failure=ignore).
 
     Raises:
         ConfigError: If duplicate from-column values are detected.
@@ -332,7 +332,7 @@ def materialize_column_sets(
 ) -> tuple[dict[str, dict[str, str]], list[ColumnSetResult]]:
     """Resolve all column sets and return them as a name→mapping dict.
 
-    Column sets where resolution returns ``None`` (``on_failure="skip"``) are
+    Column sets where resolution returns ``None`` (``on_failure="ignore"``) are
     excluded from the resolved mappings but still appear in the results list
     with ``skipped=True``.
 

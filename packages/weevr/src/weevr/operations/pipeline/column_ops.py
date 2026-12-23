@@ -87,7 +87,7 @@ def _apply_expr_template(
         df: Input DataFrame.
         columns: Raw column selectors (may include ``*:type`` patterns).
         expr: Expression template containing ``{col}`` placeholder.
-        on_empty: Behavior when no columns match (``"warn"`` or ``"error"``).
+        on_empty: Behavior when no columns match (``"warn"`` or ``"abort"``).
         step_name: Step type name for error messages.
 
     Returns:
@@ -96,7 +96,7 @@ def _apply_expr_template(
     resolved = resolve_type_selectors(df, columns)
 
     if not resolved:
-        if on_empty == "error":
+        if on_empty == "abort":
             raise ConfigError(f"{step_name}: no columns matched selectors {columns}")
         logger.warning("%s: no columns matched selectors %s — skipping", step_name, columns)
         return df
