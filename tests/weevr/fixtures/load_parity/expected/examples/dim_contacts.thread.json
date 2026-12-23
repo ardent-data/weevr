@@ -12,12 +12,12 @@
     "defaults": null,
     "execution": null,
     "exports": null,
-    "failure": null,
     "keys": null,
     "kind": "thread",
     "load": null,
     "lookups": null,
     "name": "dim_contacts",
+    "on_failure": "abort_weave",
     "params": null,
     "post_steps": null,
     "pre_steps": null,
@@ -50,8 +50,8 @@
           ],
           "null_literal": "<NULL>",
           "null_mode": "skip",
+          "output_column": "full_name",
           "separator": " ",
-          "target": "full_name",
           "trim": true
         }
       },
@@ -60,9 +60,9 @@
           "case_sensitive": true,
           "column": "status_code",
           "default": "Unknown",
-          "on_null": null,
-          "target": "status_label",
-          "unmapped": "keep",
+          "null_value": null,
+          "on_unmapped": "keep",
+          "output_column": "status_label",
           "values": {
             "A": "Active",
             "I": "Inactive",
@@ -92,7 +92,7 @@
             "hire_date": {
               "date": "yyyy-MM-dd",
               "number": null,
-              "on_short": "null",
+              "on_short": "set_null",
               "pattern": null,
               "source": null,
               "strict_types": false
@@ -100,7 +100,7 @@
             "phone_display": {
               "date": null,
               "number": null,
-              "on_short": "null",
+              "on_short": "set_null",
               "pattern": "({1:3}) {4:3}-{7:4}",
               "source": "phone_raw",
               "strict_types": false
@@ -124,6 +124,7 @@
       "mapping_mode": "auto",
       "naming": null,
       "on_drift": "warn",
+      "on_warp_violation": "warn",
       "partition_by": null,
       "path": null,
       "schema_drift": "lenient",
@@ -131,7 +132,6 @@
       "seed": null,
       "table": null,
       "warp": null,
-      "warp_enforcement": "warn",
       "warp_init": false,
       "warp_mode": null
     },

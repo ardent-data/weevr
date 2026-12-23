@@ -53,7 +53,7 @@ KEY_STEPS: dict[str, tuple[str, ...]] = {
 # A source flag column means something only to a soft delete.
 SOURCE_FLAG_NEEDS_SOFT_DELETE = (
     {"on_no_match_source": "ignore", "flag_in_source": True},
-    {"on_no_match_source": "delete", "flag_in_source": True},
+    {"on_no_match_source": "hard_delete", "flag_in_source": True},
 )
 
 MERGE = Spec(
@@ -61,7 +61,7 @@ MERGE = Spec(
     factors=(
         Factor("on_match", ("update", "ignore")),
         Factor("on_no_match_target", ("insert", "ignore")),
-        Factor("on_no_match_source", ("ignore", "delete", "soft_delete")),
+        Factor("on_no_match_source", ("ignore", "hard_delete", "soft_delete")),
         Factor("active_value", (None, False)),
         Factor("flag_in_source", (False, True)),
         Factor("empty_batch", (False, True)),
@@ -69,7 +69,7 @@ MERGE = Spec(
     # The active value, like a source flag column, means something only to a soft delete.
     forbidden=(
         {"on_no_match_source": "ignore", "active_value": False},
-        {"on_no_match_source": "delete", "active_value": False},
+        {"on_no_match_source": "hard_delete", "active_value": False},
         *SOURCE_FLAG_NEEDS_SOFT_DELETE,
     ),
     start=("absent", "new"),
@@ -80,7 +80,7 @@ MERGE = Spec(
 TYPE_1 = Spec(
     family="type-1",
     factors=(
-        Factor("on_no_match_source", ("ignore", "delete", "soft_delete")),
+        Factor("on_no_match_source", ("ignore", "hard_delete", "soft_delete")),
         Factor("change_detection", ("default", "named")),
         Factor("flag_in_source", (False, True)),
         Factor("empty_batch", (False, True)),
@@ -94,7 +94,7 @@ TYPE_1 = Spec(
 SCD2 = Spec(
     family="scd2",
     factors=(
-        Factor("on_no_match_source", ("ignore", "delete", "soft_delete")),
+        Factor("on_no_match_source", ("ignore", "hard_delete", "soft_delete")),
         Factor("change_detection", ("default", "version_overwrite", "version_static")),
         Factor("flag_in_source", (False, True)),
         Factor("empty_batch", (False, True)),

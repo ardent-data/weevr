@@ -37,7 +37,7 @@ class TestConcatIntegration:
         step = _parse_step(
             {
                 "concat": {
-                    "target": "full_address",
+                    "output_column": "full_address",
                     "columns": ["street", "city", "state"],
                     "separator": ", ",
                     "null_mode": "skip",
@@ -62,9 +62,9 @@ class TestMapIntegration:
             {
                 "map": {
                     "column": "code",
-                    "target": "label",
+                    "output_column": "label",
                     "values": {"A": "Active", "B": "Blocked"},
-                    "on_null": "Missing",
+                    "null_value": "Missing",
                     "default": "Other",
                 }
             }

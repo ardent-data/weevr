@@ -716,7 +716,7 @@ every v1 field to its new home.
   [Per-step row counts](#per-step-row-counts)); otherwise they are
   null. Steps get no spans and carry no timings, because a step is a
   lazy transformation. `extras` holds step-specific
-  statistics (resolve match rates, validate-mode map counts) keyed
+  statistics (resolve match rates, map counts under `on_unmapped: warn`) keyed
   by stat name; it is experimental and its keys and value shapes
   may change in a minor release. Collection is best-effort: an
   observation read that fails leaves its count `None`, and a read
@@ -740,7 +740,7 @@ every v1 field to its new home.
   value came from (tier, declaring file, pin); never the values
 - **warp_name**, **warp_source**, **warp_enforcement** -- Which warp
   applied (description), how it was resolved (`explicit`/`auto`),
-  and the enforcement mode in force
+  and the `on_warp_violation` action in force
 - **drift_detected**, **drift_columns**, **drift_missing_columns**,
   **drift_mode**, **drift_action_taken** -- Schema drift outcome for
   this run (extra and missing columns); see the
@@ -806,7 +806,7 @@ for diag in result.telemetry.all_diagnostics():
 
 A gate with `on_failure: abort` ends its scope, and its diagnostic is always an
 error. In a thread, the thread fails, its node holds the diagnostic, and the
-thread's `failure` policy decides what else runs. In a loom or weave, the run
+thread's `on_failure` decides what else runs. In a loom or weave, the run
 ends: the result has `status: failure` and no telemetry tree, and the
 diagnostic is in `result.diagnostics`.
 
@@ -975,15 +975,15 @@ the sink's `level` don't change what is kept.
 **status.** `failed` means the check was evaluated and did not hold.
 `errored` means it could not be evaluated: Spark rejected a rule's
 expression, an assertion's target could not be read or evaluating it
-raised, or a gate's check raised. When an `error` or `fatal` rule can't be evaluated, the thread stops
-before any rule runs, so that rule has a row and the thread's other rules
+raised, or a gate's check raised. When a rule that quarantines or aborts can't
+be evaluated, the thread stops before any rule runs, so that rule has a row and the thread's other rules
 have none. When Spark accepts the rules but fails while counting their rows (a
 bad cast in ANSI mode, for example), the thread stops with no validation rows;
 the run's `execution_history` row carries the error.
 
-**blocking.** True for a gate that aborts, a `fatal` rule, and an `error`
-rule that could not be evaluated. It describes the check, not the outcome: a
-`fatal` rule that passed is blocking too. To find what stopped a run, look
+**blocking.** True for a gate or rule that aborts, and for a quarantine
+rule that could not be evaluated. It describes the check, not the outcome: an
+aborting rule that passed is blocking too. To find what stopped a run, look
 for `blocking` rows that did not pass.
 
 This query lists the checks that did not pass in the last ten runs. It uses
@@ -1228,7 +1228,7 @@ When a thread fails, use this progression:
    the weave's `threads_skipped`.
 4. **Check validation results** -- If rows were quarantined, review the
    `validation_results` on the thread's telemetry to see which rules
-   failed and how many rows were affected. When a fatal rule or a gate
+   failed and how many rows were affected. When a rule or a gate
    stopped the thread, look in the Run Store's
    [check history](#check-history). In a notebook, the result
    display and `result.summary()` also list each thread's pipeline

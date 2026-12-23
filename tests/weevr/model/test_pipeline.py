@@ -688,10 +688,10 @@ class TestStringOpsParams:
         p = StringOpsParams(columns=["name"], expr="trim({col})")
         assert p.on_empty == "warn"
 
-    def test_on_empty_error(self):
-        """on_empty accepts 'error'."""
-        p = StringOpsParams(columns=["name"], expr="upper({col})", on_empty="error")
-        assert p.on_empty == "error"
+    def test_on_empty_abort(self):
+        """on_empty accepts 'abort'."""
+        p = StringOpsParams(columns=["name"], expr="upper({col})", on_empty="abort")
+        assert p.on_empty == "abort"
 
     def test_missing_col_placeholder_raises(self):
         """Expression without {col} raises ValidationError."""
@@ -707,10 +707,10 @@ class TestDateOpsParams:
         p = DateOpsParams(columns=["created_at"], expr="date_format({col}, 'yyyy-MM-dd')")
         assert p.on_empty == "warn"
 
-    def test_on_empty_error(self):
-        """on_empty accepts 'error'."""
-        p = DateOpsParams(columns=["ts"], expr="year({col})", on_empty="error")
-        assert p.on_empty == "error"
+    def test_on_empty_abort(self):
+        """on_empty accepts 'abort'."""
+        p = DateOpsParams(columns=["ts"], expr="year({col})", on_empty="abort")
+        assert p.on_empty == "abort"
 
     def test_missing_col_placeholder_raises(self):
         """Expression without {col} raises ValidationError."""
@@ -859,13 +859,15 @@ class TestConcatParamsValidation:
         from weevr.model.pipeline import ConcatParams
 
         with pytest.raises(ValidationError, match="null_literal"):
-            ConcatParams(target="out", columns=["a", "b"], null_mode="literal", null_literal="")
+            ConcatParams(
+                output_column="out", columns=["a", "b"], null_mode="literal", null_literal=""
+            )
 
     def test_null_literal_with_skip_mode_ok(self):
         """Empty null_literal with skip mode is fine (not used)."""
         from weevr.model.pipeline import ConcatParams
 
-        p = ConcatParams(target="out", columns=["a", "b"], null_mode="skip", null_literal="")
+        p = ConcatParams(output_column="out", columns=["a", "b"], null_mode="skip", null_literal="")
         assert p.null_literal == ""
 
 
@@ -1010,8 +1012,8 @@ class TestResolveParams:
         from weevr.model.pipeline import ResolveParams
 
         p = ResolveParams(name="fk", lookup="dim", match="bk", pk="id")  # type: ignore[arg-type]
-        assert p.on_invalid == -4
-        assert p.on_unknown == -1
+        assert p.invalid_value == -4
+        assert p.unknown_value == -1
         assert p.on_duplicate == "warn"
         assert p.on_failure == "abort"
         assert p.normalize is None
@@ -1108,7 +1110,7 @@ class TestResolveParams:
 
         p = ResolveParams(
             pk="id",
-            on_invalid=-4,
+            invalid_value=-4,
             batch=[  # type: ignore[list-item]
                 {"name": "fk1", "lookup": "dim1", "match": "bk1"},
                 {"name": "fk2", "lookup": "dim2", "match": "bk2"},
@@ -1118,7 +1120,7 @@ class TestResolveParams:
         assert len(p.batch) == 2
 
     def test_on_invalid_equals_on_unknown_raises(self):
-        """Equal sentinel values for on_invalid and on_unknown raise."""
+        """Equal sentinel values for invalid_value and unknown_value raise."""
         from weevr.model.pipeline import ResolveParams
 
         with pytest.raises(ValidationError, match="must be different"):
@@ -1127,8 +1129,8 @@ class TestResolveParams:
                 lookup="dim",
                 match={"bk": "bk"},
                 pk="id",
-                on_invalid=-1,
-                on_unknown=-1,
+                invalid_value=-1,
+                unknown_value=-1,
             )
 
 
@@ -1159,11 +1161,11 @@ class TestResolveBatchItem:
             lookup="dim",
             match="bk",  # type: ignore[arg-type]
             pk="sk",
-            on_invalid=-9,
+            invalid_value=-9,
             effective={"current": "is_active"},  # type: ignore[arg-type]
         )
         assert item.pk == "sk"
-        assert item.on_invalid == -9
+        assert item.invalid_value == -9
         assert item.effective is not None
 
 
@@ -1206,7 +1208,7 @@ class TestBatchDefaultMerging:
 
         p = ResolveParams(
             pk="id",
-            on_invalid=-4,
+            invalid_value=-4,
             batch=[  # type: ignore[list-item]
                 {"name": "fk1", "lookup": "dim1", "match": "bk1"},
                 {"name": "fk2", "lookup": "dim2", "match": "bk2"},
@@ -1233,18 +1235,18 @@ class TestBatchDefaultMerging:
         assert items[1].pk == "id"
 
     def test_shared_on_invalid_applied(self):
-        """Shared on_invalid applied to items without it."""
+        """Shared invalid_value applied to items without it."""
         from weevr.model.pipeline import ResolveParams
 
         p = ResolveParams(
             pk="id",
-            on_invalid=-9,
+            invalid_value=-9,
             batch=[  # type: ignore[list-item]
                 {"name": "fk1", "lookup": "dim1", "match": "bk1"},
             ],
         )
         items = p.resolve_batch_items()
-        assert items[0].on_invalid == -9
+        assert items[0].invalid_value == -9
 
     def test_item_effective_overrides_shared(self):
         """Item-level effective overrides shared effective."""
@@ -1275,23 +1277,23 @@ class TestBatchDefaultMerging:
 
         p = ResolveParams(
             pk="shared_pk",
-            on_invalid=-99,
-            on_unknown=-88,
+            invalid_value=-99,
+            unknown_value=-88,
             batch=[  # type: ignore[list-item]
                 {
                     "name": "fk1",
                     "lookup": "dim1",
                     "match": "bk1",
                     "pk": "item_pk",
-                    "on_invalid": -1,
-                    "on_unknown": -2,
+                    "invalid_value": -1,
+                    "unknown_value": -2,
                 },
             ],
         )
         items = p.resolve_batch_items()
         assert items[0].pk == "item_pk"
-        assert items[0].on_invalid == -1
-        assert items[0].on_unknown == -2
+        assert items[0].invalid_value == -1
+        assert items[0].unknown_value == -2
 
     def test_items_inherit_on_duplicate(self):
         """Items inherit shared on_duplicate when not set."""
@@ -1299,13 +1301,13 @@ class TestBatchDefaultMerging:
 
         p = ResolveParams(
             pk="id",
-            on_duplicate="error",
+            on_duplicate="abort",
             batch=[  # type: ignore[list-item]
                 {"name": "fk1", "lookup": "dim1", "match": "bk1"},
             ],
         )
         items = p.resolve_batch_items()
-        assert items[0].on_duplicate == "error"
+        assert items[0].on_duplicate == "abort"
 
     def test_missing_pk_on_item_and_shared_raises(self):
         """Item without pk and no shared pk raises ValueError."""

@@ -12,7 +12,6 @@ from weevr.model.column_set import ColumnSet
 from weevr.model.connection import OneLakeConnection
 from weevr.model.execution import ExecutionConfig
 from weevr.model.export import Export
-from weevr.model.failure import FailureConfig
 from weevr.model.hooks import HookStep, reject_pre_step_baseline_checks
 from weevr.model.keys import KeyConfig
 from weevr.model.load import LoadConfig
@@ -171,9 +170,13 @@ class Thread(FrozenBase):
         default=None,
         description="Default values inherited by nested configuration blocks.",
     )
-    failure: FailureConfig | None = Field(
-        default=None,
-        description="Per-thread failure handling policy.",
+    on_failure: Literal["abort_weave", "skip_downstream"] = Field(
+        default="abort_weave",
+        description=(
+            "What this thread's failure does to the rest of its weave. ``abort_weave`` skips "
+            "every thread that has not run; ``skip_downstream`` skips only the threads that "
+            "depend on it."
+        ),
     )
     execution: ExecutionConfig | None = Field(
         default=None,

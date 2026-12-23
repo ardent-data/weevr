@@ -96,7 +96,7 @@ def merge(
         elif options.on_no_match_source == "soft_delete" and options.flag:
             # thread.md § write: soft_delete_value is written to the soft-delete column.
             kept.append({**row, options.flag: options.soft_delete_value})
-        # on_no_match_source: delete drops the row.
+        # on_no_match_source: hard_delete drops the row.
     return kept + inserted
 
 

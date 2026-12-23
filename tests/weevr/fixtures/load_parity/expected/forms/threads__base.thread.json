@@ -10,7 +10,7 @@
       "thread_map": {
         "on_extra": "ignore",
         "on_failure": "abort",
-        "on_unmapped": "pass_through",
+        "on_unmapped": "keep",
         "param": "thread_map",
         "source": null
       }
@@ -20,7 +20,6 @@
     "defaults": null,
     "execution": null,
     "exports": null,
-    "failure": null,
     "keys": null,
     "kind": "thread",
     "load": null,
@@ -51,6 +50,7 @@
       }
     },
     "name": "base",
+    "on_failure": "abort_weave",
     "params": null,
     "post_steps": null,
     "pre_steps": null,
@@ -135,6 +135,7 @@
       "mapping_mode": "auto",
       "naming": null,
       "on_drift": "warn",
+      "on_warp_violation": "warn",
       "partition_by": null,
       "path": null,
       "schema_drift": "lenient",
@@ -142,7 +143,6 @@
       "seed": null,
       "table": null,
       "warp": null,
-      "warp_enforcement": "warn",
       "warp_init": false,
       "warp_mode": null
     },
@@ -166,7 +166,7 @@
         "thread_map": {
           "on_extra": "ignore",
           "on_failure": "abort",
-          "on_unmapped": "pass_through",
+          "on_unmapped": "keep",
           "param": "thread_map",
           "source": null
         }

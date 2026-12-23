@@ -75,7 +75,7 @@ def apply_rename(
     params: RenameParams,
     *,
     column_set_mapping: dict[str, str] | None = None,
-    on_unmapped: str = "pass_through",
+    on_unmapped: str = "keep",
     on_extra: str = "ignore",
 ) -> DataFrame:
     """Rename columns using a mapping of old name -> new name.
@@ -89,19 +89,19 @@ def apply_rename(
         column_set_mapping: Optional resolved column set dict of old->new names.
             Merged with ``params.columns``; static entries take precedence.
         on_unmapped: Behaviour when a DataFrame column has no rename entry.
-            ``"pass_through"`` (default) keeps the column unchanged; ``"error"``
+            ``"keep"`` (default) keeps the column unchanged; ``"abort"``
             raises :class:`~weevr.errors.exceptions.ConfigError`.
         on_extra: Behaviour when a mapping key references a column that does not
             exist in the DataFrame. ``"ignore"`` (default) silently skips the
-            entry; ``"warn"`` logs a warning; ``"error"`` raises
+            entry; ``"warn"`` logs a warning; ``"abort"`` raises
             :class:`~weevr.errors.exceptions.ConfigError`.
 
     Returns:
         DataFrame with columns renamed according to the merged mapping.
 
     Raises:
-        ConfigError: If ``on_unmapped="error"`` and unmapped columns exist, or if
-            ``on_extra="error"`` and extra mapping keys exist.
+        ConfigError: If ``on_unmapped="abort"`` and unmapped columns exist, or if
+            ``on_extra="abort"`` and extra mapping keys exist.
     """
     merged: dict[str, str] = {**(column_set_mapping or {}), **params.columns}
 
@@ -129,7 +129,7 @@ def apply_rename(
         extra = mapping_keys - df_cols
         if extra:
             extra_list = sorted(extra)
-            if on_extra == "error":
+            if on_extra == "abort":
                 raise ConfigError(
                     f"rename mapping references columns not in DataFrame: {extra_list}"
                 )
@@ -137,7 +137,7 @@ def apply_rename(
                 _log.warning("rename mapping references columns not in DataFrame: %s", extra_list)
 
         unmapped = df_cols - mapping_keys
-        if unmapped and on_unmapped == "error":
+        if unmapped and on_unmapped == "abort":
             raise ConfigError(f"rename step has unmapped columns: {sorted(unmapped)}")
 
         # Only apply entries for columns that exist in the DataFrame

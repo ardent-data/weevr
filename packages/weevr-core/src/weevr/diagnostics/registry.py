@@ -414,8 +414,8 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _config(
         "C488",
         "merge-delete-partial-load",
-        "A thread sets write.on_no_match_source to delete or soft_delete but does not load in "
-        "full, so each run would remove every target row outside its batch.",
+        "A thread sets write.on_no_match_source to hard_delete or soft_delete but does not "
+        "load in full, so each run would remove every target row outside its batch.",
     ),
     _config_warning(
         "C490",
@@ -713,6 +713,11 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A column a key needs (a business key, or a generated key's input or existing column) "
         "is absent at the key step; the missing columns are in `expected`.",
     ),
+    _platform_warning(
+        "E126",
+        "unmapped-values",
+        "A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",
@@ -730,12 +735,13 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _data(
         "Q201",
         "validation-rule-unevaluable",
-        "An error or fatal validation rule cannot be evaluated by Spark.",
+        "A validation rule that quarantines or aborts cannot be evaluated by Spark.",
     ),
     _data_warning(
         "Q202",
         "validation-rule-unapplied",
-        "A warn or info validation rule cannot be evaluated by Spark, so it was not applied.",
+        "A validation rule with `on_failure: warn` cannot be evaluated by Spark, so it was not "
+        "applied.",
     ),
 )
 

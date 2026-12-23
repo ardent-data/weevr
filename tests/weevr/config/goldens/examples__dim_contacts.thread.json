@@ -19,8 +19,8 @@
             "middle_name",
             "last_name"
           ],
+          "output_column": "full_name",
           "separator": " ",
-          "target": "full_name",
           "trim": true
         }
       },
@@ -28,7 +28,7 @@
         "map": {
           "column": "status_code",
           "default": "Unknown",
-          "target": "status_label",
+          "output_column": "status_label",
           "values": {
             "A": "Active",
             "I": "Inactive",

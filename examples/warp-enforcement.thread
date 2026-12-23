@@ -1,5 +1,5 @@
 # Warp enforcement — the output is checked against the dim_customer.warp
-# schema contract and violations fail the thread (`warp_enforcement: enforce`);
+# schema contract and violations fail the thread (`on_warp_violation: abort`);
 # extra columns are dropped with a warning (`schema_drift: strict`, `on_drift: warn`).
 
 kind: thread
@@ -22,6 +22,6 @@ steps:
 target:
   alias: gold.dim_customer
   warp: dim_customer
-  warp_enforcement: enforce
+  on_warp_violation: abort
   schema_drift: strict
   on_drift: warn

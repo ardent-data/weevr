@@ -59,7 +59,7 @@ type NodeDiagnostic = Annotated[
 
 _LABEL_FIELDS = (
     "name",
-    "target",
+    "output_column",
     "column",
     "source",
     "sources",
@@ -304,7 +304,7 @@ class ThreadNode(_Node):
         rows_written: Rows written to the target, or ``None`` when a
             successful write's count could not be attributed (unknown).
         rows_quarantined: Source rows sent to quarantine: rows that failed at
-            least one error-severity rule, each counted once. The quarantine
+            least one quarantine rule, each counted once. The quarantine
             table holds one row per failed rule, so it can hold more.
         rows_after_transforms: Row count after transforms, before validation.
         load_mode: Load mode used (full, incremental_watermark, etc.).
@@ -329,7 +329,7 @@ class ThreadNode(_Node):
         warp_name: The warp enforced on the target, if any.
         warp_source: ``"explicit"`` when the target names its warp,
             ``"auto"`` when one was discovered; ``None`` without a warp.
-        warp_enforcement: Warp enforcement mode applied.
+        warp_enforcement: The target's ``on_warp_violation`` action, when a warp applied.
         drift_detected: Whether schema drift was detected against the target.
         drift_columns: Columns present in the output but not the target.
         drift_missing_columns: Columns present in the target but not the output.

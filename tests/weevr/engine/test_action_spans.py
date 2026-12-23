@@ -82,7 +82,7 @@ def _thread_a(path: Any, prefix: str, spark: Any) -> Any:
                 {"union": {"sources": ["pos"]}},
                 {"join": {"source": "side", "on": [{"left": "id", "right": "id"}], "type": "left"}},
             ],
-            "validations": [{"rule": "v > 0", "severity": "error", "name": "pos"}],
+            "validations": [{"expr": "v > 0", "on_failure": "quarantine", "name": "pos"}],
             "target": {"path": tgt},
             "exports": [{"name": "snap", "type": "parquet", "path": path(f"{prefix}_snap")}],
             "pre_steps": [{"type": "log_message", "name": "hello", "message": "start"}],
@@ -346,7 +346,7 @@ def test_fatal_validation_finishes_the_validation_span_as_error(
     thread = _single_thread(
         tmp_delta_path,
         spark,
-        validations=[{"rule": "v < 0", "severity": "fatal", "name": "neg"}],
+        validations=[{"expr": "v < 0", "on_failure": "abort", "name": "neg"}],
     )
     spans = {s.name: s for s in _run_failing(spark, thread)}
     assert str(spans["validation"].status) == "ERROR"

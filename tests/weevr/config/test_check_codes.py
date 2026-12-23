@@ -75,7 +75,7 @@ class TestIncrementalCodes:
         (diag,) = incremental_config_diagnostics({"load": load, "write": {"mode": "append"}})
         assert (diag.code, diag.severity) == ("C484", Severity.WARNING)
 
-    @pytest.mark.parametrize("on_no_match_source", ["delete", "soft_delete"])
+    @pytest.mark.parametrize("on_no_match_source", ["hard_delete", "soft_delete"])
     @pytest.mark.parametrize(
         "load",
         [
@@ -87,7 +87,7 @@ class TestIncrementalCodes:
     )
     @pytest.mark.guarantee(
         "merge.delete-needs-a-full-batch",
-        control="drop the full-load check on on_no_match_source delete",
+        control="drop the full-load check on on_no_match_source hard_delete",
     )
     def test_merge_delete_on_partial_load(
         self, load: dict[str, Any], on_no_match_source: str
@@ -102,7 +102,7 @@ class TestIncrementalCodes:
     @pytest.mark.parametrize(
         ("load", "on_no_match_source"),
         [
-            ({"mode": "full"}, "delete"),
+            ({"mode": "full"}, "hard_delete"),
             ({"mode": "incremental_parameter"}, "ignore"),
             ({"mode": "cdc", "cdc": {"preset": "delta_cdf"}}, "ignore"),
         ],
@@ -114,7 +114,7 @@ class TestIncrementalCodes:
         assert "C488" not in _codes(diags)
 
     def test_merge_delete_without_load_block_is_a_full_load(self) -> None:
-        write = {"mode": "merge", "on_no_match_source": "delete"}
+        write = {"mode": "merge", "on_no_match_source": "hard_delete"}
         assert incremental_config_diagnostics({"write": write}) == []
 
     def test_merge_delete_on_a_hydrated_dimension_thread(self) -> None:
@@ -137,7 +137,7 @@ class TestIncrementalCodes:
     def test_executor_entry_rejects_a_thread_built_in_code(self) -> None:
         thread = Thread.model_validate(
             _thread(
-                write={"mode": "merge", "match_keys": ["id"], "on_no_match_source": "delete"},
+                write={"mode": "merge", "match_keys": ["id"], "on_no_match_source": "hard_delete"},
                 load={"mode": "incremental_parameter"},
                 name="fact",
             )

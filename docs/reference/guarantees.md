@@ -24,7 +24,7 @@ De-duplicate the batch on the match keys first, for example with a source
 
 `merge.delete-needs-a-full-batch`
 
-`on_no_match_source: delete` or `soft_delete` acts on every target row missing
+`on_no_match_source: hard_delete` or `soft_delete` acts on every target row missing
 from the batch, so it is only allowed with `load.mode: full` (or no `load`
 block). A thread that combines it with an incremental or CDC load fails when
 its config loads, with [C488](diagnostics.md#c488), before any data is read.
@@ -168,7 +168,7 @@ row with `_is_current` true.
 
 With `track_history: true`, later versions and deletes leave the key's closed
 rows in place: a new version closes only the current row, and
-`on_no_match_source: delete` removes only current rows.
+`on_no_match_source: hard_delete` removes only current rows.
 
 ### A change to or from null is a change {#scd2-null-change-is-a-change}
 
@@ -234,12 +234,12 @@ by the thread's own write (append, overwrite, merge, CDC merge and dimension
 merge). Evolution is additive only: weevr never drops columns or changes
 column types, so adding a column never removes data already in the table.
 
-### Rows failing an error rule are quarantined {#validation-error-rows-quarantined}
+### Rows failing a quarantine rule are quarantined {#validation-error-rows-quarantined}
 
 `validation.error-rows-quarantined`
 
-A row that fails any `error`-severity validation rule is written to the
-quarantine table and left out of the target; rows that pass every `error` rule
+A row that fails any validation rule with `on_failure: quarantine` is written to the
+quarantine table and left out of the target; rows that pass every such rule
 reach the target (see
 [Add validation rules](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior)).
 

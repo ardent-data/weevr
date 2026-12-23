@@ -540,7 +540,7 @@ class ConcatParams(FrozenBase):
     configurable null handling, separator, and trimming.
     """
 
-    target: str
+    output_column: str
     columns: list[str]
     separator: str = ""
     null_mode: Literal["skip", "empty", "literal"] = "skip"
@@ -577,11 +577,11 @@ class MapParams(FrozenBase):
     """
 
     column: str
-    target: str | None = None
+    output_column: str | None = None
     values: dict[str, Any]
     default: Any = None
-    on_null: Any = None
-    unmapped: Literal["keep", "null", "validate"] = "keep"
+    null_value: Any = None
+    on_unmapped: Literal["keep", "set_null", "warn"] = "keep"
     case_sensitive: bool = True
 
     @field_validator("values")
@@ -593,10 +593,10 @@ class MapParams(FrozenBase):
 
     @model_validator(mode="after")
     def _default_unmapped_exclusive(self) -> "MapParams":
-        if self.default is not None and self.unmapped in ("null", "validate"):
+        if self.default is not None and self.on_unmapped != "keep":
             raise rule_error(
                 "C402",
-                "default and unmapped modes 'null'/'validate' are mutually "
+                f"default and on_unmapped: {self.on_unmapped} are mutually "
                 "exclusive — default already handles unmapped values",
             )
         return self
@@ -622,7 +622,7 @@ class FormatSpec(FrozenBase):
     pattern: str | None = None
     number: str | None = None
     date: str | None = None
-    on_short: Literal["null", "partial"] = "null"
+    on_short: Literal["set_null", "partial"] = "set_null"
     strict_types: bool = False
 
     @model_validator(mode="after")
@@ -815,9 +815,9 @@ class ResolveBatchItem(FrozenBase):
     lookup: str
     match: dict[str, str]
     pk: str | None = None
-    on_invalid: int | None = None
-    on_unknown: int | None = None
-    on_duplicate: Literal["error", "warn", "first"] | None = None
+    invalid_value: int | None = None
+    unknown_value: int | None = None
+    on_duplicate: Literal["abort", "warn", "first"] | None = None
     on_failure: Literal["abort", "warn"] | None = None
     normalize: Literal["trim_lower", "trim_upper", "trim", "none"] | None = None
     drop_source_columns: bool | None = None
@@ -854,9 +854,9 @@ class ResolveParams(FrozenBase):
     lookup: str | None = None
     match: dict[str, str] | None = None
     pk: str | None = None
-    on_invalid: int = -4
-    on_unknown: int = -1
-    on_duplicate: Literal["error", "warn", "first"] = "warn"
+    invalid_value: int = -4
+    unknown_value: int = -1
+    on_duplicate: Literal["abort", "warn", "first"] = "warn"
     on_failure: Literal["abort", "warn"] = "abort"
     normalize: Literal["trim_lower", "trim_upper", "trim", "none"] | None = None
     drop_source_columns: bool = False
@@ -902,11 +902,11 @@ class ResolveParams(FrozenBase):
         if self.include_prefix is not None and self.include is None:
             raise rule_error("C403", "include_prefix requires include to be set")
 
-        if self.on_invalid == self.on_unknown:
+        if self.invalid_value == self.unknown_value:
             raise rule_error(
                 "C405",
-                f"on_invalid ({self.on_invalid}) and on_unknown "
-                f"({self.on_unknown}) must be different values — "
+                f"invalid_value ({self.invalid_value}) and unknown_value "
+                f"({self.unknown_value}) must be different values — "
                 f"equal sentinels prevent accurate resolution stats",
             )
 
@@ -926,8 +926,8 @@ class ResolveParams(FrozenBase):
         shared_defaults: dict[str, Any] = {}
         for field_name in (
             "pk",
-            "on_invalid",
-            "on_unknown",
+            "invalid_value",
+            "unknown_value",
             "on_duplicate",
             "on_failure",
             "normalize",
@@ -973,7 +973,7 @@ class StringOpsParams(FrozenBase):
 
     columns: list[str]
     expr: str
-    on_empty: Literal["warn", "error"] = "warn"
+    on_empty: Literal["warn", "abort"] = "warn"
 
     @field_validator("expr")
     @classmethod
@@ -992,7 +992,7 @@ class DateOpsParams(FrozenBase):
 
     columns: list[str]
     expr: str
-    on_empty: Literal["warn", "error"] = "warn"
+    on_empty: Literal["warn", "abort"] = "warn"
 
     @field_validator("expr")
     @classmethod

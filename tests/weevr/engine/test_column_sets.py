@@ -1,5 +1,6 @@
 """Tests for column set resolution engine."""
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -252,8 +253,6 @@ class TestResolveColumnSetConnectionSource:
     def test_execution_error_honours_on_failure_warn(self, mock_read, caplog):
         """ExecutionError from read_source with on_failure='warn' returns an
         empty dict and logs the wrapped message."""
-        import logging
-
         mock_read.side_effect = ExecutionError(
             "Source references undefined connection 'ref'",
             source_name="ref",
@@ -424,8 +423,6 @@ class TestResolveColumnSetOnFailure:
     @patch("weevr.engine.column_sets.read_source")
     def test_empty_source_warn_returns_empty_dict(self, mock_read, caplog):
         """Empty source with on_failure=warn returns empty dict and logs warning."""
-        import logging
-
         selected_df = MagicMock()
         selected_df.collect.return_value = []
 
@@ -443,8 +440,8 @@ class TestResolveColumnSetOnFailure:
         assert any("empty" in r.message.lower() for r in caplog.records)
 
     @patch("weevr.engine.column_sets.read_source")
-    def test_empty_source_skip_returns_none(self, mock_read):
-        """Empty source with on_failure=skip returns None."""
+    def test_empty_source_ignore_is_quiet(self, mock_read, caplog):
+        """Empty source with on_failure=ignore returns None and reports nothing."""
         selected_df = MagicMock()
         selected_df.collect.return_value = []
 
@@ -453,11 +450,13 @@ class TestResolveColumnSetOnFailure:
         mock_read.return_value = raw_df
 
         spark = MagicMock()
-        cs = _make_column_set(on_failure="skip")
+        cs = _make_column_set(on_failure="ignore")
 
-        result = resolve_column_set(spark, "my_set", cs, {})
+        with caplog.at_level(logging.INFO, logger="weevr.engine.column_sets"):
+            result = resolve_column_set(spark, "my_set", cs, {})
 
         assert result is None
+        assert caplog.records == []
 
     @patch("weevr.engine.column_sets.read_source")
     def test_read_failure_abort_raises(self, mock_read):
@@ -472,8 +471,6 @@ class TestResolveColumnSetOnFailure:
     @patch("weevr.engine.column_sets.read_source")
     def test_read_failure_warn_returns_empty_dict(self, mock_read, caplog):
         """Read error with on_failure=warn returns empty dict and logs warning."""
-        import logging
-
         mock_read.side_effect = RuntimeError("table not found")
         spark = MagicMock()
         cs = _make_column_set(on_failure="warn")
@@ -485,15 +482,17 @@ class TestResolveColumnSetOnFailure:
         assert len(caplog.records) > 0
 
     @patch("weevr.engine.column_sets.read_source")
-    def test_read_failure_skip_returns_none(self, mock_read):
-        """Read error with on_failure=skip returns None."""
+    def test_read_failure_ignore_is_quiet(self, mock_read, caplog):
+        """Read error with on_failure=ignore returns None and reports nothing."""
         mock_read.side_effect = RuntimeError("table not found")
         spark = MagicMock()
-        cs = _make_column_set(on_failure="skip")
+        cs = _make_column_set(on_failure="ignore")
 
-        result = resolve_column_set(spark, "my_set", cs, {})
+        with caplog.at_level(logging.INFO, logger="weevr.engine.column_sets"):
+            result = resolve_column_set(spark, "my_set", cs, {})
 
         assert result is None
+        assert caplog.records == []
 
 
 class TestDuplicateFromColumnValidation:
@@ -567,7 +566,7 @@ class TestMaterializeColumnSets:
 
     @patch("weevr.engine.column_sets.read_source")
     def test_skip_none_results(self, mock_read):
-        """Column sets returning None (on_failure=skip) are excluded from result."""
+        """Column sets returning None (on_failure=ignore) are excluded from result."""
         selected_df = MagicMock()
         selected_df.collect.return_value = []  # empty → skip
 
@@ -577,7 +576,7 @@ class TestMaterializeColumnSets:
 
         spark = MagicMock()
         column_sets = {
-            "skip_me": _make_column_set(on_failure="skip"),
+            "skip_me": _make_column_set(on_failure="ignore"),
         }
 
         resolved, results = materialize_column_sets(spark, column_sets, {})
@@ -882,7 +881,7 @@ class TestYamlColumnSetFile:
         assert resolve_column_set(spark, "yaml_set", cs, {}) == {"1": "True"}
 
     @pytest.mark.parametrize("text", ["", "[]\n"])
-    @pytest.mark.parametrize(("on_failure", "expected"), [("warn", {}), ("skip", None)])
+    @pytest.mark.parametrize(("on_failure", "expected"), [("warn", {}), ("ignore", None)])
     def test_empty_file_is_no_rows(
         self, spark: SparkSession, tmp_path, text: str, on_failure: str, expected
     ) -> None:
@@ -907,7 +906,7 @@ class TestYamlColumnSetFile:
             "- [unclosed\n",  # not valid YAML
         ],
     )
-    @pytest.mark.parametrize(("on_failure", "expected"), [("warn", {}), ("skip", None)])
+    @pytest.mark.parametrize(("on_failure", "expected"), [("warn", {}), ("ignore", None)])
     def test_unreadable_file_honours_on_failure(
         self, spark: SparkSession, tmp_path, text: str, on_failure: str, expected
     ) -> None:

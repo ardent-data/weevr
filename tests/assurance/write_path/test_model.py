@@ -52,13 +52,13 @@ def test_ignore_options_leave_matches_and_new_rows_alone() -> None:
 
 def test_a_first_write_lands_every_row_whatever_the_options() -> None:
     # observability.md: "a first write executes as an overwrite regardless".
-    options = MergeOptions(KEYS, on_no_match_target="ignore", on_no_match_source="delete")
+    options = MergeOptions(KEYS, on_no_match_target="ignore", on_no_match_source="hard_delete")
     assert merge(None, [{"k": "a", "v": 1}], options) == [{"k": "a", "v": 1}]
     assert merge(None, [], options) == []
 
 
 def test_delete_drops_target_rows_missing_from_the_batch() -> None:
-    options = MergeOptions(KEYS, on_no_match_source="delete")
+    options = MergeOptions(KEYS, on_no_match_source="hard_delete")
     target = merge(None, [{"k": "a", "v": 1}, {"k": "b", "v": 1}], options)
     assert merge(target, [{"k": "a", "v": 1}], options) == [{"k": "a", "v": 1}]
     assert merge(target, [], options) == []
@@ -97,7 +97,7 @@ def test_a_null_match_key_never_matches() -> None:
     target = merge(None, [{"k": None, "v": 1}], UPSERT)
     assert merge(target, [{"k": None, "v": 1}], UPSERT) == [{"k": None, "v": 1}] * 2
     # ... and, never matching, it counts as missing from the batch.
-    deleting = replace(UPSERT, on_no_match_source="delete")
+    deleting = replace(UPSERT, on_no_match_source="hard_delete")
     assert merge(target, [{"k": None, "v": 2}], deleting) == [{"k": None, "v": 2}]
 
 
@@ -148,7 +148,7 @@ def test_static_columns_never_change_and_others_overwrite() -> None:
 
 
 def test_delete_drops_and_a_returning_key_is_inserted_again() -> None:
-    options = replace(DIM, on_no_match_source="delete")
+    options = replace(DIM, on_no_match_source="hard_delete")
     target = type_1(None, [{"k": "a", "v": "1", "w": "1"}], options)
     assert type_1(target, [], options) == []
     assert type_1([], [{"k": "a", "v": "2", "w": "2"}], options) == [{"k": "a", "v": "2", "w": "2"}]
@@ -209,7 +209,7 @@ def test_overwrite_applies_to_every_version_and_static_never_updates() -> None:
 
 
 def test_delete_removes_only_the_current_row_and_a_return_follows_history() -> None:
-    options = replace(SCD2, on_no_match_source="delete")
+    options = replace(SCD2, on_no_match_source="hard_delete")
     two = scd2(
         scd2(None, [{"k": "a", "v": "1"}], options, run=1), [{"k": "a", "v": "2"}], options, run=2
     )

@@ -34,10 +34,11 @@ class WriteConfig(FrozenBase):
         default="insert",
         description="Action for source rows with no target match in merge mode.",
     )
-    on_no_match_source: Literal["delete", "soft_delete", "ignore"] = Field(
+    on_no_match_source: Literal["hard_delete", "soft_delete", "ignore"] = Field(
         default="ignore",
         description=(
-            "Action for target rows with no source match in merge mode. "
+            "Action for target rows with no source match in merge mode. 'hard_delete' removes "
+            "them; 'soft_delete' keeps them and flags them as deleted. "
             "'soft_delete' requires soft_delete_column."
         ),
     )

@@ -293,7 +293,7 @@ LOAD_CASES = [
 ]
 
 TARGET_CASES = [
-    (ColumnMapping, {"expr": "a", "drop": True}, "C402", ""),
+    (ColumnMapping, {"expr": "a", "discard": True}, "C402", ""),
     (Target, {"alias": "a", "audit_columns_exclude": [""]}, "C401", ""),
     (Target, {}, "C403", ""),
     (Target, {"alias": "a", "connection": "c", "table": "t"}, "C402", ""),

@@ -16,6 +16,7 @@ from pydantic import (
 from weevr.diagnostics.rules import rule_error, with_rule_error
 from weevr.duration import parse_duration
 from weevr.model.base import FrozenBase
+from weevr.model.types import SparkExpr
 
 
 class QualityGateBase(FrozenBase):
@@ -67,7 +68,7 @@ class QualityGateBase(FrozenBase):
     @field_validator("severity", mode="before")
     @classmethod
     def _fatal_is_on_failure(cls, value: Any) -> Any:
-        """Reject ``fatal``, which stops a thread in validation rules and would not here."""
+        """Reject ``fatal``: a severity never stops anything."""
         if value == "fatal":
             raise rule_error(
                 "C103",
@@ -230,12 +231,12 @@ class ExpressionGate(QualityGateBase):
 
     Attributes:
         check: Always ``"expression"``.
-        sql: The expression.
+        expr: The expression.
         message: Text for the result when the expression is not true.
     """
 
     check: Literal["expression"] = Field(description="Which check the gate runs.")
-    sql: str = Field(min_length=1, description="Spark SQL boolean expression.")
+    expr: SparkExpr = Field(min_length=1, description="Spark SQL boolean expression.")
     message: str | None = Field(
         default=None,
         description="Failure message for diagnostics.",

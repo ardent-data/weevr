@@ -30,11 +30,11 @@ steps:
 # Pre-write validation rules (evaluated as Spark SQL expressions)
 validations:
   - name: store_id_not_null
-    rule: "store_id IS NOT NULL"
-    severity: fatal
+    expr: "store_id IS NOT NULL"
+    on_failure: abort
   - name: square_footage_positive
-    rule: "square_footage > 0"
-    severity: warn
+    expr: "square_footage > 0"
+    on_failure: warn
 
 # Post-write assertions against the target
 assertions:

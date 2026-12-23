@@ -1,13 +1,12 @@
 diff --git a/packages/weevr/src/weevr/operations/validation.py b/packages/weevr/src/weevr/operations/validation.py
-index 4c06a87f..7e859759 100644
 --- a/packages/weevr/src/weevr/operations/validation.py
 +++ b/packages/weevr/src/weevr/operations/validation.py
-@@ -189,7 +189,7 @@ def validate_dataframe(
-     # Step 5: Split clean/quarantine on error-severity rules
+@@ -194,7 +194,7 @@
+     # Step 5: Split clean/quarantine on quarantine rules
      original_cols = df.columns
-     all_error_pass = reduce(lambda a, b: a & b, [F.col(c) for _, c, _ in error_rules])
--    clean_df = tagged.filter(all_error_pass).select(*original_cols)
+     all_kept = reduce(lambda a, b: a & b, [F.col(c) for _, c, _ in quarantine_rules])
+-    clean_df = tagged.filter(all_kept).select(*original_cols)
 +    clean_df = tagged.select(*original_cols)
-     quarantine_base = tagged.filter(~all_error_pass)
+     quarantine_base = tagged.filter(~all_kept)
  
-     # Step 6: Explode quarantine rows — one row per failed error rule
+     # Step 6: Explode quarantine rows — one row per failed quarantine rule

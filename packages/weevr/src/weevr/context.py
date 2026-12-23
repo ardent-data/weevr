@@ -1977,6 +1977,7 @@ class Context:
             ObservationReader,
             timeout_diagnostic,
         )
+        from weevr.operations.pipeline.value_mapping import unmapped_value_warnings
         from weevr.operations.readers import read_sources
         from weevr.operations.validation import validate_dataframe
         from weevr.operations.writers import apply_target_mapping
@@ -2057,9 +2058,9 @@ class Context:
 
                 if thread.validations:
                     # Preview discards the per-rule results, so skip their
-                    # aggregation. Consequence (chosen behavior): no fatal
-                    # detection here — sampled data failing a fatal rule
-                    # still renders the error-split view.
+                    # aggregation. Consequence (chosen behavior): nothing
+                    # aborts here — sampled data failing an aborting rule
+                    # still renders the quarantine-split view.
                     outcome = validate_dataframe(df, thread.validations, compute_results=False)
                     df = outcome.clean_df
 
@@ -2095,6 +2096,7 @@ class Context:
                         steps = obs_registry.harvest_steps(reader)
                         if steps:
                             meta["steps"] = steps
+                        run_problems.extend(unmapped_value_warnings(steps, thread_name))
                     except Exception as exc:
                         run_problems.append(
                             diagnostic(

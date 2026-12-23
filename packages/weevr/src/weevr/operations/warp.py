@@ -42,7 +42,7 @@ def enforce_warp(
     Args:
         df: DataFrame to validate.
         warp: Warp config with column declarations.
-        mode: Enforcement mode ('enforce', 'warn', 'off').
+        mode: What a violation does ('abort', 'warn', 'ignore').
         engine_columns: Engine-managed column names to exclude from checks.
         warp_only_columns: Warp-only column names to exclude from the
             missing-column check (they will be appended after enforcement).
@@ -51,9 +51,9 @@ def enforce_warp(
         List of finding dicts. Empty if no issues found.
 
     Raises:
-        WarpEnforcementError: If mode is 'enforce' and violations exist.
+        WarpEnforcementError: If mode is 'abort' and violations exist.
     """
-    if mode == "off":
+    if mode == "ignore":
         return []
 
     engine_set = set(engine_columns or [])
@@ -130,7 +130,7 @@ def enforce_warp(
 
     findings: list[dict[str, str]] = [f for slot in column_slots for f in slot]
 
-    if findings and mode == "enforce":
+    if findings and mode == "abort":
         summary = ", ".join(f"{f['column']} ({f['type']})" for f in findings[:3])
         suffix = f" and {len(findings) - 3} more" if len(findings) > 3 else ""
         raise WarpEnforcementError(

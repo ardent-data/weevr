@@ -117,7 +117,7 @@ class TestThreadHydrationViaPipeline:
         assert len(result.validations) == 2
         assert isinstance(result.validations[0], ValidationRule)
         assert result.validations[0].name == "id_not_null"
-        assert result.validations[1].severity == "warn"
+        assert result.validations[1].on_failure == "warn"
 
         assert result.assertions is not None
         assert len(result.assertions) == 2

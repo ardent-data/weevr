@@ -2887,7 +2887,7 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
         return ""
 
     warp_ref = getattr(target, "warp", None)
-    warp_enforcement = getattr(target, "warp_enforcement", "warn")
+    on_warp_violation = getattr(target, "on_warp_violation", "warn")
     schema_drift = getattr(target, "schema_drift", "lenient")
     on_drift = getattr(target, "on_drift", "warn")
     warp_mode = getattr(target, "warp_mode", None)
@@ -2896,7 +2896,7 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
     # Only render if non-default warp settings are present
     has_explicit_warp = warp_ref is not None
     has_non_default = (
-        warp_enforcement != "warn"
+        on_warp_violation != "warn"
         or schema_drift != "lenient"
         or warp_mode is not None
         or warp_init
@@ -2915,8 +2915,8 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
         warp_display = html.escape(warp_ref)
     parts.append(f'<tr><td style="{_S_TD}">Warp</td><td style="{_S_TD}">{warp_display}</td></tr>')
     parts.append(
-        f'<tr><td style="{_S_TD}">Enforcement</td>'
-        f'<td style="{_S_TD}">{html.escape(warp_enforcement)}</td></tr>'
+        f'<tr><td style="{_S_TD}">On violation</td>'
+        f'<td style="{_S_TD}">{html.escape(on_warp_violation)}</td></tr>'
     )
     parts.append(
         f'<tr><td style="{_S_TD}">Schema Drift</td>'
@@ -3379,15 +3379,18 @@ def _render_validate_html(result: Any) -> str:
             parts.append(
                 f'<tr><th style="{_S_TH}">Rule</th>'
                 f'<th style="{_S_TH}">Expression</th>'
+                f'<th style="{_S_TH}">On failure</th>'
                 f'<th style="{_S_TH}">Severity</th></tr>'
             )
             for v in validations:
                 rule_name = html.escape(str(getattr(v, "name", "")))
-                expr = html.escape(str(getattr(v, "expression", "")))
-                severity = html.escape(str(getattr(v, "severity", "")))
+                expr = html.escape(str(v.expr))
+                on_failure = html.escape(v.on_failure)
+                severity = html.escape(v.effective_severity())
                 parts.append(
                     f'<tr><td style="{_S_TD}">{rule_name}</td>'
                     f'<td style="{_S_TD}"><code>{expr}</code></td>'
+                    f'<td style="{_S_TD}">{on_failure}</td>'
                     f'<td style="{_S_TD}">{severity}</td></tr>'
                 )
             parts.append("</table>")
@@ -3405,7 +3408,7 @@ def _render_validate_html(result: Any) -> str:
                 severity = html.escape(str(getattr(a, "severity", "")))
                 # Build detail string from assertion config
                 detail_parts = []
-                for attr in ("columns", "expression", "min", "max"):
+                for attr in ("columns", "expr", "min", "max"):
                     val = getattr(a, attr, None)
                     if val is not None:
                         detail_parts.append(f"{attr}={val}")

@@ -58,7 +58,7 @@
       "type": "object"
     },
     "ColumnSet": {
-      "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"pass_through\"`` keeps the column unchanged; ``\"error\"`` aborts.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"error\"`` aborts.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"skip\"`` silently skips the rename step.",
+      "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"keep\"`` keeps the column unchanged; ``\"abort\"`` stops the thread.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"abort\"`` stops the thread.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"ignore\"`` skips the rename step.",
       "properties": {
         "source": {
           "anyOf": [
@@ -86,33 +86,33 @@
           "title": "Param"
         },
         "on_unmapped": {
-          "default": "pass_through",
-          "description": "Behaviour when an input column has no mapping entry. ``pass_through`` keeps it unchanged; ``error`` aborts.",
+          "default": "keep",
+          "description": "Behaviour when an input column has no mapping entry. ``keep`` keeps it unchanged; ``abort`` stops the thread.",
           "enum": [
-            "pass_through",
-            "error"
+            "keep",
+            "abort"
           ],
           "title": "On Unmapped",
           "type": "string"
         },
         "on_extra": {
           "default": "ignore",
-          "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``error`` aborts.",
+          "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``abort`` stops the thread.",
           "enum": [
             "ignore",
             "warn",
-            "error"
+            "abort"
           ],
           "title": "On Extra",
           "type": "string"
         },
         "on_failure": {
           "default": "abort",
-          "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``skip`` silently skips the rename step.",
+          "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``ignore`` skips the rename step without reporting it.",
           "enum": [
             "abort",
             "warn",
-            "skip"
+            "ignore"
           ],
           "title": "On Failure",
           "type": "string"

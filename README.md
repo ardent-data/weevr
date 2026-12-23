@@ -65,7 +65,7 @@ writing data.
 * **Declarative transforms** — 23 step types expressed in YAML, covering filtering, joins, dedup, sorting, column shaping, type and null handling, `case_when`, value mapping, string and date operations, aggregation, windows, pivot and unpivot, union, and foreign key resolution
 * **Dimensional modeling** — SCD Type 2 dimensions with surrogate keys and system members, and fact tables with foreign key and sentinel handling
 * **Flexible write modes** — Overwrite, append, and merge (upsert) with configurable match, update, and delete behavior
-* **Validation and data quality** — Pre-write rules with severity routing (info, warn, error, fatal) and automatic row quarantine; post-write assertions for row counts, null checks, uniqueness, and custom expressions
+* **Validation and data quality** — Pre-write rules that warn, quarantine the failing rows, or abort the thread; post-write assertions for row counts, null checks, uniqueness, and custom expressions
 * **DAG orchestration** — Automatic dependency resolution, parallel thread execution within weaves, sequential weave ordering, configurable failure behavior, and auto-cache management
 * **Schema contracts** — Warp files declare a target's intended shape, with enforcement, pre-initialization, and strict, lenient, or adaptive schema drift handling
 * **Connections and secondary outputs** — Named OneLake connections for cross-lakehouse work, reusable audit column templates, and exports to additional locations

@@ -7,7 +7,7 @@
       {
         "column": "plant_id",
         "columns": null,
-        "expression": null,
+        "expr": null,
         "max": null,
         "max_rate": 0.05,
         "message": "plant FK invalid rate exceeded",
@@ -24,7 +24,7 @@
           "customer_id",
           "product_id"
         ],
-        "expression": null,
+        "expr": null,
         "max": null,
         "max_rate": 0.1,
         "message": "FK unresolved rate exceeded",
@@ -52,7 +52,6 @@
     "defaults": null,
     "execution": null,
     "exports": null,
-    "failure": null,
     "keys": null,
     "kind": "thread",
     "load": null,
@@ -131,6 +130,7 @@
       }
     },
     "name": "fact_sales",
+    "on_failure": "abort_weave",
     "params": null,
     "post_steps": null,
     "pre_steps": null,
@@ -160,6 +160,7 @@
           "effective": null,
           "include": null,
           "include_prefix": null,
+          "invalid_value": -4,
           "lookup": "dim_plant",
           "match": {
             "plant_code": "plant_code"
@@ -168,9 +169,8 @@
           "normalize": null,
           "on_duplicate": "warn",
           "on_failure": "abort",
-          "on_invalid": -4,
-          "on_unknown": -1,
           "pk": "id",
+          "unknown_value": -1,
           "where": null
         }
       },
@@ -181,6 +181,7 @@
           "effective": null,
           "include": null,
           "include_prefix": null,
+          "invalid_value": -4,
           "lookup": "dim_customer",
           "match": {
             "customer_code": "natural_id",
@@ -190,9 +191,8 @@
           "normalize": "trim_lower",
           "on_duplicate": "warn",
           "on_failure": "abort",
-          "on_invalid": -4,
-          "on_unknown": -1,
           "pk": "id",
+          "unknown_value": -1,
           "where": null
         }
       },
@@ -214,6 +214,7 @@
             "category"
           ],
           "include_prefix": "product_",
+          "invalid_value": -4,
           "lookup": "dim_product",
           "match": {
             "product_code": "product_code"
@@ -222,9 +223,8 @@
           "normalize": null,
           "on_duplicate": "warn",
           "on_failure": "abort",
-          "on_invalid": -4,
-          "on_unknown": -1,
           "pk": "id",
+          "unknown_value": -1,
           "where": null
         }
       }
@@ -244,6 +244,7 @@
       "mapping_mode": "auto",
       "naming": null,
       "on_drift": "warn",
+      "on_warp_violation": "warn",
       "partition_by": null,
       "path": null,
       "schema_drift": "lenient",
@@ -251,7 +252,6 @@
       "seed": null,
       "table": null,
       "warp": null,
-      "warp_enforcement": "warn",
       "warp_init": false,
       "warp_mode": null
     },

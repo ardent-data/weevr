@@ -348,10 +348,10 @@ def _project(
 _RUN_STORE = "telemetry:\n  sinks:\n    store:\n      type: run_store\n"
 
 
-_RULE = "validations:\n  - name: known\n    rule: v = '{value}'\n    severity: {severity}\n"
+_RULE = "validations:\n  - name: known\n    expr: v = '{value}'\n    on_failure: {on_failure}\n"
 _COUNT = "assertions:\n  - type: row_count\n    min: 1\n"
 _GATE = (
-    "pre_steps:\n  - type: quality_gate\n    name: hard\n    check: expression\n    sql: 1 = 0\n"
+    "pre_steps:\n  - type: quality_gate\n    name: hard\n    check: expression\n    expr: 1 = 0\n"
 )
 
 
@@ -504,7 +504,7 @@ class TestRunStoreSink:
 class TestValidationResults:
     def test_a_run_appends_a_row_per_check(self, spark: SparkSession, tmp_path: Path) -> None:
         root = _project(spark, tmp_path, _RUN_STORE)
-        _add_to_thread(root, _RULE.format(value="y", severity="warn") + _COUNT)
+        _add_to_thread(root, _RULE.format(value="y", on_failure="warn") + _COUNT)
         result = Context(spark, str(root)).run("t.thread", correlation_id="job-7")
 
         assert result.status == "success"
@@ -534,8 +534,8 @@ class TestValidationResults:
 
     @pytest.mark.parametrize(
         ("block", "name"),
-        [(_GATE, "hard"), (_RULE.format(value="y", severity="fatal"), "known")],
-        ids=["gate", "fatal_rule"],
+        [(_GATE, "hard"), (_RULE.format(value="y", on_failure="abort"), "known")],
+        ids=["gate", "aborting_rule"],
     )
     def test_a_stopped_run_writes_the_check_that_stopped_it(
         self, spark: SparkSession, tmp_path: Path, block: str, name: str
@@ -599,6 +599,6 @@ class TestValidationResults:
         self, spark: SparkSession, tmp_path: Path, mode: str
     ) -> None:
         root = _project(spark, tmp_path, _RUN_STORE)
-        _add_to_thread(root, _RULE.format(value="y", severity="warn") + _COUNT + _GATE)
+        _add_to_thread(root, _RULE.format(value="y", on_failure="warn") + _COUNT + _GATE)
         Context(spark, str(root)).run("t.thread", mode=mode)
         assert not (root / ".weevr").exists()

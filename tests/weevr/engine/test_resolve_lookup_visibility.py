@@ -187,7 +187,7 @@ class TestBoundSources:
         dupes = project.table("dupes", [("a", 10), ("a", 11), ("b", 20)], ["code", "sk"])
         project.thread(
             project.src,
-            [{"resolve": {**RESOLVE, "on_duplicate": "error"}}],
+            [{"resolve": {**RESOLVE, "on_duplicate": "abort"}}],
             sources={"dim_codes": {"lookup": "dupe_dim"}},
         )
         _weave(
@@ -235,7 +235,7 @@ class TestReadOnce:
 
 
 class TestUndefined:
-    """A name visible nowhere: abort fails the load, warn runs with on_unknown."""
+    """A name visible nowhere: abort fails the load, warn runs with unknown_value."""
 
     def test_abort_fails_the_load(self, project: Project) -> None:
         project.thread(project.src, [{"resolve": {**RESOLVE, "lookup": "nope"}}])
@@ -367,7 +367,7 @@ class TestShadowedLookupFacts:
         return project.lookup(table)
 
     def test_weave_lookup_over_loom_lookup(self, project: Project) -> None:
-        project.thread(project.src, [{"resolve": {**RESOLVE, "on_duplicate": "error"}}])
+        project.thread(project.src, [{"resolve": {**RESOLVE, "on_duplicate": "abort"}}])
         _weave(project, {"dim_codes": self._dupes(project)})
         _loom(project, {"dim_codes": self._unique(project)}, ["w.weave"])
         status, errors = project.run("l.loom")
@@ -377,7 +377,7 @@ class TestShadowedLookupFacts:
     def test_thread_lookup_over_weave_lookup(self, project: Project) -> None:
         project.thread(
             project.src,
-            [{"resolve": {**RESOLVE, "on_duplicate": "error"}}],
+            [{"resolve": {**RESOLVE, "on_duplicate": "abort"}}],
             lookups={"dim_codes": self._dupes(project)},
         )
         _weave(project, {"dim_codes": self._unique(project)})

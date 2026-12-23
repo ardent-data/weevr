@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import pyspark.sql.functions as F
 from pyspark.sql import Column, DataFrame
 
+from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.model.pipeline import MapParams
 from weevr.operations.pipeline._observations import ObservationRegistry
 from weevr.operations.pipeline._result import StepResult
+from weevr.telemetry.tree import StepRecord
 
 
 def apply_map(
@@ -20,22 +23,22 @@ def apply_map(
 ) -> StepResult:
     """Map discrete values in a column using a lookup dict.
 
-    Null handling cascade: on_null (if set) → default (if set) → NULL
-    passthrough. Unmapped modes: keep original, set NULL, or flag for
-    validation.
+    Null handling cascade: null_value (if set) → default (if set) → NULL
+    passthrough. Unmapped values are kept, set to NULL, or kept
+    and counted for :func:`unmapped_value_warnings`.
 
     Args:
         df: Input DataFrame.
         params: Map parameters.
-        observations: When provided, validate-mode unmapped counts attach
+        observations: When provided, ``on_unmapped: warn`` counts attach
             as an Observation instead of an eager count.
 
     Returns:
-        StepResult with mapped column (and optional flag column for
-        validate mode).
+        StepResult with mapped column (and a flag column under
+        ``on_unmapped: warn``).
     """
     source_col = params.column
-    target_col = params.target or params.column
+    target_col = params.output_column or params.column
     col_ref = F.col(source_col)
     metadata: dict[str, Any] = {}
 
@@ -45,8 +48,8 @@ def apply_map(
     # Build CASE WHEN chain — NULL handled first, then each mapped key
     expr: Column | None = None
 
-    # Null handling cascade: on_null → default → passthrough (None)
-    null_value = params.on_null if params.on_null is not None else params.default
+    # Null handling cascade: null_value → default → passthrough (None)
+    null_value = params.null_value if params.null_value is not None else params.default
     if null_value is not None:
         expr = F.when(col_ref.isNull(), F.lit(null_value))
 
@@ -58,23 +61,23 @@ def apply_map(
         else:
             expr = expr.when(condition, F.lit(mapped_value))
 
-    # Resolve otherwise clause based on default / unmapped mode
+    # Resolve otherwise clause based on default / on_unmapped
     if params.default is not None:
         otherwise: Column = F.lit(params.default)
-    elif params.unmapped == "null":
+    elif params.on_unmapped == "set_null":
         otherwise = F.lit(None)
     else:
-        # keep or validate — retain original value
+        # keep or warn — retain original value
         otherwise = col_ref
 
     expr = otherwise if expr is None else expr.otherwise(otherwise)
 
-    # validate mode: compute the unmapped flag against the original column
+    # warn: compute the unmapped flag against the original column
     # before the mapping overwrites it (when target_col == source_col).
-    # Flag column is named per-target so multiple validate-mode map steps
+    # Flag column is named per-target so multiple warning map steps
     # in the same pipeline don't clobber each other's flags.
     flag_col_name = f"__map_unmapped_{target_col}"
-    if params.unmapped == "validate":
+    if params.on_unmapped == "warn":
         mapped_keys = list(params.values.keys())
         if params.case_sensitive:
             is_mapped = col_ref.isin(mapped_keys)
@@ -86,7 +89,7 @@ def apply_map(
 
     result = df.withColumn(target_col, expr)
 
-    if params.unmapped == "validate":
+    if params.on_unmapped == "warn":
         if observations is not None:
             # Observed lazily: the terminal action computes the count as a
             # byproduct; nothing rides StepResult.metadata.
@@ -104,3 +107,42 @@ def apply_map(
             metadata["unmapped_count"] = unmapped_count
 
     return StepResult(result, metadata)
+
+
+def unmapped_value_warnings(steps: Iterable[StepRecord], node: str) -> list[Diagnostic]:
+    """``E126`` for each ``on_unmapped: warn`` map step that met unmapped values.
+
+    Reads the counts already harvested with the steps, so it starts no Spark
+    job. A step whose count could not be read raises nothing here: the
+    harvest reports that itself.
+
+    Args:
+        steps: A thread's steps with their harvested stats.
+        node: The thread's node path.
+
+    Returns:
+        One warning per column with at least one unmapped value.
+    """
+    found: list[Diagnostic] = []
+    for step in steps:
+        if step.type != "map" or step.settings.get("on_unmapped") != "warn":
+            continue
+        for column, stats in step.extras.items():
+            count = stats.get("unmapped_count") or 0
+            if not count:
+                continue
+            values = "value was" if count == 1 else "values were"
+            where = f"map step {step.index}" + (
+                "" if step.scope == "main" else f" of '{step.scope}'"
+            )
+            found.append(
+                diagnostic(
+                    "E126",
+                    f"{where}: {count} {values} not in the mapping for column '{column}'; "
+                    f"kept as is",
+                    node=node,
+                    step_index=step.index,
+                    step_type=step.type,
+                )
+            )
+    return found

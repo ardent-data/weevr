@@ -41,7 +41,7 @@ class TestEnforceWarp:
             ]
         )
         with pytest.raises(WarpEnforcementError) as exc_info:
-            enforce_warp(df, warp, "enforce")
+            enforce_warp(df, warp, "abort")
         assert any(f["type"] == "missing_column" for f in exc_info.value.findings)
 
     def test_enforce_type_mismatch_raises(self, spark: SparkSession):
@@ -49,7 +49,7 @@ class TestEnforceWarp:
         df = spark.createDataFrame([("hello",)], ["id"])
         warp = self._make_warp([{"name": "id", "type": "bigint"}])
         with pytest.raises(WarpEnforcementError) as exc_info:
-            enforce_warp(df, warp, "enforce")
+            enforce_warp(df, warp, "abort")
         assert any(f["type"] == "type_mismatch" for f in exc_info.value.findings)
 
     def test_enforce_nullable_violation_raises(self, spark: SparkSession):
@@ -64,7 +64,7 @@ class TestEnforceWarp:
         )
         warp = self._make_warp([{"name": "id", "type": "bigint", "nullable": False}])
         with pytest.raises(WarpEnforcementError) as exc_info:
-            enforce_warp(df, warp, "enforce")
+            enforce_warp(df, warp, "abort")
         assert any(f["type"] == "nullable_violation" for f in exc_info.value.findings)
 
     def test_enforce_multiple_findings(self, spark: SparkSession):
@@ -77,7 +77,7 @@ class TestEnforceWarp:
             ]
         )
         with pytest.raises(WarpEnforcementError) as exc_info:
-            enforce_warp(df, warp, "enforce")
+            enforce_warp(df, warp, "abort")
         assert len(exc_info.value.findings) >= 2
 
     def test_warn_returns_findings_no_error(self, spark: SparkSession):
@@ -91,7 +91,7 @@ class TestEnforceWarp:
         """off mode returns empty list, no checks."""
         df = spark.createDataFrame([("x",)], ["id"])
         warp = self._make_warp([{"name": "id", "type": "bigint"}])
-        findings = enforce_warp(df, warp, "off")
+        findings = enforce_warp(df, warp, "ignore")
         assert findings == []
 
     def test_all_match_returns_empty(self, spark: SparkSession):
@@ -111,7 +111,7 @@ class TestEnforceWarp:
                 {"name": "name", "type": "string"},
             ]
         )
-        findings = enforce_warp(df, warp, "enforce")
+        findings = enforce_warp(df, warp, "abort")
         assert findings == []
 
     def test_engine_columns_excluded(self, spark: SparkSession):
@@ -123,7 +123,7 @@ class TestEnforceWarp:
                 {"name": "_loaded_at", "type": "timestamp"},
             ]
         )
-        findings = enforce_warp(df, warp, "enforce", engine_columns=["_loaded_at"])
+        findings = enforce_warp(df, warp, "abort", engine_columns=["_loaded_at"])
         assert findings == []
 
     def test_warp_only_columns_excluded(self, spark: SparkSession):
@@ -136,7 +136,7 @@ class TestEnforceWarp:
             ]
         )
         # 'status' is warp-only — should not produce a missing_column finding
-        findings = enforce_warp(df, warp, "enforce", warp_only_columns=["status"])
+        findings = enforce_warp(df, warp, "abort", warp_only_columns=["status"])
         assert findings == []
 
     def test_warp_only_not_excluded_without_param(self, spark: SparkSession):
@@ -149,7 +149,7 @@ class TestEnforceWarp:
             ]
         )
         with pytest.raises(WarpEnforcementError):
-            enforce_warp(df, warp, "enforce")
+            enforce_warp(df, warp, "abort")
 
     def test_nullable_probe_single_action(
         self, spark: SparkSession, spark_action_counter: dict[str, int]
@@ -196,7 +196,7 @@ class TestEnforceWarp:
                 {"name": "name", "type": "string"},
             ]
         )
-        findings = enforce_warp(df, warp, "enforce")
+        findings = enforce_warp(df, warp, "abort")
         assert findings == []
         assert spark_action_counter["total"] == 0
 
@@ -222,7 +222,7 @@ class TestEnforceWarp:
             schema=T.StructType([T.StructField("id", T.LongType(), True)]),
         )
         warp = self._make_warp([{"name": "id", "type": "bigint", "nullable": False}])
-        findings = enforce_warp(df, warp, "enforce")
+        findings = enforce_warp(df, warp, "abort")
         assert findings == []
 
     def test_finding_order_interleaved_per_column(self, spark: SparkSession):

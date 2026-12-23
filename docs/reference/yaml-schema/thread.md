@@ -32,7 +32,7 @@ Threads can be used as **parameterized templates** via `as` and `params` on
 | `params` | `dict[string, ParamSpec]` | no | `null` | Typed parameter declarations. See [params](#params). |
 | `strict_params` | `bool` | no | `null` | `true` makes `P120` and `P113` errors for references in this thread; each reference follows the nearest setting, and unset inherits. `P121` is judged once per load: this setting makes it an error only when this thread is the config you load. See [Params guide: Strict params](../../guides/params.md#strict-params). |
 | `defaults` | `dict[string, any]` | no | `null` | Default values inherited by nested structures |
-| `failure` | `FailureConfig` | no | `null` | Per-thread failure handling policy |
+| `on_failure` | `string` | no | `"abort_weave"` | What this thread's failure does to the rest of its weave (see [on_failure](#on_failure)) |
 | `execution` | `ExecutionConfig` | no | `null` | Declared but **not applied** at thread scope (a run-start warning names the unapplied fields). Declare execution settings on the loom or weave top level instead. |
 | `telemetry` | `TelemetryConfig` | no | `null` | Telemetry settings: sinks, level, spans, redaction. Applied when the thread is the config you run; inside a weave its sinks are not added, and they and its other keys warn [`C494`](../diagnostics.md#c494). See [The telemetry block](../../guides/observability.md#the-telemetry-block). |
 | `cache` | `bool` | no | `null` | Whether to cache the final DataFrame before writing |
@@ -654,7 +654,7 @@ The `{col}` placeholder is replaced with each column name.
 |-----|------|----------|---------|-------------|
 | `columns` | `list[string]` | yes | -- | Columns to transform |
 | `expr` | `string` | yes | -- | Expression template containing `{col}` placeholder |
-| `on_empty` | `string` | no | `"warn"` | Behavior when column list is empty: `"warn"` or `"error"` |
+| `on_empty` | `string` | no | `"warn"` | Behavior when column list is empty: `"warn"` or `"abort"` |
 
 ```yaml
 - string_ops:
@@ -671,7 +671,7 @@ columns. The `{col}` placeholder is replaced with each column name.
 |-----|------|----------|---------|-------------|
 | `columns` | `list[string]` | yes | -- | Columns to transform |
 | `expr` | `string` | yes | -- | Expression template containing `{col}` placeholder |
-| `on_empty` | `string` | no | `"warn"` | Behavior when column list is empty: `"warn"` or `"error"` |
+| `on_empty` | `string` | no | `"warn"` | Behavior when column list is empty: `"warn"` or `"abort"` |
 
 ```yaml
 - date_ops:
@@ -686,7 +686,7 @@ Null handling, separator, and trimming are configurable.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `target` | `string` | yes | -- | Output column name |
+| `output_column` | `string` | yes | -- | Output column name |
 | `columns` | `list[string]` | yes | -- | Ordered source columns. Must not be empty. |
 | `separator` | `string` | no | `""` | String inserted between column values |
 | `null_mode` | `string` | no | `"skip"` | How nulls are handled: `"skip"`, `"empty"`, or `"literal"` |
@@ -699,7 +699,7 @@ When all input columns are null or blank, the result is `NULL`.
 
 ```yaml
 - concat:
-    target: full_address
+    output_column: full_address
     columns: [street, city, state, zip]
     separator: ", "
     null_mode: skip
@@ -713,20 +713,20 @@ Map discrete values in a column using a lookup dictionary.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `column` | `string` | yes | -- | Source column to map |
-| `target` | `string` | no | source column | Output column name |
+| `output_column` | `string` | no | source column | Output column name |
 | `values` | `dict[string, any]` | yes | -- | Value mapping dictionary. Must not be empty. |
-| `default` | `any` | no | `null` | Value for unmapped inputs. Mutually exclusive with `unmapped: null\|validate`. |
-| `on_null` | `any` | no | `null` | Value when source is null. Falls back to `default` if not set. |
-| `unmapped` | `string` | no | `"keep"` | Behavior for unmapped values: `"keep"`, `"null"`, or `"validate"` |
+| `default` | `any` | no | `null` | Value for unmapped inputs. Mutually exclusive with `on_unmapped: set_null` and `warn`. |
+| `null_value` | `any` | no | `null` | Value when source is null. Falls back to `default` if not set. |
+| `on_unmapped` | `string` | no | `"keep"` | What happens to a value the mapping doesn't list: `"keep"` leaves it as is, `"set_null"` replaces it with null, `"warn"` leaves it and reports how many there were ([`E126`](../diagnostics.md#e126)) |
 | `case_sensitive` | `boolean` | no | `true` | Whether value matching is case-sensitive |
 
-Null handling cascade: `on_null` (if set) then `default`
+Null handling cascade: `null_value` (if set) then `default`
 (if set) then null passthrough.
 
 ```yaml
 - map:
     column: status_code
-    target: status_label
+    output_column: status_label
     values:
       A: Active
       I: Inactive
@@ -748,7 +748,7 @@ Each key is a target column name with a format specification.
 | `pattern` | `string` | cond. | -- | String pattern with `{pos:len}` placeholders (1-indexed) |
 | `number` | `string` | cond. | -- | Java DecimalFormat pattern |
 | `date` | `string` | cond. | -- | Java SimpleDateFormat pattern |
-| `on_short` | `string` | no | `"null"` | Behavior when source is shorter than pattern: `"null"` or `"partial"` |
+| `on_short` | `string` | no | `"set_null"` | Behavior when source is shorter than pattern: `"set_null"` or `"partial"` |
 | `strict_types` | `boolean` | no | `false` | Reject type mismatches instead of auto-casting. For `number`, every numeric type is accepted (including `decimal`, `short`, `byte`) and formatted from its own value |
 
 Exactly one of `pattern`, `number`, or `date` must be set
@@ -779,9 +779,9 @@ SCD2 narrowing, batch mode, and include columns.
 | `lookup` | `string` | yes* | -- | Named lookup reference |
 | `match` | `string`, `list`, or `dict` | yes* | -- | BK column mapping (sugar: string/list/dict) |
 | `pk` | `string` | yes* | -- | Surrogate key column in lookup |
-| `on_invalid` | `int` | no | `-4` | Sentinel for incomplete BK |
-| `on_unknown` | `int` | no | `-1` | Sentinel for no match |
-| `on_duplicate` | `string` | no | `"warn"` | `"error"`, `"warn"`, `"first"` |
+| `invalid_value` | `int` | no | `-4` | Sentinel for incomplete BK |
+| `unknown_value` | `int` | no | `-1` | Sentinel for no match |
+| `on_duplicate` | `string` | no | `"warn"` | `"abort"`, `"warn"`, `"first"` |
 | `on_failure` | `string` | no | `"abort"` | `"abort"`, `"warn"` |
 | `normalize` | `string` | no | `null` | `"trim_lower"`, `"trim_upper"`, `"trim"`, `"none"` |
 | `drop_source_columns` | `bool` | no | `false` | Drop source columns after resolve |
@@ -794,7 +794,7 @@ SCD2 narrowing, batch mode, and include columns.
 *Required in single mode. In batch mode, `name`, `lookup`, and `match` are
 rejected at the top level; set them on each batch item. `pk` is optional at
 the top level. These top-level fields serve as shared defaults merged into
-each batch item: `pk`, `on_invalid`, `on_unknown`, `on_duplicate`,
+each batch item: `pk`, `invalid_value`, `unknown_value`, `on_duplicate`,
 `on_failure`, `normalize`, `drop_source_columns`, `include`,
 `include_prefix`, `effective`, and `where`.
 
@@ -830,7 +830,7 @@ to every included column's final name — the renamed name when a dict or
 object rename is used (`region_name: region` with `include_prefix: dim_`
 produces `dim_region`). `include_prefix` requires `include` to be set.
 
-`on_invalid` and `on_unknown` must be different values; equal sentinels
+`invalid_value` and `unknown_value` must be different values; equal sentinels
 are rejected because they would make the resolution stats ambiguous.
 
 **`effective` (EffectiveConfig):** narrows the lookup to the matching SCD2
@@ -858,8 +858,8 @@ detailed examples of all modes and features.
     lookup: dim_plant
     match: plant_code
     pk: id
-    on_invalid: -4
-    on_unknown: -1
+    invalid_value: -4
+    unknown_value: -1
 
 # With include columns
 - resolve:
@@ -927,7 +927,7 @@ Defines where the thread writes its output.
 | `warp` | `string \| false \| null` | no | `null` | Warp schema contract reference. A string names an explicit `.warp` file, searched beside the thread file, then at the project root; a missing file fails the load. `false` opts out of auto-discovery; `null` discovers a `.warp` named after the target. See [Warps](../../guides/warps.md#discovery). |
 | `warp_mode` | `"auto" \| null` | no | `null` | Warp generation mode. `"auto"` updates the warp the thread loaded, or writes `<target name>.warp` beside the thread file, after each successful run. Only local project folders are written to: in a project loaded from a remote source (such as OneLake) or from memory, it fails the load with `C493`. See [Warps](../../guides/warps.md#auto-generation). |
 | `warp_init` | `bool` | no | `false` | When `true` and a warp exists, create the Delta table from the effective warp before the first pipeline run. |
-| `warp_enforcement` | `"warn" \| "enforce" \| "off"` | no | `"warn"` | Warp contract enforcement mode. `"enforce"` fails the thread on violations; `"warn"` logs findings; `"off"` skips validation. |
+| `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | no | `"warn"` | What happens when the output breaks its warp. `"abort"` stops the thread; `"warn"` reports the findings; `"ignore"` skips the check. |
 | `schema_drift` | `"lenient" \| "strict" \| "adaptive"` | no | `"lenient"` | Schema drift handling mode. `"lenient"` reports drift and writes as configured; `"strict"` applies the `on_drift` action to extra and missing columns; `"adaptive"` adds new columns to the Delta table and extends auto-generated warps. See [Schema Drift](../../guides/schema-drift.md). |
 | `on_drift` | `"error" \| "warn" \| "ignore"` | no | `"warn"` | Severity action for strict drift mode. `"error"` aborts the thread; `"warn"` drops extra columns and writes missing ones as null, with a warning; `"ignore"` does the same silently. |
 
@@ -964,10 +964,10 @@ instead of a path.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
-| `expr` | `SparkExpr` | no | `null` | Spark SQL expression for the column value. Mutually exclusive with `drop`. |
+| `expr` | `SparkExpr` | no | `null` | Spark SQL expression for the column value. Mutually exclusive with `discard`. |
 | `type` | `string` | no | `null` | Target data type (cast applied on write) |
 | `default` | `any` | no | `null` | Default value when the source column is null |
-| `drop` | `bool` | no | `false` | Drop this column from output. Mutually exclusive with `expr`. |
+| `discard` | `bool` | no | `false` | Leave this column out of what is loaded into the target. Mutually exclusive with `expr`. |
 
 ### target.naming (NamingConfig)
 
@@ -976,7 +976,7 @@ instead of a path.
 | `columns` | `NamingPattern` | no | `null` | Pattern for column names |
 | `tables` | `NamingPattern` | no | `null` | Pattern for table names |
 | `exclude` | `list[string]` | no | `[]` | Column names or glob patterns to exclude from normalization |
-| `on_collision` | `string` | no | `"error"` | Behavior when the final column names (after normalization and reserved word protection) contain duplicates: `"error"` or `"suffix"` |
+| `on_collision` | `string` | no | `"abort"` | Behavior when the final column names (after normalization and reserved word protection) contain duplicates: `"abort"` or `"suffix"` |
 | `reserved_words` | `ReservedWordConfig` | no | `null` | Reserved word protection. See [Weave schema: naming](../yaml-schema/weave.md#naming-namingconfig) for details. |
 
 Supported patterns: `snake_case`, `camelCase`, `PascalCase`,
@@ -992,7 +992,7 @@ target:
     total_amount:
       type: "decimal(18,2)"
     _internal_flag:
-      drop: true
+      discard: true
   naming:
     columns: snake_case
 ```
@@ -1018,7 +1018,6 @@ for detailed examples.
 | `seed_system_members` | `bool` | no | `false` | Insert Kimball sentinel rows on first write |
 | `system_members` | `list[SystemMemberConfig]` | no | defaults | Custom sentinel rows (`sk`, `code`, `label`). `sk` must be a negative integer. Defaults: -1/unknown, -2/not_applicable |
 | `label_column` | `string` | no | `null` | Column for system member labels |
-| `history_filter` | `bool` | no | `true` | No effect; merges always scope to current rows |
 
 **dimension.surrogate_key:** a `GeneratedKey` (see
 [keys.surrogate_key](#keyssurrogate_key)). `name` is required; `columns`
@@ -1057,7 +1056,7 @@ unless it sets `name`; `columns` defaults to `business_key`.
     forbidden — the engine derives these from the dimension
     block, and setting one on the thread fails the config load.
     `write.on_no_match_source` and `write.on_no_match_target`
-    remain available as overrides (`delete` and `soft_delete`
+    remain available as overrides (`hard_delete` and `soft_delete`
     need `load.mode: full`). A dimension target can't be
     combined with `load.mode: cdc`.
 
@@ -1132,7 +1131,7 @@ Controls how data is written to the target.
 | `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. Each batch must hold each key once, or the run fails before the write. |
 | `on_match` | `string` | no | `"update"` | Merge behavior when a match is found: `"update"` or `"ignore"` |
 | `on_no_match_target` | `string` | no | `"insert"` | Merge behavior for new source rows: `"insert"` or `"ignore"` |
-| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"delete"`, `"soft_delete"`, `"ignore"`. `"delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. |
+| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"hard_delete"`, `"soft_delete"`, `"ignore"`. `"hard_delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. |
 | `soft_delete_column` | `string` | no | `null` | Column to flag soft deletes. Required when `on_no_match_source` is `"soft_delete"`. |
 | `soft_delete_value` | `bool` | no | `true` | Value written to the soft delete column when a row is soft-deleted. |
 | `soft_delete_active_value` | `bool` | no | `null` | Value written to the soft delete column for active rows (matched updates and new inserts). When omitted, those rows receive `null`. |
@@ -1428,17 +1427,18 @@ expression against the DataFrame before it is written.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `name` | `string` | yes | -- | Human-readable rule name |
-| `rule` | `SparkExpr` | yes | -- | Spark SQL boolean expression |
-| `severity` | `string` | no | `"error"` | Severity level: `"info"`, `"warn"`, `"error"`, `"fatal"` |
+| `expr` | `SparkExpr` | yes | -- | Spark SQL boolean expression |
+| `on_failure` | `string` | no | `"quarantine"` | What happens when rows fail: `"warn"` reports and loads every row, `"quarantine"` sets the failing rows aside, `"abort"` stops the thread before it writes |
+| `severity` | `string` | no | follows `on_failure` | How a failure is reported: `"info"`, `"warn"` or `"error"`. Unset, it is `"warn"` for `on_failure: warn`, else `"error"` |
 
 ```yaml
 validations:
   - name: positive_amount
-    rule: "amount > 0"
-    severity: error
+    expr: "amount > 0"
+    on_failure: quarantine
   - name: valid_status
-    rule: "status IN ('active', 'inactive', 'pending')"
-    severity: warn
+    expr: "status IN ('active', 'inactive', 'pending')"
+    on_failure: warn
 ```
 
 ---
@@ -1450,11 +1450,11 @@ Post-execution assertions evaluated against the target dataset after writing.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `type` | `string` | yes | -- | Assertion type: `"row_count"`, `"column_not_null"`, `"unique"`, `"expression"`, `"fk_sentinel_rate"` |
-| `severity` | `string` | no | `"warn"` | Severity level: `"info"`, `"warn"`, `"error"`, `"fatal"` |
+| `severity` | `string` | no | `"warn"` | How a failure is reported: `"info"`, `"warn"` or `"error"`. An assertion never stops its thread |
 | `columns` | `list[string]` | no | `null` | Columns for `column_not_null`, `unique`, and `fk_sentinel_rate` assertions |
 | `min` | `int` | no | `null` | Minimum value for `row_count` assertions |
 | `max` | `int` | no | `null` | Maximum value for `row_count` assertions |
-| `expression` | `SparkExpr` | no | `null` | Spark SQL expression for `expression` assertions |
+| `expr` | `SparkExpr` | no | `null` | Spark SQL expression for `expression` assertions |
 | `column` | `string` | cond. | `null` | Single column for `fk_sentinel_rate` (mutually exclusive with `columns`) |
 | `sentinel` | `int` or `string` | cond. | `null` | Single sentinel value for `fk_sentinel_rate` (mutually exclusive with `sentinels`) |
 | `sentinels` | `dict[string, SentinelGroup]` | cond. | `null` | Named sentinel groups for `fk_sentinel_rate`. Each value is either a raw integer sentinel, a system-member code string (e.g. `"invalid"`), or a `{value, max_rate}` dict. |
@@ -1471,11 +1471,11 @@ assertions:
     severity: error
   - type: column_not_null
     columns: [order_id, customer_id]
-    severity: fatal
+    severity: error
   - type: unique
     columns: [order_id]
   - type: expression
-    expression: "count(CASE WHEN amount < 0 THEN 1 END) = 0"
+    expr: "count(CASE WHEN amount < 0 THEN 1 END) = 0"
     severity: warn
   - type: fk_sentinel_rate
     column: plant_id
@@ -1486,22 +1486,17 @@ assertions:
 
 ---
 
-## failure
+## on_failure
 
-Per-thread failure handling policy. Controls what happens to remaining threads
-in a weave when this thread fails.
+What happens to the remaining threads in the weave when this thread fails. Set it
+on the thread, or for every thread below a scope in that scope's `defaults:`.
 
-| Key | Type | Required | Default | Description |
-|-----|------|----------|---------|-------------|
-| `on_failure` | `string` | no | `"abort_weave"` | Policy: `"abort_weave"`, `"skip_downstream"`, `"continue"` |
-
-- `abort_weave` -- Stop all remaining threads in the weave immediately.
-- `skip_downstream` -- Skip only threads that depend on the failed thread.
-- `continue` -- Continue executing unrelated threads.
+- `abort_weave` (default) -- Skip every thread that hasn't run.
+- `skip_downstream` -- Skip only the threads that depend on the failed thread;
+  independent threads run.
 
 ```yaml
-failure:
-  on_failure: skip_downstream
+on_failure: skip_downstream
 ```
 
 ---
@@ -1598,7 +1593,7 @@ column_sets:
     source:
       type: yaml
       path: mappings/thread_overrides.yaml
-    on_unmapped: pass_through
+    on_unmapped: keep
 ```
 
 ---
@@ -1774,8 +1769,8 @@ load:
 
 validations:
   - name: positive_total
-    rule: "total_amount >= 0"
-    severity: error
+    expr: "total_amount >= 0"
+    on_failure: quarantine
 
 assertions:
   - type: row_count
@@ -1784,8 +1779,7 @@ assertions:
   - type: unique
     columns: [order_id]
 
-failure:
-  on_failure: skip_downstream
+on_failure: skip_downstream
 
 tags: [orders, curated]
 ```

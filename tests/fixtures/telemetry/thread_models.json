@@ -5,7 +5,7 @@
     "sources": {
       "main": {
         "type": "delta",
-        "alias": "/tmp/pytest-of-vscode/pytest-6864/characterization0/l_src_a"
+        "alias": "/tmp/pytest-of-vscode/pytest-6928/characterization0/l_src_a"
       }
     },
     "with": {
@@ -30,13 +30,13 @@
       }
     ],
     "target": {
-      "path": "/tmp/pytest-of-vscode/pytest-6864/characterization0/l_tgt_a"
+      "path": "/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_a"
     },
     "validations": [
       {
-        "rule": "v > 0",
-        "severity": "error",
-        "name": "pos"
+        "name": "pos",
+        "expr": "v > 0",
+        "on_failure": "quarantine"
       }
     ],
     "assertions": [
@@ -52,7 +52,7 @@
     "sources": {
       "main": {
         "type": "delta",
-        "alias": "/tmp/pytest-of-vscode/pytest-6864/characterization0/l_tgt_a"
+        "alias": "/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_a"
       },
       "lk": {
         "lookup": "labels"
@@ -73,7 +73,7 @@
       }
     ],
     "target": {
-      "path": "/tmp/pytest-of-vscode/pytest-6864/characterization0/l_tgt_b"
+      "path": "/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_b"
     }
   }
 }

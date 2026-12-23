@@ -348,7 +348,7 @@ def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
       slice (``C482``).
     - ``watermark_inclusive=True`` with ``write.mode: append`` is risky
       (warning ``C484``).
-    - ``write.on_no_match_source: delete`` or ``soft_delete`` acts on every
+    - ``write.on_no_match_source: hard_delete`` or ``soft_delete`` acts on every
       target row missing from the batch, so it needs ``load.mode: full``
       (``C488``).
 
@@ -434,7 +434,7 @@ def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
         )
 
     on_no_match_source = write.get("on_no_match_source", "ignore")
-    if mode != "full" and on_no_match_source in ("delete", "soft_delete"):
+    if mode != "full" and on_no_match_source in ("hard_delete", "soft_delete"):
         found.append(
             diagnostic(
                 "C488",
@@ -638,7 +638,7 @@ def resolve_lookup_diagnostics(
     Returns:
         One diagnostic per undefined name: ``R120`` (error), or ``R121``
         (warning) for a single-mode step with ``on_failure: warn``, which
-        runs on and assigns ``on_unknown`` to every row. Each carries the
+        runs on and assigns ``unknown_value`` to every row. Each carries the
         available names as ``expected``.
     """
     found: list[Diagnostic] = []

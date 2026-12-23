@@ -2,17 +2,33 @@ kind: weave
 config_version: "2.0"
 
 defaults:
-  target:
-    audit_columns:  # stamped on every fact
-      _loaded_by: "'sales'"
   keys:
     hash_encoding: legacy
     business_key: [order_id]
     surrogate_key:
       name: order_sk
+  target:
+    on_warp_violation: ignore
+    audit_columns:  # stamped on every fact
+      _loaded_by: "'sales'"
+  on_failure: skip_downstream
+
+naming:
+  columns: snake_case
+  on_collision: abort
+  reserved_words: {strategy: discard}
+
+column_sets:
+  sap:
+    param: sap_columns
+    on_unmapped: abort
+    on_extra: abort
+    on_failure: ignore
+  legacy: {param: legacy_columns, on_unmapped: keep}
 
 threads:
   - ref: threads/facts/fact_sales.thread
+  - ref: threads/facts/fact_payments.thread
 
 execution:
   max_parallel_threads: 2

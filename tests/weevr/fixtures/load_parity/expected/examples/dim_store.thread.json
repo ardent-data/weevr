@@ -10,7 +10,7 @@
           "store_id",
           "store_name"
         ],
-        "expression": null,
+        "expr": null,
         "max": null,
         "max_rate": null,
         "message": null,
@@ -23,7 +23,7 @@
       {
         "column": null,
         "columns": null,
-        "expression": null,
+        "expr": null,
         "max": null,
         "max_rate": null,
         "message": null,
@@ -38,7 +38,7 @@
         "columns": [
           "store_id"
         ],
-        "expression": null,
+        "expr": null,
         "max": null,
         "max_rate": null,
         "message": null,
@@ -57,12 +57,12 @@
     "defaults": null,
     "execution": null,
     "exports": null,
-    "failure": null,
     "keys": null,
     "kind": "thread",
     "load": null,
     "lookups": null,
     "name": "dim_store",
+    "on_failure": "abort_weave",
     "params": null,
     "post_steps": null,
     "pre_steps": null,
@@ -120,6 +120,7 @@
       "mapping_mode": "auto",
       "naming": null,
       "on_drift": "warn",
+      "on_warp_violation": "warn",
       "partition_by": null,
       "path": null,
       "schema_drift": "lenient",
@@ -127,7 +128,6 @@
       "seed": null,
       "table": null,
       "warp": null,
-      "warp_enforcement": "warn",
       "warp_init": false,
       "warp_mode": null
     },
@@ -135,14 +135,16 @@
     "template_ref": null,
     "validations": [
       {
+        "expr": "store_id IS NOT NULL",
         "name": "store_id_not_null",
-        "rule": "store_id IS NOT NULL",
-        "severity": "fatal"
+        "on_failure": "abort",
+        "severity": null
       },
       {
+        "expr": "square_footage > 0",
         "name": "square_footage_positive",
-        "rule": "square_footage > 0",
-        "severity": "warn"
+        "on_failure": "warn",
+        "severity": null
       }
     ],
     "variables": null,

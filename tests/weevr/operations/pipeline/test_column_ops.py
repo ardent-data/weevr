@@ -177,9 +177,9 @@ class TestApplyStringOps:
         assert result.collect() == df.collect()
 
     def test_empty_match_error(self, spark: SparkSession):
-        """No matching columns with on_empty=error → ConfigError."""
+        """No matching columns with on_empty=abort → ConfigError."""
         df = spark.createDataFrame([(1,)], ["val"])
-        params = StringOpsParams(columns=["*:string"], expr="trim({col})", on_empty="error")
+        params = StringOpsParams(columns=["*:string"], expr="trim({col})", on_empty="abort")
         with pytest.raises(ConfigError, match="no columns matched"):
             apply_string_ops(df, params)
 

@@ -36,8 +36,8 @@ steps:
       lookup: dim_plant
       match: plant_code           # string sugar: {plant_code: plant_code}
       pk: id
-      on_invalid: -4
-      on_unknown: -1
+      invalid_value: -4
+      unknown_value: -1
 
   # --- Compound BK resolve (multi-column match) ---
   - resolve:
@@ -65,8 +65,8 @@ steps:
   # --- Batch resolve with shared defaults ---
   # - resolve:
   #     pk: id
-  #     on_invalid: -4
-  #     on_unknown: -1
+  #     invalid_value: -4
+  #     unknown_value: -1
   #     batch:
   #       - name: plant_id
   #         lookup: dim_plant

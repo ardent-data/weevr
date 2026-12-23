@@ -188,7 +188,7 @@ def apply_resolve(
         dup_count = joined.filter(F.col(dup_marker) > 1).count()
 
         if dup_count > 0:
-            if params.on_duplicate == "error":
+            if params.on_duplicate == "abort":
                 raise ExecutionError(
                     f"Duplicate matches found during resolve of '{params.name}': "
                     f"{dup_count} extra match(es). Use on_duplicate='warn' or "
@@ -217,11 +217,11 @@ def apply_resolve(
     resolved_col = (
         F.when(
             F.col(f"__fact__.{invalid_flag}"),
-            F.lit(params.on_invalid),
+            F.lit(params.invalid_value),
         )
         .when(
             F.col(pk_col).isNull(),
-            F.lit(params.on_unknown),
+            F.lit(params.unknown_value),
         )
         .otherwise(F.col(pk_col))
     )
@@ -295,8 +295,8 @@ def apply_resolve(
     fk_col = F.col(params.name)
     stat_exprs = (
         F.count(F.lit(1)).alias("total"),
-        F.sum(F.when(fk_col == F.lit(params.on_invalid), 1).otherwise(0)).alias("invalid"),
-        F.sum(F.when(fk_col == F.lit(params.on_unknown), 1).otherwise(0)).alias("unknown"),
+        F.sum(F.when(fk_col == F.lit(params.invalid_value), 1).otherwise(0)).alias("invalid"),
+        F.sum(F.when(fk_col == F.lit(params.unknown_value), 1).otherwise(0)).alias("unknown"),
     )
 
     if observations is not None:
@@ -457,8 +457,12 @@ def apply_resolve_batch(
             lookup=item.lookup,
             match=item.match,
             pk=item.pk,  # type: ignore[arg-type]
-            on_invalid=item.on_invalid if item.on_invalid is not None else params.on_invalid,
-            on_unknown=item.on_unknown if item.on_unknown is not None else params.on_unknown,
+            invalid_value=item.invalid_value
+            if item.invalid_value is not None
+            else params.invalid_value,
+            unknown_value=item.unknown_value
+            if item.unknown_value is not None
+            else params.unknown_value,
             on_duplicate=(
                 item.on_duplicate if item.on_duplicate is not None else params.on_duplicate
             ),

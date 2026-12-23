@@ -4,8 +4,8 @@
 # route failing rows to a quarantine table, and post-write assertions
 # that verify the target meets quality expectations.
 #
-# Rows with null emails are quarantined (severity: error).
-# Rows with invalid customer_id are rejected entirely (severity: fatal).
+# Rows with null emails are quarantined (on_failure: quarantine).
+# A row with an invalid customer_id stops the thread (on_failure: abort).
 #
 # Run: ctx.run("stg_customers_validated.thread")
 
@@ -44,15 +44,15 @@ steps:
         signup_date: "date"
 
 # Pre-write validation rules
-# Rows failing 'error' rules are routed to quarantine with metadata.
-# Rows failing 'fatal' rules halt execution entirely.
+# Rows failing a 'quarantine' rule go to the quarantine table with metadata.
+# A row failing an 'abort' rule stops the thread before it writes.
 validations:
   - name: email_not_null
-    rule: "email IS NOT NULL"
-    severity: error
+    expr: "email IS NOT NULL"
+    on_failure: quarantine
   - name: customer_id_positive
-    rule: "customer_id > 0"
-    severity: fatal
+    expr: "customer_id > 0"
+    on_failure: abort
 
 # Post-write assertions against the target table
 assertions:

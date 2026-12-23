@@ -13,7 +13,7 @@ sources:
 steps:
   # Build full name from parts
   - concat:
-      target: full_name
+      output_column: full_name
       columns: [first_name, middle_name, last_name]
       separator: " "
       null_mode: skip
@@ -22,7 +22,7 @@ steps:
   # Map status codes to labels
   - map:
       column: status_code
-      target: status_label
+      output_column: status_label
       values:
         A: Active
         I: Inactive

@@ -164,7 +164,7 @@ class TestHookPostWarn:
             ExpressionGate(
                 type="quality_gate",
                 check="expression",
-                sql="SELECT 1 = 0",
+                expr="SELECT 1 = 0",
                 on_failure="warn",
                 name="soft_check",
             ),
@@ -932,7 +932,7 @@ def _soft_gate(**fields: Any) -> dict[str, Any]:
         "type": "quality_gate",
         "name": "soft",
         "check": "expression",
-        "sql": "1 = 0",
+        "expr": "1 = 0",
         "on_failure": "warn",
         **fields,
     }
@@ -1076,7 +1076,7 @@ class TestGateDiagnostics:
     ) -> None:
         _write_rows(spark, f"{gate_schema}.src", 3)
         blocks: dict[str, Any] = {
-            phase: [_soft_gate(), _soft_gate(name="hard", sql="no_fn()", on_failure="abort")]
+            phase: [_soft_gate(), _soft_gate(name="hard", expr="no_fn()", on_failure="abort")]
         }
         result = self._loom(spark, self._thread(gate_schema, **blocks))
         assert result.telemetry is not None

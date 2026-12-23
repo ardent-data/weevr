@@ -155,7 +155,7 @@ def _execute_quality_gate(
     if isinstance(step, TableExistsGate):
         return check_table_exists(spark, step.source)
 
-    return check_expression(spark, step.sql, step.message)
+    return check_expression(spark, step.expr, step.message)
 
 
 def _execute_sql_statement(
@@ -394,7 +394,7 @@ def run_hook_steps(
                 check = CheckResult.from_gate(
                     result,
                     blocking=on_failure == "abort",
-                    expression=str(step.sql) if isinstance(step, ExpressionGate) else None,
+                    expression=str(step.expr) if isinstance(step, ExpressionGate) else None,
                     reason=failure_reason(failure) if failure is not None else None,
                 )
                 collector.record_check(parent_span_id, check)

@@ -212,7 +212,7 @@ class TestKeyNamedLikeATag:
         [
             (
                 {"type": "quality_gate", "check": "expression", "expression": "1 = 1"},
-                {("C101", "/sql"), ("C110", "/expression")},
+                {("C101", "/expr"), ("C110", "/expression")},
             ),
             (
                 {"type": "quality_gate", "check": "table_exists", "table_exists": "x"},

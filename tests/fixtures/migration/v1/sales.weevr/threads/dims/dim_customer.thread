@@ -10,6 +10,7 @@ target:
     surrogate_key:
       name: customer_sk
       columns: [customer_id]
+    history_filter: false  # never had an effect
 
 sources:
   customers:

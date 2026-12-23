@@ -507,3 +507,23 @@ class TestStandaloneThreadOwnAudit:
         target = {"alias": "out.t", "audit_template": "nope"}
         error = load_failure(write_named(tmp_path, "t.thread", thread_body(target=target)))
         assert len(with_code(error.diagnostics, "R140")) == 1
+
+
+class TestOnFailureCascade:
+    """A thread's failure policy inherits like any other ``defaults:`` key."""
+
+    @pytest.mark.parametrize("root", ROOT_KINDS)
+    def test_reaches_the_thread_from_the_project(self, tmp_path: Path, root: str) -> None:
+        write_project(tmp_path, defaults={"on_failure": "skip_downstream"})
+        assert _thread(load_at(_roots(tmp_path)[root])).on_failure == "skip_downstream"
+
+    @pytest.mark.parametrize("tier", LOWER_TIERS)
+    def test_reaches_the_thread_from_a_lower_tier(self, tmp_path: Path, tier: str) -> None:
+        write_project(tmp_path)
+        loom = _tree(tmp_path, **_lower(tier, {"on_failure": "skip_downstream"}))
+        assert _thread(load_at(loom)).on_failure == "skip_downstream"
+
+    def test_the_nearest_tier_wins(self, tmp_path: Path) -> None:
+        write_project(tmp_path, defaults={"on_failure": "skip_downstream"})
+        loom = _tree(tmp_path, weave={"defaults": {"on_failure": "abort_weave"}})
+        assert _thread(load_at(loom)).on_failure == "abort_weave"

@@ -44,7 +44,7 @@ def _thread(
         "target": {"path": target_path},
     }
     if on_failure is not None:
-        data["failure"] = {"on_failure": on_failure}
+        data["on_failure"] = on_failure
     if cache is not None:
         data["cache"] = cache
     return Thread.model_validate(data)
@@ -193,15 +193,15 @@ class TestEC004AbortWeave:
 
 
 # ---------------------------------------------------------------------------
-# on_failure=continue (same observable behaviour as skip_downstream)
+# on_failure=skip_downstream
 # ---------------------------------------------------------------------------
 
 
-class TestEC006Continue:
-    def test_continue_skips_dependents_continues_independents(
+class TestEC006SkipDownstream:
+    def test_skips_dependents_continues_independents(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        """on_failure=continue — B (dependent) skipped, C (independent) continues."""
+        """on_failure=skip_downstream — B (dependent) skipped, C (independent) continues."""
         src_c = tmp_delta_path("ec006_src_c")
         tgt_a = tmp_delta_path("ec006_tgt_a")
         tgt_b = tmp_delta_path("ec006_tgt_b")
@@ -210,7 +210,7 @@ class TestEC006Continue:
         create_delta_table(spark, src_c, [{"id": 3}])
 
         threads = {
-            "A": _thread("A", "/nonexistent/ec006", tgt_a, on_failure="continue"),
+            "A": _thread("A", "/nonexistent/ec006", tgt_a, on_failure="skip_downstream"),
             "B": _thread("B", tgt_a, tgt_b),  # depends on A
             "C": _thread("C", src_c, tgt_c),  # independent
         }
@@ -577,7 +577,7 @@ class TestConditionalSharedTarget:
         create_delta_table(spark, src_x, [{"id": 3, "who": "X"}])
 
         threads = {
-            "A": _thread("A", missing_src, shared, on_failure="continue"),
+            "A": _thread("A", missing_src, shared, on_failure="skip_downstream"),
             "X": _thread("X", src_x, tgt_x),
             "B": _thread("B", src_b, shared),
         }

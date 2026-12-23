@@ -16,7 +16,7 @@ class TestColumnMapping:
         assert cm.expr is None
         assert cm.type is None
         assert cm.default is None
-        assert cm.drop is False
+        assert cm.discard is False
 
     def test_with_expr(self):
         """ColumnMapping with a SparkExpr."""
@@ -34,14 +34,14 @@ class TestColumnMapping:
         assert cm.default == 0
 
     def test_drop_flag(self):
-        """ColumnMapping with drop=True."""
-        cm = ColumnMapping(drop=True)
-        assert cm.drop is True
+        """ColumnMapping with discard=True."""
+        cm = ColumnMapping(discard=True)
+        assert cm.discard is True
 
     def test_expr_and_drop_raises(self):
-        """expr and drop=True together raise ValidationError."""
+        """expr and discard=True together raise ValidationError."""
         with pytest.raises(ValidationError, match="mutually exclusive"):
-            ColumnMapping(expr=SparkExpr("col + 1"), drop=True)
+            ColumnMapping(expr=SparkExpr("col + 1"), discard=True)
 
     def test_frozen(self):
         """ColumnMapping is immutable."""
@@ -235,20 +235,20 @@ class TestTargetWarpFields:
         t = Target(alias="test", warp_init=True)
         assert t.warp_init is True
 
-    def test_warp_enforcement_default_warn(self):
-        """warp_enforcement defaults to 'warn'."""
+    def test_on_warp_violation_default_warn(self):
+        """on_warp_violation defaults to 'warn'."""
         t = Target(alias="test")
-        assert t.warp_enforcement == "warn"
+        assert t.on_warp_violation == "warn"
 
-    def test_warp_enforcement_enforce(self):
-        """warp_enforcement accepts 'enforce'."""
-        t = Target(alias="test", warp_enforcement="enforce")
-        assert t.warp_enforcement == "enforce"
+    def test_on_warp_violation_abort(self):
+        """on_warp_violation accepts 'abort'."""
+        t = Target(alias="test", on_warp_violation="abort")
+        assert t.on_warp_violation == "abort"
 
-    def test_warp_enforcement_off(self):
-        """warp_enforcement accepts 'off'."""
-        t = Target(alias="test", warp_enforcement="off")
-        assert t.warp_enforcement == "off"
+    def test_on_warp_violation_ignore(self):
+        """on_warp_violation accepts 'ignore'."""
+        t = Target(alias="test", on_warp_violation="ignore")
+        assert t.on_warp_violation == "ignore"
 
     def test_schema_drift_default_lenient(self):
         """schema_drift defaults to 'lenient'."""
@@ -287,7 +287,7 @@ class TestTargetWarpFields:
             warp="dim_customer",
             warp_mode="auto",
             warp_init=True,
-            warp_enforcement="enforce",
+            on_warp_violation="abort",
             schema_drift="strict",
             on_drift="error",
         )

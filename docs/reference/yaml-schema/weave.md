@@ -170,9 +170,9 @@ runtime parameter. A column set must have exactly one of `source` or
 |-----|------|----------|---------|-------------|
 | `source` | `ColumnSetSource` | no | `null` | External source for the column mapping (Delta or YAML) |
 | `param` | `string` | no | `null` | Runtime parameter name containing a `dict[str, str]` mapping. Mutually exclusive with `source`. |
-| `on_unmapped` | `string` | no | `"pass_through"` | Behavior when a DataFrame column has no rename entry: `"pass_through"` or `"error"` |
-| `on_extra` | `string` | no | `"ignore"` | Behavior when a mapping key references a column not in the DataFrame: `"ignore"`, `"warn"`, or `"error"` |
-| `on_failure` | `string` | no | `"abort"` | Behavior when the source cannot be read or returns no rows: `"abort"`, `"warn"`, or `"skip"` |
+| `on_unmapped` | `string` | no | `"keep"` | Behavior when a DataFrame column has no rename entry: `"keep"` or `"abort"` |
+| `on_extra` | `string` | no | `"ignore"` | Behavior when a mapping key references a column not in the DataFrame: `"ignore"`, `"warn"`, or `"abort"` |
+| `on_failure` | `string` | no | `"abort"` | Behavior when the source cannot be read or returns no rows: `"abort"`, `"warn"`, or `"ignore"` |
 
 ### column_sets.source (ColumnSetSource)
 
@@ -213,7 +213,7 @@ column_sets:
       from_column: raw_name
       to_column: friendly_name
       filter: "system = 'SAP'"
-    on_unmapped: pass_through
+    on_unmapped: keep
     on_extra: ignore
     on_failure: abort
 
@@ -335,7 +335,7 @@ Each check has its own fields:
 | `row_count` | `target` | `string` | yes | Table to count |
 | | `min_count` | `int` | one of the two | Minimum row count |
 | | `max_count` | `int` | one of the two | Maximum row count |
-| `expression` | `sql` | `string` | yes | Spark SQL boolean expression |
+| `expression` | `expr` | `SparkExpr` | yes | Spark SQL boolean expression |
 | | `message` | `string` | no | Failure message for diagnostics |
 
 A gate that can't work as written fails at load:
@@ -368,7 +368,7 @@ A failed gate is reported as [`Q101`](../diagnostics.md#q101), and one whose
 check couldn't be evaluated (a missing table, invalid SQL) as
 [`Q102`](../diagnostics.md#q102), on the loom, weave or thread that ran it. A
 gate that stops the run is always reported as an error, whatever its
-`severity`. A gate has no `fatal` severity: use `on_failure: abort`.
+`severity`. No severity stops a run: use `on_failure: abort`.
 
 #### row_count_delta
 
@@ -503,7 +503,7 @@ settings override these.
 | `columns` | `NamingPattern` | no | `null` | Column naming pattern |
 | `tables` | `NamingPattern` | no | `null` | Table naming pattern |
 | `exclude` | `list[string]` | no | `[]` | Names or glob patterns excluded from normalization |
-| `on_collision` | `string` | no | `"error"` | Behavior when the final column names (after normalization and reserved word protection) contain duplicates: `"error"` or `"suffix"` (the first column in source order keeps the name; later ones get the lowest free `_2`, `_3`, etc.) |
+| `on_collision` | `string` | no | `"abort"` | Behavior when the final column names (after normalization and reserved word protection) contain duplicates: `"abort"` or `"suffix"` (the first column in source order keeps the name; later ones get the lowest free `_2`, `_3`, etc.) |
 | `reserved_words` | `ReservedWordConfig` | no | `null` | Reserved word protection for column and table names |
 
 Supported patterns: `snake_case`, `camelCase`, `PascalCase`,
@@ -528,9 +528,9 @@ Supported patterns: `snake_case`, `camelCase`, `PascalCase`,
 | `extend` | `list[string]` | no | `[]` | Extra reserved words |
 | `exclude` | `list[string]` | no | `[]` | Words to remove from check |
 
-Strategies: `quote`, `prefix`, `suffix`, `error`, `rename`,
-`revert`, `drop`. The `rename` strategy requires `rename_map`
-(non-empty dict). The `drop` strategy is not valid for table
+Strategies: `quote`, `prefix`, `suffix`, `abort`, `rename`,
+`revert`, `discard`. The `rename` strategy requires `rename_map`
+(non-empty dict). The `discard` strategy is not valid for table
 names — neither as a direct `strategy` nor as a `fallback`.
 See [Configuration Keys](../configuration-keys.md) for full
 strategy descriptions and YAML examples.

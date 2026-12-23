@@ -447,12 +447,104 @@ line ending of the block's header line:
   rebuild the table, or re-key its rows: the two encodings never give the
   same value.
 
+### 14. Rename options and keys
+
+v2 uses one word for each action, so the options and keys below changed. The
+words and what they mean are in
+[Option words](configuration-keys.md#option-words). Each edit replaces only the
+text of the key or the value it renames: comments, quoting of other values and
+flow style stay as they are.
+
+A setting is renamed wherever it can sit: at a document's root, in a
+`defaults:` block, in an inline weave or thread, and for steps also under
+`with:`. In the table, `*` stands for any name or list position. An empty v2
+cell under **Value** means the value stays.
+
+| Setting | v2 key | Value | v2 value |
+|---------|--------|-------|----------|
+| `validations.*.rule` | `expr` | | |
+| `validations.*.severity` | `on_failure` | `info` | `warn`, plus `severity: info` |
+| `validations.*.severity` | `on_failure` | `warn` | `warn` |
+| `validations.*.severity` | `on_failure` | `error` | `quarantine` |
+| `validations.*.severity` | `on_failure` | `fatal` | `abort` |
+| `assertions.*.expression` | `expr` | | |
+| `assertions.*.severity` | | `fatal` | `error` |
+| `pre_steps.*.sql`, `post_steps.*.sql` of a `check: expression` gate | `expr` | | |
+| `column_sets.*.on_unmapped` | | `pass_through` | `keep` |
+| `column_sets.*.on_unmapped` | | `error` | `abort` |
+| `column_sets.*.on_extra` | | `error` | `abort` |
+| `column_sets.*.on_failure` | | `skip` | `ignore` |
+| `naming.on_collision` | | `error` | `abort` |
+| `naming.reserved_words.strategy` | | `error` | `abort` |
+| `naming.reserved_words.strategy` | | `drop` | `discard` |
+| `naming.reserved_words.fallback` | | `error` | `abort` |
+| `naming.reserved_words.fallback` | | `drop` | `discard` |
+| `steps.*.map.unmapped` | `on_unmapped` | `keep` | |
+| `steps.*.map.unmapped` | `on_unmapped` | `null` | `set_null` |
+| `steps.*.map.unmapped` | `on_unmapped` | `validate` | `warn` |
+| `steps.*.map.on_null` | `null_value` | | |
+| `steps.*.map.target` | `output_column` | | |
+| `steps.*.concat.target` | `output_column` | | |
+| `steps.*.format.*.on_short` | | `null` | `set_null` |
+| `steps.*.string_ops.on_empty` | | `error` | `abort` |
+| `steps.*.date_ops.on_empty` | | `error` | `abort` |
+| `steps.*.resolve.on_invalid` | `invalid_value` | | |
+| `steps.*.resolve.on_unknown` | `unknown_value` | | |
+| `steps.*.resolve.on_duplicate` | | `error` | `abort` |
+| `write.on_no_match_source` | | `delete` | `hard_delete` |
+| `target.columns.*.drop` | `discard` | | |
+| `target.warp_enforcement` | `on_warp_violation` | `warn` | |
+| `target.warp_enforcement` | `on_warp_violation` | `enforce` | `abort` |
+| `target.warp_enforcement` | `on_warp_violation` | `off` | `ignore` |
+| `target.dimension.history_filter` | removed | | |
+| `failure.on_failure` | `on_failure` | `continue` | `skip_downstream` |
+
+`target.naming` follows the `naming` rows, `resolve.batch` items follow the
+`resolve` rows, and `format.columns.*` follows the `format.*` row.
+
+- **Two settings are reported for review,** because their v1 names promised
+  something v1 never did. `severity: fatal` on an assertion never stopped a
+  thread: assertions run after the write and only report. `on_failure: continue`
+  always skipped the failed thread's dependents, as `skip_downstream` does.
+- `failure:` holds only `on_failure`, so the setting takes the block's place and
+  a comment between the two lines moves above it. An empty `failure: {}` is
+  removed. `history_filter` had no effect, so its line is removed.
+- `map` with `unmapped: validate` only counted the values its mapping doesn't
+  list. `on_unmapped: warn` still keeps them and now also reports how many there
+  were ([`E126`](diagnostics.md#e126)).
+- **A setting whose words changed must be reported when its value is a
+  reference.** Those are the rows with an entry under **Value**. The
+  migration doesn't read param values, so `on_collision: ${x}` keeps its text while
+  the value behind it may still be a v1 word. That value can come from a param's
+  default, a params file, a pin or a runtime param. Report the document, the
+  setting and the reference, and change the value wherever it is supplied. A v1
+  word that is missed fails the v2 load with `C103`.
+- **A rule whose `severity` is a reference leaves its document as v1.** Whether it
+  becomes `warn`, `quarantine` or `abort` depends on the value, and a wrong guess
+  would change what happens to the rows without an error. Report it, set
+  `on_failure` by hand, then migrate the document.
+- A document with a renamed setting an edit can't reach, such as one shared
+  through a YAML merge key, is left as v1 and reported.
+
+```diff
+ validations:
+   - name: has_amount
+-    rule: amount is not null
+-    severity: fatal
++    expr: amount is not null
++    on_failure: abort
+
+-failure:
+-  on_failure: skip_downstream
++on_failure: skip_downstream
+```
+
 ### Quality gates
 
-`quality_gate` steps keep their v1 shape, and a gate that worked in v1 needs no
-edit. v2 rejects gates that v1 accepted and then ignored or failed midway
-through a run. No rule changes them, because the fix depends on what the author
-meant:
+Apart from an `expression` gate's `sql` (rule 14), `quality_gate` steps keep
+their v1 shape, and a gate that worked in v1 needs no edit. v2 rejects gates
+that v1 accepted and then ignored or failed midway through a run. No rule
+changes them, because the fix depends on what the author meant:
 
 | v1 gate | v2 | Fix |
 |---------|----|-----|

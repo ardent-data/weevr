@@ -35,7 +35,7 @@ VALID: dict[str, dict[str, Any]] = {
     "table_exists": {"source": "raw.orders"},
     "row_count_delta": {"target": "silver.orders", "max_decrease_pct": 10.0},
     "row_count": {"target": "silver.orders", "min_count": 1},
-    "expression": {"sql": "1 = 1", "message": "never"},
+    "expression": {"expr": "1 = 1", "message": "never"},
 }
 REQUIRED = [
     ("source_freshness", "source"),
@@ -43,7 +43,7 @@ REQUIRED = [
     ("table_exists", "source"),
     ("row_count_delta", "target"),
     ("row_count", "target"),
-    ("expression", "sql"),
+    ("expression", "expr"),
 ]
 
 
@@ -149,7 +149,7 @@ def test_the_schema_has_one_branch_per_check(owner: type[BaseModel], steps: str)
             "max_delta",
         },
         "row_count": {"target", "min_count", "max_count"},
-        "expression": {"sql", "message"},
+        "expression": {"expr", "message"},
     }
 
 
@@ -180,10 +180,10 @@ class TestForeignFields:
         assert set(diag.expected or ()) == set(_MEMBERS[check].model_fields)
 
     def test_several_are_named_together(self) -> None:
-        [diag] = _problems(_gate("table_exists", max_delta=1, sql="1 = 1"))
+        [diag] = _problems(_gate("table_exists", max_delta=1, expr="1 = 1"))
         assert diag.code == "C404"
         assert "'max_delta'" in diag.message
-        assert "'sql'" in diag.message
+        assert "'expr'" in diag.message
 
     def test_a_key_no_gate_has(self) -> None:
         [diag] = _problems(_gate("table_exists", sorce="raw.orders"))

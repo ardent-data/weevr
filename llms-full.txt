@@ -233,7 +233,7 @@ A `.warp` file declares a target's intended columns, independent of the
 pipeline. Set on `target`:
 
 - `warp` — a warp file name, or `false` to opt out of discovery
-- `warp_enforcement` — `warn` (default), `enforce`, or `off`
+- `on_warp_violation` — `warn` (default), `abort`, or `ignore`
 - `warp_mode: auto` — write or update the warp after each successful run
 - `warp_init` — create the Delta table from the warp before the first run
 
@@ -381,12 +381,12 @@ strategies on `target.naming.reserved_words.strategy`:
 - `quote` — wrap the name in backticks
 - `rename` — explicit `rename_map` of reserved → replacement, with a
   configurable `fallback` strategy for unmapped collisions (default
-  `quote`; `rename` and `drop` are not valid fallbacks)
+  `quote`; `rename` is not a valid fallback)
 - `revert` — discard the rename and keep the pre-normalization name
-- `drop` — remove the colliding column from the DataFrame (column
+- `discard` — leave the colliding column out (column
   names only; not valid for table names, not valid as a fallback
   when applied to tables)
-- `error` — fail with `ConfigError`
+- `abort` — fail with `ConfigError`
 
 Five built-in presets expose reserved word lists: `ansi`, `dax`, `m`,
 `powerbi` (= `dax ∪ m`), `tsql`. Presets and explicit lists compose

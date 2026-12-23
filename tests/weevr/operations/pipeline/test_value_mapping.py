@@ -22,7 +22,7 @@ class TestApplyMap:
 
     def test_target_column(self, spark):
         df = spark.createDataFrame([("A",)], ["code"])
-        params = MapParams(column="code", target="label", values={"A": "Active"})
+        params = MapParams(column="code", output_column="label", values={"A": "Active"})
         result = apply_map(df, params)
         row = result.df.collect()[0]
         assert row.code == "A"
@@ -35,19 +35,19 @@ class TestApplyMap:
         row = result.df.collect()[0]
         assert row.status == "Active"
 
-    def test_on_null_specified(self, spark):
+    def test_null_value_specified(self, spark):
         df = spark.createDataFrame([(None,)], _STRING_SCHEMA)
-        params = MapParams(column="status", values={"A": "Active"}, on_null="Missing")
+        params = MapParams(column="status", values={"A": "Active"}, null_value="Missing")
         result = apply_map(df, params)
         assert result.df.collect()[0].status == "Missing"
 
-    def test_on_null_falls_to_default(self, spark):
+    def test_null_value_falls_to_default(self, spark):
         df = spark.createDataFrame([(None,)], _STRING_SCHEMA)
         params = MapParams(column="status", values={"A": "Active"}, default="Fallback")
         result = apply_map(df, params)
         assert result.df.collect()[0].status == "Fallback"
 
-    def test_on_null_neither_set(self, spark):
+    def test_null_value_neither_set(self, spark):
         df = spark.createDataFrame([(None,)], _STRING_SCHEMA)
         params = MapParams(column="status", values={"A": "Active"})
         result = apply_map(df, params)
@@ -61,19 +61,19 @@ class TestApplyMap:
 
     def test_unmapped_keep(self, spark):
         df = spark.createDataFrame([("X",)], ["status"])
-        params = MapParams(column="status", values={"A": "Active"}, unmapped="keep")
+        params = MapParams(column="status", values={"A": "Active"}, on_unmapped="keep")
         result = apply_map(df, params)
         assert result.df.collect()[0].status == "X"
 
-    def test_unmapped_null(self, spark):
+    def test_unmapped_set_null(self, spark):
         df = spark.createDataFrame([("X",)], ["status"])
-        params = MapParams(column="status", values={"A": "Active"}, unmapped="null")
+        params = MapParams(column="status", values={"A": "Active"}, on_unmapped="set_null")
         result = apply_map(df, params)
         assert result.df.collect()[0].status is None
 
-    def test_unmapped_validate(self, spark):
+    def test_unmapped_warn(self, spark):
         df = spark.createDataFrame([("A",), ("X",)], ["status"])
-        params = MapParams(column="status", values={"A": "Active"}, unmapped="validate")
+        params = MapParams(column="status", values={"A": "Active"}, on_unmapped="warn")
         result = apply_map(df, params)
         rows = result.df.collect()
         # Mapped value should work
@@ -86,7 +86,7 @@ class TestApplyMap:
 
     def test_case_sensitive_default(self, spark):
         df = spark.createDataFrame([("A",), ("a",)], ["code"])
-        params = MapParams(column="code", values={"A": "Alpha"}, unmapped="keep")
+        params = MapParams(column="code", values={"A": "Alpha"}, on_unmapped="keep")
         result = apply_map(df, params)
         rows = result.df.select("code").collect()
         assert rows[0].code == "Alpha"
@@ -95,7 +95,7 @@ class TestApplyMap:
     def test_case_insensitive(self, spark):
         df = spark.createDataFrame([("A",), ("a",)], ["code"])
         params = MapParams(
-            column="code", values={"A": "Alpha"}, case_sensitive=False, unmapped="keep"
+            column="code", values={"A": "Alpha"}, case_sensitive=False, on_unmapped="keep"
         )
         result = apply_map(df, params)
         rows = result.df.select("code").collect()
@@ -104,6 +104,6 @@ class TestApplyMap:
 
     def test_metadata_unmapped_count(self, spark):
         df = spark.createDataFrame([("A",), ("X",), ("Y",)], ["status"])
-        params = MapParams(column="status", values={"A": "Active"}, unmapped="validate")
+        params = MapParams(column="status", values={"A": "Active"}, on_unmapped="warn")
         result = apply_map(df, params)
         assert result.metadata.get("unmapped_count") == 2

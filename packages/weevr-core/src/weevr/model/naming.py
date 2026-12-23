@@ -45,8 +45,8 @@ class NamingConfig(FrozenBase):
         tables: Pattern to apply to table names. None means inherit from parent.
         exclude: Glob patterns or explicit names to exclude from column normalization.
         on_collision: Behaviour when two columns normalise to the same name.
-            ``"suffix"`` appends a numeric suffix to the later column; ``"error"``
-            aborts with a validation error.
+            ``"suffix"`` appends a numeric suffix to the later column; ``"abort"``
+            stops with a validation error.
         reserved_words: Optional configuration for handling SQL reserved word
             collisions in column names. None means no reserved word handling.
     """
@@ -63,11 +63,11 @@ class NamingConfig(FrozenBase):
         default=[],
         description="Glob patterns or explicit names to exclude from column normalization.",
     )
-    on_collision: Literal["suffix", "error"] = Field(
-        default="error",
+    on_collision: Literal["suffix", "abort"] = Field(
+        default="abort",
         description=(
             "Behaviour when two columns normalise to the same name. ``suffix`` appends a "
-            "numeric suffix to the later column; ``error`` aborts with a validation error."
+            "numeric suffix to the later column; ``abort`` stops with a validation error."
         ),
     )
     reserved_words: ReservedWordConfig | None = Field(

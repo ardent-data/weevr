@@ -18,7 +18,7 @@ class ColumnMapping(FrozenBase):
     """Mapping specification for a single target column.
 
     Cross-field validation:
-    - ``expr`` and ``drop=True`` are mutually exclusive.
+    - ``expr`` and ``discard=True`` are mutually exclusive.
     """
 
     expr: SparkExpr | None = Field(
@@ -33,15 +33,15 @@ class ColumnMapping(FrozenBase):
         default=None,
         description="Default value when the source column is null.",
     )
-    drop: bool = Field(
+    discard: bool = Field(
         default=False,
-        description="When True, exclude this column from the output.",
+        description="When True, leave this column out of what is loaded into the target.",
     )
 
     @model_validator(mode="after")
-    def _validate_expr_drop_exclusive(self) -> "ColumnMapping":
-        if self.expr is not None and self.drop:
-            raise rule_error("C402", "'expr' and 'drop=True' are mutually exclusive")
+    def _validate_expr_discard_exclusive(self) -> "ColumnMapping":
+        if self.expr is not None and self.discard:
+            raise rule_error("C402", "'expr' and 'discard=True' are mutually exclusive")
         return self
 
 
@@ -151,11 +151,11 @@ class Target(FrozenBase):
             "effective warp before the first pipeline run."
         ),
     )
-    warp_enforcement: Literal["warn", "enforce", "off"] = Field(
+    on_warp_violation: Literal["abort", "warn", "ignore"] = Field(
         default="warn",
         description=(
-            "Warp contract enforcement mode. 'enforce' fails the thread on "
-            "violations; 'warn' logs findings; 'off' skips validation."
+            "What happens when the output breaks its warp contract. 'abort' stops the "
+            "thread; 'warn' reports the findings; 'ignore' skips the check."
         ),
     )
     schema_drift: Literal["lenient", "strict", "adaptive"] = Field(

@@ -172,13 +172,13 @@ class ColumnSet(FrozenBase):
         param: Name of a runtime notebook parameter that supplies the mapping
             at execution time.
         on_unmapped: Behaviour when an input column has no mapping entry.
-            ``"pass_through"`` keeps the column unchanged; ``"error"`` aborts.
+            ``"keep"`` keeps the column unchanged; ``"abort"`` stops the thread.
         on_extra: Behaviour when the mapping contains entries for columns not
             present in the input. ``"ignore"`` silently skips; ``"warn"`` logs
-            a warning; ``"error"`` aborts.
+            a warning; ``"abort"`` stops the thread.
         on_failure: Behaviour when the column set cannot be resolved (e.g.
             source unavailable). ``"abort"`` raises; ``"warn"`` logs and
-            continues; ``"skip"`` silently skips the rename step.
+            continues; ``"ignore"`` skips the rename step.
     """
 
     source: ColumnSetSource | None = Field(
@@ -191,26 +191,26 @@ class ColumnSet(FrozenBase):
             "Name of a runtime notebook parameter that supplies the mapping at execution time."
         ),
     )
-    on_unmapped: Literal["pass_through", "error"] = Field(
-        default="pass_through",
+    on_unmapped: Literal["keep", "abort"] = Field(
+        default="keep",
         description=(
             "Behaviour when an input column has no mapping entry."
-            " ``pass_through`` keeps it unchanged; ``error`` aborts."
+            " ``keep`` keeps it unchanged; ``abort`` stops the thread."
         ),
     )
-    on_extra: Literal["ignore", "warn", "error"] = Field(
+    on_extra: Literal["ignore", "warn", "abort"] = Field(
         default="ignore",
         description=(
             "Behaviour when the mapping contains entries for columns not present in the input."
-            " ``ignore`` skips silently; ``warn`` logs a warning; ``error`` aborts."
+            " ``ignore`` skips silently; ``warn`` logs a warning; ``abort`` stops the thread."
         ),
     )
-    on_failure: Literal["abort", "warn", "skip"] = Field(
+    on_failure: Literal["abort", "warn", "ignore"] = Field(
         default="abort",
         description=(
             "Behaviour when the column set cannot be resolved (e.g. source unavailable)."
             " ``abort`` raises; ``warn`` logs and continues; "
-            "``skip`` silently skips the rename step."
+            "``ignore`` skips the rename step without reporting it."
         ),
     )
 
@@ -238,12 +238,12 @@ class ReservedWordConfig(FrozenBase):
     - ``"quote"`` — keep the name as-is; rely on backtick-quoting in SQL.
     - ``"prefix"`` — prepend ``prefix`` to colliding names.
     - ``"suffix"`` — append ``suffix`` to colliding names.
-    - ``"error"`` — raise a ``ConfigError`` listing all colliding names.
+    - ``"abort"`` — raise a ``ConfigError`` listing all colliding names.
     - ``"rename"`` — apply explicit ``rename_map``; unmapped collisions
       fall through to ``fallback`` strategy.
     - ``"revert"`` — discard the rename for collisions, keeping the
       pre-normalization name.
-    - ``"drop"`` — remove colliding columns from the output (columns
+    - ``"discard"`` — leave out colliding columns from the output (columns
       only; not valid for table names).
 
     The ``preset`` field selects one or more built-in word lists. When
@@ -271,14 +271,14 @@ class ReservedWordConfig(FrozenBase):
         exclude: Words to remove from the reserved word check.
     """
 
-    strategy: Literal["prefix", "quote", "error", "suffix", "rename", "revert", "drop"] = Field(
+    strategy: Literal["prefix", "quote", "abort", "suffix", "rename", "revert", "discard"] = Field(
         default="quote",
         description=(
             "How to handle reserved word collisions. ``quote`` wraps in back-ticks;"
             " ``prefix`` prepends ``prefix``; ``suffix`` appends ``suffix``;"
-            " ``error`` raises a validation error; ``rename`` applies an explicit"
+            " ``abort`` stops the thread; ``rename`` applies an explicit"
             " mapping with fallback; ``revert`` keeps the pre-normalization name;"
-            " ``drop`` removes colliding columns."
+            " ``discard`` leaves colliding columns out."
         ),
     )
     prefix: str = Field(
@@ -297,12 +297,12 @@ class ReservedWordConfig(FrozenBase):
             " case-insensitively."
         ),
     )
-    fallback: Literal["prefix", "quote", "error", "suffix", "revert", "drop"] | None = Field(
+    fallback: Literal["prefix", "quote", "abort", "suffix", "revert", "discard"] | None = Field(
         default="quote",
         description=(
             "Fallback strategy for unmapped collisions when ``strategy`` is ``rename``."
             " Cannot be ``rename`` (no nesting)."
-            " ``drop`` is not valid when applied to table names."
+            " ``discard`` is not valid when applied to table names."
         ),
     )
     preset: list[ReservedWordPreset] | None = Field(

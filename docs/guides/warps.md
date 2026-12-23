@@ -160,25 +160,25 @@ anyway, or `orphan_warps=False` to turn it off.
 ## Enforcement
 
 Warp enforcement validates the pipeline output against the warp
-contract. Three modes are available:
+contract. `on_warp_violation` decides what a violation does:
 
-| Mode | Behavior |
+| Action | Behavior |
 |------|----------|
 | `warn` (default) | Log findings, continue execution |
-| `enforce` | Fail the thread on any violation |
-| `off` | Skip validation entirely |
+| `abort` | Stop the thread on any violation |
+| `ignore` | Skip the check |
 
-Set the mode on the target or cascade from defaults:
+Set it on the target or cascade from defaults:
 
 ```yaml
 target:
   alias: gold.dim_customer
-  warp_enforcement: enforce
+  on_warp_violation: abort
 
 # Or cascade from loom/weave defaults
 defaults:
   target:
-    warp_enforcement: warn
+    on_warp_violation: warn
 ```
 
 ### Findings
@@ -190,7 +190,7 @@ Enforcement checks three categories:
 - **Nullable violations** — nulls in a non-nullable warp column
 
 All findings are reported together (no short-circuit). In
-`enforce` mode, all findings are included in the error.
+`abort` mode, all findings are included in the error.
 
 ## Effective warp
 
@@ -257,7 +257,7 @@ them in the warp if using `warp_init` with dimension targets.
 | `target.warp` | Thread | `null` | Warp reference or opt-out |
 | `target.warp_mode` | Thread | `null` | `auto` for auto-gen |
 | `target.warp_init` | Thread | `false` | Pre-init from warp |
-| `target.warp_enforcement` | Cascadable | `warn` | Enforcement mode |
+| `target.on_warp_violation` | Cascadable | `warn` | Enforcement mode |
 
 See [Schema Drift](schema-drift.md) for `target.schema_drift`
 and `target.on_drift` settings.

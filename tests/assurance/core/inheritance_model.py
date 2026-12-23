@@ -16,7 +16,7 @@ import fnmatch
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-POLICIES = ("schema_drift", "on_drift", "warp_enforcement")
+POLICIES = ("schema_drift", "on_drift", "on_warp_violation")
 AUDIT_CONTROLS = ("audit_template_inherit", "audit_columns_exclude")
 MERGED = ("naming", "target", "exports", "connections")
 
@@ -49,7 +49,7 @@ def inherit(
     if "naming" not in target and tier_naming:
         target["naming"] = tier_naming[-1]
 
-    # "target.schema_drift, target.on_drift, target.warp_enforcement: Per-key merge: the
+    # "target.schema_drift, target.on_drift, target.on_warp_violation: Per-key merge: the
     # nearest tier that sets the key wins; the thread's own target beats every tier."
     for key in POLICIES:
         if key not in target:

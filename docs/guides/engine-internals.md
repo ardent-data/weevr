@@ -284,8 +284,8 @@ write -> finalize
 7. Evaluate validation rules; quarantine or abort on failures
 8. Apply column and table naming normalization, including
    reserved word protection (if configured). Seven strategies
-   are available: `quote`, `prefix`, `suffix`, `error`,
-   `rename`, `revert`, and `drop`. See
+   are available: `quote`, `prefix`, `suffix`, `abort`,
+   `rename`, `revert`, and `discard`. See
    [configuration keys](../reference/configuration-keys.md#reservedwordconfig)
    for details.
 9. Compute business keys and change detection hashes. For a dimension
@@ -352,13 +352,12 @@ legend: {
 }
 ```
 
-Each thread has a configurable failure policy:
+`on_failure` on the thread decides what its failure does to the rest:
 
-| Policy | Behavior |
+| `on_failure` | Behavior |
 |--------|----------|
 | `abort_weave` | All remaining threads in the weave are skipped (default) |
-| `skip_downstream` | Only transitive dependents of the failed thread are skipped |
-| `continue` | Same as skip_downstream — other independent threads proceed |
+| `skip_downstream` | Only transitive dependents of the failed thread are skipped; independent threads proceed |
 
 Transitive dependents are computed via BFS over the reverse dependency graph.
 

@@ -456,8 +456,8 @@ A thread with a dimension target sets a keys field that belongs in the dimension
 
 `merge-delete-partial-load` · error · stable
 
-A thread sets write.on_no_match_source to delete or soft_delete but does not load in full, so each
-run would remove every target row outside its batch.
+A thread sets write.on_no_match_source to hard_delete or soft_delete but does not load in full, so
+each run would remove every target row outside its batch.
 
 ### C490
 
@@ -648,6 +648,12 @@ A post-write advisory check could not run; the exception class is in `expected`.
 A column a key needs (a business key, or a generated key's input or existing column) is absent at
 the key step; the missing columns are in `expected`.
 
+### E126
+
+`unmapped-values` · warning · stable
+
+A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.
+
 ## P1xx — Variables and parameters
 
 ### P101
@@ -744,13 +750,13 @@ thread; otherwise at the gate's `severity`.
 
 `validation-rule-unevaluable` · error · stable
 
-An error or fatal validation rule cannot be evaluated by Spark.
+A validation rule that quarantines or aborts cannot be evaluated by Spark.
 
 ### Q202
 
 `validation-rule-unapplied` · warning · stable
 
-A warn or info validation rule cannot be evaluated by Spark, so it was not applied.
+A validation rule with `on_failure: warn` cannot be evaluated by Spark, so it was not applied.
 
 ## R1xx — Lookups and column sets
 

@@ -63,12 +63,11 @@
           },
           "severity": {
             "default": "warn",
-            "description": "Severity level when the assertion fails.",
+            "description": "How bad a failure is, for reporting only: an assertion runs after the write and never stops its thread.",
             "enum": [
               "info",
               "warn",
-              "error",
-              "fatal"
+              "error"
             ],
             "title": "Severity",
             "type": "string"
@@ -115,7 +114,7 @@
             "description": "Maximum row count threshold for the ``row_count`` assertion type.",
             "title": "Max"
           },
-          "expression": {
+          "expr": {
             "anyOf": [
               {
                 "type": "string"
@@ -126,7 +125,7 @@
             ],
             "default": null,
             "description": "Spark SQL boolean expression for the ``expression`` assertion type.",
-            "title": "Expression"
+            "title": "Expr"
           },
           "column": {
             "anyOf": [
@@ -609,7 +608,7 @@
         "type": "object"
       },
       "ColumnMapping": {
-        "description": "Mapping specification for a single target column.\n\nCross-field validation:\n- ``expr`` and ``drop=True`` are mutually exclusive.",
+        "description": "Mapping specification for a single target column.\n\nCross-field validation:\n- ``expr`` and ``discard=True`` are mutually exclusive.",
         "properties": {
           "expr": {
             "anyOf": [
@@ -642,10 +641,10 @@
             "description": "Default value when the source column is null.",
             "title": "Default"
           },
-          "drop": {
+          "discard": {
             "default": false,
-            "description": "When True, exclude this column from the output.",
-            "title": "Drop",
+            "description": "When True, leave this column out of what is loaded into the target.",
+            "title": "Discard",
             "type": "boolean"
           }
         },
@@ -653,7 +652,7 @@
         "type": "object"
       },
       "ColumnSet": {
-        "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"pass_through\"`` keeps the column unchanged; ``\"error\"`` aborts.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"error\"`` aborts.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"skip\"`` silently skips the rename step.",
+        "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"keep\"`` keeps the column unchanged; ``\"abort\"`` stops the thread.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"abort\"`` stops the thread.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"ignore\"`` skips the rename step.",
         "properties": {
           "source": {
             "anyOf": [
@@ -681,33 +680,33 @@
             "title": "Param"
           },
           "on_unmapped": {
-            "default": "pass_through",
-            "description": "Behaviour when an input column has no mapping entry. ``pass_through`` keeps it unchanged; ``error`` aborts.",
+            "default": "keep",
+            "description": "Behaviour when an input column has no mapping entry. ``keep`` keeps it unchanged; ``abort`` stops the thread.",
             "enum": [
-              "pass_through",
-              "error"
+              "keep",
+              "abort"
             ],
             "title": "On Unmapped",
             "type": "string"
           },
           "on_extra": {
             "default": "ignore",
-            "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``error`` aborts.",
+            "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``abort`` stops the thread.",
             "enum": [
               "ignore",
               "warn",
-              "error"
+              "abort"
             ],
             "title": "On Extra",
             "type": "string"
           },
           "on_failure": {
             "default": "abort",
-            "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``skip`` silently skips the rename step.",
+            "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``ignore`` skips the rename step without reporting it.",
             "enum": [
               "abort",
               "warn",
-              "skip"
+              "ignore"
             ],
             "title": "On Failure",
             "type": "string"
@@ -828,8 +827,8 @@
       "ConcatParams": {
         "description": "Parameters for the concat step.\n\nConcatenates multiple columns into a single string column with\nconfigurable null handling, separator, and trimming.",
         "properties": {
-          "target": {
-            "title": "Target",
+          "output_column": {
+            "title": "Output Column",
             "type": "string"
           },
           "columns": {
@@ -871,7 +870,7 @@
           }
         },
         "required": [
-          "target",
+          "output_column",
           "columns"
         ],
         "title": "ConcatParams",
@@ -926,7 +925,7 @@
             "default": "warn",
             "enum": [
               "warn",
-              "error"
+              "abort"
             ],
             "title": "On Empty",
             "type": "string"
@@ -1100,7 +1099,7 @@
         "type": "object"
       },
       "DimensionConfig": {
-        "description": "Full configuration for a dimension analytical target.\n\nDefines the surrogate key, business key, optional SCD tracking, change\ndetection groups, additional keys, system members, and SCD column/date\nboundaries for a dimension table produced by the weevr engine.\n\nAttributes:\n    business_key: One or more source columns that form the natural key.\n    surrogate_key: Surrogate key generation configuration.\n    track_history: When ``True``, the target is an SCD Type 2 table and\n        groups with ``on_change: version`` produce new history rows.\n    previous_columns: Map of output column name \u2192 source column name for\n        capturing the previous value of selected attributes.\n    change_detection: Named map of change detection groups. Each key is the\n        group name (used as the output hash column name unless the group\n        config provides its own ``name``).\n    hash_encoding: How hash inputs are encoded: ``canonical`` (default) or\n        ``legacy`` (the 1.x encoding, for tables whose keys 1.x wrote).\n    additional_keys: Named map of additional generated keys. An entry's output\n        column is its ``name``, else its map key; ``columns`` defaults to\n        ``business_key``.\n    columns: SCD tracking column names. Defaults to ``_valid_from``,\n        ``_valid_to``, ``_is_current``.\n    dates: SCD boundary dates. Defaults to ``1970-01-01`` / ``9999-12-31``.\n    seed_system_members: When ``True``, the engine inserts ``system_members``\n        rows during the first load.\n    system_members: Reserved sentinel rows with negative SK values.\n    label_column: Optional column name for a human-readable row label.\n    history_filter: Accepted for configuration compatibility; has no\n        effect. Versioned merges always operate on current rows.",
+        "description": "Full configuration for a dimension analytical target.\n\nDefines the surrogate key, business key, optional SCD tracking, change\ndetection groups, additional keys, system members, and SCD column/date\nboundaries for a dimension table produced by the weevr engine.\n\nAttributes:\n    business_key: One or more source columns that form the natural key.\n    surrogate_key: Surrogate key generation configuration.\n    track_history: When ``True``, the target is an SCD Type 2 table and\n        groups with ``on_change: version`` produce new history rows.\n    previous_columns: Map of output column name \u2192 source column name for\n        capturing the previous value of selected attributes.\n    change_detection: Named map of change detection groups. Each key is the\n        group name (used as the output hash column name unless the group\n        config provides its own ``name``).\n    hash_encoding: How hash inputs are encoded: ``canonical`` (default) or\n        ``legacy`` (the 1.x encoding, for tables whose keys 1.x wrote).\n    additional_keys: Named map of additional generated keys. An entry's output\n        column is its ``name``, else its map key; ``columns`` defaults to\n        ``business_key``.\n    columns: SCD tracking column names. Defaults to ``_valid_from``,\n        ``_valid_to``, ``_is_current``.\n    dates: SCD boundary dates. Defaults to ``1970-01-01`` / ``9999-12-31``.\n    seed_system_members: When ``True``, the engine inserts ``system_members``\n        rows during the first load.\n    system_members: Reserved sentinel rows with negative SK values.\n    label_column: Optional column name for a human-readable row label.",
         "properties": {
           "business_key": {
             "description": "One or more source columns that form the natural key.",
@@ -1229,12 +1228,6 @@
             "default": null,
             "description": "Optional column name for a human-readable row label.",
             "title": "Label Column"
-          },
-          "history_filter": {
-            "default": true,
-            "description": "Accepted for configuration compatibility; has no effect. Versioned merges always operate on current rows.",
-            "title": "History Filter",
-            "type": "boolean"
           }
         },
         "required": [
@@ -1580,7 +1573,7 @@
       },
       "ExpressionGate": {
         "additionalProperties": false,
-        "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    sql: The expression.\n    message: Text for the result when the expression is not true.",
+        "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    expr: The expression.\n    message: Text for the result when the expression is not true.",
         "properties": {
           "type": {
             "const": "quality_gate",
@@ -1642,10 +1635,10 @@
             "title": "Check",
             "type": "string"
           },
-          "sql": {
+          "expr": {
             "description": "Spark SQL boolean expression.",
             "minLength": 1,
-            "title": "Sql",
+            "title": "Expr",
             "type": "string"
           },
           "message": {
@@ -1665,7 +1658,7 @@
         "required": [
           "type",
           "check",
-          "sql"
+          "expr"
         ],
         "title": "ExpressionGate",
         "type": "object"
@@ -1694,24 +1687,6 @@
           "foreign_keys"
         ],
         "title": "FactConfig",
-        "type": "object"
-      },
-      "FailureConfig": {
-        "description": "Per-thread failure handling policy.\n\nControls what happens to remaining threads in a weave when this thread fails.\n\nAttributes:\n    on_failure: One of ``\"abort_weave\"`` (default), ``\"skip_downstream\"``,\n        or ``\"continue\"``. See SPEC \u00a714.2 for semantics.",
-        "properties": {
-          "on_failure": {
-            "default": "abort_weave",
-            "description": "Policy applied to remaining threads when this thread fails. One of ``abort_weave``, ``skip_downstream``, or ``continue``.",
-            "enum": [
-              "skip_downstream",
-              "continue",
-              "abort_weave"
-            ],
-            "title": "On Failure",
-            "type": "string"
-          }
-        },
-        "title": "FailureConfig",
         "type": "object"
       },
       "FileSinkDeclaration": {
@@ -1970,9 +1945,9 @@
             "title": "Date"
           },
           "on_short": {
-            "default": "null",
+            "default": "set_null",
             "enum": [
-              "null",
+              "set_null",
               "partial"
             ],
             "title": "On Short",
@@ -2606,7 +2581,7 @@
             "title": "Column",
             "type": "string"
           },
-          "target": {
+          "output_column": {
             "anyOf": [
               {
                 "type": "string"
@@ -2616,7 +2591,7 @@
               }
             ],
             "default": null,
-            "title": "Target"
+            "title": "Output Column"
           },
           "values": {
             "additionalProperties": true,
@@ -2627,18 +2602,18 @@
             "default": null,
             "title": "Default"
           },
-          "on_null": {
+          "null_value": {
             "default": null,
-            "title": "On Null"
+            "title": "Null Value"
           },
-          "unmapped": {
+          "on_unmapped": {
             "default": "keep",
             "enum": [
               "keep",
-              "null",
-              "validate"
+              "set_null",
+              "warn"
             ],
-            "title": "Unmapped",
+            "title": "On Unmapped",
             "type": "string"
           },
           "case_sensitive": {
@@ -2668,7 +2643,7 @@
         "type": "object"
       },
       "NamingConfig": {
-        "description": "Configuration for naming normalization.\n\nAttributes:\n    columns: Pattern to apply to column names. None means inherit from parent.\n    tables: Pattern to apply to table names. None means inherit from parent.\n    exclude: Glob patterns or explicit names to exclude from column normalization.\n    on_collision: Behaviour when two columns normalise to the same name.\n        ``\"suffix\"`` appends a numeric suffix to the later column; ``\"error\"``\n        aborts with a validation error.\n    reserved_words: Optional configuration for handling SQL reserved word\n        collisions in column names. None means no reserved word handling.",
+        "description": "Configuration for naming normalization.\n\nAttributes:\n    columns: Pattern to apply to column names. None means inherit from parent.\n    tables: Pattern to apply to table names. None means inherit from parent.\n    exclude: Glob patterns or explicit names to exclude from column normalization.\n    on_collision: Behaviour when two columns normalise to the same name.\n        ``\"suffix\"`` appends a numeric suffix to the later column; ``\"abort\"``\n        stops with a validation error.\n    reserved_words: Optional configuration for handling SQL reserved word\n        collisions in column names. None means no reserved word handling.",
         "properties": {
           "columns": {
             "anyOf": [
@@ -2704,11 +2679,11 @@
             "type": "array"
           },
           "on_collision": {
-            "default": "error",
-            "description": "Behaviour when two columns normalise to the same name. ``suffix`` appends a numeric suffix to the later column; ``error`` aborts with a validation error.",
+            "default": "abort",
+            "description": "Behaviour when two columns normalise to the same name. ``suffix`` appends a numeric suffix to the later column; ``abort`` stops with a validation error.",
             "enum": [
               "suffix",
-              "error"
+              "abort"
             ],
             "title": "On Collision",
             "type": "string"
@@ -3004,19 +2979,19 @@
         "type": "object"
       },
       "ReservedWordConfig": {
-        "description": "Configuration for handling reserved word collisions in column names.\n\nWhen a column or table name matches a reserved word, the engine applies\nthe configured strategy to resolve the collision.\n\nStrategies:\n\n- ``\"quote\"`` \u2014 keep the name as-is; rely on backtick-quoting in SQL.\n- ``\"prefix\"`` \u2014 prepend ``prefix`` to colliding names.\n- ``\"suffix\"`` \u2014 append ``suffix`` to colliding names.\n- ``\"error\"`` \u2014 raise a ``ConfigError`` listing all colliding names.\n- ``\"rename\"`` \u2014 apply explicit ``rename_map``; unmapped collisions\n  fall through to ``fallback`` strategy.\n- ``\"revert\"`` \u2014 discard the rename for collisions, keeping the\n  pre-normalization name.\n- ``\"drop\"`` \u2014 remove colliding columns from the output (columns\n  only; not valid for table names).\n\nThe ``preset`` field selects one or more built-in word lists. When\nomitted, the ANSI SQL list is used as the default. Specifying any\npreset replaces that default \u2014 to include ANSI words alongside other\npresets, list ``\"ansi\"`` explicitly. A single string is accepted as\nshorthand for a one-element list.\n\nThe ``extend`` and ``exclude`` lists compose on top of the resolved\npreset union, adding or removing individual words.\n\nAttributes:\n    strategy: How to handle reserved word collisions.\n    prefix: String prepended to colliding column names when\n        ``strategy=\"prefix\"``.\n    suffix: String appended to colliding column names when\n        ``strategy=\"suffix\"``.\n    rename_map: Explicit mapping of reserved words to replacement\n        names. Required when ``strategy=\"rename\"``.\n    fallback: Fallback strategy for unmapped collisions when\n        ``strategy=\"rename\"``. Cannot be ``\"rename\"``.\n    preset: Built-in word list presets to activate. ``None`` (default)\n        uses the ANSI SQL list. Accepts a single string or a list.\n    extend: Additional words to treat as reserved beyond the preset.\n    exclude: Words to remove from the reserved word check.",
+        "description": "Configuration for handling reserved word collisions in column names.\n\nWhen a column or table name matches a reserved word, the engine applies\nthe configured strategy to resolve the collision.\n\nStrategies:\n\n- ``\"quote\"`` \u2014 keep the name as-is; rely on backtick-quoting in SQL.\n- ``\"prefix\"`` \u2014 prepend ``prefix`` to colliding names.\n- ``\"suffix\"`` \u2014 append ``suffix`` to colliding names.\n- ``\"abort\"`` \u2014 raise a ``ConfigError`` listing all colliding names.\n- ``\"rename\"`` \u2014 apply explicit ``rename_map``; unmapped collisions\n  fall through to ``fallback`` strategy.\n- ``\"revert\"`` \u2014 discard the rename for collisions, keeping the\n  pre-normalization name.\n- ``\"discard\"`` \u2014 leave out colliding columns from the output (columns\n  only; not valid for table names).\n\nThe ``preset`` field selects one or more built-in word lists. When\nomitted, the ANSI SQL list is used as the default. Specifying any\npreset replaces that default \u2014 to include ANSI words alongside other\npresets, list ``\"ansi\"`` explicitly. A single string is accepted as\nshorthand for a one-element list.\n\nThe ``extend`` and ``exclude`` lists compose on top of the resolved\npreset union, adding or removing individual words.\n\nAttributes:\n    strategy: How to handle reserved word collisions.\n    prefix: String prepended to colliding column names when\n        ``strategy=\"prefix\"``.\n    suffix: String appended to colliding column names when\n        ``strategy=\"suffix\"``.\n    rename_map: Explicit mapping of reserved words to replacement\n        names. Required when ``strategy=\"rename\"``.\n    fallback: Fallback strategy for unmapped collisions when\n        ``strategy=\"rename\"``. Cannot be ``\"rename\"``.\n    preset: Built-in word list presets to activate. ``None`` (default)\n        uses the ANSI SQL list. Accepts a single string or a list.\n    extend: Additional words to treat as reserved beyond the preset.\n    exclude: Words to remove from the reserved word check.",
         "properties": {
           "strategy": {
             "default": "quote",
-            "description": "How to handle reserved word collisions. ``quote`` wraps in back-ticks; ``prefix`` prepends ``prefix``; ``suffix`` appends ``suffix``; ``error`` raises a validation error; ``rename`` applies an explicit mapping with fallback; ``revert`` keeps the pre-normalization name; ``drop`` removes colliding columns.",
+            "description": "How to handle reserved word collisions. ``quote`` wraps in back-ticks; ``prefix`` prepends ``prefix``; ``suffix`` appends ``suffix``; ``abort`` stops the thread; ``rename`` applies an explicit mapping with fallback; ``revert`` keeps the pre-normalization name; ``discard`` leaves colliding columns out.",
             "enum": [
               "prefix",
               "quote",
-              "error",
+              "abort",
               "suffix",
               "rename",
               "revert",
-              "drop"
+              "discard"
             ],
             "title": "Strategy",
             "type": "string"
@@ -3055,10 +3030,10 @@
                 "enum": [
                   "prefix",
                   "quote",
-                  "error",
+                  "abort",
                   "suffix",
                   "revert",
-                  "drop"
+                  "discard"
                 ],
                 "type": "string"
               },
@@ -3067,7 +3042,7 @@
               }
             ],
             "default": "quote",
-            "description": "Fallback strategy for unmapped collisions when ``strategy`` is ``rename``. Cannot be ``rename`` (no nesting). ``drop`` is not valid when applied to table names.",
+            "description": "Fallback strategy for unmapped collisions when ``strategy`` is ``rename``. Cannot be ``rename`` (no nesting). ``discard`` is not valid when applied to table names.",
             "title": "Fallback"
           },
           "preset": {
@@ -3150,7 +3125,7 @@
             "default": null,
             "title": "Pk"
           },
-          "on_invalid": {
+          "invalid_value": {
             "anyOf": [
               {
                 "type": "integer"
@@ -3160,9 +3135,9 @@
               }
             ],
             "default": null,
-            "title": "On Invalid"
+            "title": "Invalid Value"
           },
-          "on_unknown": {
+          "unknown_value": {
             "anyOf": [
               {
                 "type": "integer"
@@ -3172,13 +3147,13 @@
               }
             ],
             "default": null,
-            "title": "On Unknown"
+            "title": "Unknown Value"
           },
           "on_duplicate": {
             "anyOf": [
               {
                 "enum": [
-                  "error",
+                  "abort",
                   "warn",
                   "first"
                 ],
@@ -3356,20 +3331,20 @@
             "default": null,
             "title": "Pk"
           },
-          "on_invalid": {
+          "invalid_value": {
             "default": -4,
-            "title": "On Invalid",
+            "title": "Invalid Value",
             "type": "integer"
           },
-          "on_unknown": {
+          "unknown_value": {
             "default": -1,
-            "title": "On Unknown",
+            "title": "Unknown Value",
             "type": "integer"
           },
           "on_duplicate": {
             "default": "warn",
             "enum": [
-              "error",
+              "abort",
               "warn",
               "first"
             ],
@@ -4332,7 +4307,7 @@
             "default": "warn",
             "enum": [
               "warn",
-              "error"
+              "abort"
             ],
             "title": "On Empty",
             "type": "string"
@@ -4807,15 +4782,15 @@
             "title": "Warp Init",
             "type": "boolean"
           },
-          "warp_enforcement": {
+          "on_warp_violation": {
             "default": "warn",
-            "description": "Warp contract enforcement mode. 'enforce' fails the thread on violations; 'warn' logs findings; 'off' skips validation.",
+            "description": "What happens when the output breaks its warp contract. 'abort' stops the thread; 'warn' reports the findings; 'ignore' skips the check.",
             "enum": [
+              "abort",
               "warn",
-              "enforce",
-              "off"
+              "ignore"
             ],
-            "title": "Warp Enforcement",
+            "title": "On Warp Violation",
             "type": "string"
           },
           "schema_drift": {
@@ -5035,34 +5010,51 @@
         "type": "object"
       },
       "ValidationRule": {
-        "description": "A pre-write data quality rule evaluated as a Spark SQL expression.",
+        "description": "A pre-write data quality rule evaluated as a Spark SQL expression.\n\n``on_failure`` decides what happens to the rows that fail; ``severity``\nonly says how the failure is reported.",
         "properties": {
-          "rule": {
-            "description": "Spark SQL boolean expression that must evaluate to true.",
-            "title": "Rule",
-            "type": "string"
-          },
-          "severity": {
-            "default": "error",
-            "description": "Severity level when the rule fails.",
-            "enum": [
-              "info",
-              "warn",
-              "error",
-              "fatal"
-            ],
-            "title": "Severity",
-            "type": "string"
-          },
           "name": {
             "description": "Unique identifier for the validation rule.",
             "title": "Name",
             "type": "string"
+          },
+          "expr": {
+            "description": "Spark SQL boolean expression that must evaluate to true.",
+            "title": "Expr",
+            "type": "string"
+          },
+          "on_failure": {
+            "default": "quarantine",
+            "description": "What happens when rows fail. ``warn`` reports them and loads every row; ``quarantine`` sets the failing rows aside and loads the rest; ``abort`` stops the thread before it writes.",
+            "enum": [
+              "warn",
+              "quarantine",
+              "abort"
+            ],
+            "title": "On Failure",
+            "type": "string"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "info",
+                  "warn",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How bad a failure is, for reporting only. Unset follows ``on_failure``: ``warn`` for warn, else ``error``.",
+            "title": "Severity"
           }
         },
         "required": [
-          "rule",
-          "name"
+          "name",
+          "expr"
         ],
         "title": "ValidationRule",
         "type": "object"
@@ -5288,9 +5280,9 @@
           },
           "on_no_match_source": {
             "default": "ignore",
-            "description": "Action for target rows with no source match in merge mode. 'soft_delete' requires soft_delete_column.",
+            "description": "Action for target rows with no source match in merge mode. 'hard_delete' removes them; 'soft_delete' keeps them and flags them as deleted. 'soft_delete' requires soft_delete_column.",
             "enum": [
-              "delete",
+              "hard_delete",
               "soft_delete",
               "ignore"
             ],
@@ -5607,17 +5599,15 @@
         "description": "Default values inherited by nested configuration blocks.",
         "title": "Defaults"
       },
-      "failure": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/FailureConfig"
-          },
-          {
-            "type": "null"
-          }
+      "on_failure": {
+        "default": "abort_weave",
+        "description": "What this thread's failure does to the rest of its weave. ``abort_weave`` skips every thread that has not run; ``skip_downstream`` skips only the threads that depend on it.",
+        "enum": [
+          "abort_weave",
+          "skip_downstream"
         ],
-        "default": null,
-        "description": "Per-thread failure handling policy."
+        "title": "On Failure",
+        "type": "string"
       },
       "execution": {
         "anyOf": [
@@ -5925,7 +5915,7 @@
         "type": "object"
       },
       "ColumnSet": {
-        "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"pass_through\"`` keeps the column unchanged; ``\"error\"`` aborts.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"error\"`` aborts.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"skip\"`` silently skips the rename step.",
+        "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"keep\"`` keeps the column unchanged; ``\"abort\"`` stops the thread.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"abort\"`` stops the thread.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"ignore\"`` skips the rename step.",
         "properties": {
           "source": {
             "anyOf": [
@@ -5953,33 +5943,33 @@
             "title": "Param"
           },
           "on_unmapped": {
-            "default": "pass_through",
-            "description": "Behaviour when an input column has no mapping entry. ``pass_through`` keeps it unchanged; ``error`` aborts.",
+            "default": "keep",
+            "description": "Behaviour when an input column has no mapping entry. ``keep`` keeps it unchanged; ``abort`` stops the thread.",
             "enum": [
-              "pass_through",
-              "error"
+              "keep",
+              "abort"
             ],
             "title": "On Unmapped",
             "type": "string"
           },
           "on_extra": {
             "default": "ignore",
-            "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``error`` aborts.",
+            "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``abort`` stops the thread.",
             "enum": [
               "ignore",
               "warn",
-              "error"
+              "abort"
             ],
             "title": "On Extra",
             "type": "string"
           },
           "on_failure": {
             "default": "abort",
-            "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``skip`` silently skips the rename step.",
+            "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``ignore`` skips the rename step without reporting it.",
             "enum": [
               "abort",
               "warn",
-              "skip"
+              "ignore"
             ],
             "title": "On Failure",
             "type": "string"
@@ -6265,7 +6255,7 @@
       },
       "ExpressionGate": {
         "additionalProperties": false,
-        "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    sql: The expression.\n    message: Text for the result when the expression is not true.",
+        "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    expr: The expression.\n    message: Text for the result when the expression is not true.",
         "properties": {
           "type": {
             "const": "quality_gate",
@@ -6327,10 +6317,10 @@
             "title": "Check",
             "type": "string"
           },
-          "sql": {
+          "expr": {
             "description": "Spark SQL boolean expression.",
             "minLength": 1,
-            "title": "Sql",
+            "title": "Expr",
             "type": "string"
           },
           "message": {
@@ -6350,7 +6340,7 @@
         "required": [
           "type",
           "check",
-          "sql"
+          "expr"
         ],
         "title": "ExpressionGate",
         "type": "object"
@@ -6592,7 +6582,7 @@
         "type": "object"
       },
       "NamingConfig": {
-        "description": "Configuration for naming normalization.\n\nAttributes:\n    columns: Pattern to apply to column names. None means inherit from parent.\n    tables: Pattern to apply to table names. None means inherit from parent.\n    exclude: Glob patterns or explicit names to exclude from column normalization.\n    on_collision: Behaviour when two columns normalise to the same name.\n        ``\"suffix\"`` appends a numeric suffix to the later column; ``\"error\"``\n        aborts with a validation error.\n    reserved_words: Optional configuration for handling SQL reserved word\n        collisions in column names. None means no reserved word handling.",
+        "description": "Configuration for naming normalization.\n\nAttributes:\n    columns: Pattern to apply to column names. None means inherit from parent.\n    tables: Pattern to apply to table names. None means inherit from parent.\n    exclude: Glob patterns or explicit names to exclude from column normalization.\n    on_collision: Behaviour when two columns normalise to the same name.\n        ``\"suffix\"`` appends a numeric suffix to the later column; ``\"abort\"``\n        stops with a validation error.\n    reserved_words: Optional configuration for handling SQL reserved word\n        collisions in column names. None means no reserved word handling.",
         "properties": {
           "columns": {
             "anyOf": [
@@ -6628,11 +6618,11 @@
             "type": "array"
           },
           "on_collision": {
-            "default": "error",
-            "description": "Behaviour when two columns normalise to the same name. ``suffix`` appends a numeric suffix to the later column; ``error`` aborts with a validation error.",
+            "default": "abort",
+            "description": "Behaviour when two columns normalise to the same name. ``suffix`` appends a numeric suffix to the later column; ``abort`` stops with a validation error.",
             "enum": [
               "suffix",
-              "error"
+              "abort"
             ],
             "title": "On Collision",
             "type": "string"
@@ -6827,19 +6817,19 @@
         "type": "object"
       },
       "ReservedWordConfig": {
-        "description": "Configuration for handling reserved word collisions in column names.\n\nWhen a column or table name matches a reserved word, the engine applies\nthe configured strategy to resolve the collision.\n\nStrategies:\n\n- ``\"quote\"`` \u2014 keep the name as-is; rely on backtick-quoting in SQL.\n- ``\"prefix\"`` \u2014 prepend ``prefix`` to colliding names.\n- ``\"suffix\"`` \u2014 append ``suffix`` to colliding names.\n- ``\"error\"`` \u2014 raise a ``ConfigError`` listing all colliding names.\n- ``\"rename\"`` \u2014 apply explicit ``rename_map``; unmapped collisions\n  fall through to ``fallback`` strategy.\n- ``\"revert\"`` \u2014 discard the rename for collisions, keeping the\n  pre-normalization name.\n- ``\"drop\"`` \u2014 remove colliding columns from the output (columns\n  only; not valid for table names).\n\nThe ``preset`` field selects one or more built-in word lists. When\nomitted, the ANSI SQL list is used as the default. Specifying any\npreset replaces that default \u2014 to include ANSI words alongside other\npresets, list ``\"ansi\"`` explicitly. A single string is accepted as\nshorthand for a one-element list.\n\nThe ``extend`` and ``exclude`` lists compose on top of the resolved\npreset union, adding or removing individual words.\n\nAttributes:\n    strategy: How to handle reserved word collisions.\n    prefix: String prepended to colliding column names when\n        ``strategy=\"prefix\"``.\n    suffix: String appended to colliding column names when\n        ``strategy=\"suffix\"``.\n    rename_map: Explicit mapping of reserved words to replacement\n        names. Required when ``strategy=\"rename\"``.\n    fallback: Fallback strategy for unmapped collisions when\n        ``strategy=\"rename\"``. Cannot be ``\"rename\"``.\n    preset: Built-in word list presets to activate. ``None`` (default)\n        uses the ANSI SQL list. Accepts a single string or a list.\n    extend: Additional words to treat as reserved beyond the preset.\n    exclude: Words to remove from the reserved word check.",
+        "description": "Configuration for handling reserved word collisions in column names.\n\nWhen a column or table name matches a reserved word, the engine applies\nthe configured strategy to resolve the collision.\n\nStrategies:\n\n- ``\"quote\"`` \u2014 keep the name as-is; rely on backtick-quoting in SQL.\n- ``\"prefix\"`` \u2014 prepend ``prefix`` to colliding names.\n- ``\"suffix\"`` \u2014 append ``suffix`` to colliding names.\n- ``\"abort\"`` \u2014 raise a ``ConfigError`` listing all colliding names.\n- ``\"rename\"`` \u2014 apply explicit ``rename_map``; unmapped collisions\n  fall through to ``fallback`` strategy.\n- ``\"revert\"`` \u2014 discard the rename for collisions, keeping the\n  pre-normalization name.\n- ``\"discard\"`` \u2014 leave out colliding columns from the output (columns\n  only; not valid for table names).\n\nThe ``preset`` field selects one or more built-in word lists. When\nomitted, the ANSI SQL list is used as the default. Specifying any\npreset replaces that default \u2014 to include ANSI words alongside other\npresets, list ``\"ansi\"`` explicitly. A single string is accepted as\nshorthand for a one-element list.\n\nThe ``extend`` and ``exclude`` lists compose on top of the resolved\npreset union, adding or removing individual words.\n\nAttributes:\n    strategy: How to handle reserved word collisions.\n    prefix: String prepended to colliding column names when\n        ``strategy=\"prefix\"``.\n    suffix: String appended to colliding column names when\n        ``strategy=\"suffix\"``.\n    rename_map: Explicit mapping of reserved words to replacement\n        names. Required when ``strategy=\"rename\"``.\n    fallback: Fallback strategy for unmapped collisions when\n        ``strategy=\"rename\"``. Cannot be ``\"rename\"``.\n    preset: Built-in word list presets to activate. ``None`` (default)\n        uses the ANSI SQL list. Accepts a single string or a list.\n    extend: Additional words to treat as reserved beyond the preset.\n    exclude: Words to remove from the reserved word check.",
         "properties": {
           "strategy": {
             "default": "quote",
-            "description": "How to handle reserved word collisions. ``quote`` wraps in back-ticks; ``prefix`` prepends ``prefix``; ``suffix`` appends ``suffix``; ``error`` raises a validation error; ``rename`` applies an explicit mapping with fallback; ``revert`` keeps the pre-normalization name; ``drop`` removes colliding columns.",
+            "description": "How to handle reserved word collisions. ``quote`` wraps in back-ticks; ``prefix`` prepends ``prefix``; ``suffix`` appends ``suffix``; ``abort`` stops the thread; ``rename`` applies an explicit mapping with fallback; ``revert`` keeps the pre-normalization name; ``discard`` leaves colliding columns out.",
             "enum": [
               "prefix",
               "quote",
-              "error",
+              "abort",
               "suffix",
               "rename",
               "revert",
-              "drop"
+              "discard"
             ],
             "title": "Strategy",
             "type": "string"
@@ -6878,10 +6868,10 @@
                 "enum": [
                   "prefix",
                   "quote",
-                  "error",
+                  "abort",
                   "suffix",
                   "revert",
-                  "drop"
+                  "discard"
                 ],
                 "type": "string"
               },
@@ -6890,7 +6880,7 @@
               }
             ],
             "default": "quote",
-            "description": "Fallback strategy for unmapped collisions when ``strategy`` is ``rename``. Cannot be ``rename`` (no nesting). ``drop`` is not valid when applied to table names.",
+            "description": "Fallback strategy for unmapped collisions when ``strategy`` is ``rename``. Cannot be ``rename`` (no nesting). ``discard`` is not valid when applied to table names.",
             "title": "Fallback"
           },
           "preset": {
@@ -8248,7 +8238,7 @@
         "type": "object"
       },
       "ColumnSet": {
-        "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"pass_through\"`` keeps the column unchanged; ``\"error\"`` aborts.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"error\"`` aborts.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"skip\"`` silently skips the rename step.",
+        "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"keep\"`` keeps the column unchanged; ``\"abort\"`` stops the thread.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"abort\"`` stops the thread.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"ignore\"`` skips the rename step.",
         "properties": {
           "source": {
             "anyOf": [
@@ -8276,33 +8266,33 @@
             "title": "Param"
           },
           "on_unmapped": {
-            "default": "pass_through",
-            "description": "Behaviour when an input column has no mapping entry. ``pass_through`` keeps it unchanged; ``error`` aborts.",
+            "default": "keep",
+            "description": "Behaviour when an input column has no mapping entry. ``keep`` keeps it unchanged; ``abort`` stops the thread.",
             "enum": [
-              "pass_through",
-              "error"
+              "keep",
+              "abort"
             ],
             "title": "On Unmapped",
             "type": "string"
           },
           "on_extra": {
             "default": "ignore",
-            "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``error`` aborts.",
+            "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``abort`` stops the thread.",
             "enum": [
               "ignore",
               "warn",
-              "error"
+              "abort"
             ],
             "title": "On Extra",
             "type": "string"
           },
           "on_failure": {
             "default": "abort",
-            "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``skip`` silently skips the rename step.",
+            "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``ignore`` skips the rename step without reporting it.",
             "enum": [
               "abort",
               "warn",
-              "skip"
+              "ignore"
             ],
             "title": "On Failure",
             "type": "string"
@@ -8588,7 +8578,7 @@
       },
       "ExpressionGate": {
         "additionalProperties": false,
-        "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    sql: The expression.\n    message: Text for the result when the expression is not true.",
+        "description": "Checks that a Spark SQL boolean expression is true.\n\nAttributes:\n    check: Always ``\"expression\"``.\n    expr: The expression.\n    message: Text for the result when the expression is not true.",
         "properties": {
           "type": {
             "const": "quality_gate",
@@ -8650,10 +8640,10 @@
             "title": "Check",
             "type": "string"
           },
-          "sql": {
+          "expr": {
             "description": "Spark SQL boolean expression.",
             "minLength": 1,
-            "title": "Sql",
+            "title": "Expr",
             "type": "string"
           },
           "message": {
@@ -8673,7 +8663,7 @@
         "required": [
           "type",
           "check",
-          "sql"
+          "expr"
         ],
         "title": "ExpressionGate",
         "type": "object"
@@ -8915,7 +8905,7 @@
         "type": "object"
       },
       "NamingConfig": {
-        "description": "Configuration for naming normalization.\n\nAttributes:\n    columns: Pattern to apply to column names. None means inherit from parent.\n    tables: Pattern to apply to table names. None means inherit from parent.\n    exclude: Glob patterns or explicit names to exclude from column normalization.\n    on_collision: Behaviour when two columns normalise to the same name.\n        ``\"suffix\"`` appends a numeric suffix to the later column; ``\"error\"``\n        aborts with a validation error.\n    reserved_words: Optional configuration for handling SQL reserved word\n        collisions in column names. None means no reserved word handling.",
+        "description": "Configuration for naming normalization.\n\nAttributes:\n    columns: Pattern to apply to column names. None means inherit from parent.\n    tables: Pattern to apply to table names. None means inherit from parent.\n    exclude: Glob patterns or explicit names to exclude from column normalization.\n    on_collision: Behaviour when two columns normalise to the same name.\n        ``\"suffix\"`` appends a numeric suffix to the later column; ``\"abort\"``\n        stops with a validation error.\n    reserved_words: Optional configuration for handling SQL reserved word\n        collisions in column names. None means no reserved word handling.",
         "properties": {
           "columns": {
             "anyOf": [
@@ -8951,11 +8941,11 @@
             "type": "array"
           },
           "on_collision": {
-            "default": "error",
-            "description": "Behaviour when two columns normalise to the same name. ``suffix`` appends a numeric suffix to the later column; ``error`` aborts with a validation error.",
+            "default": "abort",
+            "description": "Behaviour when two columns normalise to the same name. ``suffix`` appends a numeric suffix to the later column; ``abort`` stops with a validation error.",
             "enum": [
               "suffix",
-              "error"
+              "abort"
             ],
             "title": "On Collision",
             "type": "string"
@@ -9150,19 +9140,19 @@
         "type": "object"
       },
       "ReservedWordConfig": {
-        "description": "Configuration for handling reserved word collisions in column names.\n\nWhen a column or table name matches a reserved word, the engine applies\nthe configured strategy to resolve the collision.\n\nStrategies:\n\n- ``\"quote\"`` \u2014 keep the name as-is; rely on backtick-quoting in SQL.\n- ``\"prefix\"`` \u2014 prepend ``prefix`` to colliding names.\n- ``\"suffix\"`` \u2014 append ``suffix`` to colliding names.\n- ``\"error\"`` \u2014 raise a ``ConfigError`` listing all colliding names.\n- ``\"rename\"`` \u2014 apply explicit ``rename_map``; unmapped collisions\n  fall through to ``fallback`` strategy.\n- ``\"revert\"`` \u2014 discard the rename for collisions, keeping the\n  pre-normalization name.\n- ``\"drop\"`` \u2014 remove colliding columns from the output (columns\n  only; not valid for table names).\n\nThe ``preset`` field selects one or more built-in word lists. When\nomitted, the ANSI SQL list is used as the default. Specifying any\npreset replaces that default \u2014 to include ANSI words alongside other\npresets, list ``\"ansi\"`` explicitly. A single string is accepted as\nshorthand for a one-element list.\n\nThe ``extend`` and ``exclude`` lists compose on top of the resolved\npreset union, adding or removing individual words.\n\nAttributes:\n    strategy: How to handle reserved word collisions.\n    prefix: String prepended to colliding column names when\n        ``strategy=\"prefix\"``.\n    suffix: String appended to colliding column names when\n        ``strategy=\"suffix\"``.\n    rename_map: Explicit mapping of reserved words to replacement\n        names. Required when ``strategy=\"rename\"``.\n    fallback: Fallback strategy for unmapped collisions when\n        ``strategy=\"rename\"``. Cannot be ``\"rename\"``.\n    preset: Built-in word list presets to activate. ``None`` (default)\n        uses the ANSI SQL list. Accepts a single string or a list.\n    extend: Additional words to treat as reserved beyond the preset.\n    exclude: Words to remove from the reserved word check.",
+        "description": "Configuration for handling reserved word collisions in column names.\n\nWhen a column or table name matches a reserved word, the engine applies\nthe configured strategy to resolve the collision.\n\nStrategies:\n\n- ``\"quote\"`` \u2014 keep the name as-is; rely on backtick-quoting in SQL.\n- ``\"prefix\"`` \u2014 prepend ``prefix`` to colliding names.\n- ``\"suffix\"`` \u2014 append ``suffix`` to colliding names.\n- ``\"abort\"`` \u2014 raise a ``ConfigError`` listing all colliding names.\n- ``\"rename\"`` \u2014 apply explicit ``rename_map``; unmapped collisions\n  fall through to ``fallback`` strategy.\n- ``\"revert\"`` \u2014 discard the rename for collisions, keeping the\n  pre-normalization name.\n- ``\"discard\"`` \u2014 leave out colliding columns from the output (columns\n  only; not valid for table names).\n\nThe ``preset`` field selects one or more built-in word lists. When\nomitted, the ANSI SQL list is used as the default. Specifying any\npreset replaces that default \u2014 to include ANSI words alongside other\npresets, list ``\"ansi\"`` explicitly. A single string is accepted as\nshorthand for a one-element list.\n\nThe ``extend`` and ``exclude`` lists compose on top of the resolved\npreset union, adding or removing individual words.\n\nAttributes:\n    strategy: How to handle reserved word collisions.\n    prefix: String prepended to colliding column names when\n        ``strategy=\"prefix\"``.\n    suffix: String appended to colliding column names when\n        ``strategy=\"suffix\"``.\n    rename_map: Explicit mapping of reserved words to replacement\n        names. Required when ``strategy=\"rename\"``.\n    fallback: Fallback strategy for unmapped collisions when\n        ``strategy=\"rename\"``. Cannot be ``\"rename\"``.\n    preset: Built-in word list presets to activate. ``None`` (default)\n        uses the ANSI SQL list. Accepts a single string or a list.\n    extend: Additional words to treat as reserved beyond the preset.\n    exclude: Words to remove from the reserved word check.",
         "properties": {
           "strategy": {
             "default": "quote",
-            "description": "How to handle reserved word collisions. ``quote`` wraps in back-ticks; ``prefix`` prepends ``prefix``; ``suffix`` appends ``suffix``; ``error`` raises a validation error; ``rename`` applies an explicit mapping with fallback; ``revert`` keeps the pre-normalization name; ``drop`` removes colliding columns.",
+            "description": "How to handle reserved word collisions. ``quote`` wraps in back-ticks; ``prefix`` prepends ``prefix``; ``suffix`` appends ``suffix``; ``abort`` stops the thread; ``rename`` applies an explicit mapping with fallback; ``revert`` keeps the pre-normalization name; ``discard`` leaves colliding columns out.",
             "enum": [
               "prefix",
               "quote",
-              "error",
+              "abort",
               "suffix",
               "rename",
               "revert",
-              "drop"
+              "discard"
             ],
             "title": "Strategy",
             "type": "string"
@@ -9201,10 +9191,10 @@
                 "enum": [
                   "prefix",
                   "quote",
-                  "error",
+                  "abort",
                   "suffix",
                   "revert",
-                  "drop"
+                  "discard"
                 ],
                 "type": "string"
               },
@@ -9213,7 +9203,7 @@
               }
             ],
             "default": "quote",
-            "description": "Fallback strategy for unmapped collisions when ``strategy`` is ``rename``. Cannot be ``rename`` (no nesting). ``drop`` is not valid when applied to table names.",
+            "description": "Fallback strategy for unmapped collisions when ``strategy`` is ``rename``. Cannot be ``rename`` (no nesting). ``discard`` is not valid when applied to table names.",
             "title": "Fallback"
           },
           "preset": {
@@ -10694,7 +10684,7 @@
         "type": "object"
       },
       "ColumnSet": {
-        "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"pass_through\"`` keeps the column unchanged; ``\"error\"`` aborts.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"error\"`` aborts.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"skip\"`` silently skips the rename step.",
+        "description": "A named column set that defines an external column mapping.\n\nColumn sets describe where to find a mapping of incoming column names to\noutgoing column names.  The mapping data can come from a Delta table, a\nYAML file, or a runtime notebook parameter.  Exactly one of ``source`` or\n``param`` must be provided.\n\nAttributes:\n    source: Source definition pointing to the mapping data.\n    param: Name of a runtime notebook parameter that supplies the mapping\n        at execution time.\n    on_unmapped: Behaviour when an input column has no mapping entry.\n        ``\"keep\"`` keeps the column unchanged; ``\"abort\"`` stops the thread.\n    on_extra: Behaviour when the mapping contains entries for columns not\n        present in the input. ``\"ignore\"`` silently skips; ``\"warn\"`` logs\n        a warning; ``\"abort\"`` stops the thread.\n    on_failure: Behaviour when the column set cannot be resolved (e.g.\n        source unavailable). ``\"abort\"`` raises; ``\"warn\"`` logs and\n        continues; ``\"ignore\"`` skips the rename step.",
         "properties": {
           "source": {
             "anyOf": [
@@ -10722,33 +10712,33 @@
             "title": "Param"
           },
           "on_unmapped": {
-            "default": "pass_through",
-            "description": "Behaviour when an input column has no mapping entry. ``pass_through`` keeps it unchanged; ``error`` aborts.",
+            "default": "keep",
+            "description": "Behaviour when an input column has no mapping entry. ``keep`` keeps it unchanged; ``abort`` stops the thread.",
             "enum": [
-              "pass_through",
-              "error"
+              "keep",
+              "abort"
             ],
             "title": "On Unmapped",
             "type": "string"
           },
           "on_extra": {
             "default": "ignore",
-            "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``error`` aborts.",
+            "description": "Behaviour when the mapping contains entries for columns not present in the input. ``ignore`` skips silently; ``warn`` logs a warning; ``abort`` stops the thread.",
             "enum": [
               "ignore",
               "warn",
-              "error"
+              "abort"
             ],
             "title": "On Extra",
             "type": "string"
           },
           "on_failure": {
             "default": "abort",
-            "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``skip`` silently skips the rename step.",
+            "description": "Behaviour when the column set cannot be resolved (e.g. source unavailable). ``abort`` raises; ``warn`` logs and continues; ``ignore`` skips the rename step without reporting it.",
             "enum": [
               "abort",
               "warn",
-              "skip"
+              "ignore"
             ],
             "title": "On Failure",
             "type": "string"

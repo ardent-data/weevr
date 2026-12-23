@@ -54,7 +54,7 @@ def _make_thread(
         "target": target,
     }
     if on_failure is not None:
-        data["failure"] = {"on_failure": on_failure}
+        data["on_failure"] = on_failure
     if cache is not None:
         data["cache"] = cache
     return Thread.model_validate(data)
@@ -202,27 +202,6 @@ class TestWeaveRunnerFailureHandling:
         assert "C" in succeeded
 
     @patch("weevr.engine.runner.execute_thread")
-    def test_continue_same_as_skip_downstream(self, mock_exec):
-        """on_failure=continue: dependents skipped, independents continue."""
-
-        def side_effect(spark, thread, **kwargs):
-            if thread.name == "A":
-                raise ExecutionError("A failed", thread_name="A")
-            return _make_result(thread.name)
-
-        mock_exec.side_effect = side_effect
-        threads = {
-            "A": _make_thread("A", target_alias="out_a", on_failure="continue"),
-            "B": _make_thread("B", source_aliases=["out_a"]),
-            "C": _make_thread("C"),
-        }
-        result = _run_weave(threads)
-        assert result.status == "partial"
-        assert "B" in result.threads_skipped
-        succeeded = [r.thread_name for r in result.thread_results if r.status == "success"]
-        assert "C" in succeeded
-
-    @patch("weevr.engine.runner.execute_thread")
     def test_all_threads_succeed_status_success(self, mock_exec):
         """All threads succeed → status='success'."""
         mock_exec.side_effect = lambda spark, thread, **kwargs: _make_result(thread.name)
@@ -279,7 +258,7 @@ class TestWeaveRunnerFailureHandling:
         mock_exec.side_effect = side_effect
         threads = {
             "A": _make_thread("A"),
-            "B": _make_thread("B", on_failure="continue"),
+            "B": _make_thread("B", on_failure="skip_downstream"),
         }
         result = _run_weave(threads)
         assert result.status == "partial"
@@ -303,7 +282,7 @@ class TestWeaveRunnerFailureHandling:
 
     @patch("weevr.engine.runner.execute_thread")
     def test_default_on_failure_is_abort_weave(self, mock_exec):
-        """Thread with no failure config defaults to abort_weave behaviour.
+        """Thread with no on_failure defaults to abort_weave behaviour.
 
         A is alone at level 0; B and C are at level 1 (both depend on A).
         """
@@ -450,7 +429,7 @@ class TestLoomRunner:
         threads = {
             "w1": {
                 "t_ok": _make_thread("t_ok"),
-                "t_fail": _make_thread("t_fail", on_failure="continue"),
+                "t_fail": _make_thread("t_fail", on_failure="skip_downstream"),
             },
         }
         result = execute_loom(_MOCK_SPARK, loom, weaves, threads)

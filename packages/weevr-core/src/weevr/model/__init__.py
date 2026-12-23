@@ -10,7 +10,6 @@ from weevr.model.column_set import (
 from weevr.model.connection import OneLakeConnection
 from weevr.model.execution import ExecutionConfig, LogLevel
 from weevr.model.export import Export
-from weevr.model.failure import FailureConfig
 from weevr.model.hooks import (
     ExpressionGate,
     HookStep,
@@ -84,8 +83,6 @@ __all__ = [
     "Loom",
     "Project",
     "RunStore",
-    # Failure handling
-    "FailureConfig",
     # Weave thread entry
     "ThreadEntry",
     "ConditionSpec",

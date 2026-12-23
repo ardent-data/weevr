@@ -111,7 +111,7 @@ class TestExpressionAssertion:
         assertions = [
             Assertion(
                 type="expression",
-                expression=SparkExpr("COUNT(*) > 0"),
+                expr=SparkExpr("COUNT(*) > 0"),
             ),
         ]
         results = evaluate_assertions(spark, assertions, target_df).results
@@ -121,7 +121,7 @@ class TestExpressionAssertion:
         assertions = [
             Assertion(
                 type="expression",
-                expression=SparkExpr("COUNT(*) > 100"),
+                expr=SparkExpr("COUNT(*) > 100"),
             ),
         ]
         results = evaluate_assertions(spark, assertions, target_df).results
@@ -146,7 +146,7 @@ class TestEvaluationError:
         assertions = [
             Assertion(
                 type="expression",
-                expression=SparkExpr("INVALID_SQL_HERE !!!"),
+                expr=SparkExpr("INVALID_SQL_HERE !!!"),
             ),
             Assertion(type="row_count", min=1),
         ]
@@ -295,7 +295,7 @@ class TestScanHygiene:
             Assertion(type="row_count", min=1),
             Assertion(type="column_not_null", columns=["id", "amount"]),
             Assertion(type="unique", columns=["id"]),
-            Assertion(type="expression", expression=SparkExpr("count(*) >= 1")),
+            Assertion(type="expression", expr=SparkExpr("count(*) >= 1")),
         ]
         results = evaluate_assertions(spark, assertions, target_df).results
         assert [r.status for r in results] == ["passed"] * 4

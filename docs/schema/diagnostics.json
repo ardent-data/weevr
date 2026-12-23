@@ -678,7 +678,7 @@
       "severity": "error",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A thread sets write.on_no_match_source to delete or soft_delete but does not load in full, so each run would remove every target row outside its batch.",
+      "summary": "A thread sets write.on_no_match_source to hard_delete or soft_delete but does not load in full, so each run would remove every target row outside its batch.",
       "docs_anchor": "c488"
     },
     {
@@ -982,6 +982,16 @@
       "docs_anchor": "e125"
     },
     {
+      "code": "E126",
+      "name": "unmapped-values",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.",
+      "docs_anchor": "e126"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",
@@ -1118,7 +1128,7 @@
       "severity": "error",
       "stability": "stable",
       "removed_in": null,
-      "summary": "An error or fatal validation rule cannot be evaluated by Spark.",
+      "summary": "A validation rule that quarantines or aborts cannot be evaluated by Spark.",
       "docs_anchor": "q201"
     },
     {
@@ -1128,7 +1138,7 @@
       "severity": "warning",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A warn or info validation rule cannot be evaluated by Spark, so it was not applied.",
+      "summary": "A validation rule with `on_failure: warn` cannot be evaluated by Spark, so it was not applied.",
       "docs_anchor": "q202"
     },
     {

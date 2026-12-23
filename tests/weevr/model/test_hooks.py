@@ -71,11 +71,11 @@ class TestQualityGates:
         step = ExpressionGate(
             type="quality_gate",
             check="expression",
-            sql="COUNT(*) > 0",
+            expr="COUNT(*) > 0",
             message="Table must not be empty",
         )
         assert step.check == "expression"
-        assert step.sql == "COUNT(*) > 0"
+        assert step.expr == "COUNT(*) > 0"
         assert step.message == "Table must not be empty"
 
     def test_on_failure_default_is_none(self):

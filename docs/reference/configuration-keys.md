@@ -78,12 +78,9 @@ behavior: Behavior {
   ValidationRule: ValidationRule {
     shape: class
     name: str
-    rule: expr
-    severity: str
-  }
-  FailureConfig: FailureConfig {
-    shape: class
+    expr: SparkExpr
     on_failure: str
+    severity: str
   }
   Export: Export {
     shape: class
@@ -98,11 +95,44 @@ data_flow.Thread -> behavior.WriteConfig: "0..1" {style.stroke: "#388E3C"}
 data_flow.Thread -> behavior.LoadConfig: "0..1" {style.stroke: "#388E3C"}
 data_flow.Thread -> behavior.KeyConfig: "0..1" {style.stroke: "#388E3C"}
 data_flow.Thread -> behavior.ValidationRule: "0..*" {style.stroke: "#388E3C"}
-data_flow.Thread -> behavior.FailureConfig: "0..1" {style.stroke: "#388E3C"}
 data_flow.Thread -> behavior.Export: "0..*" {style.stroke: "#388E3C"}
 ```
 
 ---
+
+## Option words
+
+Options that say what weevr does use one set of words, and each word means the
+same thing everywhere:
+
+| Word | Meaning |
+|------|---------|
+| `abort` | Stop now. The thread, weave or loom that declares the setting is reported as failed |
+| `warn` | Report it and carry on |
+| `ignore` | Carry on without reporting it |
+| `keep` | Leave the value or column as it is |
+| `set_null` | Replace the value with null |
+| `quarantine` | Set the row aside and load the rest |
+| `discard` | Leave a column out of what is loaded into the target |
+| `hard_delete` | Remove a row that is already in the target |
+| `soft_delete` | Keep a row that is already in the target and flag it as deleted |
+| `abort_weave`, `skip_downstream` | What a failed thread does to the rest of its weave |
+
+- **`on_<event>: <action>`** reads "when this happens, do that":
+  `on_duplicate: warn`.
+- **An option names what it acts on only when the setting doesn't.**
+  `set_null` says what is set; `on_no_match_source: hard_delete` is already about
+  rows.
+- **`severity`** (`info`, `warn` or `error`) says how bad something is in reports.
+  It never decides what happens.
+- `drop` removes a column inside `steps:`. It never touches a target table.
+- `expr` is always a Spark SQL expression, and `sql` a full statement.
+
+Some settings also have words of their own, such as `version` and `overwrite` for a
+dimension's `on_change`. `on_drift` still has its own words too.
+
+Names from 1.x are in the
+[migration rules](migration-rules.md#14-rename-options-and-keys).
 
 ## Project
 
@@ -163,7 +193,7 @@ The top-level configuration unit for a single data pipeline.
 | `params` | `dict[str, ParamSpec]` | `None` | Parameter declarations |
 | `strict_params` | `bool` | `None` | Make `P120` and `P113` errors for references in this config and below (nearest setting wins, unset inherits). `P121` follows only the loaded config's setting. See [Params](../guides/params.md#strict-params). |
 | `defaults` | `dict[str, Any]` | `None` | Inherited defaults |
-| `failure` | `FailureConfig` | `None` | Failure handling policy |
+| `on_failure` | `"abort_weave" \| "skip_downstream"` | `"abort_weave"` | What this thread's failure does to the rest of its weave |
 | `execution` | `ExecutionConfig` | `None` | Declared but not applied at thread scope (warned) |
 | `telemetry` | `TelemetryConfig` | `None` | Telemetry settings, applied when the thread is the config you run. Inside a weave, its sinks are not added and they and its other keys warn `C494` |
 | `cache` | `bool` | `None` | Cache DataFrame before writing |
@@ -295,7 +325,7 @@ Write destination with column mapping and partitioning.
 | `warp` | `str \| false \| null` | `null` | Warp reference, opt-out, or auto-discover |
 | `warp_mode` | `"auto" \| null` | `null` | Auto-generate warp after write |
 | `warp_init` | `bool` | `false` | Pre-initialize table from warp |
-| `warp_enforcement` | `"warn" \| "enforce" \| "off"` | `"warn"` | Warp contract enforcement mode |
+| `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | `"warn"` | What happens when the output breaks its warp |
 | `schema_drift` | `"lenient" \| "strict" \| "adaptive"` | `"lenient"` | Schema drift handling mode |
 | `on_drift` | `"error" \| "warn" \| "ignore"` | `"warn"` | Severity for strict drift mode |
 | `dimension` | `DimensionConfig` | `None` | SCD Type 2 behavior. Mutually exclusive with `fact`. See [thread schema: target.dimension](yaml-schema/thread.md#targetdimension-dimensionconfig). |
@@ -306,10 +336,10 @@ Write destination with column mapping and partitioning.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `expr` | `SparkExpr` | `None` | Expression for column value (mutually exclusive with `drop`) |
+| `expr` | `SparkExpr` | `None` | Expression for column value (mutually exclusive with `discard`) |
 | `type` | `str` | `None` | Target data type for casting |
 | `default` | `Any` | `None` | Default when source is null |
-| `drop` | `bool` | `False` | Drop column from output (mutually exclusive with `expr`) |
+| `discard` | `bool` | `False` | Leave this column out of the load (mutually exclusive with `expr`) |
 
 ---
 
@@ -323,7 +353,7 @@ Write mode and merge behavior for the target.
 | `match_keys` | `list[str]` | `None` | Merge match keys (required for `merge` mode); a batch that repeats a key fails before the write |
 | `on_match` | `"update" \| "ignore"` | `"update"` | Action when source row matches target |
 | `on_no_match_target` | `"insert" \| "ignore"` | `"insert"` | Action for new source rows |
-| `on_no_match_source` | `"delete" \| "soft_delete" \| "ignore"` | `"ignore"` | Action for missing source rows. `delete` and `soft_delete` need `load.mode: full` |
+| `on_no_match_source` | `"hard_delete" \| "soft_delete" \| "ignore"` | `"ignore"` | Action for missing source rows. `hard_delete` and `soft_delete` need `load.mode: full` |
 | `soft_delete_column` | `str` | `None` | Column for soft delete flag (required for `soft_delete`) |
 | `soft_delete_value` | `bool` | `True` | Value written to the soft delete column when a row is soft-deleted |
 | `soft_delete_active_value` | `bool` | `None` | Value written to the soft delete column for active (non-deleted) rows |
@@ -436,8 +466,9 @@ Pre-write data quality rules.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `name` | `str` | *required* | Rule name |
-| `rule` | `SparkExpr` | *required* | Spark SQL boolean expression |
-| `severity` | `"info" \| "warn" \| "error" \| "fatal"` | `"error"` | Failure severity |
+| `expr` | `SparkExpr` | *required* | Spark SQL boolean expression |
+| `on_failure` | `"warn" \| "quarantine" \| "abort"` | `"quarantine"` | What happens when rows fail |
+| `severity` | `"info" \| "warn" \| "error"` | follows `on_failure` | How a failure is reported: `warn` for warn, else `error` when unset |
 
 ---
 
@@ -448,12 +479,12 @@ Post-execution assertions on the target dataset.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | `"row_count" \| "column_not_null" \| "unique" \| "expression" \| "fk_sentinel_rate"` | *required* | Assertion type |
-| `severity` | `"info" \| "warn" \| "error" \| "fatal"` | `"warn"` | Failure severity |
+| `severity` | `"info" \| "warn" \| "error"` | `"warn"` | How a failure is reported; an assertion never stops its thread |
 | `columns` | `list[str]` | `None` | Columns for `column_not_null`, `unique`, and `fk_sentinel_rate` |
 | `column` | `str` | `None` | Single FK column for `fk_sentinel_rate` (mutually exclusive with `columns`) |
 | `min` | `int` | `None` | Minimum for `row_count` |
 | `max` | `int` | `None` | Maximum for `row_count` |
-| `expression` | `SparkExpr` | `None` | Expression for `expression` type |
+| `expr` | `SparkExpr` | `None` | Expression for `expression` type |
 | `sentinel` | `int \| str` | `None` | Single sentinel value for `fk_sentinel_rate` (mutually exclusive with `sentinels`) |
 | `sentinels` | `dict[str, SentinelGroup]` | `None` | Named sentinel groups for `fk_sentinel_rate` (mutually exclusive with `sentinel`) |
 | `max_rate` | `float` | `None` | Maximum acceptable sentinel rate (0.0-1.0) for `fk_sentinel_rate` |
@@ -524,16 +555,6 @@ rejected; a missing `type` fails with `C101`, an unknown one with
 
 ---
 
-## FailureConfig
-
-Per-thread failure handling policy.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `on_failure` | `"abort_weave" \| "skip_downstream" \| "continue"` | `"abort_weave"` | Failure policy |
-
----
-
 ## ParamSpec
 
 Typed parameter declaration. How values bind and how each `type` coerces
@@ -559,7 +580,7 @@ loom/weave/thread/target.
 | `columns` | `NamingPattern` | `None` | Column naming pattern |
 | `tables` | `NamingPattern` | `None` | Table naming pattern |
 | `exclude` | `list[str]` | `[]` | Names or patterns excluded from normalization |
-| `on_collision` | `Literal["suffix", "error"]` | `"error"` | Duplicate name handling for the final column names, after normalization and reserved word protection. `"suffix"` keeps the first column in source order and gives later ones the lowest free `_2`, `_3`, ... |
+| `on_collision` | `Literal["suffix", "abort"]` | `"abort"` | Duplicate name handling for the final column names, after normalization and reserved word protection. `"suffix"` keeps the first column in source order and gives later ones the lowest free `_2`, `_3`, ... |
 | `reserved_words` | `ReservedWordConfig` | `None` | Reserved word protection config |
 
 Supported `NamingPattern` values: `snake_case`, `camelCase`,
@@ -586,12 +607,12 @@ Supported `NamingPattern` values: `snake_case`, `camelCase`,
 | `quote` | Keep name as-is; Spark backtick-quotes in SQL |
 | `prefix` | Prepend `prefix` to colliding names |
 | `suffix` | Append `suffix` to colliding names |
-| `error` | Raise `ConfigError` listing all collisions |
+| `abort` | Stop the thread with a `ConfigError` listing all collisions |
 | `rename` | Apply `rename_map`; unmapped use `fallback` |
 | `revert` | Discard the rename, keep pre-normalization name |
-| `drop` | Remove colliding columns (not valid for tables) |
+| `discard` | Leave out colliding columns (not valid for tables) |
 
-The `drop` strategy is not valid for table names — neither as a
+The `discard` strategy is not valid for table names — neither as a
 direct `strategy` nor as a `fallback`. Both raise `ConfigError`
 at runtime in `normalize_table_name`.
 
@@ -631,15 +652,15 @@ reserved_words:
   rename_map:
     order: order_name
     select: select_col
-  fallback: error      # unmapped collisions fail
+  fallback: abort      # unmapped collisions stop the thread
 
 # Revert — keep original name on collision:
 reserved_words:
   strategy: revert
 
-# Drop — remove colliding columns:
+# Discard — leave out colliding columns:
 reserved_words:
-  strategy: drop
+  strategy: discard
 
 # Power BI convenience alias (= dax + m):
 reserved_words:
@@ -767,9 +788,9 @@ Named column mapping sourced from Delta, YAML, or runtime parameters.
 |-------|------|---------|-------------|
 | `source` | `ColumnSetSource` | `None` | External source definition |
 | `param` | `str` | `None` | Runtime parameter name (mutually exclusive with `source`) |
-| `on_unmapped` | `Literal["pass_through", "error"]` | `"pass_through"` | Behavior for unmapped DataFrame columns |
-| `on_extra` | `Literal["ignore", "warn", "error"]` | `"ignore"` | Behavior for extra mapping keys |
-| `on_failure` | `Literal["abort", "warn", "skip"]` | `"abort"` | Behavior on source read failure |
+| `on_unmapped` | `Literal["keep", "abort"]` | `"keep"` | Behavior for unmapped DataFrame columns |
+| `on_extra` | `Literal["ignore", "warn", "abort"]` | `"ignore"` | Behavior for extra mapping keys |
+| `on_failure` | `Literal["abort", "warn", "ignore"]` | `"abort"` | Behavior on source read failure |
 
 ### ColumnSetSource
 
@@ -842,7 +863,7 @@ Each check adds its own fields, and rejects those of the others:
 | `row_count` | `RowCountGate` | `target` | `str` | *required* |
 | | | `min_count` | `int` | `None` |
 | | | `max_count` | `int` | `None` |
-| `expression` | `ExpressionGate` | `sql` | `str` | *required* |
+| `expression` | `ExpressionGate` | `expr` | `SparkExpr` | *required* |
 | | | `message` | `str` | `None` |
 
 `row_count_delta` and `row_count` need at least one of their optional bounds.

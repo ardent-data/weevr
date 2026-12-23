@@ -68,6 +68,7 @@ from weevr.operations.pipeline._observations import (
     read_observation,
     timeout_diagnostic,
 )
+from weevr.operations.pipeline.value_mapping import unmapped_value_warnings
 from weevr.operations.quarantine import write_quarantine
 from weevr.operations.readers import (
     apply_source_dedup,
@@ -315,7 +316,7 @@ def execute_thread(
 
     Raises:
         ExecutionError: If any step fails, with ``thread_name`` set on the error.
-        DataValidationError: If a fatal-severity validation rule fails.
+        DataValidationError: If a validation rule with ``on_failure: abort`` fails.
         ExportError: If an export with ``on_failure: abort`` fails.
     """
     registry = registry if registry is not None else ConnectionRegistry(thread.connections)
@@ -633,7 +634,7 @@ def execute_thread(
                 assertion_results = assertions.results
                 if collector is not None:
                     for declared, result in zip(thread.assertions, assertion_results, strict=True):
-                        expression = str(declared.expression) if declared.expression else None
+                        expression = str(declared.expr) if declared.expr else None
                         collector.record_check(
                             thread_span_id, CheckResult.from_assertion(result, expression)
                         )
@@ -688,6 +689,9 @@ def execute_thread(
             )
             if harvest_timeout is not None:
                 thread_diagnostics.append(harvest_timeout)
+            thread_diagnostics.extend(
+                _for_thread(thread, node_path, unmapped_value_warnings(steps, node_path))
+            )
             drift_report = written.drift_report
             key_strategies, hash_encoding = _key_telemetry(thread)
             telemetry = _build_telemetry(
@@ -716,7 +720,7 @@ def execute_thread(
                 warp_source="explicit"
                 if isinstance(thread.target.warp, str)
                 else ("auto" if resolved_warp is not None else None),
-                warp_enforcement_mode=thread.target.warp_enforcement if resolved_warp else None,
+                warp_enforcement_mode=thread.target.on_warp_violation if resolved_warp else None,
                 drift_detected=drift_report.has_drift if drift_report else False,
                 drift_columns=drift_report.extra_columns if drift_report else None,
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
@@ -1457,7 +1461,7 @@ def _validate_and_key(
     under ``parent_span_id``.
 
     Raises:
-        DataValidationError: If a fatal-severity rule fails (before any write).
+        DataValidationError: If a rule with ``on_failure: abort`` fails (before any write).
         ExecutionError: If a fact target's schema is invalid.
     """
     validation_results: list[Any] = []
@@ -1480,16 +1484,16 @@ def _validate_and_key(
                 _record_rules(collector, parent_span_id, exc.results, exc.diagnostics)
                 raise
             validation_results = outcome.validation_results
-            # Before a fatal rule stops the thread, so its result and its siblings' are kept.
+            # Before an aborting rule stops the thread, so its result and its siblings' are kept.
             _record_rules(collector, parent_span_id, validation_results, outcome.diagnostics)
             # Q202 on the thread's node, prefixed so the message names the thread.
             unapplied = _for_thread(
                 thread, thread.qualified_key or thread.name, outcome.diagnostics
             )
 
-            if outcome.has_fatal:
+            if outcome.must_abort:
                 raise DataValidationError(
-                    f"Fatal validation failure in thread '{thread.name}'",
+                    f"A validation rule with on_failure: abort failed in thread '{thread.name}'",
                 )
 
             # Write quarantine rows if present. The union computes once:
@@ -2414,7 +2418,7 @@ def _apply_warp_and_drift(
         warp_findings = enforce_warp(
             df,
             resolved_warp,
-            thread.target.warp_enforcement,
+            thread.target.on_warp_violation,
             engine_columns=all_engine,
             warp_only_columns=warp_only_names,
         )

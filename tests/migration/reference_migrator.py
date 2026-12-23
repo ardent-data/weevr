@@ -13,8 +13,8 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -278,6 +278,369 @@ class Rewrite:
     dotted: bool
 
 
+# ---------------------------------------------------------------------------
+# Rule 14: the option and key vocabulary
+# ---------------------------------------------------------------------------
+
+ANY = "*"
+"""A path segment matching any one mapping key or list index."""
+
+
+@dataclass(frozen=True)
+class Rename:
+    """One row of the page's rename table.
+
+    Attributes:
+        path: Where the setting sits in a config scope; ``*`` matches any one
+            key or list index.
+        key: Its new key; ``None`` keeps the old one.
+        values: Its option values that changed, old to new.
+        review: Values whose meaning a reader should check, among ``values``.
+        kept: Values that stay, stated because the key they belong to changes.
+    """
+
+    path: tuple[str, ...]
+    key: str | None = None
+    values: Mapping[str, str] = field(default_factory=dict)
+    review: frozenset[str] = frozenset()
+    kept: tuple[str, ...] = ()
+
+
+_STOP = {"error": "abort"}
+_NAMING = (
+    Rename(("on_collision",), values=_STOP),
+    Rename(("reserved_words", "strategy"), values={**_STOP, "drop": "discard"}),
+    Rename(("reserved_words", "fallback"), values={**_STOP, "drop": "discard"}),
+)
+_RESOLVE = (
+    Rename(("on_invalid",), key="invalid_value"),
+    Rename(("on_unknown",), key="unknown_value"),
+    Rename(("on_duplicate",), values=_STOP),
+)
+_STEPS = (
+    Rename(
+        ("map", "unmapped"),
+        key="on_unmapped",
+        values={"null": "set_null", "validate": "warn"},
+        kept=("keep",),
+    ),
+    Rename(("map", "on_null"), key="null_value"),
+    Rename(("map", "target"), key="output_column"),
+    Rename(("concat", "target"), key="output_column"),
+    Rename(("format", ANY, "on_short"), values={"null": "set_null"}),
+    Rename(("format", "columns", ANY, "on_short"), values={"null": "set_null"}),
+    Rename(("string_ops", "on_empty"), values=_STOP),
+    Rename(("date_ops", "on_empty"), values=_STOP),
+    *(replace(r, path=("resolve", *r.path)) for r in _RESOLVE),
+    *(replace(r, path=("resolve", "batch", ANY, *r.path)) for r in _RESOLVE),
+)
+
+RENAMES: tuple[Rename, ...] = (
+    Rename(("validations", ANY, "rule"), key="expr"),
+    Rename(("assertions", ANY, "expression"), key="expr"),
+    Rename(
+        ("assertions", ANY, "severity"),
+        values={"fatal": "error"},
+        review=frozenset({"fatal"}),
+    ),
+    Rename(("column_sets", ANY, "on_unmapped"), values={**_STOP, "pass_through": "keep"}),
+    Rename(("column_sets", ANY, "on_extra"), values=_STOP),
+    Rename(("column_sets", ANY, "on_failure"), values={"skip": "ignore"}),
+    *(replace(r, path=("naming", *r.path)) for r in _NAMING),
+    *(replace(r, path=("target", "naming", *r.path)) for r in _NAMING),
+    *(replace(r, path=("steps", ANY, *r.path)) for r in _STEPS),
+    *(replace(r, path=("with", ANY, "steps", ANY, *r.path)) for r in _STEPS),
+    Rename(("write", "on_no_match_source"), values={"delete": "hard_delete"}),
+    Rename(("target", "columns", ANY, "drop"), key="discard"),
+    Rename(
+        ("target", "warp_enforcement"),
+        key="on_warp_violation",
+        values={"enforce": "abort", "off": "ignore"},
+        kept=("warn",),
+    ),
+)
+"""The renames that change one key or one value, by where they sit in a scope.
+
+A scope is a document root, a ``defaults:`` block, or an inline thread or weave.
+The four settings that change shape are handled by :func:`_reshape`.
+"""
+
+_RULE_ACTIONS = {
+    "info": {"on_failure": "warn", "severity": "info"},
+    "warn": {"on_failure": "warn"},
+    "error": {"on_failure": "quarantine"},
+    "fatal": {"on_failure": "abort"},
+}
+"""A v1 validation rule's ``severity``, and what says the same in v2."""
+
+_NESTED_SCOPES = (("defaults",), ("threads", ANY), ("weaves", ANY))
+_REVIEWED_POLICY = "continue"
+
+
+@dataclass(frozen=True)
+class Review:
+    """A setting rule 14 changed that never did what its name says.
+
+    Attributes:
+        file: The document's path relative to the project root.
+        setting: The setting's path in the document.
+        old: Its v1 value.
+        new: Its v2 value.
+    """
+
+    file: str
+    setting: str
+    old: str
+    new: str
+
+
+@dataclass(frozen=True)
+class Parameterized:
+    """A setting whose words changed and whose value is a reference: check what supplies it.
+
+    The migration reads no param values. Whatever supplies this one (a param's
+    default, a params file, a pin, a runtime param) may still hold a v1 word.
+
+    Attributes:
+        file: The document's path relative to the project root.
+        setting: The setting's path in the document.
+        value: Its value, with references already rewritten.
+        migrated: Whether the document was migrated. A validation rule's
+            ``severity`` always leaves it as v1: it has no v2 form until its
+            value is known.
+    """
+
+    file: str
+    setting: str
+    value: str
+    migrated: bool = True
+
+
+@dataclass
+class _Found:
+    """What rule 14 came across that a reader should look at."""
+
+    reviews: list[Review] = field(default_factory=list)
+    parameterized: list[Parameterized] = field(default_factory=list)
+
+
+def _is_reference(value: Any) -> bool:
+    return isinstance(value, str) and "${" in value
+
+
+def _matches(path: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    return len(path) == len(pattern) and all(
+        want in (ANY, got) for got, want in zip(path, pattern, strict=True)
+    )
+
+
+def _scope_path(path: tuple[str, ...]) -> tuple[str, ...]:
+    """``path`` relative to the innermost scope it sits in."""
+    while True:
+        for scope in _NESTED_SCOPES:
+            if len(path) > len(scope) and _matches(path[: len(scope)], scope):
+                path = path[len(scope) :]
+                break
+        else:
+            return path
+
+
+def _find_rename(path: tuple[str, ...]) -> Rename | None:
+    return next((r for r in RENAMES if _matches(path, r.path)), None)
+
+
+def _is_expression_gate(path: tuple[str, ...], node: Mapping[str, Any]) -> bool:
+    return (
+        len(path) == 2
+        and path[0] in ("pre_steps", "post_steps")
+        and node.get("type") == "quality_gate"
+        and node.get("check") == "expression"
+    )
+
+
+def _rename_tree(node: Any, found: _Found, path: tuple[str, ...] = ()) -> Any:
+    """The parsed result of rule 14. ``found`` collects what to report."""
+    if isinstance(node, list):
+        return [_rename_tree(item, found, (*path, str(i))) for i, item in enumerate(node)]
+    if not isinstance(node, dict):
+        return node
+    here = _scope_path(path)
+    gate = _is_expression_gate(here, node)
+    out: dict[Any, Any] = {}
+
+    def review(key: Any, old: Any, new: Any) -> None:
+        found.reviews.append(Review("", ".".join((*path, str(key))), old, new))
+
+    def parameterized(at: tuple[str, ...], value: str, *, migrated: bool = True) -> None:
+        found.parameterized.append(Parameterized("", ".".join(at), value, migrated))
+
+    for key, value in node.items():
+        at = (*path, str(key))
+        inner = _scope_path(at)
+        if inner == ("failure",) and isinstance(value, dict):
+            if "on_failure" in value:
+                policy = value["on_failure"]
+                if policy == _REVIEWED_POLICY:
+                    policy = "skip_downstream"
+                    review(key, _REVIEWED_POLICY, policy)
+                elif _is_reference(policy):
+                    parameterized((*at, "on_failure"), policy)
+                out["on_failure"] = policy
+            continue
+        if inner == ("target", "dimension", "history_filter"):
+            continue
+        if _matches(inner, ("validations", ANY, "severity")):
+            if _is_reference(value):
+                parameterized(at, value, migrated=False)
+            out.update(_RULE_ACTIONS.get(value, {key: value}))
+            continue
+        if gate and key == "sql":
+            out["expr"] = value
+            continue
+        rename = _find_rename(inner)
+        if rename is None:
+            out[key] = _rename_tree(value, found, at)
+            continue
+        new = rename.values.get(value, value) if isinstance(value, str) else value
+        if isinstance(value, str) and value in rename.review:
+            review(key, value, new)
+        if rename.values and _is_reference(value):
+            parameterized(at, value)
+        out[rename.key or key] = new
+    return out
+
+
+@dataclass(frozen=True)
+class _Edit:
+    """Replace ``text[start:end]`` with ``new``."""
+
+    start: int
+    end: int
+    new: str
+
+
+def _line_start(text: str, index: int) -> int:
+    return max(text.rfind("\n", 0, index), text.rfind("\r", 0, index)) + 1
+
+
+def _line_end(text: str, index: int) -> int:
+    """Past the line ending of the line ``index`` is on."""
+    while index < len(text) and text[index] not in "\r\n":
+        index += 1
+    return index + (2 if text[index : index + 2] == "\r\n" else 1 if index < len(text) else 0)
+
+
+def _eol(text: str, index: int) -> str:
+    """The ending of the line ``index`` is on, or of the line above it at the end of a file."""
+    for upto in (_line_end(text, index), _line_start(text, index)):
+        found = next((e for e in ("\r\n", "\n", "\r") if text[:upto].endswith(e)), None)
+        if found:
+            return found
+    return "\n"
+
+
+def _scalar(node: yaml.Node) -> str | None:
+    """A string scalar's value; ``None`` for anything else."""
+    is_text = isinstance(node, yaml.ScalarNode) and node.tag == "tag:yaml.org,2002:str"
+    return node.value if is_text else None
+
+
+def _remove_entry(text: str, mapping: yaml.MappingNode, position: int) -> _Edit:
+    """Remove one ``key: value`` of a mapping, with its line in block style."""
+    key, value = mapping.value[position]
+    if not mapping.flow_style:
+        return _Edit(
+            _line_start(text, key.start_mark.index), _line_end(text, value.end_mark.index), ""
+        )
+    if position + 1 < len(mapping.value):
+        return _Edit(key.start_mark.index, mapping.value[position + 1][0].start_mark.index, "")
+    start = mapping.value[position - 1][1].end_mark.index if position else key.start_mark.index
+    return _Edit(start, value.end_mark.index, "")
+
+
+def _flatten_failure(text: str, key: yaml.Node, block: yaml.MappingNode) -> list[_Edit]:
+    """``failure: {on_failure: x}`` to ``on_failure: x``, keeping the comments between them."""
+    policy = next((v for k, v in block.value if k.value == "on_failure"), None)
+    if policy is None or len(block.value) != 1:
+        return []
+    inner = block.value[0][0]
+    start = key.start_mark.index
+    between = text[start : inner.start_mark.index]
+    indent = " " * key.start_mark.column
+    comments = [line[line.index("#") :] for line in between.splitlines() if "#" in line]
+    kept = "".join(comment + _eol(text, start) + indent for comment in comments)
+    edits = [_Edit(start, inner.start_mark.index, kept)]
+    if _scalar(policy) == _REVIEWED_POLICY:
+        edits.append(_Edit(policy.start_mark.index, policy.end_mark.index, "skip_downstream"))
+    if block.flow_style:
+        edits.append(_Edit(policy.end_mark.index, block.end_mark.index, ""))
+    return edits
+
+
+def _action_edits(
+    text: str, mapping: yaml.MappingNode, key: yaml.Node, value: yaml.Node
+) -> list[_Edit]:
+    """A validation rule's ``severity`` to the ``on_failure`` that says the same."""
+    says = _RULE_ACTIONS[value.value]
+    new = says["on_failure"]
+    if "severity" in says:
+        join = ", " if mapping.flow_style else _eol(text, key.start_mark.index)
+        indent = "" if mapping.flow_style else " " * key.start_mark.column
+        new += f"{join}{indent}severity: {says['severity']}"
+    return [
+        _Edit(key.start_mark.index, key.end_mark.index, "on_failure"),
+        _Edit(value.start_mark.index, value.end_mark.index, new),
+    ]
+
+
+def _rename_edits(text: str, node: yaml.Node, path: tuple[str, ...] = ()) -> Iterator[_Edit]:
+    """The text edits of rule 14 under ``node``, found by position, so any style works."""
+    if isinstance(node, yaml.SequenceNode):
+        for i, item in enumerate(node.value):
+            yield from _rename_edits(text, item, (*path, str(i)))
+        return
+    if not isinstance(node, yaml.MappingNode):
+        return
+    plain = {k.value: _scalar(v) for k, v in node.value if isinstance(k, yaml.ScalarNode)}
+    gate = _is_expression_gate(_scope_path(path), plain)
+    for position, (key, value) in enumerate(node.value):
+        at = (*path, str(key.value))
+        inner = _scope_path(at)
+        if inner == ("failure",) and isinstance(value, yaml.MappingNode):
+            if value.value:
+                yield from _flatten_failure(text, key, value)
+            else:
+                yield _remove_entry(text, node, position)
+        elif inner == ("target", "dimension", "history_filter"):
+            yield _remove_entry(text, node, position)
+        elif _matches(inner, ("validations", ANY, "severity")) and _scalar(value) in _RULE_ACTIONS:
+            yield from _action_edits(text, node, key, value)
+        elif gate and key.value == "sql":
+            yield _Edit(key.start_mark.index, key.end_mark.index, "expr")
+        elif (rename := _find_rename(inner)) is not None:
+            if rename.key:
+                yield _Edit(key.start_mark.index, key.end_mark.index, rename.key)
+            new = rename.values.get(_scalar(value) or "")
+            if new:
+                yield _Edit(value.start_mark.index, value.end_mark.index, new)
+        else:
+            yield from _rename_edits(text, value, at)
+
+
+def _rename_vocabulary(text: str) -> str:
+    """Rule 14: rename the options and keys of the page's table.
+
+    Every edit replaces only the text of the key or value it renames, so quoting,
+    comments and flow style around it stay. A shape an edit can't handle is
+    caught by the equivalence check, which leaves the document as v1.
+    """
+    root = yaml.compose(text)
+    edits = {(e.start, e.end): e for e in _rename_edits(text, root)} if root is not None else {}
+    for edit in sorted(edits.values(), key=lambda e: e.start, reverse=True):
+        text = text[: edit.start] + edit.new + text[edit.end :]
+    return text
+
+
 @dataclass
 class Report:
     """What a migration did that a reviewer should look at.
@@ -287,10 +650,15 @@ class Report:
         skipped: The documents left as v1 although they were migratable, because
             the line edits did not mean what the rules say (for example a bare
             reference in a mapping key).
+        reviews: The settings rule 14 changed that never did what their name says.
+        parameterized: The settings whose words changed and whose value is a reference:
+            check what supplies each.
     """
 
     rewrites: list[Rewrite] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    reviews: list[Review] = field(default_factory=list)
+    parameterized: list[Parameterized] = field(default_factory=list)
 
     @property
     def fallbacks(self) -> list[Rewrite]:
@@ -1093,18 +1461,30 @@ def migrate_document(
     ]
     if converted:
         out = _convert_defaults(out, converted)
-    migrated = bom + "".join(body + eol for body, eol in out)
+    joined = "".join(body + eol for body, eol in out)
 
     # The line edits must mean exactly what the rules say; otherwise not migrated.
     pending = (pre_conversion, converted) if converted else None
     expected = _expected(raw, kind, rewritten, chain, pending)
-    if not _means(migrated[len(bom) :], expected):
+    found = _Found()
+    if _means(joined, expected) and kind not in ("params", "warp"):
+        # Rule 14: rename the option and key vocabulary.
+        joined = _rename_vocabulary(joined)
+        expected = _rename_tree(expected, found)
+    blocked = any(not p.migrated for p in found.parameterized)
+    migrated = not blocked and _means(joined, expected)
+    if report is not None:
+        report.parameterized.extend(
+            replace(p, file=file, migrated=migrated) for p in found.parameterized
+        )
+    if not migrated:
         if report is not None:
             report.skipped.append(file)
         return text
     if report is not None:
         report.rewrites.extend(rewrites)
-    return migrated
+        report.reviews.extend(replace(r, file=file) for r in found.reviews)
+    return bom + joined
 
 
 def project_name(folder: str) -> str:

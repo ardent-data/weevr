@@ -75,12 +75,12 @@ load:
   watermark_column: modified_at
   watermark_type: timestamp
 validations:
-  - rule: "id IS NOT NULL"
+  - expr: "id IS NOT NULL"
     name: id_not_null
-    severity: error
-  - rule: "order_total > 0"
+    on_failure: quarantine
+  - expr: "order_total > 0"
     name: positive_order
-    severity: warn
+    on_failure: warn
 assertions:
   - type: row_count
     min: 1

@@ -21,7 +21,10 @@ import yaml
 from migration.reference_migrator import (
     FABRIC_KEYS,
     NAMESPACES,
+    RENAMES,
     Report,
+    _find_rename,
+    _scope_path,
     migrate_document,
     migrate_project,
     project_name,
@@ -86,6 +89,7 @@ class TestGolden:
             "threads/dims/dim_customer.thread": "thread",
             "threads/dims/dim_customer.warp": "warp",
             "threads/dims/dim_product.yaml": "thread",
+            "threads/facts/fact_payments.thread": "thread",
             "threads/facts/fact_returns.thread": "thread",
             "threads/facts/fact_sales.thread": "thread",
             "weaves/returns.weave": "weave",
@@ -988,3 +992,203 @@ class TestLoggingKeysGolden:
         v1 = {p: (V1 / p).read_text(encoding="utf-8") for p in ("sales.loom", "facts.weave")}
         assert "log_level:" in v1["sales.loom"] and "trace:" in v1["sales.loom"]
         assert "max_parallel_threads:" in v1["facts.weave"]
+
+
+PAGE = FIXTURES.parents[2] / "docs" / "reference" / "migration-rules.md"
+_PREFIXES = (("target", "naming"), ("with", "*", "steps", "*"))
+"""Places whose rows the page states in words instead of repeating them."""
+
+
+def _page_rows() -> set[tuple[str, str, str, str]]:
+    """The rows of the page's rename table: setting, new key, value, new value."""
+    section = PAGE.read_text(encoding="utf-8").split("### 14.")[1].split("\n### ")[0]
+    rows = [line for line in section.splitlines() if line.startswith("| `")]
+    cells = [[c.strip().replace("`", "") for c in row.strip("|").split("|")] for row in rows]
+    assert all(len(row) == 4 for row in cells)
+    return {(row[0], row[1], row[2], row[3]) for row in cells}
+
+
+def _simple_rows() -> set[tuple[str, str, str, str]]:
+    """The rows the migrator's :data:`RENAMES` stand for."""
+    rows: set[tuple[str, str, str, str]] = set()
+    for rename in RENAMES:
+        path = rename.path
+        if path[: len(_PREFIXES[0])] == _PREFIXES[0] or path[0] == "with" or "batch" in path:
+            continue
+        if path[-3:-1] == ("columns", "*") and path[0] == "steps":
+            continue  # the long spelling of a format step
+        changed = [*rename.values.items(), *((value, "") for value in rename.kept)]
+        for old, new in changed or [("", "")]:
+            rows.add((".".join(path), rename.key or "", old, new))
+    return rows
+
+
+class TestVocabulary:
+    """Rule 14: every rename, in every place and style, with nothing else touched."""
+
+    def _out(self, body: str, suffix: str = ".thread") -> tuple[str, Report]:
+        report = Report()
+        text = 'config_version: "1.0"\n' + body
+        out = migrate_document(text, suffix, report=report, file="t")
+        return out.split('config_version: "2.0"\n', 1)[-1], report
+
+    def test_the_page_and_the_migrator_hold_the_same_renames(self):
+        special = {
+            row
+            for row in _page_rows()
+            if row[0].startswith(("validations.*.severity", "pre_steps", "failure"))
+            or row[1] == "removed"
+        }
+        assert len(special) == 7
+        assert _page_rows() - special == _simple_rows()
+
+    def test_the_v1_fixtures_use_every_renamed_setting(self):
+        used: set[tuple[tuple[str, ...], str]] = set()
+
+        def walk(node: Any, path: tuple[str, ...] = ()) -> None:
+            if isinstance(node, dict | list):
+                items = node.items() if isinstance(node, dict) else enumerate(node)
+                for key, value in items:
+                    walk(value, (*path, str(key)))
+            rename = _find_rename(_scope_path(path))
+            if rename is not None:
+                used.add(
+                    (rename.path, node if isinstance(node, str) and node in rename.values else "")
+                )
+
+        for file in V1.rglob("*"):
+            if file.suffix in (".thread", ".weave", ".loom"):
+                walk(yaml.safe_load(file.read_text(encoding="utf-8")))
+        tails = {(path[-2:], value) for path, value in used}
+        wanted = {
+            (tuple(setting.split(".")[-2:]), old)
+            for setting, _, old, new in _simple_rows()
+            if new or not old
+        }
+        assert wanted - tails == set()
+
+    def test_the_golden_run_reports_what_never_did_what_it_said(self, tmp_path: Path):
+        report = migrate_project(V1, tmp_path / "sales.weevr", project_id=PROJECT_ID)
+        assert (report.skipped, report.parameterized) == ([], [])
+        assert [(r.file, r.setting, r.old, r.new) for r in report.reviews] == [
+            ("threads/facts/fact_payments.thread", "assertions.0.severity", "fatal", "error"),
+            ("threads/facts/fact_payments.thread", "failure", "continue", "skip_downstream"),
+        ]
+
+    def test_an_inline_thread_and_its_defaults_are_renamed(self):
+        body = (
+            "threads:\n"
+            "  - name: a\n"
+            "    defaults:\n"
+            "      failure: {on_failure: skip_downstream}\n"
+            "    validations: [{name: v, rule: x > 0, severity: fatal}]\n"
+        )
+        out, report = self._out(body, ".weave")
+        assert "      on_failure: skip_downstream\n" in out
+        assert "[{name: v, expr: x > 0, on_failure: abort}]" in out
+        assert report.skipped == []
+
+    def test_names_that_only_look_renamed_are_kept(self):
+        body = (
+            "steps:\n"
+            "  - drop: {columns: [a]}\n"
+            "  - derive: {columns: {severity: \"'fatal'\", rule: a, unmapped: b}}\n"
+            "tags: [fatal, error, drop]\n"
+            "pre_steps:\n"
+            "  - {type: sql_statement, sql: select 1}\n"
+            "target: {alias: a.b}\n"
+        )
+        assert self._out(body)[0] == body
+
+    def test_line_endings_and_a_missing_final_newline_are_kept(self):
+        body = "validations:\r\n  - name: v\r\n    rule: x > 0\r\n    severity: info"
+        out, _ = self._out(body)
+        assert out.endswith(
+            "  - name: v\r\n    expr: x > 0\r\n    on_failure: warn\r\n    severity: info"
+        )
+
+    @pytest.mark.parametrize(
+        ("body", "setting", "kept"),
+        [
+            (
+                "naming: {on_collision: '${c}'}\n",
+                "naming.on_collision",
+                "on_collision: '${param.c}'",
+            ),
+            (
+                "defaults:\n  target:\n    warp_enforcement: ${w:-enforce}\n",
+                "defaults.target.warp_enforcement",
+                "on_warp_violation: ${param.w:-enforce}",
+            ),
+            (
+                "with:\n  a:\n    from: s\n    steps:\n"
+                "      - resolve: {batch: [{name: k, on_duplicate: '${param.d}'}]}\n",
+                "with.a.steps.0.resolve.batch.0.on_duplicate",
+                "on_duplicate: '${param.d}'",
+            ),
+            ("failure:\n  on_failure: ${f}\n", "failure.on_failure", "on_failure: ${param.f}"),
+        ],
+    )
+    def test_a_renamed_setting_with_a_reference_is_migrated_and_reported(
+        self, body: str, setting: str, kept: str
+    ):
+        """The value sits in a param the migration can't read, so a reader has to check it."""
+        out, report = self._out(body)
+        assert kept in out
+        assert report.skipped == []
+        assert [(p.file, p.setting, p.migrated) for p in report.parameterized] == [
+            ("t", setting, True)
+        ]
+        assert report.parameterized[0].value in kept
+
+    def test_a_severity_reference_leaves_the_document_as_v1_and_is_reported(self):
+        """Its value decides the action, and a guess would quarantine rows v1 loaded."""
+        text = (
+            'config_version: "1.0"\n'
+            "validations:\n  - {name: v, rule: x > 0, severity: '${sev}'}\n"
+            "naming: {on_collision: '${c}'}\n"
+        )
+        report = Report()
+        assert migrate_document(text, ".thread", report=report, file="t") == text
+        assert report.skipped == ["t"]
+        assert {(p.setting, p.migrated) for p in report.parameterized} == {
+            ("validations.0.severity", False),
+            ("naming.on_collision", False),
+        }
+
+    def test_a_document_an_edit_cannot_reach_says_its_references_were_not_migrated(self):
+        text = (
+            'config_version: "1.0"\n'
+            "x: &shared {severity: fatal}\n"
+            "validations:\n  - {<<: *shared, name: v, rule: a}\n"
+            "naming: {on_collision: '${c}'}\n"
+        )
+        report = Report()
+        assert migrate_document(text, ".thread", report=report, file="t") == text
+        assert [(p.setting, p.migrated) for p in report.parameterized] == [
+            ("naming.on_collision", False)
+        ]
+
+    def test_a_reference_in_a_setting_whose_words_did_not_change_is_not_reported(self):
+        body = "steps:\n  - map: {column: a, values: {x: y}, target: '${param.t}'}\n"
+        out, report = self._out(body)
+        assert "output_column: '${param.t}'" in out
+        assert report.parameterized == []
+
+    def test_an_empty_failure_block_is_removed(self):
+        body = "failure: {}\ntarget: {alias: a.b}\n"
+        assert self._out(body)[0] == "target: {alias: a.b}\n"
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "failure: {on_failure: skip_downstream, retries: 3}\n",
+            "x: &shared {severity: fatal}\nvalidations:\n  - {<<: *shared, name: v, rule: a}\n",
+        ],
+        ids=["unknown-key-in-failure", "merge-key"],
+    )
+    def test_a_shape_an_edit_cannot_reach_is_left_as_v1_and_reported(self, body: str):
+        report = Report()
+        text = 'config_version: "1.0"\n' + body
+        assert migrate_document(text, ".thread", report=report, file="t") == text
+        assert report.skipped == ["t"]

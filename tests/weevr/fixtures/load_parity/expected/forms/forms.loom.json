@@ -31,14 +31,14 @@
       "loom_map": {
         "on_extra": "ignore",
         "on_failure": "abort",
-        "on_unmapped": "pass_through",
+        "on_unmapped": "keep",
         "param": "loom_map",
         "source": null
       },
       "shared_map": {
         "on_extra": "ignore",
         "on_failure": "abort",
-        "on_unmapped": "pass_through",
+        "on_unmapped": "keep",
         "param": "loom_shared_map",
         "source": null
       }
@@ -161,12 +161,12 @@
         "defaults": null,
         "execution": null,
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "conv",
+        "on_failure": "abort_weave",
         "params": null,
         "post_steps": null,
         "pre_steps": null,
@@ -204,6 +204,7 @@
           "mapping_mode": "auto",
           "naming": null,
           "on_drift": "warn",
+          "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
           "schema_drift": "lenient",
@@ -211,7 +212,6 @@
           "seed": null,
           "table": null,
           "warp": null,
-          "warp_enforcement": "warn",
           "warp_init": false,
           "warp_mode": null
         },
@@ -232,7 +232,7 @@
           "thread_map": {
             "on_extra": "ignore",
             "on_failure": "abort",
-            "on_unmapped": "pass_through",
+            "on_unmapped": "keep",
             "param": "thread_map",
             "source": null
           }
@@ -242,7 +242,6 @@
         "defaults": null,
         "execution": null,
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
@@ -273,6 +272,7 @@
           }
         },
         "name": "base",
+        "on_failure": "abort_weave",
         "params": null,
         "post_steps": null,
         "pre_steps": null,
@@ -357,6 +357,7 @@
           "mapping_mode": "auto",
           "naming": null,
           "on_drift": "warn",
+          "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
           "schema_drift": "lenient",
@@ -364,7 +365,6 @@
           "seed": null,
           "table": null,
           "warp": null,
-          "warp_enforcement": "warn",
           "warp_init": false,
           "warp_mode": null
         },
@@ -399,12 +399,12 @@
         "defaults": null,
         "execution": null,
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "inline_core",
+        "on_failure": "abort_weave",
         "params": null,
         "post_steps": null,
         "pre_steps": null,
@@ -464,6 +464,7 @@
           "mapping_mode": "auto",
           "naming": null,
           "on_drift": "warn",
+          "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
           "schema_drift": "lenient",
@@ -471,7 +472,6 @@
           "seed": null,
           "table": null,
           "warp": null,
-          "warp_enforcement": "warn",
           "warp_init": false,
           "warp_mode": null
         },
@@ -501,12 +501,12 @@
         "defaults": null,
         "execution": null,
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "tpl_a",
+        "on_failure": "abort_weave",
         "params": {
           "suffix": {
             "default": null,
@@ -558,6 +558,7 @@
           "mapping_mode": "auto",
           "naming": null,
           "on_drift": "warn",
+          "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
           "schema_drift": "lenient",
@@ -565,7 +566,6 @@
           "seed": null,
           "table": null,
           "warp": null,
-          "warp_enforcement": "warn",
           "warp_init": false,
           "warp_mode": null
         },
@@ -595,12 +595,12 @@
         "defaults": null,
         "execution": null,
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "tpl_b",
+        "on_failure": "abort_weave",
         "params": {
           "suffix": {
             "default": null,
@@ -652,6 +652,7 @@
           "mapping_mode": "auto",
           "naming": null,
           "on_drift": "warn",
+          "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
           "schema_drift": "lenient",
@@ -659,7 +660,6 @@
           "seed": null,
           "table": null,
           "warp": null,
-          "warp_enforcement": "warn",
           "warp_init": false,
           "warp_mode": null
         },
@@ -691,12 +691,12 @@
         "defaults": null,
         "execution": null,
         "exports": null,
-        "failure": null,
         "keys": null,
         "kind": "thread",
         "load": null,
         "lookups": null,
         "name": "inline_t",
+        "on_failure": "abort_weave",
         "params": null,
         "post_steps": null,
         "pre_steps": null,
@@ -741,6 +741,7 @@
           "mapping_mode": "auto",
           "naming": null,
           "on_drift": "warn",
+          "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
           "schema_drift": "lenient",
@@ -748,7 +749,6 @@
           "seed": null,
           "table": null,
           "warp": null,
-          "warp_enforcement": "warn",
           "warp_init": false,
           "warp_mode": null
         },
@@ -772,21 +772,21 @@
                 "loom_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "loom_map",
                   "source": null
                 },
                 "shared_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "weave_shared_map",
                   "source": null
                 },
                 "thread_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "thread_map",
                   "source": null
                 }
@@ -894,14 +894,14 @@
                 "loom_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "loom_map",
                   "source": null
                 },
                 "shared_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "weave_shared_map",
                   "source": null
                 }
@@ -1013,14 +1013,14 @@
                 "loom_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "loom_map",
                   "source": null
                 },
                 "shared_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "weave_shared_map",
                   "source": null
                 }
@@ -1130,14 +1130,14 @@
                 "loom_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "loom_map",
                   "source": null
                 },
                 "shared_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "weave_shared_map",
                   "source": null
                 }
@@ -1246,14 +1246,14 @@
             "loom_map": {
               "on_extra": "ignore",
               "on_failure": "abort",
-              "on_unmapped": "pass_through",
+              "on_unmapped": "keep",
               "param": "loom_map",
               "source": null
             },
             "shared_map": {
               "on_extra": "ignore",
               "on_failure": "abort",
-              "on_unmapped": "pass_through",
+              "on_unmapped": "keep",
               "param": "weave_shared_map",
               "source": null
             }
@@ -1363,14 +1363,14 @@
                 "loom_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "loom_map",
                   "source": null
                 },
                 "shared_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "loom_shared_map",
                   "source": null
                 }
@@ -1453,14 +1453,14 @@
             "loom_map": {
               "on_extra": "ignore",
               "on_failure": "abort",
-              "on_unmapped": "pass_through",
+              "on_unmapped": "keep",
               "param": "loom_map",
               "source": null
             },
             "shared_map": {
               "on_extra": "ignore",
               "on_failure": "abort",
-              "on_unmapped": "pass_through",
+              "on_unmapped": "keep",
               "param": "loom_shared_map",
               "source": null
             }
@@ -1546,14 +1546,14 @@
                 "loom_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "loom_map",
                   "source": null
                 },
                 "shared_map": {
                   "on_extra": "ignore",
                   "on_failure": "abort",
-                  "on_unmapped": "pass_through",
+                  "on_unmapped": "keep",
                   "param": "loom_shared_map",
                   "source": null
                 }
@@ -1636,14 +1636,14 @@
             "loom_map": {
               "on_extra": "ignore",
               "on_failure": "abort",
-              "on_unmapped": "pass_through",
+              "on_unmapped": "keep",
               "param": "loom_map",
               "source": null
             },
             "shared_map": {
               "on_extra": "ignore",
               "on_failure": "abort",
-              "on_unmapped": "pass_through",
+              "on_unmapped": "keep",
               "param": "loom_shared_map",
               "source": null
             }
@@ -1726,14 +1726,14 @@
         "loom_map": {
           "on_extra": "ignore",
           "on_failure": "abort",
-          "on_unmapped": "pass_through",
+          "on_unmapped": "keep",
           "param": "loom_map",
           "source": null
         },
         "shared_map": {
           "on_extra": "ignore",
           "on_failure": "abort",
-          "on_unmapped": "pass_through",
+          "on_unmapped": "keep",
           "param": "loom_shared_map",
           "source": null
         }
@@ -1841,7 +1841,7 @@
         "shared_map": {
           "on_extra": "ignore",
           "on_failure": "abort",
-          "on_unmapped": "pass_through",
+          "on_unmapped": "keep",
           "param": "weave_shared_map",
           "source": null
         }

@@ -122,4 +122,6 @@ left. Tables that Runtime 2.0 created keep their deletion vectors, and Runtime
 - [Fabric Runtime](../guides/fabric-runtime.md#runtime-compatibility) -- Runtime
   compatibility and choosing a runtime
 - [Compatibility](../reference/compatibility.md) -- Supported versions
+- [Migration rules](../reference/migration-rules.md#14-rename-options-and-keys) --
+  Options and keys that weevr 2.0 renames
 - [Run from Fabric Pipeline](run-from-fabric-pipeline.md) -- Scheduled execution

@@ -259,7 +259,7 @@ def _eval_expression(
     df: DataFrame,
 ) -> AssertionResult:
     """Evaluate a Spark SQL expression against the target table."""
-    expr = assertion.expression
+    expr = assertion.expr
 
     if not expr:
         return AssertionResult(
