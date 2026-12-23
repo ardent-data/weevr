@@ -1,0 +1,114 @@
+# Every option and key v2 renames, in block and flow style.
+kind: thread
+config_version: "2.0"
+
+sources:
+  payments:
+    type: delta
+    alias: raw.payments
+
+with:
+  cleaned:
+    from: payments
+    steps:
+      - string_ops:
+          columns: ["*:string"]
+          expr: "trim({col})"
+          on_empty: abort
+      - map: {column: status, values: {P: Paid}, on_unmapped: set_null}
+
+steps:
+  - join: {source: cleaned, type: semi, on: [payment_id]}
+  - concat:
+      output_column: reference  # shown on invoices
+      columns: [batch, line]
+  - map:
+      column: status
+      output_column: status_label
+      values:
+        P: Paid
+        V: Void
+      null_value: Missing
+      on_unmapped: warn
+  - format:
+      phone:
+        pattern: "({1:3}) {4:3}-{7:4}"
+        on_short: set_null  # needs the quotes in v1
+  - date_ops:
+      columns: [paid_on]
+      expr: "to_date({col})"
+      on_empty: abort
+  - resolve:
+      name: customer_sk
+      lookup: customers
+      match: customer_id
+      pk: customer_sk
+      invalid_value: -40
+      unknown_value: -10
+      on_duplicate: abort
+  - resolve:
+      pk: customer_sk
+      batch:
+        - {name: payer_sk, lookup: customers, match: {payer_id: customer_id}, invalid_value: -41, unknown_value: -11, on_duplicate: abort}
+
+lookups:
+  customers:
+    source:
+      type: delta
+      alias: gold.dim_customer
+
+validations:
+  # A payment without an amount is unusable.
+  - name: has_amount
+    expr: amount is not null
+    on_failure: abort
+  - name: positive
+    expr: amount > 0
+    on_failure: quarantine
+  - name: recent
+    expr: paid_on >= '2020-01-01'
+    on_failure: warn  # old rows happen
+  - expr: currency = 'EUR'
+    name: euro
+    on_failure: warn
+    severity: info  # just counting
+  - {name: has_batch, expr: batch is not null, on_failure: warn, severity: info}
+  - name: defaulted
+    expr: line > 0
+
+assertions:
+  - type: expression
+    expr: count(*) > 0
+    severity: error
+  - type: row_count
+    min: 1
+
+target:
+  alias: gold.fact_payments
+  on_warp_violation: abort
+  columns:
+    _internal:
+      discard: true
+  naming:
+    columns: snake_case
+    on_collision: abort
+    reserved_words:
+      strategy: rename
+      rename_map: {order: order_no}
+      fallback: abort
+
+write:
+  mode: merge
+  match_keys: [reference]
+  on_no_match_source: hard_delete
+
+pre_steps:
+  - type: quality_gate
+    name: has_rows
+    check: expression
+    expr: "(select count(*) from raw.payments) > 0"
+  - type: sql_statement
+    sql: "select 1"
+
+# keep the other facts going
+on_failure: skip_downstream

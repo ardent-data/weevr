@@ -1,0 +1,112 @@
+# Every option and key v2 renames, in block and flow style.
+config_version: "1.0"
+
+sources:
+  payments:
+    type: delta
+    alias: raw.payments
+
+with:
+  cleaned:
+    from: payments
+    steps:
+      - string_ops:
+          columns: ["*:string"]
+          expr: "trim({col})"
+          on_empty: error
+      - map: {column: status, values: {P: Paid}, unmapped: 'null'}
+
+steps:
+  - join: {source: cleaned, type: semi, on: [payment_id]}
+  - concat:
+      target: reference  # shown on invoices
+      columns: [batch, line]
+  - map:
+      column: status
+      target: status_label
+      values:
+        P: Paid
+        V: Void
+      on_null: Missing
+      unmapped: validate
+  - format:
+      phone:
+        pattern: "({1:3}) {4:3}-{7:4}"
+        on_short: "null"  # needs the quotes in v1
+  - date_ops:
+      columns: [paid_on]
+      expr: "to_date({col})"
+      on_empty: error
+  - resolve:
+      name: customer_sk
+      lookup: customers
+      match: customer_id
+      pk: customer_sk
+      on_invalid: -40
+      on_unknown: -10
+      on_duplicate: error
+  - resolve:
+      pk: customer_sk
+      batch:
+        - {name: payer_sk, lookup: customers, match: {payer_id: customer_id}, on_invalid: -41, on_unknown: -11, on_duplicate: error}
+
+lookups:
+  customers:
+    source:
+      type: delta
+      alias: gold.dim_customer
+
+validations:
+  # A payment without an amount is unusable.
+  - name: has_amount
+    rule: amount is not null
+    severity: fatal
+  - name: positive
+    rule: amount > 0
+    severity: error
+  - name: recent
+    rule: paid_on >= '2020-01-01'
+    severity: warn  # old rows happen
+  - rule: currency = 'EUR'
+    name: euro
+    severity: info  # just counting
+  - {name: has_batch, rule: batch is not null, severity: info}
+  - name: defaulted
+    rule: line > 0
+
+assertions:
+  - type: expression
+    expression: count(*) > 0
+    severity: fatal
+  - type: row_count
+    min: 1
+
+target:
+  alias: gold.fact_payments
+  warp_enforcement: enforce
+  columns:
+    _internal:
+      drop: true
+  naming:
+    columns: snake_case
+    on_collision: error
+    reserved_words:
+      strategy: rename
+      rename_map: {order: order_no}
+      fallback: error
+
+write:
+  mode: merge
+  match_keys: [reference]
+  on_no_match_source: delete
+
+pre_steps:
+  - type: quality_gate
+    name: has_rows
+    check: expression
+    sql: "(select count(*) from raw.payments) > 0"
+  - type: sql_statement
+    sql: "select 1"
+
+failure:  # keep the other facts going
+  on_failure: continue

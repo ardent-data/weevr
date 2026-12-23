@@ -13,6 +13,9 @@ weaves:
   - ref: weaves/returns.weave
   - name: audit
     config_version: "1.0"
+    naming:
+      columns: snake_case
+      reserved_words: {strategy: rename, rename_map: {user: user_name}, fallback: drop}
     threads:
       - name: audit_log
         config_version: "1.0"

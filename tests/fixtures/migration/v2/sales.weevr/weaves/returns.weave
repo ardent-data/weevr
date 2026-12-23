@@ -5,3 +5,7 @@ telemetry:
   level: debug
 threads:
   - ref: threads/facts/fact_returns.thread
+naming:
+  columns: snake_case
+  reserved_words:
+    strategy: abort

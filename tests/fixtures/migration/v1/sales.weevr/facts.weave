@@ -7,9 +7,26 @@ defaults:
     business_key: [order_id]
     surrogate_key:
       name: order_sk
+  target:
+    warp_enforcement: "off"
+  failure: {on_failure: skip_downstream}
+
+naming:
+  columns: snake_case
+  on_collision: error
+  reserved_words: {strategy: drop}
+
+column_sets:
+  sap:
+    param: sap_columns
+    on_unmapped: error
+    on_extra: error
+    on_failure: skip
+  legacy: {param: legacy_columns, on_unmapped: pass_through}
 
 threads:
   - ref: threads/facts/fact_sales.thread
+  - ref: threads/facts/fact_payments.thread
 
 execution:
   trace: false
