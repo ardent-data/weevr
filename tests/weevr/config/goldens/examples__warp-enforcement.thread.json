@@ -25,9 +25,9 @@
     ],
     "target": {
       "alias": "gold.dim_customer",
+      "on_warp_violation": "abort",
       "schema_drift": "strict",
-      "warp": "dim_customer",
-      "warp_enforcement": "enforce"
+      "warp": "dim_customer"
     }
   },
   "threads": {},

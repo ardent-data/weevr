@@ -1,14 +1,18 @@
 """Integration tests for warp and drift lifecycle in execute_thread."""
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 from pyspark.sql import SparkSession
 
+from documents import write_document, write_project
+from weevr.context import Context
 from weevr.engine.executor import execute_thread
 from weevr.errors import SchemaDriftError
 from weevr.model.thread import Thread
+from weevr.telemetry.tree import ThreadNode
 
 pytestmark = pytest.mark.spark
 
@@ -19,7 +23,7 @@ def _make_thread(
     warp: str | bool | None = None,
     warp_mode: str | None = None,
     warp_init: bool = False,
-    warp_enforcement: str = "warn",
+    on_warp_violation: str = "warn",
     schema_drift: str = "lenient",
     on_drift: str = "warn",
     **extra_target: Any,
@@ -27,7 +31,7 @@ def _make_thread(
     """Create a minimal Thread with warp/drift settings."""
     target: dict[str, Any] = {
         "alias": target_alias,
-        "warp_enforcement": warp_enforcement,
+        "on_warp_violation": on_warp_violation,
         "schema_drift": schema_drift,
         "on_drift": on_drift,
     }
@@ -47,6 +51,62 @@ def _make_thread(
             "target": target,
         }
     )
+
+
+def _project_with_a_broken_warp(spark: SparkSession, root: Path, target: dict[str, Any]) -> Path:
+    """A project whose thread writes ``id INT`` against a warp that says ``id STRING``.
+
+    ``target`` is the project's ``defaults.target``.
+    """
+    source = root / "data" / "src"
+    spark.createDataFrame([(1,)], "id INT").write.format("delta").save(str(source))
+    write_project(root, defaults={"target": target})
+    write_document(
+        root / "out.warp",
+        {"config_version": "2.0", "columns": [{"name": "id", "type": "string"}]},
+    )
+    write_document(
+        root / "t.thread",
+        {
+            "config_version": "2.0",
+            "sources": {"src": {"type": "delta", "alias": str(source)}},
+            "target": {"path": str(root / "data" / "out"), "warp": "out"},
+        },
+    )
+    return root
+
+
+class TestOnWarpViolation:
+    """The action decides the outcome, wherever it was set."""
+
+    @pytest.mark.parametrize(
+        ("target", "status", "written", "findings"),
+        [
+            ({"on_warp_violation": "abort"}, "failure", False, None),
+            ({"on_warp_violation": "warn"}, "success", True, 1),
+            ({"on_warp_violation": "ignore"}, "success", True, 0),
+        ],
+    )
+    def test_inherited_from_project_defaults(
+        self,
+        spark: SparkSession,
+        tmp_path: Path,
+        target: dict[str, Any],
+        status: str,
+        written: bool,
+        findings: int | None,
+    ) -> None:
+        root = _project_with_a_broken_warp(spark, tmp_path, target)
+        result = Context(spark, str(root)).run("t.thread")
+
+        assert result.status == status
+        assert (root / "data" / "out" / "_delta_log").exists() is written
+        if findings is not None:
+            assert result.telemetry is not None
+            node = result.telemetry.root
+            assert isinstance(node, ThreadNode)
+            assert node.warp_enforcement == target["on_warp_violation"]
+            assert len(result.detail.warp_findings or []) == findings
 
 
 class TestDefaultBehavior:
@@ -95,7 +155,7 @@ class TestWarpEnforcementIntegration:
         thread = _make_thread(
             target_alias=path,
             warp=False,  # Opt out of warp
-            warp_enforcement="warn",
+            on_warp_violation="warn",
         )
         source_df = spark.createDataFrame([(1, "Alice")], ["id", "name"])
         with patch("weevr.engine.executor.read_source") as mock_read:

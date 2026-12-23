@@ -329,7 +329,7 @@ class ThreadNode(_Node):
         warp_name: The warp enforced on the target, if any.
         warp_source: ``"explicit"`` when the target names its warp,
             ``"auto"`` when one was discovered; ``None`` without a warp.
-        warp_enforcement: Warp enforcement mode applied.
+        warp_enforcement: The target's ``on_warp_violation`` action, when a warp applied.
         drift_detected: Whether schema drift was detected against the target.
         drift_columns: Columns present in the output but not the target.
         drift_missing_columns: Columns present in the target but not the output.

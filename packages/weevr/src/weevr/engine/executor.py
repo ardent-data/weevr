@@ -720,7 +720,7 @@ def execute_thread(
                 warp_source="explicit"
                 if isinstance(thread.target.warp, str)
                 else ("auto" if resolved_warp is not None else None),
-                warp_enforcement_mode=thread.target.warp_enforcement if resolved_warp else None,
+                warp_enforcement_mode=thread.target.on_warp_violation if resolved_warp else None,
                 drift_detected=drift_report.has_drift if drift_report else False,
                 drift_columns=drift_report.extra_columns if drift_report else None,
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
@@ -2418,7 +2418,7 @@ def _apply_warp_and_drift(
         warp_findings = enforce_warp(
             df,
             resolved_warp,
-            thread.target.warp_enforcement,
+            thread.target.on_warp_violation,
             engine_columns=all_engine,
             warp_only_columns=warp_only_names,
         )

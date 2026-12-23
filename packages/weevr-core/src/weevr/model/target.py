@@ -151,11 +151,11 @@ class Target(FrozenBase):
             "effective warp before the first pipeline run."
         ),
     )
-    warp_enforcement: Literal["warn", "enforce", "off"] = Field(
+    on_warp_violation: Literal["abort", "warn", "ignore"] = Field(
         default="warn",
         description=(
-            "Warp contract enforcement mode. 'enforce' fails the thread on "
-            "violations; 'warn' logs findings; 'off' skips validation."
+            "What happens when the output breaks its warp contract. 'abort' stops the "
+            "thread; 'warn' reports the findings; 'ignore' skips the check."
         ),
     )
     schema_drift: Literal["lenient", "strict", "adaptive"] = Field(

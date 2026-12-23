@@ -96,7 +96,7 @@ defaults:
   target:
     schema_drift: strict
     on_drift: warn
-    warp_enforcement: warn
+    on_warp_violation: warn
 ```
 
 The thread's own `target` overrides weave, which overrides loom, which

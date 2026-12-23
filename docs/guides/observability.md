@@ -740,7 +740,7 @@ every v1 field to its new home.
   value came from (tier, declaring file, pin); never the values
 - **warp_name**, **warp_source**, **warp_enforcement** -- Which warp
   applied (description), how it was resolved (`explicit`/`auto`),
-  and the enforcement mode in force
+  and the `on_warp_violation` action in force
 - **drift_detected**, **drift_columns**, **drift_missing_columns**,
   **drift_mode**, **drift_action_taken** -- Schema drift outcome for
   this run (extra and missing columns); see the

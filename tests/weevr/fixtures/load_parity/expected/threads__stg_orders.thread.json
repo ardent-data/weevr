@@ -71,6 +71,7 @@
       "mapping_mode": "auto",
       "naming": null,
       "on_drift": "warn",
+      "on_warp_violation": "warn",
       "partition_by": null,
       "path": null,
       "schema_drift": "lenient",
@@ -78,7 +79,6 @@
       "seed": null,
       "table": null,
       "warp": null,
-      "warp_enforcement": "warn",
       "warp_init": false,
       "warp_mode": null
     },

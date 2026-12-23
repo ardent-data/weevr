@@ -235,20 +235,20 @@ class TestTargetWarpFields:
         t = Target(alias="test", warp_init=True)
         assert t.warp_init is True
 
-    def test_warp_enforcement_default_warn(self):
-        """warp_enforcement defaults to 'warn'."""
+    def test_on_warp_violation_default_warn(self):
+        """on_warp_violation defaults to 'warn'."""
         t = Target(alias="test")
-        assert t.warp_enforcement == "warn"
+        assert t.on_warp_violation == "warn"
 
-    def test_warp_enforcement_enforce(self):
-        """warp_enforcement accepts 'enforce'."""
-        t = Target(alias="test", warp_enforcement="enforce")
-        assert t.warp_enforcement == "enforce"
+    def test_on_warp_violation_abort(self):
+        """on_warp_violation accepts 'abort'."""
+        t = Target(alias="test", on_warp_violation="abort")
+        assert t.on_warp_violation == "abort"
 
-    def test_warp_enforcement_off(self):
-        """warp_enforcement accepts 'off'."""
-        t = Target(alias="test", warp_enforcement="off")
-        assert t.warp_enforcement == "off"
+    def test_on_warp_violation_ignore(self):
+        """on_warp_violation accepts 'ignore'."""
+        t = Target(alias="test", on_warp_violation="ignore")
+        assert t.on_warp_violation == "ignore"
 
     def test_schema_drift_default_lenient(self):
         """schema_drift defaults to 'lenient'."""
@@ -287,7 +287,7 @@ class TestTargetWarpFields:
             warp="dim_customer",
             warp_mode="auto",
             warp_init=True,
-            warp_enforcement="enforce",
+            on_warp_violation="abort",
             schema_drift="strict",
             on_drift="error",
         )

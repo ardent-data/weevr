@@ -148,7 +148,7 @@ provenance). Nothing is added to the config itself.
     level override the definition from the higher level. Exports
     with `enabled: false` are removed after merge.
 
-    Target policies — `schema_drift`, `on_drift`, and `warp_enforcement`
+    Target policies — `schema_drift`, `on_drift`, and `on_warp_violation`
     under `defaults.target` — cascade per key from loom to weave to the
     thread's target, and the most specific level wins.
 
@@ -240,7 +240,7 @@ templates, lookups, column sets, and `defaults:` cascade as written here.
 | `naming` | Replace: the nearest tier's block, used only when the thread's `target` sets no `naming` | `target.naming` |
 | `target.audit_columns` | Merge by column name, outermost tier first, then the thread's own; a nearer tier wins a name clash. The thread's `audit_template_inherit: false` also drops every outer tier's inline columns, and `audit_columns_exclude` removes matching columns from the result | `target.audit_columns` |
 | `target.audit_template` | Merge: each tier's references resolve to columns and apply outermost first, before that tier's own `audit_columns`; the thread's `audit_template_inherit: false` drops every tier's | `target.audit_columns` |
-| `target.schema_drift`, `target.on_drift`, `target.warp_enforcement` | Per-key merge: the nearest tier that sets the key wins; the thread's own `target` beats every tier | the same key on `target` |
+| `target.schema_drift`, `target.on_drift`, `target.on_warp_violation` | Per-key merge: the nearest tier that sets the key wins; the thread's own `target` beats every tier | the same key on `target` |
 | `exports` | Merge by export name: a nearer tier's export of the same name replaces the whole entry; one with `enabled: false` is removed | `exports` |
 | other `target.*` keys | Replace: a thread always has its own `target`, which replaces the tier's block, so only the keys above reach it | not inherited |
 

@@ -2887,7 +2887,7 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
         return ""
 
     warp_ref = getattr(target, "warp", None)
-    warp_enforcement = getattr(target, "warp_enforcement", "warn")
+    on_warp_violation = getattr(target, "on_warp_violation", "warn")
     schema_drift = getattr(target, "schema_drift", "lenient")
     on_drift = getattr(target, "on_drift", "warn")
     warp_mode = getattr(target, "warp_mode", None)
@@ -2896,7 +2896,7 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
     # Only render if non-default warp settings are present
     has_explicit_warp = warp_ref is not None
     has_non_default = (
-        warp_enforcement != "warn"
+        on_warp_violation != "warn"
         or schema_drift != "lenient"
         or warp_mode is not None
         or warp_init
@@ -2915,8 +2915,8 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
         warp_display = html.escape(warp_ref)
     parts.append(f'<tr><td style="{_S_TD}">Warp</td><td style="{_S_TD}">{warp_display}</td></tr>')
     parts.append(
-        f'<tr><td style="{_S_TD}">Enforcement</td>'
-        f'<td style="{_S_TD}">{html.escape(warp_enforcement)}</td></tr>'
+        f'<tr><td style="{_S_TD}">On violation</td>'
+        f'<td style="{_S_TD}">{html.escape(on_warp_violation)}</td></tr>'
     )
     parts.append(
         f'<tr><td style="{_S_TD}">Schema Drift</td>'

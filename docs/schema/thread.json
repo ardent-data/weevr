@@ -4805,15 +4805,15 @@
           "title": "Warp Init",
           "type": "boolean"
         },
-        "warp_enforcement": {
+        "on_warp_violation": {
           "default": "warn",
-          "description": "Warp contract enforcement mode. 'enforce' fails the thread on violations; 'warn' logs findings; 'off' skips validation.",
+          "description": "What happens when the output breaks its warp contract. 'abort' stops the thread; 'warn' reports the findings; 'ignore' skips the check.",
           "enum": [
+            "abort",
             "warn",
-            "enforce",
-            "off"
+            "ignore"
           ],
-          "title": "Warp Enforcement",
+          "title": "On Warp Violation",
           "type": "string"
         },
         "schema_drift": {

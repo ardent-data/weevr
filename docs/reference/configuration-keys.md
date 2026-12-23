@@ -296,7 +296,7 @@ Write destination with column mapping and partitioning.
 | `warp` | `str \| false \| null` | `null` | Warp reference, opt-out, or auto-discover |
 | `warp_mode` | `"auto" \| null` | `null` | Auto-generate warp after write |
 | `warp_init` | `bool` | `false` | Pre-initialize table from warp |
-| `warp_enforcement` | `"warn" \| "enforce" \| "off"` | `"warn"` | Warp contract enforcement mode |
+| `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | `"warn"` | What happens when the output breaks its warp |
 | `schema_drift` | `"lenient" \| "strict" \| "adaptive"` | `"lenient"` | Schema drift handling mode |
 | `on_drift` | `"error" \| "warn" \| "ignore"` | `"warn"` | Severity for strict drift mode |
 | `dimension` | `DimensionConfig` | `None` | SCD Type 2 behavior. Mutually exclusive with `fact`. See [thread schema: target.dimension](yaml-schema/thread.md#targetdimension-dimensionconfig). |

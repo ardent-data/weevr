@@ -681,7 +681,7 @@ exports:
 ### WarpEnforcementError
 
 Raised when warp contract enforcement finds violations and
-`warp_enforcement` is set to `enforce`. Carries a `findings`
+`on_warp_violation` is set to `abort`. Carries a `findings`
 list with details about each violation.
 
 **Attributes:**
@@ -702,7 +702,7 @@ list with details about each violation.
 1. Inspect `findings` to identify which columns failed
 2. Fix the pipeline to produce the expected columns and types
 3. Or update the warp to reflect the actual output schema
-4. Set `warp_enforcement: warn` to log findings without failing
+4. Set `on_warp_violation: warn` to log findings without failing
 
 **Example:**
 
@@ -710,7 +710,7 @@ list with details about each violation.
 target:
   alias: gold.dim_customer
   warp: dim_customer
-  warp_enforcement: enforce  # raises WarpEnforcementError
+  on_warp_violation: abort  # raises WarpEnforcementError
 ```
 
 **Related:** [Warps guide](../../guides/warps.md)

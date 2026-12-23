@@ -393,7 +393,7 @@ def _cascade_audit(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) 
     target.pop("audit_columns_exclude", None)
 
 
-_TARGET_POLICY_KEYS = ("schema_drift", "on_drift", "warp_enforcement")
+_TARGET_POLICY_KEYS = ("schema_drift", "on_drift", "on_warp_violation")
 
 
 def _cascade_target_policies(
@@ -401,7 +401,7 @@ def _cascade_target_policies(
 ) -> None:
     """Cascade target-boundary policies from each tier's ``defaults.target`` into the thread.
 
-    Handles schema_drift, on_drift, and warp_enforcement keys, key by key:
+    Handles schema_drift, on_drift, and on_warp_violation keys, key by key:
     the nearest tier setting a key wins, and the thread's own target beats
     every tier.
 

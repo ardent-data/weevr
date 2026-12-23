@@ -999,7 +999,7 @@ class TestAuditTemplateInheritance:
 
 
 class TestTargetPolicyInheritance:
-    """Test defaults.target.* cascade for schema_drift, on_drift, warp_enforcement."""
+    """Test defaults.target.* cascade for schema_drift, on_drift, on_warp_violation."""
 
     def test_loom_schema_drift_cascades(self):
         """Loom defaults.target.schema_drift cascades to thread target."""
@@ -1016,12 +1016,12 @@ class TestTargetPolicyInheritance:
         result = apply_tiers([CascadeTier("loom", loom), CascadeTier("weave", weave)], thread)
         assert result["target"]["on_drift"] == "error"
 
-    def test_thread_warp_enforcement_overrides_weave(self):
-        """Thread target.warp_enforcement overrides weave."""
-        weave: dict[str, Any] = {"target": {"warp_enforcement": "warn"}}
-        thread: dict[str, Any] = {"target": {"alias": "data.out", "warp_enforcement": "enforce"}}
+    def test_thread_on_warp_violation_overrides_weave(self):
+        """Thread target.on_warp_violation overrides weave."""
+        weave: dict[str, Any] = {"target": {"on_warp_violation": "warn"}}
+        thread: dict[str, Any] = {"target": {"alias": "data.out", "on_warp_violation": "abort"}}
         result = apply_tiers([CascadeTier("weave", weave)], thread)
-        assert result["target"]["warp_enforcement"] == "enforce"
+        assert result["target"]["on_warp_violation"] == "abort"
 
     def test_missing_key_uses_default_not_set(self):
         """Missing key at any level means no value is set (model defaults apply)."""
@@ -1030,7 +1030,7 @@ class TestTargetPolicyInheritance:
         # Keys not set in any level → not in cascaded result
         assert "schema_drift" not in result["target"]
         assert "on_drift" not in result["target"]
-        assert "warp_enforcement" not in result["target"]
+        assert "on_warp_violation" not in result["target"]
 
     def test_non_target_keys_unaffected(self):
         """Non-target keys like mapping_mode are not touched by policy cascade."""
@@ -1046,7 +1046,7 @@ class TestTargetPolicyInheritance:
             "target": {
                 "schema_drift": "lenient",
                 "on_drift": "warn",
-                "warp_enforcement": "warn",
+                "on_warp_violation": "warn",
             }
         }
         weave: dict[str, Any] = {"target": {"schema_drift": "strict"}}
@@ -1054,4 +1054,4 @@ class TestTargetPolicyInheritance:
         result = apply_tiers([CascadeTier("loom", loom), CascadeTier("weave", weave)], thread)
         assert result["target"]["schema_drift"] == "strict"
         assert result["target"]["on_drift"] == "error"
-        assert result["target"]["warp_enforcement"] == "warn"
+        assert result["target"]["on_warp_violation"] == "warn"
