@@ -448,8 +448,8 @@ def _split_new_versions(
 
     # Detection compares against current rows only — closed versions would
     # yield one new-version row per historical version. A constant marker
-    # tells a matched current row from no match without reading key values,
-    # which may be null (keys compare null-safely).
+    # tells a matched current row from no match without reading key values:
+    # a target can still hold null keys an earlier version wrote.
     current_marker = "__dim_current__"
     current = target_all.filter(F.col(scd.is_current) == True).withColumn(  # noqa: E712
         current_marker, F.lit(True)

@@ -43,6 +43,11 @@ def test_each_setting_is_rejected_outside_merge_mode(setting: str, mode: str | N
     assert found.expected == ("mode: merge",)
 
 
+def test_a_null_setting_counts_as_set() -> None:
+    [found] = merge_setting_diagnostics({"write": {"mode": "append", "match_keys": None}})
+    assert found.resolved_path == "/write/match_keys"
+
+
 def test_a_default_mode_is_reported_as_one_the_author_did_not_set() -> None:
     [unset] = merge_setting_diagnostics({"write": {"match_keys": ["id"]}})
     [set_] = merge_setting_diagnostics({"write": {"mode": "overwrite", "match_keys": ["id"]}})
@@ -55,12 +60,11 @@ def test_a_default_mode_is_reported_as_one_the_author_did_not_set() -> None:
     [
         {"write": {"mode": "merge", **SETTINGS}},
         {"write": {"mode": "append"}},
-        {"write": {"mode": "append", "match_keys": None}},
         {"write": None},
         {},
         {"target": {"dimension": DIMENSION}, "write": {"on_no_match_source": "hard_delete"}},
     ],
-    ids=["merge", "no-settings", "null-setting", "null-write", "no-write", "dimension"],
+    ids=["merge", "no-settings", "null-write", "no-write", "dimension"],
 )
 def test_configs_that_use_every_setting_they_have_pass(config: dict[str, Any]) -> None:
     assert merge_setting_diagnostics(config) == []
@@ -88,7 +92,9 @@ def test_an_inherited_setting_is_reported_where_it_was_declared(tmp_path: Path, 
         return defaults if tier == name else {}
 
     write_project(tmp_path, **declared("project"))
-    write_named(tmp_path, "a.thread", thread_body("out.a"))
+    body = thread_body("out.a")
+    body.pop("name", None)  # named by its file
+    write_named(tmp_path, "a.thread", body)
     weave_file = write_named(
         tmp_path, "w.weave", weave_body([{"ref": "a.thread"}], **declared("weave"))
     )
@@ -98,6 +104,9 @@ def test_an_inherited_setting_is_reported_where_it_was_declared(tmp_path: Path, 
     [found] = with_code(load_failure(loom).diagnostics, "C404")
     assert found.file == str(declared_in)
     assert found.pointer == "/defaults/write/match_keys"
+    # The place is the block's, so the message says which thread doesn't merge.
+    assert found.node == "a"
+    assert found.message.startswith("thread 'a': ")
     assert found.line == _line_of(declared_in, "match_keys:")
 
 

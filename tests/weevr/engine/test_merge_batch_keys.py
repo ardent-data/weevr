@@ -147,3 +147,34 @@ class TestSeededTarget:
         assert execute_thread(spark, self._seeded(route, src, tgt)).status == "success"
         assert spark.read.format("delta").load(tgt).count() > 1
         assert checked == ["id"]
+
+    def test_with_exports_the_checked_rows_are_the_cached_ones(
+        self,
+        spark: SparkSession,
+        tmp_delta_path,
+        monkeypatch: pytest.MonkeyPatch,
+        route: str,
+    ) -> None:
+        from weevr.engine import executor
+        from weevr.operations import batch_keys, writers
+
+        cached: list[bool] = []
+
+        def spying(original):  # type: ignore[no-untyped-def]
+            def check(df, *args):  # type: ignore[no-untyped-def]
+                cached.append(df.is_cached)
+                return original(df, *args)
+
+            return check
+
+        monkeypatch.setattr(executor, "require_merge_keys", spying(batch_keys.require_merge_keys))
+        monkeypatch.setattr(executor, "require_cdc_keys", spying(writers.require_cdc_keys))
+        src, tgt = tmp_delta_path(f"exp_{route}_src"), tmp_delta_path(f"exp_{route}_tgt")
+        spark.createDataFrame([(1, "a", "I")], "id long, v string, op string").write.format(
+            "delta"
+        ).save(src)
+        export = {"name": "copy", "type": "parquet", "path": tmp_delta_path(f"exp_{route}_out")}
+        thread = self._seeded(route, src, tgt)
+        thread = Thread.model_validate({**thread.model_dump(by_alias=True), "exports": [export]})
+        assert execute_thread(spark, thread).status == "success"
+        assert cached == [True]

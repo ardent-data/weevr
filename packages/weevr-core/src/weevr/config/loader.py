@@ -12,7 +12,7 @@ import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, NamedTuple
 
 from pydantic import TypeAdapter, ValidationError
@@ -1090,10 +1090,9 @@ def check_merge_settings(
         thread_tiers = [tiers]
     threads = _thread_dicts(config_type, resolved, children, str(location))
     for (thread, thread_file, at), inherited in zip(threads, thread_tiers, strict=True):
-        found = [
-            replace(d, file=thread_file, node=thread.get("name") or None)
-            for d in merge_setting_diagnostics(thread)
-        ]
+        # A thread in its own file may leave its name to the filename.
+        name = thread.get("name") or PurePath(thread_file).stem
+        found = in_thread(merge_setting_diagnostics(thread), name, file=thread_file)
         placed = place_all(found, thread_file, thread, at)
         raise_or_record(attribute_to_defaults(placed, inherited, thread), file=thread_file)
 

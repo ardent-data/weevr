@@ -573,7 +573,7 @@ def require_cdc_keys(
     keys = write_config.match_keys or []
     window = _recognized_changes(df, resolve_cdc_columns(cdc_config))
     require_non_null_keys(window, keys, "match key")
-    if cdc_config.preset != "delta_cdf" and not _has_typed_watermark(load_config):
+    if cdc_config.preset != "delta_cdf" and _typed_watermark(load_config) is None:
         require_unique_keys(window, keys, "match key")
 
 
@@ -586,13 +586,17 @@ def _recognized_changes(df: DataFrame, columns: dict[str, str | None]) -> DataFr
     return df.filter(F.col(op_col).isin(operations))
 
 
-def _has_typed_watermark(load_config: LoadConfig | None) -> bool:
-    """Whether the load names a watermark column and type to order changes by."""
-    return (
-        load_config is not None
-        and load_config.watermark_column is not None
-        and load_config.watermark_type is not None
-    )
+def _typed_watermark(load_config: LoadConfig | None) -> tuple[str, Column] | None:
+    """The watermark column's name and typed ordering, or None when changes can't be ordered."""
+    if (
+        load_config is None
+        or load_config.watermark_column is None
+        or load_config.watermark_type is None
+    ):
+        return None
+    column = load_config.watermark_column
+    ordering = typed_watermark_col(column, load_config.watermark_type, load_config.watermark_format)
+    return column, ordering
 
 
 def seed_cdc_target(
@@ -753,17 +757,9 @@ def execute_cdc_merge(
             insert_value=insert_val,
             delete_value=delete_val,
         )
-    elif (
-        load_config is not None
-        and load_config.watermark_column is not None
-        and load_config.watermark_type is not None
-    ):
-        ordering = typed_watermark_col(
-            load_config.watermark_column,
-            load_config.watermark_type,
-            load_config.watermark_format,
-        )
-        _require_non_null_ordering(df, ordering, load_config.watermark_column)
+    elif (watermark := _typed_watermark(load_config)) is not None:
+        watermark_column, ordering = watermark
+        _require_non_null_ordering(df, ordering, watermark_column)
         df = _reduce_to_latest_per_key(
             df,
             write_config.match_keys,

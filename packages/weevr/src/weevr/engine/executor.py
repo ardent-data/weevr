@@ -1570,9 +1570,9 @@ def _capture_output(
     Exports reuse one compute of the working DataFrame: the persist anchors
     after warp/drift, before the route-specific write — the point common to
     all routes (the CDC route deliberately skips target mapping, so mapping
-    is not a valid anchor). Seeding only reads the frame's schema, so routes
-    that seed call this after seeding. Released in ``execute_thread``'s
-    finally.
+    is not a valid anchor). Routes call this before their merge key check and
+    seeds, so the rows checked are the rows written. Released in
+    ``execute_thread``'s finally.
 
     Returns:
         The (possibly persisted) frame, its output schema, and the optional
@@ -1635,6 +1635,7 @@ def _write_dimension(
         ctx.audit_ctx,
         _writer_managed_columns(thread, dim_builder),
     )
+    df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
     # Seed phase (before merge)
     keys_checked = False
@@ -1658,7 +1659,6 @@ def _write_dimension(
             )
             ctx.target_handle.refresh()
 
-    df, output_schema, output_sample = _capture_output(df, thread, ctx)
     was_first_write = not ctx.target_handle.exists()
     merge_result = execute_dimension_merge(
         spark,
@@ -1779,6 +1779,7 @@ def _write_standard(
         ctx.audit_ctx,
         _writer_managed_columns(thread, None),
     )
+    df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
     # General seed phase (non-dimension)
     seed_config = thread.target.seed
@@ -1791,7 +1792,6 @@ def _write_standard(
         execute_seeds(spark, seed_config, ctx.target_path, df.schema, handle=ctx.target_handle)
         ctx.target_handle.refresh()
 
-    df, output_schema, output_sample = _capture_output(df, thread, ctx)
     rows_written = write_target(
         spark,
         df,

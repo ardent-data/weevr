@@ -543,7 +543,7 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
 
     Returns:
         One diagnostic per misplaced setting, at ``/write/<setting>``; a setting
-        given its default value counts, a null one doesn't.
+        given its default value, or null, counts.
     """
     target = thread_config.get("target")
     write = thread_config.get("write")
@@ -565,7 +565,7 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
             expected=["mode: merge"],
         )
         for field in _MERGE_ONLY_WRITE_FIELDS
-        if write.get(field) is not None
+        if field in write
     ]
 
 
