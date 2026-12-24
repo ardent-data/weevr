@@ -203,6 +203,7 @@ class DriftReport:
     baseline_source: str = ""
     findings: list[DriftFinding] = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    type_mismatches: list[str] = field(default_factory=list)
 
     @classmethod
     def empty(cls) -> DriftReport:
@@ -212,4 +213,4 @@ class DriftReport:
     @property
     def has_drift(self) -> bool:
         """Return whether any drift was detected."""
-        return bool(self.extra_columns or self.missing_columns)
+        return bool(self.extra_columns or self.missing_columns or self.type_mismatches)

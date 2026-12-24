@@ -253,6 +253,72 @@ class TestMissingColumn:
         assert versions == {("a", False): "e2", ("b", False): None, ("c", True): None}
 
 
+class TestTypes:
+    """An output column whose type differs from the table's."""
+
+    @pytest.mark.parametrize(
+        ("incoming", "stored"),
+        [
+            ("int", "bigint"),
+            ("int", "double"),
+            ("float", "double"),
+            ("int", "decimal(12,2)"),
+            ("decimal(10,2)", "decimal(12,2)"),
+            ("date", "timestamp"),
+        ],
+    )
+    def test_a_type_that_fits_loads_alike_everywhere(
+        self, route: Route, incoming: str, stored: str
+    ) -> None:
+        def value(kind: str):  # type: ignore[no-untyped-def]
+            literal = "DATE'2026-01-02'" if kind in ("date", "timestamp") else "2"
+            return route.spark.sql(f"SELECT CAST({literal} AS {kind})").collect()[0][0]
+
+        route.run(f"id long, name string, v {stored}", (1, "a", value(stored)))
+        before = route.spark.read.format("delta").load(route.path).schema["v"]
+        result = route.run(f"id long, name string, v {incoming}", (2, "b", value(incoming)))
+        assert codes(result) == []
+        assert route.spark.read.format("delta").load(route.path).schema["v"] == before
+        assert {row["name"]: row["v"] for row in route.rows()}["b"] == value(stored)
+
+    @pytest.mark.parametrize(
+        ("incoming", "stored", "value"),
+        [("long", "int", 5_000_000_000), ("long", "int", 2), ("string", "int", "2")],
+        ids=["too-big", "small-value", "text"],
+    )
+    def test_a_type_that_does_not_fit_stops_before_the_write(
+        self, route: Route, incoming: str, stored: str, value: Any
+    ) -> None:
+        # Even when this batch's values would fit: the next one's may not.
+        route.run(f"id long, name string, v {stored}", (1, "a", 1))
+        version = route.version()
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run(f"id long, name string, v {incoming}", (1, "a2", value))
+        (found,) = exc_info.value.diagnostics
+        assert (found.code, found.expected) == ("E127", ("v",))
+        assert route.version() == version
+
+    def test_a_declared_type_casts_on_purpose(self, route: Route) -> None:
+        route.run("id long, name string, v int", (1, "a", 1))
+        route.target = {"columns": {"v": {"type": "int"}}}
+        if route.name == "cdc":
+            pytest.skip("a CDC thread doesn't apply target.columns")
+        assert codes(route.run("id long, name string, v long", (2, "b", 2))) == []
+
+    def test_the_warp_check_reads_the_outputs_own_type(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run("id long, name string, v long", (1, "a", 1))
+        route.warp = [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "string"},
+            {"name": "v", "type": "int"},
+        ]
+        result = route.run("id long, name string, v int", (2, "b", 2))
+        assert result.warp_findings is None
+
+
 class TestWarp:
     """A warp says what the output should be; an incomplete one never costs stored values."""
 

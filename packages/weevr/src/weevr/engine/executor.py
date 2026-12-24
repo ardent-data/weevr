@@ -58,6 +58,7 @@ from weevr.operations.batch_keys import require_merge_keys
 from weevr.operations.dimension import DimensionMergeBuilder, execute_dimension_merge
 from weevr.operations.drift import (
     DriftBaseline,
+    conform_types,
     handle_drift,
     missing_table_error,
     new_columns,
@@ -2527,7 +2528,8 @@ def _apply_warp_and_drift(
         if effective.warp_only:
             df = append_warp_only_columns(df, effective.warp_only)
 
-    return df, warp_findings, drift_report
+    # After the warp check, which reads the output's own types
+    return conform_types(df, table, all_engine), warp_findings, drift_report
 
 
 def _build_thread_variable_context(thread: Thread) -> VariableContext:

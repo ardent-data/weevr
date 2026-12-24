@@ -1259,6 +1259,13 @@
           ],
           "title": "Columns",
           "type": "string"
+        },
+        "data_type": {
+          "const": "abort",
+          "default": "abort",
+          "description": "What happens to an output column whose type the target column can't hold without loss. 'abort' stops the thread before the write. A type that fits, such as an int for a bigint column, is not drift.",
+          "title": "Data Type",
+          "type": "string"
         }
       },
       "title": "DriftConfig",
@@ -4824,7 +4831,8 @@
           "$ref": "#/$defs/DriftConfig",
           "default": {
             "tables": "create",
-            "columns": "discard"
+            "columns": "discard",
+            "data_type": "abort"
           },
           "description": "What happens when the output no longer matches the target table, set for each kind of drift."
         }

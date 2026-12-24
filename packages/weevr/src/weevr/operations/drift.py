@@ -14,6 +14,8 @@ from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import SchemaDriftError
 from weevr.model.drift import DriftConfig
 from weevr.model.warp import DriftFinding, DriftReport
+from weevr.operations.type_fit import TypeMismatch, conformed, same_type, type_mismatches
+from weevr.operations.writers import quote_identifier
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +67,13 @@ def handle_drift(
     baseline: DriftBaseline,
     engine_columns: Collection[str] = (),
 ) -> tuple[DataFrame, DriftReport]:
-    """Apply a target's ``drift.columns`` setting to the output.
+    """Apply a target's ``drift`` settings to the output's columns and types.
 
     New columns (see :func:`new_columns`) are left out, kept for the write to
     add, or stop the thread. Table columns the output lacks are added as null,
     or stop the thread under ``abort``. A column the warp lists isn't missing:
-    it gets the warp's default later.
+    it gets the warp's default later. A column whose type the table's can't
+    hold stops the thread; :func:`conform_types` casts the ones that fit.
 
     Args:
         df: The output, mapped to the target's columns.
@@ -85,6 +88,18 @@ def handle_drift(
     Raises:
         SchemaDriftError: With ``E127``, when drift is found under ``abort``.
     """
+    df, report = _handle_columns(df, drift, baseline, engine_columns)
+    if baseline.table is not None:
+        mismatches = _type_mismatches(df, baseline.table, drift, engine_columns)
+        if mismatches:
+            raise _types_aborted(mismatches, report)
+    return df, report
+
+
+def _handle_columns(
+    df: DataFrame, drift: DriftConfig, baseline: DriftBaseline, engine_columns: Collection[str]
+) -> tuple[DataFrame, DriftReport]:
+    """Apply ``drift.columns`` to new and missing columns."""
     extra = new_columns(df.columns, drift, baseline, engine_columns)
     settled = {*df.columns, *engine_columns, *(baseline.warp or ())}
     absent = [f for f in baseline.table.fields if f.name not in settled] if baseline.table else []
@@ -124,6 +139,48 @@ def handle_drift(
     return df, report
 
 
+def _type_mismatches(
+    df: DataFrame, table: StructType, drift: DriftConfig, engine_columns: Collection[str]
+) -> list[TypeMismatch]:
+    """Where the output's types don't fit the table's, generated columns aside."""
+    stored = {f.name: f.dataType for f in table if f.name not in set(engine_columns)}
+    new_fields = drift.columns == "add"
+    return [
+        mismatch
+        for f in df.schema
+        if f.name in stored
+        for mismatch in type_mismatches(f.dataType, stored[f.name], f.name, new_fields=new_fields)
+    ]
+
+
+def conform_types(
+    df: DataFrame, table: StructType | None, engine_columns: Collection[str] = ()
+) -> DataFrame:
+    """Cast every output column that fits its table column to the table's type.
+
+    An append or overwrite rejects even a narrower type, which a merge casts,
+    so the cast is made here for every write path. Only the columns that
+    differ are touched, and no Spark job runs.
+
+    Args:
+        df: The output, after :func:`handle_drift`.
+        table: The existing table's schema; None when there is no table yet.
+        engine_columns: Columns weevr generates, left as they are.
+
+    Returns:
+        The frame with the table's types.
+    """
+    if table is None:
+        return df
+    stored = {f.name: f.dataType for f in table if f.name not in set(engine_columns)}
+    casts = {
+        f.name: conformed(F.col(quote_identifier(f.name)), f.dataType, stored[f.name])
+        for f in df.schema
+        if f.name in stored and not same_type(f.dataType, stored[f.name])
+    }
+    return df.withColumns(casts) if casts else df
+
+
 def missing_table_error(target_path: str) -> SchemaDriftError:
     """The ``E127`` error for a target that doesn't exist under ``tables: abort``."""
     message = (
@@ -161,4 +218,24 @@ def _aborted(report: DriftReport) -> SchemaDriftError:
     message = f"the output doesn't match the target: {'; '.join(parts)} (drift.columns: abort)"
     problem = diagnostic("E127", message, expected=columns)
     report.diagnostics = [problem]
+    return SchemaDriftError(message, drift_report=report, diagnostics=[problem])
+
+
+def _types_aborted(mismatches: list[TypeMismatch], report: DriftReport) -> SchemaDriftError:
+    report.type_mismatches = [m.path for m in mismatches]
+    report.action_taken = "abort"
+    report.findings += [DriftFinding(column=m.path, action="abort") for m in mismatches]
+    parts = [
+        f"{m.path} is {m.incoming}, the target has {m.stored}"
+        if m.stored is not None
+        else f"{m.path} ({m.incoming}) is not in the target's struct"
+        for m in mismatches
+    ]
+    message = (
+        f"the output has types the target can't hold without loss: {'; '.join(parts)} "
+        f"(drift.data_type: abort). To cast on purpose, set target.columns.<name>.type or "
+        f"use a cast step; otherwise change the target's column type"
+    )
+    problem = diagnostic("E127", message, expected=[m.path for m in mismatches])
+    report.diagnostics.append(problem)
     return SchemaDriftError(message, drift_report=report, diagnostics=[problem])

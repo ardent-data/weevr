@@ -183,6 +183,7 @@ def _config_models() -> list[type[BaseModel]]:
 DRIFT_WORDS = {
     "tables": frozenset({"create", "abort"}),
     "columns": frozenset({"discard", "add", "abort"}),
+    "data_type": frozenset({"abort"}),
 }
 """The options of each ``drift:`` setting, which names a kind of drift, not an event."""
 

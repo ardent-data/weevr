@@ -28,3 +28,11 @@ class DriftConfig(FrozenBase):
             "doesn't list too. Otherwise a table column the output lacks is written as null."
         ),
     )
+    data_type: Literal["abort"] = Field(
+        default="abort",
+        description=(
+            "What happens to an output column whose type the target column can't hold without "
+            "loss. 'abort' stops the thread before the write. A type that fits, such as an "
+            "int for a bigint column, is not drift."
+        ),
+    )

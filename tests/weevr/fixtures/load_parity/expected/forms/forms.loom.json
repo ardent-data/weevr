@@ -202,6 +202,7 @@
           "dimension": null,
           "drift": {
             "columns": "discard",
+            "data_type": "abort",
             "tables": "create"
           },
           "fact": null,
@@ -357,6 +358,7 @@
           "dimension": null,
           "drift": {
             "columns": "discard",
+            "data_type": "abort",
             "tables": "create"
           },
           "fact": null,
@@ -466,6 +468,7 @@
           "dimension": null,
           "drift": {
             "columns": "discard",
+            "data_type": "abort",
             "tables": "create"
           },
           "fact": null,
@@ -562,6 +565,7 @@
           "dimension": null,
           "drift": {
             "columns": "discard",
+            "data_type": "abort",
             "tables": "create"
           },
           "fact": null,
@@ -658,6 +662,7 @@
           "dimension": null,
           "drift": {
             "columns": "discard",
+            "data_type": "abort",
             "tables": "create"
           },
           "fact": null,
@@ -749,6 +754,7 @@
           "dimension": null,
           "drift": {
             "columns": "discard",
+            "data_type": "abort",
             "tables": "create"
           },
           "fact": null,
