@@ -53,8 +53,8 @@ def type_mismatches(
 ) -> list[TypeMismatch]:
     """Where ``incoming`` doesn't fit ``stored``.
 
-    Struct fields are matched by name, in any order; a field only the stored
-    struct has is null in the incoming rows.
+    Struct fields are matched by name, whatever their order or case; for a
+    field only the stored struct has, see :func:`missing_fields`.
 
     Args:
         incoming: The output's type.
@@ -67,13 +67,13 @@ def type_mismatches(
         The mismatches, outermost first; empty when the type fits.
     """
     if isinstance(incoming, T.StructType) and isinstance(stored, T.StructType):
-        fields = {field.name: field.dataType for field in stored}
+        fields = {field.name.lower(): field.dataType for field in stored}
         found: list[TypeMismatch] = []
         for field in incoming:
             at = f"{path}.{field.name}"
-            if field.name in fields:
+            if field.name.lower() in fields:
                 found += type_mismatches(
-                    field.dataType, fields[field.name], at, new_fields=new_fields
+                    field.dataType, fields[field.name.lower()], at, new_fields=new_fields
                 )
             elif not new_fields:
                 found.append(TypeMismatch(at, field.dataType.simpleString(), None))
@@ -94,6 +94,37 @@ def type_mismatches(
     if _atom_fits(incoming, stored):
         return []
     return [TypeMismatch(path, incoming.simpleString(), stored.simpleString())]
+
+
+def missing_fields(incoming: T.DataType, stored: T.DataType, path: str) -> list[str]:
+    """The paths of struct fields the stored type has and the incoming one lacks.
+
+    Args:
+        incoming: The output's type.
+        stored: The table's type.
+        path: The column's name.
+
+    Returns:
+        The paths, in the stored type's order.
+    """
+    if isinstance(incoming, T.StructType) and isinstance(stored, T.StructType):
+        arriving = {field.name.lower(): field.dataType for field in incoming}
+        found: list[str] = []
+        for field in stored:
+            at = f"{path}.{field.name}"
+            if field.name.lower() in arriving:
+                found += missing_fields(arriving[field.name.lower()], field.dataType, at)
+            else:
+                found.append(at)
+        return found
+    if isinstance(incoming, T.ArrayType) and isinstance(stored, T.ArrayType):
+        return missing_fields(incoming.elementType, stored.elementType, f"{path}[]")
+    if isinstance(incoming, T.MapType) and isinstance(stored, T.MapType):
+        return [
+            *missing_fields(incoming.keyType, stored.keyType, f"{path}{{key}}"),
+            *missing_fields(incoming.valueType, stored.valueType, f"{path}{{value}}"),
+        ]
+    return []
 
 
 def _atom_fits(incoming: T.DataType, stored: T.DataType) -> bool:
@@ -128,14 +159,22 @@ def conformed(column: Column, incoming: T.DataType, stored: T.DataType) -> Colum
     if same_type(incoming, stored):
         return column
     if isinstance(incoming, T.StructType) and isinstance(stored, T.StructType):
-        arriving = {field.name: field.dataType for field in incoming}
-        known = [
-            conformed(column.getField(f.name), arriving[f.name], f.dataType).alias(f.name)
-            if f.name in arriving
-            else F.lit(None).cast(f.dataType).alias(f.name)
-            for f in stored
+        arriving = {field.name.lower(): field for field in incoming}
+
+        def taken(field: T.StructField) -> Column:
+            source = arriving.get(field.name.lower())
+            if source is None:
+                return F.lit(None).cast(field.dataType)
+            value = column.getField(source.name)
+            return conformed(value, source.dataType, field.dataType)
+
+        known = [taken(field).alias(field.name) for field in stored]
+        stored_names = {name.lower() for name in stored.names}
+        new = [
+            column.getField(name).alias(name)
+            for name in incoming.names
+            if name.lower() not in stored_names
         ]
-        new = [column.getField(n).alias(n) for n in arriving if n not in set(stored.names)]
         return F.when(column.isNotNull(), F.struct(*known, *new))
     if isinstance(incoming, T.ArrayType) and isinstance(stored, T.ArrayType):
         source, target = incoming.elementType, stored.elementType

@@ -1892,8 +1892,10 @@ class Context:
                 config_type="thread",
                 config_name=loaded.config_name,
                 execution_plan=None,
+                thread_models=_thread_models(loaded),
                 diagnostics=loaded.diagnostics,
                 connection_bindings=bindings,
+                setting_sources=_setting_sources(loaded),
             )
 
         if loaded.config_type == "weave":
@@ -2385,6 +2387,8 @@ def _setting_sources(loaded: LoadedConfig) -> dict[str, Mapping[str, RegistryDec
     Names as in :func:`_thread_models`.
     """
     document = loaded.document
+    if document.kind == "thread":
+        return {document.name: document.provenance.policies}
     weaves = [document] if document.kind == "weave" else document.children.values()
     return {
         name: thread.provenance.policies

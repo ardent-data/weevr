@@ -99,7 +99,7 @@ def apply_target_mapping(
             )
         existing_cols = existing_target_columns(spark, location, handle) if narrow else None
         if existing_cols is not None:
-            keep = [c for c in existing_cols if c in result.columns and c not in cols_to_drop]
+            keep = [c for c in _in_table_order(result, existing_cols) if c not in cols_to_drop]
             return result.select(keep)
         # New target (or narrowing deferred) — pass all columns through,
         # honoring drop markers.
@@ -143,9 +143,15 @@ def narrow_to_target(
     if target.mapping_mode != "auto" or existing_columns is None:
         return df
     keep_set = set(keep or ())
-    kept = [c for c in existing_columns if c in df.columns]
+    kept = _in_table_order(df, existing_columns)
     kept += [c for c in df.columns if c in keep_set and c not in kept]
     return df.select(kept)
+
+
+def _in_table_order(df: DataFrame, table_columns: list[str]) -> list[str]:
+    """The frame's columns the table has, in table order, matched whatever their case."""
+    own = {name.lower(): name for name in df.columns}
+    return [own[name.lower()] for name in table_columns if name.lower() in own]
 
 
 def existing_target_schema(

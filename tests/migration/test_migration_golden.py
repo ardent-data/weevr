@@ -1275,8 +1275,15 @@ class TestDriftSettings:
         (found,) = report.split
         assert (found.file, found.other_file) == ("a.thread", "n.loom")
         assert {found.value, found.other_value} == {"strict", "error"}
-        assert report.skipped == ["a.thread"]
+        # Both halves stay until someone settles them, so a second run can't guess.
+        assert sorted(report.skipped) == ["a.thread", "n.loom"]
         assert own in (dest / "a.thread").read_text(encoding="utf-8")
+        assert above in (dest / "n.loom").read_text(encoding="utf-8")
+
+        again = migrate_project(dest, tmp_path / "again", project_id=PROJECT_ID)
+        assert [(f.file, f.other_file) for f in again.split] == [("a.thread", "n.loom")]
+        for name in ("a.thread", "w.weave", "n.loom"):
+            assert (tmp_path / "again" / name).read_bytes() == (dest / name).read_bytes()
 
     def test_a_setting_above_that_changes_nothing_is_not_a_split(self, tmp_path: Path):
         dest, report = self._project(

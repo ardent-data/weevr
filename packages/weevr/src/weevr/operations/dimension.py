@@ -321,9 +321,10 @@ def execute_dimension_merge(
         evolve: Add new source columns to the table
             (``drift.columns: add``).
         keys_checked: The caller already ran the merge key checks on ``source_df``.
-        missing_columns: Columns the thread's output lacked, null in
-            ``source_df``. A versioned merge writes that null to current rows
-            and new versions only, never to closed ones.
+        missing_columns: Columns the thread's output lacked, in whole or in
+            part, null in ``source_df``. A versioned merge writes that null to
+            rows that stay current and to new versions, never to a closed
+            version or the one this merge closes.
 
     Returns:
         DimensionMergeResult with row-level metrics.
@@ -581,15 +582,17 @@ def _execute_versioned_merge(
             if c in source_df.columns
         }
         # A column that stopped arriving says nothing about closed versions.
-        for c in overwrite_set.keys() & set(missing_columns):
+        sent_as = {c.lower() for c in missing_columns}
+        unsent = {c for c in source_df.columns if c.lower() in sent_as}
+        for c in overwrite_set.keys() & unsent:
             stored = F.col(f"target.{quote_identifier(c)}")
             overwrite_set[c] = F.when(F.expr(current_sql), overwrite_set[c]).otherwise(stored)
-        target_cols = set(target_all.columns)
+        target_cols = {c.lower() for c in target_all.columns}
         overwrite_changed_sql = " OR ".join(
             f"(NOT (source.{quote_identifier(c)} <=> target.{quote_identifier(c)})"
-            + (f" AND {current_sql})" if c in missing_columns else ")")
+            + (f" AND {current_sql})" if c in unsent else ")")
             for c in overwrite_cols
-            if c in target_cols
+            if c.lower() in target_cols
         )
 
         delta_table = resolve_delta_table(spark, target_path)
@@ -613,7 +616,8 @@ def _execute_versioned_merge(
             close_set: dict[str, Column] = {
                 scd.valid_to: F.lit(run_timestamp),
                 scd.is_current: F.lit(False),
-                **overwrite_set,
+                # The closing row keeps a column that stopped arriving: it was true then.
+                **{c: v for c, v in overwrite_set.items() if c not in unsent},
             }
             # Apply previous_columns
             if config.previous_columns:

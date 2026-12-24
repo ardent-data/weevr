@@ -4423,7 +4423,18 @@ class TestPlanShowsDriftSettings:
         assert line in result.explain()
         assert "add (project, weevr.yaml)" in result._repr_html_()
 
-    def test_defaults_alone_add_nothing(self, tmp_path: Path) -> None:
-        result = self._plan(tmp_path)
-        assert "drift:" not in result.explain()
-        assert "Drift:" not in result._repr_html_()
+    def test_defaults_are_shown_as_defaults(self, tmp_path: Path) -> None:
+        line = (
+            "drift: tables=create (default), columns=discard (default), data_type=abort (default)"
+        )
+        assert line in self._plan(tmp_path).explain()
+
+    def test_a_thread_planned_alone_shows_its_own(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        body = thread_body("out.a")
+        body["target"]["drift"] = {"columns": "abort"}
+        write_named(tmp_path, "t.thread", body)
+        context = Context(MagicMock(spec=SparkSession), project=tmp_path)
+        result = context.run("t.thread", mode="plan")
+        assert "columns=abort (thread, t.thread)" in result.explain()
+        assert "abort (thread, t.thread)" in result._repr_html_()

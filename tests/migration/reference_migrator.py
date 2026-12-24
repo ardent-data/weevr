@@ -13,7 +13,7 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -1482,6 +1482,15 @@ def _means(migrated: str, expected: dict[str, Any]) -> bool:
         return False
 
 
+def _mapping(text: str) -> dict[str, Any]:
+    """The parsed root of any document, v1 or not; empty when it isn't a mapping."""
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
 def _document_lines(text: str) -> tuple[dict[str, Any], list[tuple[str, str]]] | None:
     """The parsed root and the lines of a block-mapping v1 document; else ``None``."""
     try:
@@ -1506,6 +1515,7 @@ def migrate_document(
     converted: set[str] | None = None,
     report: Report | None = None,
     file: str = "",
+    held: bool = False,
 ) -> str:
     """Apply the rules to one document's text.
 
@@ -1519,6 +1529,7 @@ def migrate_document(
             By default, those its own references resolve to.
         report: Collects each reference rewritten.
         file: The document's path in ``report``.
+        held: Leave the document as v1, because one below needs a key it holds.
 
     Returns:
         The migrated text, or ``text`` unchanged when it is not a v1 document.
@@ -1614,7 +1625,7 @@ def migrate_document(
         drift = _drift_plan(expected, chain[1:], found)
         joined = _rename_vocabulary(joined, drift)
         expected = _rename_tree(expected, found, drift)
-    blocked = bool(found.split) or any(not p.migrated for p in found.parameterized)
+    blocked = held or bool(found.split) or any(not p.migrated for p in found.parameterized)
     migrated = not blocked and _means(joined, expected)
     if report is not None:
         report.parameterized.extend(
@@ -1694,7 +1705,7 @@ def _chains(tiers: dict[str, Tier], parents: dict[str, set[str]]) -> dict[str, l
             seen.update(following)
             order.extend(following)
             frontier = following
-        chains[file] = [tiers[f] for f in order]
+        chains[file] = [tiers[f] for f in order if f in tiers]
     return chains
 
 
@@ -1731,8 +1742,9 @@ def migrate_project(source: Path, dest: Path, *, project_id: str) -> Report:
         parsed = _document_lines(text[len(BOM) :] if text.startswith(BOM) else text)
         if parsed is not None:
             tiers[name] = scan_tier(name, *parsed)
-            for child in _children(parsed[0], weave_exists):
-                parents.setdefault(child, set()).add(name)
+        # A document already migrated still links the ones above and below it.
+        for child in _children(_mapping(text), weave_exists):
+            parents.setdefault(child, set()).add(name)
     chains = _chains(tiers, parents)
 
     # Pass 2: which defaults keys rule 8 converts, per declaring document.
@@ -1744,6 +1756,26 @@ def migrate_project(source: Path, dest: Path, *, project_id: str) -> Report:
             declaring = _classify(ref.name, chain)[1]
             if declaring is not None:
                 converted.setdefault(declaring, set()).add(ref.name.partition(".")[0])
+
+    def migrate(name: str, report: Report, held: Collection[str] = ()) -> str:
+        text, suffix = docs[name]
+        return migrate_document(
+            text,
+            suffix,
+            weave_exists=weave_exists,
+            tiers=chains.get(name),
+            converted=converted.get(name, set()),
+            report=report,
+            file=name,
+            held=name in held,
+        )
+
+    # Pass 3: the documents whose drift setting one below still depends on. They stay v1
+    # with it: migrating only one half would let the next run guess the other.
+    trial = Report()
+    for name in docs:
+        migrate(name, trial)
+    held = {split.other_file for split in trial.split}
 
     report = Report()
     for dirpath, dirnames, filenames in os.walk(source):
@@ -1764,16 +1796,8 @@ def migrate_project(source: Path, dest: Path, *, project_id: str) -> Report:
                 out.write_bytes(data)
                 continue
             name = src.relative_to(source).as_posix()
-            migrated = migrate_document(
-                text,
-                suffix,
-                weave_exists=weave_exists,
-                tiers=chains.get(name),
-                converted=converted.get(name, set()),
-                report=report,
-                file=name,
-            )
-            out.write_bytes(migrated.encode())
+            docs[name] = (text, suffix)
+            out.write_bytes(migrate(name, report, held).encode())
 
     dest.mkdir(parents=True, exist_ok=True)
     if not (source / "weevr.yaml").exists():

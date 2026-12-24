@@ -3,21 +3,26 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
-from pyspark.sql.types import StructType
+from pyspark.sql.types import StructField, StructType
 
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import SchemaDriftError
-from weevr.model.drift import DriftConfig
+from weevr.model.drift import DriftConfig, DriftOutcome
 from weevr.model.warp import DriftReport
-from weevr.operations.type_fit import TypeMismatch, conformed, same_type, type_mismatches
+from weevr.operations.type_fit import (
+    TypeMismatch,
+    conformed,
+    missing_fields,
+    same_type,
+    type_mismatches,
+)
 from weevr.operations.value_fit import Retype, castable
 from weevr.operations.writers import quote_identifier
-from weevr.telemetry.results import DriftOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -56,11 +61,20 @@ def new_columns(
     Returns:
         The new columns; none when there is nothing to compare with.
     """
-    known = [set(baseline.table.names)] if baseline.table is not None else []
+    known = [folded(baseline.table.names)] if baseline.table is not None else []
     if baseline.warp is not None and (not known or drift.columns == "abort"):
-        known.append(set(baseline.warp))
-    managed = set(engine_columns)
-    return [c for c in columns if c not in managed and any(c not in names for names in known)]
+        known.append(folded(baseline.warp))
+    managed = folded(engine_columns)
+    return [
+        c
+        for c in columns
+        if c.lower() not in managed and any(c.lower() not in names for names in known)
+    ]
+
+
+def folded(names: Iterable[str]) -> set[str]:
+    """Column names for comparison: Spark and Delta take ``Name`` and ``name`` as one column."""
+    return {name.lower() for name in names}
 
 
 def handle_drift(
@@ -73,11 +87,13 @@ def handle_drift(
 
     New columns (see :func:`new_columns`) are left out, kept for the write to
     add, or stop the thread. Table columns the output lacks are added as null,
-    or stop the thread under ``abort``. A column the warp lists isn't missing:
-    it gets the warp's default later. A column whose type the table's can't
-    hold stops the thread under ``data_type: abort``, or when its values can't be
-    tested one by one (a nested column); otherwise it is listed in the report for
-    the caller to settle. :func:`conform_types` casts the ones that fit.
+    or stop the thread under ``abort``; so is a struct field, reported by its
+    path. A column the warp lists isn't missing: it has the warp's default.
+
+    A column whose type the table's can't hold stops the thread under
+    ``data_type: abort``, or when its values can't be tested one by one (a
+    nested column); otherwise it is listed in the report for the caller to
+    settle. :func:`conform_types` casts the ones that fit.
 
     Args:
         df: The output, mapped to the target's columns.
@@ -107,9 +123,9 @@ def handle_drift(
 
 def retyped_columns(df: DataFrame, table: StructType, report: DriftReport) -> list[Retype]:
     """The output columns whose type doesn't fit, with both types."""
-    stored = {field.name: field.dataType for field in table}
+    stored = {field.name.lower(): field.dataType for field in table}
     return [
-        Retype(field.name, field.dataType, stored[field.name])
+        Retype(field.name, field.dataType, stored[field.name.lower()])
         for field in df.schema
         if field.name in report.type_mismatches
     ]
@@ -120,9 +136,17 @@ def _handle_columns(
 ) -> tuple[DataFrame, DriftReport]:
     """Apply ``drift.columns`` to new and missing columns."""
     extra = new_columns(df.columns, drift, baseline, engine_columns)
-    settled = {*df.columns, *engine_columns, *(baseline.warp or ())}
-    absent = [f for f in baseline.table.fields if f.name not in settled] if baseline.table else []
-    missing = [field.name for field in absent]
+    settled = folded([*df.columns, *engine_columns, *(baseline.warp or ())])
+    table = baseline.table or StructType()
+    absent = [f for f in table.fields if f.name.lower() not in settled]
+    stored = {f.name.lower(): f.dataType for f in _payload(table, engine_columns)}
+    nested = [
+        path
+        for f in df.schema
+        if f.name.lower() in stored
+        for path in missing_fields(f.dataType, stored[f.name.lower()], f.name)
+    ]
+    missing = [field.name for field in absent] + nested
     if not extra and not missing:
         return df, DriftReport.empty()
 
@@ -148,7 +172,9 @@ def _handle_columns(
                 expected=missing,
             )
         )
-        df = df.withColumns({f.name: F.lit(None).cast(f.dataType) for f in absent})
+        # A struct field the output lacks is filled when its column is cast.
+        if absent:
+            df = df.withColumns({f.name: F.lit(None).cast(f.dataType) for f in absent})
     for problem in report.diagnostics:
         logger.log(
             logging.WARNING if problem.code != "E133" else logging.INFO, "%s", problem.message
@@ -156,17 +182,25 @@ def _handle_columns(
     return df, report
 
 
+def _payload(table: StructType, skip: Collection[str]) -> list[StructField]:
+    """The table's columns other than ``skip``."""
+    left_out = folded(skip)
+    return [field for field in table.fields if field.name.lower() not in left_out]
+
+
 def _type_mismatches(
     df: DataFrame, table: StructType, drift: DriftConfig, engine_columns: Collection[str]
 ) -> list[TypeMismatch]:
     """Where the output's types don't fit the table's, generated columns aside."""
-    stored = {f.name: f.dataType for f in table if f.name not in set(engine_columns)}
+    stored = {f.name.lower(): f.dataType for f in _payload(table, engine_columns)}
     new_fields = drift.columns == "add"
     return [
         mismatch
         for f in df.schema
-        if f.name in stored
-        for mismatch in type_mismatches(f.dataType, stored[f.name], f.name, new_fields=new_fields)
+        if f.name.lower() in stored
+        for mismatch in type_mismatches(
+            f.dataType, stored[f.name.lower()], f.name, new_fields=new_fields
+        )
     ]
 
 
@@ -188,11 +222,11 @@ def conform_types(df: DataFrame, table: StructType | None, skip: Collection[str]
     """
     if table is None:
         return df
-    stored = {f.name: f.dataType for f in table if f.name not in set(skip)}
+    stored = {f.name.lower(): f.dataType for f in _payload(table, skip)}
     casts = {
-        f.name: conformed(F.col(quote_identifier(f.name)), f.dataType, stored[f.name])
+        f.name: conformed(F.col(quote_identifier(f.name)), f.dataType, stored[f.name.lower()])
         for f in df.schema
-        if f.name in stored and not same_type(f.dataType, stored[f.name])
+        if f.name.lower() in stored and not same_type(f.dataType, stored[f.name.lower()])
     }
     return df.withColumns(casts) if casts else df
 
@@ -203,7 +237,12 @@ def missing_table_error(target_path: str) -> SchemaDriftError:
         f"target '{target_path}' doesn't exist and drift.tables is abort; create it first, "
         f"or set drift.tables: create"
     )
-    return SchemaDriftError(message, diagnostics=[diagnostic("E127", message)])
+    outcome = DriftOutcome(kind="tables", setting="abort", action="abort")
+    return SchemaDriftError(
+        message,
+        drift_report=DriftReport(outcomes=[outcome]),
+        diagnostics=[diagnostic("E127", message)],
+    )
 
 
 def _listed(columns: Sequence[str]) -> str:
@@ -267,5 +306,6 @@ def _types_aborted(
         f"column type"
     )
     problem = diagnostic("E127", message, expected=[m.path for m in mismatches])
-    report.diagnostics.append(problem)
-    return SchemaDriftError(message, drift_report=report, diagnostics=[problem])
+    # What stopped the thread comes first, then the drift already found.
+    report.diagnostics.insert(0, problem)
+    return SchemaDriftError(message, drift_report=report, diagnostics=report.diagnostics)

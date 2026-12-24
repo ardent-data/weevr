@@ -313,14 +313,76 @@ class RunResult:
             return DAGDiagram(render_dag_svg(plans[0], self.thread_models, dark=dark))
         return DAGDiagram(render_loom_dag_svg(plans, self.thread_models, dark=dark))
 
+    def _explain_thread(self, thread_name: str) -> list[str]:
+        """One thread's lines: its source, target, steps, drift settings and exports."""
+        lines: list[str] = []
+        thread = (self.thread_models or {}).get(thread_name)
+        if thread is None:
+            return [f"  {thread_name}: (unavailable)"]
+        sources = getattr(thread, "sources", {})
+        if sources:
+            first_src = next(iter(sources.values()))
+            src_type = getattr(first_src, "type", "unknown")
+            src_path = getattr(first_src, "alias", None) or getattr(first_src, "path", "")
+            src_str = f"{src_type}:{src_path}"
+        else:
+            src_str = "(no source)"
+        target = getattr(thread, "target", None)
+        tgt_str = (
+            getattr(target, "alias", None) or getattr(target, "path", "")
+            if target
+            else "(no target)"
+        )
+        steps = getattr(thread, "steps", [])
+        step_count = len(steps)
+        join_count = sum(1 for s in steps if hasattr(s, "join"))
+        step_label = "step" if step_count == 1 else "steps"
+        detail = f"{src_str} → {tgt_str}  {step_count} {step_label}"
+        if join_count > 0:
+            join_label = "join" if join_count == 1 else "joins"
+            detail += f", {join_count} {join_label}"
+        label = thread_name
+        tpl_ref = getattr(thread, "template_ref", None)
+        if tpl_ref:
+            label = f"{thread_name} ({tpl_ref})"
+        lines.append(f"  {label}: {detail}")
+        if (drift := self._explain_drift(thread_name, thread)) is not None:
+            lines.append(f"    {drift}")
+        # Show exports if configured
+        exports = getattr(thread, "exports", None)
+        if exports:
+            export_parts = []
+            for exp in exports:
+                exp_name = getattr(exp, "name", "?")
+                exp_type = getattr(exp, "type", "?")
+                exp_target = getattr(exp, "alias", None) or getattr(exp, "path", "") or ""
+                export_parts.append(f"{exp_name} ({exp_type} → {exp_target})")
+            lines.append(f"    exports: {', '.join(export_parts)}")
+        # Show sub-pipelines if with: block is present
+        with_block = getattr(thread, "with_", None)
+        if with_block:
+            lines.append("    sub-pipelines:")
+            for cte_name, cte in with_block.items():
+                cte_steps = getattr(cte, "steps", [])
+                step_types = [type(s).__name__.replace("Step", "").lower() for s in cte_steps]
+                cte_count = len(cte_steps)
+                cte_label = "step" if cte_count == 1 else "steps"
+                cte_from = getattr(cte, "from_", "?")
+                type_str = f" ({', '.join(step_types)})" if step_types else ""
+                lines.append(
+                    f"      {cte_name} \u2190 {cte_from}  {cte_count} {cte_label}{type_str}"
+                )
+        return lines
+
     def _explain_drift(self, name: str, thread: Thread) -> str | None:
-        """The thread's drift settings with their sources, or None when all are defaults."""
-        sources = self.setting_sources.get(name, {})
-        if not any(setting.startswith("drift.") for setting in sources):
+        """The thread's drift settings in force, each with where it was declared."""
+        drift = getattr(getattr(thread, "target", None), "drift", None)
+        if drift is None:
             return None
+        sources = self.setting_sources.get(name, {})
         settings = [
             f"{kind}={option} ({source.label if source is not None else 'default'})"
-            for kind, option in thread.target.drift.model_dump().items()
+            for kind, option in drift.model_dump().items()
             for source in [sources.get(f"drift.{kind}")]
         ]
         return f"drift: {', '.join(settings)}"
@@ -329,11 +391,18 @@ class RunResult:
         """Return a detailed text breakdown of the execution plan.
 
         Includes dependency provenance, cache targets, lookup schedule,
-        and per-thread source/target/step summary. Sections with no data
-        are omitted. Returns empty string for non-plan modes.
+        and per-thread source/target/step summary with its drift settings.
+        Sections with no data are omitted. A thread planned on its own gives
+        its summary alone. Returns empty string for non-plan modes.
         """
-        if self.mode is not ExecutionMode.PLAN or not self.execution_plan:
+        if self.mode is not ExecutionMode.PLAN:
             return FormattedText("")
+        if not self.execution_plan:
+            # A thread planned on its own has no order to show, only itself.
+            names = self.thread_models if self.config_type == "thread" else None
+            return FormattedText(
+                "\n".join(line for name in names or () for line in self._explain_thread(name))
+            )
 
         lines: list[str] = []
         plans = self.execution_plan
@@ -400,70 +469,7 @@ class RunResult:
                 lines.append("")
                 lines.append("Thread detail:")
                 for thread_name in plan.threads:
-                    thread = self.thread_models.get(thread_name)
-                    if thread is None:
-                        lines.append(f"  {thread_name}: (unavailable)")
-                        continue
-                    sources = getattr(thread, "sources", {})
-                    if sources:
-                        first_src = next(iter(sources.values()))
-                        src_type = getattr(first_src, "type", "unknown")
-                        src_path = getattr(first_src, "alias", None) or getattr(
-                            first_src, "path", ""
-                        )
-                        src_str = f"{src_type}:{src_path}"
-                    else:
-                        src_str = "(no source)"
-                    target = getattr(thread, "target", None)
-                    tgt_str = (
-                        getattr(target, "alias", None) or getattr(target, "path", "")
-                        if target
-                        else "(no target)"
-                    )
-                    steps = getattr(thread, "steps", [])
-                    step_count = len(steps)
-                    join_count = sum(1 for s in steps if hasattr(s, "join"))
-                    step_label = "step" if step_count == 1 else "steps"
-                    detail = f"{src_str} → {tgt_str}  {step_count} {step_label}"
-                    if join_count > 0:
-                        join_label = "join" if join_count == 1 else "joins"
-                        detail += f", {join_count} {join_label}"
-                    label = thread_name
-                    tpl_ref = getattr(thread, "template_ref", None)
-                    if tpl_ref:
-                        label = f"{thread_name} ({tpl_ref})"
-                    lines.append(f"  {label}: {detail}")
-                    if (drift := self._explain_drift(thread_name, thread)) is not None:
-                        lines.append(f"    {drift}")
-                    # Show exports if configured
-                    exports = getattr(thread, "exports", None)
-                    if exports:
-                        export_parts = []
-                        for exp in exports:
-                            exp_name = getattr(exp, "name", "?")
-                            exp_type = getattr(exp, "type", "?")
-                            exp_target = (
-                                getattr(exp, "alias", None) or getattr(exp, "path", "") or ""
-                            )
-                            export_parts.append(f"{exp_name} ({exp_type} → {exp_target})")
-                        lines.append(f"    exports: {', '.join(export_parts)}")
-                    # Show sub-pipelines if with: block is present
-                    with_block = getattr(thread, "with_", None)
-                    if with_block:
-                        lines.append("    sub-pipelines:")
-                        for cte_name, cte in with_block.items():
-                            cte_steps = getattr(cte, "steps", [])
-                            step_types = [
-                                type(s).__name__.replace("Step", "").lower() for s in cte_steps
-                            ]
-                            cte_count = len(cte_steps)
-                            cte_label = "step" if cte_count == 1 else "steps"
-                            cte_from = getattr(cte, "from_", "?")
-                            type_str = f" ({', '.join(step_types)})" if step_types else ""
-                            lines.append(
-                                f"      {cte_name} \u2190 {cte_from}"
-                                f"  {cte_count} {cte_label}{type_str}"
-                            )
+                    lines += self._explain_thread(thread_name)
 
         return FormattedText("\n".join(lines))
 

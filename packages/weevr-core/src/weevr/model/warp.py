@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
 from weevr.diagnostics import Diagnostic
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
-
-if TYPE_CHECKING:
-    from weevr.telemetry.results import DriftOutcome
+from weevr.model.drift import DriftOutcome
 
 
 class WarpColumn(FrozenBase):

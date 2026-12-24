@@ -38,3 +38,24 @@ class DriftConfig(FrozenBase):
             "out. A type that fits, such as an int for a bigint column, is not drift."
         ),
     )
+
+
+class DriftOutcome(FrozenBase):
+    """One kind of drift a thread met, and what it did about it.
+
+    Attributes:
+        kind: The kind of drift, named like its setting: ``tables``,
+            ``columns`` or ``data_type``.
+        setting: The option in force for it.
+        action: What was done. The option itself, except for table columns
+            the output lacked, which are ``set_null``.
+        columns: The columns concerned; a nested field by its path.
+        rows: Rows with values that didn't fit, each counted once; ``None``
+            where no rows were judged.
+    """
+
+    kind: Literal["tables", "columns", "data_type"]
+    setting: str
+    action: str
+    columns: list[str] = []
+    rows: int | None = None

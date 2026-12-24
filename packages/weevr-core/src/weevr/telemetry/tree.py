@@ -18,13 +18,13 @@ from pydantic import Field, PlainSerializer, PlainValidator, WithJsonSchema
 from weevr.config.param_provenance import ParamProvenance, ParamSource, ParamTier
 from weevr.diagnostics.record import Diagnostic
 from weevr.model.base import FrozenBase
+from weevr.model.drift import DriftOutcome
 from weevr.telemetry.environment import RunEnvironment
 from weevr.telemetry.measurement import InstrumentKind, Measurement
 from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import (
     AssertionResult,
     ColumnSetResult,
-    DriftOutcome,
     ExportResult,
     ValidationResult,
 )

@@ -383,13 +383,14 @@ def build_effective_warp(
     Returns:
         EffectiveWarp with declared, warp_only, and engine lists.
     """
-    pipeline_set = set(pipeline_columns)
-    warp_names = {col.name for col in warp_columns}
+    # Names that differ only in case are one column, as they are to Spark and Delta.
+    pipeline_set = {name.lower() for name in pipeline_columns}
+    warp_names = {col.name.lower() for col in warp_columns}
 
-    warp_only = [col for col in warp_columns if col.name not in pipeline_set]
+    warp_only = [col for col in warp_columns if col.name.lower() not in pipeline_set]
 
     # Engine columns that aren't already in the warp
-    effective_engine = [c for c in engine_columns if c not in warp_names]
+    effective_engine = [c for c in engine_columns if c.lower() not in warp_names]
 
     return EffectiveWarp(
         declared=list(warp_columns),

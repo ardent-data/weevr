@@ -7,7 +7,7 @@ timestamp with a time of day doesn't fit a date; midnight does.
 from __future__ import annotations
 
 import operator
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import reduce
@@ -18,10 +18,20 @@ from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
 from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.errors import SchemaDriftError
 from weevr.operations.writers import quote_identifier
 
 _NESTED = (T.StructType, T.ArrayType, T.MapType)
 _FITS = "__fits_{}__"
+
+QUARANTINE_COLUMNS = (
+    "__rejected_column",
+    "__rejected_value",
+    "__rejected_type",
+    "__target_type",
+    "__quarantine_ts",
+)
+"""The columns a rejected row gets in the quarantine table."""
 
 
 @dataclass(frozen=True)
@@ -95,7 +105,7 @@ def null_unfit_values(df: DataFrame, columns: Sequence[Retype]) -> FittedRows:
     Returns:
         Every row of ``df``, with an ``E130`` naming each column's count.
     """
-    tagged, counts, rows = _tagged(df, columns)
+    tagged, counts, rows = _tagged(df, columns, _flags(columns))
     fitted = tagged.withColumns(
         {c.name: F.when(F.col(_FITS.format(i)), c.cast()) for i, c in enumerate(columns)}
     ).select(*map(quote_identifier, df.columns))
@@ -113,7 +123,12 @@ def null_unfit_values(df: DataFrame, columns: Sequence[Retype]) -> FittedRows:
 
 
 def reject_unfit_rows(
-    df: DataFrame, columns: Sequence[Retype], *, keep: bool, always_load: Column | None = None
+    df: DataFrame,
+    columns: Sequence[Retype],
+    *,
+    keep: bool,
+    always_load: Column | None = None,
+    keys: Collection[str] = (),
 ) -> FittedRows:
     """Cast ``columns``, leaving out the rows with a value that doesn't fit.
 
@@ -124,14 +139,22 @@ def reject_unfit_rows(
             (``quarantine``) or only count them (``discard_row``).
         always_load: Rows to load whatever their values, a value that doesn't
             fit becoming null (a CDC delete needs only its key).
+        keys: The key columns, which even ``always_load`` rows must fit: a
+            delete whose key became null would match nothing.
 
     Returns:
         The rows that fit, and the others when ``keep``. A rejected row
         appears once per value that doesn't fit, with that column null and
         the value kept as text in ``__rejected_value``.
+
+    Raises:
+        SchemaDriftError: With ``E127``, when rows are kept and ``df`` has a
+            column named like the quarantine's own.
     """
-    exempt = always_load if always_load is not None else F.lit(False)
-    tagged, counts, rows = _tagged(df, columns, exempt)
+    if keep:
+        _refuse_reserved(df)
+    flagged = _flags(columns, always_load, keys)
+    tagged, counts, rows = _tagged(df, columns, flagged)
     names = [quote_identifier(name) for name in df.columns]
     flags = [F.col(_FITS.format(i)) for i in range(len(columns))]
     casts = {c.name: F.when(c.fits(), c.cast()) for c in columns}
@@ -169,17 +192,44 @@ def reject_unfit_rows(
     return result
 
 
+def loadable_rows(
+    df: DataFrame, columns: Sequence[Retype], always_load: Column | None, keys: Collection[str]
+) -> DataFrame:
+    """The rows :func:`reject_unfit_rows` would load, without counting or caching."""
+    flags = _flags(columns, always_load, keys)
+    casts = {c.name: F.when(c.fits(), c.cast()) for c in columns}
+    return df.filter(reduce(operator.and_, flags)).withColumns(casts)
+
+
+def _refuse_reserved(df: DataFrame) -> None:
+    """Fail when the output has a column named like the quarantine table's own."""
+    taken = [name for name in df.columns if name.lower() in QUARANTINE_COLUMNS]
+    if not taken:
+        return
+    message = (
+        f"rows can't be quarantined for their type: the output has {', '.join(taken)}, which "
+        f"the quarantine table uses itself; rename the column"
+    )
+    raise SchemaDriftError(message, diagnostics=[diagnostic("E127", message, expected=taken)])
+
+
+def _flags(
+    columns: Sequence[Retype], always_load: Column | None = None, keys: Collection[str] = ()
+) -> list[Column]:
+    """Per column, whether a row's value may load."""
+    key_names = {key.lower() for key in keys}
+    free = F.lit(False) if always_load is None else F.coalesce(always_load, F.lit(False))
+    return [c.fits() if c.name.lower() in key_names else c.fits() | free for c in columns]
+
+
 def _tagged(
-    df: DataFrame, columns: Sequence[Retype], exempt: Column | None = None
+    df: DataFrame, columns: Sequence[Retype], flagged: Sequence[Column]
 ) -> tuple[DataFrame, Mapping[str, int], int]:
     """Cache ``df`` with a flag per column, and count what doesn't fit.
 
     The counts and the write must see the same rows, so the frame is cached.
     """
-    free = exempt if exempt is not None else F.lit(False)
-    tagged = df.withColumns(
-        {_FITS.format(i): c.fits() | F.coalesce(free, F.lit(False)) for i, c in enumerate(columns)}
-    ).cache()
+    tagged = df.withColumns({_FITS.format(i): flag for i, flag in enumerate(flagged)}).cache()
     flags = [F.col(_FITS.format(i)) for i in range(len(columns))]
     row = tagged.agg(
         *(F.count(F.when(~flag, F.lit(1))).alias(f"n{i}") for i, flag in enumerate(flags)),

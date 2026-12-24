@@ -253,6 +253,15 @@ class TestMissingColumn:
         versions = {(r["name"], r["_is_current"]): r["email"] for r in route.rows()}
         assert versions == {("a", False): "e2", ("b", False): None, ("c", True): None}
 
+    def test_the_version_a_run_closes_keeps_its_value(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "scd2")
+        route.run(WIDE, (1, "a", "e1"))
+        route.run(BASE, (1, "b"))
+        versions = {(r["name"], r["_is_current"]): r["email"] for r in route.rows()}
+        assert versions == {("a", False): "e1", ("b", True): None}
+
 
 class TestTypes:
     """An output column whose type differs from the table's."""
@@ -409,6 +418,19 @@ class TestRowsThatDoNotFit:
             ("b", None, None),
         ]
 
+    def test_a_column_named_like_the_quarantine_metadata_is_refused(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run("id long, v int, __rejected_value string", (1, 1, "mine"))
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run(
+                "id long, v long, __rejected_value string",
+                (2, 5_000_000_000, "mine"),
+                drift={"data_type": "quarantine"},
+            )
+        assert exc_info.value.diagnostics[0].expected == ("__rejected_value",)
+
     def test_a_key_that_becomes_null_fails_the_merge(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:
@@ -526,6 +548,39 @@ class TestChangeWindowsThatDoNotFit:
                 "__quarantine_ts",
             ]
 
+    @pytest.mark.parametrize(("option", "code"), [("quarantine", "E131"), ("discard_row", "E132")])
+    def test_a_delete_whose_key_does_not_fit_is_reported(
+        self, spark: SparkSession, tmp_path: Path, option: str, code: str
+    ) -> None:
+        source, target = str(tmp_path / "source"), str(tmp_path / "target")
+        spark.sql("SELECT 7L id, 'a' name, 1L seq").write.format("delta").save(target)
+        spark.sql("SELECT '007' id, 'a' name, 'D' op, 2L seq").write.format("delta").save(source)
+        body = {
+            "name": "t",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": source}},
+            "target": {"path": target, "drift": {"data_type": option}},
+            "write": MERGE,
+            "load": {**CDC, "cdc": {**CDC["cdc"], "delete_value": "D"}},
+        }
+        result = execute_thread(spark, Thread.model_validate(body))
+        assert codes(result) == [code]
+        assert spark.read.format("delta").load(target).count() == 1
+
+    def test_exports_hold_the_rows_that_load(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = str(tmp_path / "copy")
+        exports = [{"name": "copy", "type": "parquet", "path": out}]
+        monkeypatch.setitem(ROUTES, "cdc", {**ROUTES["cdc"], "exports": exports})
+        route = Route(spark, tmp_path, "cdc")
+        route.run(DATED, (1, "a", DAY))
+        rows = ((2, "timed", MORNING), (3, "midnight", MIDNIGHT))
+        result = route.run(TIMED, *rows, drift={"data_type": "quarantine"})
+        copied = spark.read.parquet(out)
+        assert [(r["name"], r["v"]) for r in copied.collect()] == [("midnight", DAY)]
+        assert dict(result.output_schema or [])["v"] == "date"
+
     @pytest.mark.parametrize("option", ["set_null", "quarantine", "discard_row"])
     def test_a_delete_applies_whatever_its_values(
         self, spark: SparkSession, tmp_path: Path, option: str
@@ -608,6 +663,58 @@ class TestWarp:
         assert codes(result) == []
         assert {row["name"]: row["region"] for row in route.rows()}["b"] == "n/a"
 
+    @pytest.mark.parametrize(("option", "code"), [("discard", "E128"), ("add", "E133")])
+    @pytest.mark.parametrize("sent", [True, False], ids=["sent", "not-sent"])
+    def test_a_listed_column_the_table_lacks_is_new(
+        self, route: Route, option: str, code: str, sent: bool
+    ) -> None:
+        route.run(BASE, (1, "a"))
+        route.warp = [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "string"},
+            {"name": "email", "type": "string", "default": "none"},
+        ]
+        columns, row = (WIDE, (1, "b", "x")) if sent else (BASE, (1, "b"))
+        result = route.run(columns, row, drift={"columns": option})
+        assert codes(result) == [code]
+        assert ("email" in route.columns()) == (option == "add")
+        if option == "add":
+            loaded = {r["name"]: r["email"] for r in route.rows()}
+            assert loaded["b"] == ("x" if sent else "none")
+
+    def test_a_warp_default_the_column_cannot_hold_stops_the_thread(self, route: Route) -> None:
+        route.run("id long, name string, v int", (1, "a", 1))
+        route.warp = [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "string"},
+            {"name": "v", "type": "decimal(10,2)", "default": "1.75"},
+        ]
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run(BASE, (2, "b"))
+        assert exc_info.value.diagnostics[0].expected == ("v",)
+
+    def test_a_null_warp_default_fits_any_column(self, route: Route) -> None:
+        route.run("id long, name string, v int", (1, "a", 1))
+        route.warp = [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "string"},
+            {"name": "v", "type": "decimal(10,2)"},
+        ]
+        assert codes(route.run(BASE, (2, "b"))) == []
+        assert {r["name"]: r["v"] for r in route.rows()}["b"] is None
+
+    def test_a_static_group_named_like_a_column_generates_nothing(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "type-1")
+        groups = {
+            "names": {"columns": ["name"], "on_change": "overwrite"},
+            "email": {"columns": ["id"], "on_change": "static"},
+        }
+        route.target = {"dimension": {**DIMENSION, "change_detection": groups}}
+        route.run(BASE, (1, "a"))
+        assert codes(route.run(WIDE, (1, "b", "x"))) == ["E128"]
+
     def test_generated_columns_the_warp_omits_are_written(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:
@@ -620,6 +727,104 @@ class TestWarp:
         assert codes(route.run(BASE, (1, "b"), drift={"columns": "abort"})) == []
         current = next(r for r in route.rows() if r["_is_current"])
         assert current["sk"] and current["names"] and current["loaded_by"] == "weevr"
+
+
+class TestColumnNameCase:
+    """Names that differ only in case are one column, as they are to Spark and Delta."""
+
+    @pytest.mark.parametrize("option", ["discard", "add", "abort"])
+    def test_the_column_loads_and_nothing_is_nulled(self, route: Route, option: str) -> None:
+        # A dimension's settings name ``name``, so only the other column's case varies there.
+        dimension = route.name in ("type-1", "scd2")
+        stored, sent = ("name", "name") if dimension else ("Name", "NAME")
+        route.run(f"id long, {stored} string, V int", (1, "a", 1))
+        before = route.columns()
+        result = route.run(
+            f"id long, {sent} string, v int", (1, "b", 2), (2, "c", 3), drift={"columns": option}
+        )
+        assert codes(result) == []
+        assert route.columns() == before
+        found = {row[stored]: row["V"] for row in route.rows()}
+        assert (found["b"], found["c"]) == (2, 3)
+
+    def test_the_type_check_sees_the_same_column(self, route: Route) -> None:
+        route.run("id long, name string, V int", (1, "a", 1))
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run("id long, name string, v long", (1, "b", 2))
+        assert [d.code for d in exc_info.value.diagnostics] == ["E127"]
+
+    def test_a_fitting_type_is_cast(self, route: Route) -> None:
+        route.run("id long, name string, V long", (1, "a", 1))
+        assert codes(route.run("id long, name string, v int", (2, "b", 2))) == []
+        assert {row["name"]: row["V"] for row in route.rows()}["b"] == 2
+
+    @pytest.mark.parametrize("option", ["discard", "abort"])
+    def test_a_warp_that_spells_it_differently_agrees(self, route: Route, option: str) -> None:
+        route.run(BASE, (1, "a"))
+        route.warp = [{"name": "ID", "type": "bigint"}, {"name": "Name", "type": "string"}]
+        if route.name == "cdc":
+            route.warp.append({"name": "SEQ", "type": "bigint"})
+        result = route.run(BASE, (1, "b"), drift={"columns": option})
+        assert codes(result) == []
+        assert result.warp_findings is None
+        assert "b" in {row["name"] for row in route.rows()}
+
+    def test_struct_fields_too(self, route: Route) -> None:
+        route.run("id long, name string, s struct<Zip: string>", (1, "a", ("1",)))
+        assert (
+            codes(route.run("id long, name string, s struct<zip: string>", (2, "b", ("2",)))) == []
+        )
+        assert {row["name"]: row["s"][0] for row in route.rows()}["b"] == "2"
+
+    def test_discarded_columns_are_judged_the_same_way(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        # Leaving a stored column out of the hash would hide its changes.
+        route = Route(spark, tmp_path, "type-1")
+        block = {k: v for k, v in DIMENSION.items() if k != "change_detection"}
+        route.target = {"dimension": block}
+        route.run("id long, name string, Email string", (1, "a", "x"))
+        route.run("id long, name string, email string", (1, "a", "y"))
+        assert [row["Email"] for row in route.rows()] == ["y"]
+
+
+class TestMissingStructField:
+    """A struct field the output lacks is a missing column, named by its path."""
+
+    FULL = "id long, name string, s struct<a: string, b: string>, l array<struct<a: int, b: int>>"
+    PART = "id long, name string, s struct<a: string>, l array<struct<a: int>>"
+
+    def test_it_is_null_and_reported(self, route: Route) -> None:
+        route.run(self.FULL, (1, "a", ("x", "keep"), [(1, 2)]))
+        result = route.run(self.PART, (1, "a2", ("y",), [(3,)]))
+        assert codes(result) == ["E129"]
+        assert result.telemetry is not None
+        assert result.telemetry.drift_missing_columns == ["s.b", "l[].b"]
+        row = {row["name"]: row for row in route.rows()}["a2"]
+        assert (row["s"].asDict(), row["l"][0].asDict()) == (
+            {"a": "y", "b": None},
+            {"a": 3, "b": None},
+        )
+
+    def test_abort_stops_before_the_write(self, route: Route) -> None:
+        route.run(self.FULL, (1, "a", ("x", "keep"), [(1, 2)]))
+        version = route.version()
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run(self.PART, (1, "a2", ("y",), [(3,)]), drift={"columns": "abort"})
+        (found,) = exc_info.value.diagnostics
+        assert (found.code, found.expected) == ("E127", ("s.b", "l[].b"))
+        assert route.version() == version
+
+    def test_closed_versions_keep_the_whole_struct(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "scd2")
+        full = "id long, name string, s struct<a: string, b: string>"
+        route.run(full, (1, "a", ("x", "keep")))
+        route.run(full, (1, "b", ("x", "keep")))
+        route.run("id long, name string, s struct<a: string>", (1, "b", ("z",)))
+        closed = next(r for r in route.rows() if not r["_is_current"])
+        assert closed["s"].asDict() == {"a": "x", "b": "keep"}
 
 
 class TestReporting:
@@ -643,6 +848,33 @@ class TestReporting:
         assert [o["kind"] for o in result.drift_report["outcomes"]] == [o[0] for o in found]
         assert result.telemetry.drift_columns == ["x"]
         assert result.telemetry.drift_missing_columns == ["w"]
+
+    def test_an_abort_reports_the_drift_found_before_it(self, route: Route) -> None:
+        route.run("id long, name string, v int", (1, "a", 1))
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run("id long, name string, v long, x string", (1, "b", 2, "x"))
+        assert [d.code for d in exc_info.value.diagnostics] == ["E127", "E128"]
+
+    def test_a_warp_abort_keeps_the_drift_found_before_it(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        from weevr.engine.runner import failed_thread_node
+        from weevr.errors import WarpEnforcementError
+        from weevr.telemetry.collector import SpanCollector
+
+        route = Route(spark, tmp_path, "append")
+        route.run("id long, name string, v long, w string", (1, "a", 1, "w"))
+        route.warp = [{"name": "id", "type": "bigint"}, {"name": "v", "type": "string"}]
+        route.target = {"on_warp_violation": "abort"}
+        frame = spark.createDataFrame([(2, "b", 2)], "id long, name string, v long")
+        frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
+            str(tmp_path / "source")
+        )
+        collector = SpanCollector("0" * 32)
+        with pytest.raises(WarpEnforcementError):
+            execute_thread(spark, route.thread(None), collector=collector)
+        node = failed_thread_node(collector, None, [])
+        assert node is not None and [d.code for d in node.diagnostics] == ["E129"]
 
     def test_a_write_that_fails_later_keeps_the_drift_it_met(
         self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
