@@ -1137,8 +1137,9 @@ Controls how data is written to the target.
 | `soft_delete_active_value` | `bool` | no | `null` | Value written to the soft delete column for active rows (matched updates and new inserts). When omitted, those rows receive `null`. |
 
 Every key but `mode` applies to `mode: merge` only. Setting one without it fails
-the load with [C404](../diagnostics.md#c404). Dimension targets always merge, so
-they take these overrides without a `mode`.
+the load with [C404](../diagnostics.md#c404). A dimension target always merges: it
+takes `on_no_match_target`, `on_no_match_source` and the `soft_delete_*` keys
+without a `mode`, and rejects `mode`, `match_keys` and `on_match`.
 
 ```yaml
 write:
