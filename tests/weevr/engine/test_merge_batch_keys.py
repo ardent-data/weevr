@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from pyspark.sql import SparkSession
 
+from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.thread import Thread
@@ -77,3 +78,72 @@ class TestCdcThread:
         with pytest.raises(ExecutionError) as exc_info:
             execute_thread(spark, thread)
         assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
+
+
+def _dimension(history: bool) -> dict[str, Any]:
+    return {
+        "business_key": ["id"],
+        "surrogate_key": {"name": "sk", "columns": ["id"]},
+        "track_history": history,
+        "seed_system_members": True,
+    }
+
+
+SEEDED: dict[str, dict[str, Any]] = {
+    "standard": {"target": {"seed": {"rows": [{"id": -1, "v": "seed"}]}}},
+    "type-1": {"target": {"dimension": _dimension(False)}, "write": None},
+    "scd2": {"target": {"dimension": _dimension(True)}, "write": None},
+    "cdc": {
+        "target": {"seed": {"rows": [{"id": -1, "v": "seed"}]}},
+        "load": {"mode": "cdc", "cdc": {"operation_column": "op", "insert_value": "I"}},
+    },
+}
+
+
+@pytest.mark.parametrize("route", list(SEEDED))
+class TestSeededTarget:
+    """The keys are checked before seeds are written, so a rejected batch leaves nothing."""
+
+    def _seeded(self, route: str, src: str, tgt: str) -> Thread:
+        blocks = SEEDED[route]
+        extra = {k: v for k, v in blocks.items() if k != "target"}
+        return _thread(src, tgt, target={"path": tgt, **blocks["target"]}, **extra)
+
+    @pytest.mark.parametrize(
+        ("ids", "code"), [([1, None], "E102"), ([1, 1], "E101")], ids=["null", "repeated"]
+    )
+    def test_a_rejected_first_batch_creates_no_table(
+        self, spark: SparkSession, tmp_delta_path, route: str, ids: list[int | None], code: str
+    ) -> None:
+        src, tgt = tmp_delta_path(f"seed_{route}_src"), tmp_delta_path(f"seed_{route}_tgt")
+        rows = [(i, f"v{n}", "I") for n, i in enumerate(ids)]
+        spark.createDataFrame(rows, "id long, v string, op string").write.format("delta").save(src)
+        with pytest.raises(ExecutionError) as exc_info:
+            execute_thread(spark, self._seeded(route, src, tgt))
+        assert [d.code for d in exc_info.value.diagnostics] == [code]
+        assert not delta_table_exists(spark, tgt)
+
+    def test_a_good_batch_is_checked_once_and_loads_with_its_seeds(
+        self,
+        spark: SparkSession,
+        tmp_delta_path,
+        monkeypatch: pytest.MonkeyPatch,
+        route: str,
+    ) -> None:
+        from weevr.operations import batch_keys
+
+        checked: list[str] = []
+        original = batch_keys._all_present
+
+        def counted(keys: list[str]):  # type: ignore[no-untyped-def]
+            checked.append(",".join(keys))
+            return original(keys)
+
+        monkeypatch.setattr(batch_keys, "_all_present", counted)
+        src, tgt = tmp_delta_path(f"ok_{route}_src"), tmp_delta_path(f"ok_{route}_tgt")
+        spark.createDataFrame([(1, "a", "I")], "id long, v string, op string").write.format(
+            "delta"
+        ).save(src)
+        assert execute_thread(spark, self._seeded(route, src, tgt)).status == "success"
+        assert spark.read.format("delta").load(tgt).count() > 1
+        assert checked == ["id"]

@@ -18,7 +18,7 @@ from pyspark.sql import functions as F
 from weevr.delta import is_table_alias, read_delta, resolve_delta_table
 from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
-from weevr.operations.batch_keys import require_unique_keys
+from weevr.operations.batch_keys import require_merge_keys
 from weevr.operations.hashing import resolve_unassigned_columns
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.writers import quote_identifier
@@ -285,6 +285,7 @@ def execute_dimension_merge(
     handle: TargetHandle | None = None,
     stamp: CommitStamp | None = None,
     evolve: bool = False,
+    keys_checked: bool = False,
 ) -> DimensionMergeResult:
     """Execute the staged dimension merge against a Delta target.
 
@@ -317,22 +318,23 @@ def execute_dimension_merge(
             commits are not stamped.
         evolve: Add new source columns to the table
             (``schema_drift: adaptive``).
+        keys_checked: The caller already ran the merge key checks on ``source_df``.
 
     Returns:
         DimensionMergeResult with row-level metrics.
 
     Raises:
-        ExecutionError: When the batch holds a business key more than once
-            (compared null-safely); nothing is written.
+        ExecutionError: When the batch has a null in a business key column or
+            holds a business key more than once; nothing is written.
     """
     config = builder.config
     result = DimensionMergeResult()
 
-    # A key appearing twice would write two current rows (or fail inside
-    # Delta for an existing key); refuse the batch before anything is written.
-    # The check is one aggregation over the batch: an uncached source plan is
-    # evaluated once for it and again by the write.
-    require_unique_keys(source_df, list(config.business_key), "business key")
+    # A null key identifies no entity, and a key appearing twice would write two
+    # current rows (or fail inside Delta for an existing key); refuse the batch
+    # before anything is written.
+    if not keys_checked:
+        require_merge_keys(source_df, list(config.business_key), "business key")
     source_df = _with_soft_delete_column(source_df, builder)
 
     if handle is None:

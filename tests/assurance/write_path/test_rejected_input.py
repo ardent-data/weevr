@@ -96,23 +96,26 @@ CASES = {
         [_row("a", "2"), _row("a", "3")],
         REPEATED_KEYS,
     ),
-    # dimension-modeling.md: "Each business key must appear once per batch ... nulls are
-    # duplicates" — for both dimension kinds.
+    # dimension-modeling.md: "Each business key must appear once per batch".
     "type-1-repeated-business-key": Case(
         dimension(False), PLAIN, [_row("a", "1")], [_row("a", "2"), _row("a", "3")], REPEATED_KEYS
     ),
-    "type-1-repeated-null-business-key": Case(
-        dimension(False),
-        PLAIN,
-        [_row(None, "1")],
-        [_row(None, "2"), _row(None, "3")],
-        REPEATED_KEYS,
+    # guarantees.md: a null in a match key or business key fails the batch.
+    "merge-null-match-key": Case(
+        MERGE, PLAIN, [_row("a", "1")], [_row("a", "2"), _row(None, "2")], NULL_KEYS
+    ),
+    "merge-null-match-key-first-batch": Case(MERGE, PLAIN, None, [_row(None, "1")], NULL_KEYS),
+    "type-1-null-business-key": Case(
+        dimension(False), PLAIN, [_row("a", "1")], [_row("a", "2"), _row(None, "2")], NULL_KEYS
+    ),
+    "scd2-null-business-key": Case(
+        dimension(True), PLAIN, [_row("a", "1")], [_row("a", "2"), _row(None, "2")], NULL_KEYS
+    ),
+    "scd2-null-business-key-first-batch": Case(
+        dimension(True), PLAIN, None, [_row(None, "1")], NULL_KEYS
     ),
     "scd2-repeated-business-key": Case(
         dimension(True), PLAIN, [_row("a", "1")], [_row("a", "2"), _row("a", "3")], REPEATED_KEYS
-    ),
-    "scd2-repeated-null-business-key": Case(
-        dimension(True), PLAIN, [_row(None, "1")], [_row(None, "2"), _row(None, "3")], REPEATED_KEYS
     ),
     # execution-modes.md § CDC: "Every change window needs non-null match keys ... A window
     # with one fails before any of its rows are written."
@@ -155,10 +158,19 @@ def _write(project: ThreadProject, case: Case, rows: list[Row], *, first: bool) 
     project.write_source(rows, case.schema, mode=mode)
 
 
-# Cases that guard a registered guarantee; the control removed the repeated-key checks.
+# Cases that guard a registered guarantee; the controls removed the key checks.
 GUARANTEED = {
     "merge-repeated-match-key": pytest.mark.guarantee(
         "merge.batch-match-keys-unique", control="remove the repeated-key checks"
+    ),
+    "merge-null-match-key": pytest.mark.guarantee(
+        "merge.null-match-keys-fail", control="remove the null-key checks"
+    ),
+    "type-1-null-business-key": pytest.mark.guarantee(
+        "dimension.null-business-keys-fail", control="remove the null-key checks"
+    ),
+    "scd2-null-business-key": pytest.mark.guarantee(
+        "dimension.null-business-keys-fail", control="remove the null-key checks"
     ),
 }
 
@@ -185,17 +197,3 @@ def test_a_rejected_batch_leaves_the_target_as_it_was(
     assert outcome.codes == (case.code,), f"{name}: {outcome.error}"
     assert project.target_version() == version
     assert sorted(project.target_rows(), key=repr) == sorted(rows, key=repr)
-
-
-def test_a_repeated_null_match_key_is_accepted_by_a_standard_merge(
-    spark: SparkSession, tmp_path: Path
-) -> None:
-    # execution-modes.md § Merge: rows with a null match key are exempt from the check.
-    project = ThreadProject(spark, tmp_path, **MERGE)
-    project.write_source([_row("a", "1")], PLAIN)
-    assert project.run().ok
-    project.write_source([_row(None, "2"), _row(None, "3")], PLAIN)
-    outcome = project.run()
-    assert outcome.ok, outcome.error
-    values = sorted(((row["k"], row["v"]) for row in project.target_rows()), key=repr)
-    assert values == sorted([("a", "1"), (None, "2"), (None, "3")], key=repr)

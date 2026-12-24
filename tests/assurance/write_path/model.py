@@ -62,22 +62,24 @@ def merge(
     options: MergeOptions,
     divergences: Collection[str] = (),
 ) -> Rows:
-    """The target after one merge run; ``target`` is None before the first write."""
+    """The target after one merge run; ``target`` is None before the first write.
+
+    Raises:
+        ValueError: when a row has a null in a match key, which the merge rejects.
+    """
+    keys = [_key(row, options.match_keys) for row in batch]
     if target is None:
         # docs/guides/observability.md § Commit lineage stamps: "a first write executes
         # as an overwrite regardless" of the merge options.
         return [_written(row, options, first=True, divergences=divergences) for row in batch]
     rows = [dict(row) for row in target]
-    # docs/concepts/idempotency.md § Null-safe key handling: a standard merge compares match
-    # keys with `=`, so a row with a null match key never matches and is inserted every run.
-    position = {_key(row, options): i for i, row in enumerate(rows) if _key(row, options)}
+    position = {_key(row, options.match_keys): i for i, row in enumerate(rows)}
     matched: set[int] = set()
     inserted: Rows = []
     # docs/concepts/execution-modes.md § Merge: on_match decides matched rows,
     # on_no_match_target new source rows, on_no_match_source target rows not in the batch.
-    for row in batch:
-        key = _key(row, options)
-        at = position.get(key) if key else None
+    for key, row in zip(keys, batch, strict=True):
+        at = position.get(key)
         if at is None:
             if options.on_no_match_target == "insert":
                 inserted.append(_written(row, options, first=False, divergences=divergences))
@@ -100,9 +102,12 @@ def merge(
     return kept + inserted
 
 
-def _key(row: Mapping[str, Any], options: MergeOptions) -> tuple[Any, ...] | None:
-    key = tuple(row[name] for name in options.match_keys)
-    return None if any(part is None for part in key) else key
+def _key(row: Mapping[str, Any], names: Sequence[str]) -> tuple[Any, ...]:
+    """A row's key. docs/reference/guarantees.md: a merge rejects a batch with a null in one."""
+    key = tuple(row[name] for name in names)
+    if any(part is None for part in key):
+        raise ValueError(f"null in key {key!r}: the merge rejects this batch")
+    return key
 
 
 def _written(
@@ -198,11 +203,11 @@ def type_1(
     hashes are checked apart from the model.
     """
     flag = options.flag
+    for row in batch:
+        _business_key(row, options)
     if target is None:
         return [_brought_in(row, options, divergences) for row in batch]
     rows = [dict(row) for row in target]
-    # dimension-modeling.md § Quick Start: "Keys compare null-safely, so a null business key
-    # is a value like any other".
     position = {_business_key(row, options): i for i, row in enumerate(rows)}
     matched: set[int] = set()
     inserted: Rows = []
@@ -240,7 +245,7 @@ def type_1(
 
 
 def _business_key(row: Mapping[str, Any], options: DimensionOptions) -> tuple[Any, ...]:
-    return tuple(row[name] for name in options.business_key)
+    return _key(row, options.business_key)
 
 
 def _brought_in(
@@ -324,6 +329,8 @@ def scd2(
         written = _brought_in(row, options, divergences)
         return {**written, VALID_FROM: valid_from, VALID_TO: DATES_MAX, IS_CURRENT: True}
 
+    for row in batch:
+        _business_key(row, options)
     if target is None:
         return [version(row, first) for row in batch]
     rows = [dict(row) for row in target]

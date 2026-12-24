@@ -62,7 +62,7 @@ def _schema(*, add: bool, drop: bool) -> StructType:
 def test_adaptive_drift_adds_columns_and_keeps_rows(
     spark: SparkSession, tmp_path: Path, add: bool, drop: bool
 ) -> None:
-    lanes = lanes_.pack(HISTORIES, shapes=("full",))
+    lanes = lanes_.pack(HISTORIES)
     first, second = lanes_.batches(lanes, flag=False, seed="drift")
     project = ThreadProject(spark, tmp_path, target={"schema_drift": "adaptive"}, write=WRITE)
     project.write_source(first, lanes_.schema(False))

@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/dimension.py b/packages/weevr/src/weevr/operations/dimension.py
+index 10cd69d8..5272512f 100644
+--- a/packages/weevr/src/weevr/operations/dimension.py
++++ b/packages/weevr/src/weevr/operations/dimension.py
+@@ -333,7 +333,7 @@ def execute_dimension_merge(
+     # A null key identifies no entity, and a key appearing twice would write two
+     # current rows (or fail inside Delta for an existing key); refuse the batch
+     # before anything is written.
+-    if not keys_checked:
++    if not keys_checked and config.business_key == []:
+         require_merge_keys(source_df, list(config.business_key), "business key")
+     source_df = _with_soft_delete_column(source_df, builder)
+ 

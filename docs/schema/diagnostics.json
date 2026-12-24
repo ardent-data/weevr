@@ -798,7 +798,7 @@
       "severity": "error",
       "stability": "stable",
       "removed_in": null,
-      "summary": "A CDC window has rows with null match keys.",
+      "summary": "A merge batch or CDC window has rows with a null key.",
       "docs_anchor": "e102"
     },
     {

@@ -51,7 +51,7 @@ def test_a_scd2_rerun_over_an_unchanged_source_changes_no_row(
 ) -> None:
     config = {"on_no_match_source": "soft_delete", "change_detection": "version_overwrite"}
     family = scd2_family({**config, "flag_in_source": False, "empty_batch": False})
-    lanes = lanes_.pack(case_for(SCD2, "c0-f0", None).histories, null_keys_match=True)
+    lanes = lanes_.pack(case_for(SCD2, "c0-f0", None).histories)
     runs = lanes_.batches(lanes, flag=False, seed="rerun")
     project = ThreadProject(spark, tmp_path, **family.blocks)
     for batch in runs[:2]:
@@ -61,5 +61,5 @@ def test_a_scd2_rerun_over_an_unchanged_source_changes_no_row(
     before = sorted(project.target_rows(), key=repr)
     outcome = project.run()
     assert outcome.ok, outcome.error
-    # Null business keys match, so every row, keys and hashes included, stays as it was.
+    # Every row, keys and hashes included, stays as it was.
     assert sorted(project.target_rows(), key=repr) == before

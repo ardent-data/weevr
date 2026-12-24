@@ -70,7 +70,6 @@ class Case:
     family: str
     config: Config
     histories: tuple[History, ...]
-    offset: int
     seed: str
     empty_after: int | None = 1
 
@@ -93,14 +92,13 @@ def case_for(spec: Spec, case_id: str, campaign_seed: str | None) -> Case:
             spec.family,
             rng.choice(spec.configs()),
             drawn,
-            offset=rng.randrange(len(lanes_.SHAPES)),
             seed=f"{spec.family}:{case_id}:{campaign_seed}",
         )
     config_part, fill_part = case_id.split("-")
     index, fill = int(config_part[1:]), int(fill_part[1:])
     config = pairwise(spec)[index]
     seed = f"{spec.family}:{_config_id(config)}:{fill}"
-    return Case(spec.family, config, tuple(histories(spec)), offset=index + fill, seed=seed)
+    return Case(spec.family, config, tuple(histories(spec)), seed=seed)
 
 
 def _config_id(config: Mapping[str, Any]) -> str:
@@ -126,13 +124,7 @@ def run_sequence(
             unexpected column, or a surrogate key that isn't stable and unique per key.
     """
     family = FAMILIES[case.family](case.config)
-    every = lanes_.pack(
-        case.histories,
-        case.offset,
-        null_keys_match=family.null_keys_match,
-        shapes=family.shapes,
-    )
-    lanes = [lane for lane in every if only is None or lane.index in only]
+    lanes = [lane for lane in lanes_.pack(case.histories) if only is None or lane.index in only]
     stepped = family.batches(lanes, case.seed)
     plan: list[list[lanes_.Row]] = list(stepped)
     # The history step each run carries out (None: the extra empty batch).

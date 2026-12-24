@@ -635,7 +635,7 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "duplicate-batch-keys",
         "A merge batch has duplicate business keys or match keys.",
     ),
-    _platform("E102", "null-batch-keys", "A CDC window has rows with null match keys."),
+    _platform("E102", "null-batch-keys", "A merge batch or CDC window has rows with a null key."),
     _platform(
         "E103",
         "execution-failed",

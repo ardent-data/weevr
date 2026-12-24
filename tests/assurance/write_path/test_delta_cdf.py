@@ -32,7 +32,6 @@ from assurance.write_path.specs import DELTA_CDF
 pytestmark = pytest.mark.differential
 
 SCHEMA = lanes_.schema(False)
-FULL = ("full",)
 CONDITION = " AND ".join(f"t.{k} = s.{k}" for k in lanes_.KEYS)
 
 
@@ -118,11 +117,7 @@ def test_a_delta_cdf_target_follows_its_source(
     case = case_for(DELTA_CDF, case_id, campaign_seed)
     replay = replay_line(request.node.nodeid, campaign_seed)
     only = selected_lanes()
-    lanes = [
-        lane
-        for lane in lanes_.pack(case.histories, case.offset, shapes=FULL)
-        if only is None or lane.index in only
-    ]
+    lanes = [lane for lane in lanes_.pack(case.histories) if only is None or lane.index in only]
     states = lanes_.batches(lanes, flag=False, seed=case.seed)
     soft = case.config["on_delete"] == "soft_delete"
     project = ThreadProject(spark, tmp_path, **_blocks(case.config))

@@ -1383,65 +1383,45 @@ def _rows_by_current(spark, path, *cols):  # type: ignore[no-untyped-def]
 
 @pytest.mark.spark
 class TestNullBusinessKey:
-    """Versioned dimensions compare business keys null-safely, including for new versions."""
+    """A batch with a null in a business key fails before the dimension write."""
 
-    SCHEMA = "customer_id string, name string"
-    COMPOSITE = "region string, customer_id string, name string"
+    SCHEMA = "region string, customer_id string, name string"
+    KEYS = {
+        "business_key": ["region", "customer_id"],
+        "surrogate_key": {"name": "_sk", "columns": ["region", "customer_id"]},
+    }
 
     @pytest.mark.guarantee(
-        "dimension.null-business-keys-match",
-        control="compare business keys with = instead of <=>",
+        "dimension.null-business-keys-fail",
+        control="skip the key checks before a dimension merge",
     )
-    def test_null_key_change_closes_and_inserts_a_version(
-        self, spark: SparkSession, tmp_delta_path
+    @pytest.mark.parametrize("bad", [("EU", None, "B"), (None, None, "B")], ids=["part", "whole"])
+    @pytest.mark.parametrize("versioned", [True, False], ids=["versioned", "standard"])
+    def test_a_later_batch_fails_and_leaves_the_target(
+        self, spark: SparkSession, tmp_delta_path, versioned, bad
     ) -> None:
         path = tmp_delta_path("dim_null_bk")
-        dim = _versioned_dim()
-        _merge(spark, path, dim, [("C1", "A"), (None, "A")], "2026-01-01", schema=self.SCHEMA)
-        result = _merge(
-            spark, path, dim, [("C1", "A"), (None, "B")], "2026-02-01", schema=self.SCHEMA
-        )
-
-        assert _rows_by_current(spark, path, "customer_id", "name") == [
-            (False, None, "A"),
-            (True, None, "B"),
-            (True, "C1", "A"),
-        ]
-        assert result.rows_versioned == 1
+        dim = _versioned_dim(**self.KEYS) if versioned else _make_dim(**self.KEYS)
+        _merge(spark, path, dim, [("EU", "C1", "A")], "2026-01-01", schema=self.SCHEMA)
+        before = spark.read.format("delta").load(path).collect()
+        with pytest.raises(ExecutionError) as exc_info:
+            _merge(spark, path, dim, [("EU", "C1", "Z"), bad], "2026-02-01", schema=self.SCHEMA)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
+        assert spark.read.format("delta").load(path).collect() == before
 
     @pytest.mark.guarantee(
-        "dimension.null-business-keys-match",
-        control="compare business keys with = instead of <=>",
+        "dimension.null-business-keys-fail",
+        control="skip the key checks before a dimension merge",
     )
-    def test_partly_null_composite_key_change_inserts_a_version(
+    def test_a_first_batch_fails_without_creating_the_table(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        path = tmp_delta_path("dim_null_bk_composite")
-        dim = _versioned_dim(
-            business_key=["region", "customer_id"],
-            surrogate_key={"name": "_sk", "columns": ["region", "customer_id"]},
-        )
-        _merge(spark, path, dim, [("EU", None, "A")], "2026-01-01", schema=self.COMPOSITE)
-        result = _merge(spark, path, dim, [("EU", None, "B")], "2026-02-01", schema=self.COMPOSITE)
-
-        assert _rows_by_current(spark, path, "region", "name") == [
-            (False, "EU", "A"),
-            (True, "EU", "B"),
-        ]
-        assert result.rows_versioned == 1
-
-    @pytest.mark.guarantee(
-        "dimension.null-business-keys-match",
-        control="compare business keys with = instead of <=>",
-    )
-    def test_unchanged_null_key_stays_as_it_was(self, spark: SparkSession, tmp_delta_path) -> None:
-        path = tmp_delta_path("dim_null_bk_same")
-        dim = _versioned_dim()
-        _merge(spark, path, dim, [(None, "A")], "2026-01-01", schema=self.SCHEMA)
-        result = _merge(spark, path, dim, [(None, "A")], "2026-02-01", schema=self.SCHEMA)
-
-        assert _rows_by_current(spark, path, "customer_id", "name") == [(True, None, "A")]
-        assert (result.rows_versioned, result.rows_inserted) == (0, 0)
+        path = tmp_delta_path("dim_null_bk_first")
+        dim = _versioned_dim(**self.KEYS)
+        with pytest.raises(ExecutionError) as exc_info:
+            _merge(spark, path, dim, [("EU", None, "A")], "2026-01-01", schema=self.SCHEMA)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
+        assert not DeltaTable.isDeltaTable(spark, path)
 
 
 @pytest.mark.spark
@@ -1495,21 +1475,6 @@ class TestDuplicateBusinessKeys:
             )
         assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
         assert not DeltaTable.isDeltaTable(spark, path)
-
-    def test_null_keys_are_duplicates_of_each_other(
-        self, spark: SparkSession, tmp_delta_path
-    ) -> None:
-        path = tmp_delta_path("dim_dup_null")
-        with pytest.raises(ExecutionError) as exc_info:
-            _merge(
-                spark,
-                path,
-                _versioned_dim(),
-                [(None, "A"), (None, "B")],
-                "2026-01-01",
-                schema=self.SCHEMA,
-            )
-        assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
 
     def test_sample_is_capped(self, spark: SparkSession, tmp_delta_path) -> None:
         path = tmp_delta_path("dim_dup_many")
@@ -1579,15 +1544,6 @@ class TestReappearAfterDelete:
 
         current = [r for r in _rows_by_current(spark, path, "name") if r[0]]
         assert current == [(True, "z")]
-
-    def test_null_keyed_entity_reappears(self, spark: SparkSession, tmp_delta_path) -> None:
-        path = tmp_delta_path("dim_reappear_null")
-        self._run(spark, path, _versioned_dim(), [[(None, "x")], [(None, "y")], [], [(None, "z")]])
-
-        assert _rows_by_current(spark, path, "customer_id", "name") == [
-            (False, None, "x"),
-            (True, None, "z"),
-        ]
 
     def test_counts_hold_with_overwrite_columns(self, spark: SparkSession, tmp_delta_path) -> None:
         path = tmp_delta_path("dim_reappear_ow")

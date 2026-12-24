@@ -52,6 +52,7 @@ from weevr.model.warp import DriftReport, WarpConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.assertions import evaluate_assertions
 from weevr.operations.audit import build_sources_json, inject_audit_columns
+from weevr.operations.batch_keys import require_merge_keys
 from weevr.operations.dimension import DimensionMergeBuilder, execute_dimension_merge
 from weevr.operations.drift import handle_drift
 from weevr.operations.exports import resolve_exports, write_export
@@ -91,6 +92,7 @@ from weevr.operations.writers import (
     execute_cdc_merge,
     existing_target_columns,
     narrow_to_target,
+    require_cdc_keys,
     seed_cdc_target,
     write_target,
 )
@@ -1634,6 +1636,7 @@ def _write_dimension(
     )
 
     # Seed phase (before merge)
+    keys_checked = False
     if seed_config is not None or dim_config.seed_system_members:
         target_schema = df.schema
         all_seed_rows: list[dict[str, Any]] = []
@@ -1642,6 +1645,9 @@ def _write_dimension(
         if dim_config.seed_system_members:
             all_seed_rows.extend(build_system_member_rows(dim_config, df))
         if all_seed_rows:
+            # Ahead of the seeds, so a rejected batch leaves no seed rows behind.
+            require_merge_keys(df, list(dim_config.business_key), "business key")
+            keys_checked = True
             combined_seed = SeedConfig(
                 on=seed_config.on if seed_config else "first_write",
                 rows=all_seed_rows,
@@ -1662,6 +1668,7 @@ def _write_dimension(
         handle=ctx.target_handle,
         stamp=ctx.commit_stamp,
         evolve=thread.target.schema_drift == "adaptive",
+        keys_checked=keys_checked,
     )
     # Input-rows semantic. Quarantine-free merges need no new
     # action: transforms after the eager rows_after_transforms
@@ -1720,6 +1727,9 @@ def _write_cdc(
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
     seed_config = thread.target.seed
     cdc_write = _validate_cdc_write_config(thread)
+    if seed_config is not None:
+        # Ahead of the seeds, so a rejected window leaves no seed rows behind.
+        require_cdc_keys(df, cdc_write, cdc, load)
     seeded_first_write = seed_config is not None and seed_cdc_target(
         spark,
         df,
@@ -1739,6 +1749,7 @@ def _write_cdc(
         handle=ctx.target_handle,
         evolve=thread.target.schema_drift == "adaptive",
         seeded_first_write=seeded_first_write,
+        keys_checked=seed_config is not None,
     )
     return _WriteOutcome(
         df=df,
@@ -1770,7 +1781,12 @@ def _write_standard(
 
     # General seed phase (non-dimension)
     seed_config = thread.target.seed
+    keys_checked = False
     if seed_config is not None:
+        if thread.write is not None and thread.write.mode == "merge" and thread.write.match_keys:
+            # Ahead of the seeds, so a rejected batch leaves no seed rows behind.
+            require_merge_keys(df, thread.write.match_keys, "match key")
+            keys_checked = True
         execute_seeds(spark, seed_config, ctx.target_path, df.schema, handle=ctx.target_handle)
         ctx.target_handle.refresh()
 
@@ -1783,6 +1799,7 @@ def _write_standard(
         ctx.target_path,
         handle=ctx.target_handle,
         stamp=ctx.commit_stamp,
+        keys_checked=keys_checked,
     )
     return _WriteOutcome(
         df=df,

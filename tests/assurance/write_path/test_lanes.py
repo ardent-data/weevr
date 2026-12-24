@@ -17,18 +17,15 @@ from assurance.write_path.specs import CDC, DELTA_CDF, MERGE, SCD2, TYPE_1
 MERGE_LANES = lanes_.pack(histories(MERGE))
 
 
-def test_lanes_never_share_a_key_unless_it_is_all_null() -> None:
-    lanes = lanes_.pack([("new",)] * 40)
-    keys = [lane.key for lane in lanes if lane.shape != "all_null"]
+def test_lanes_never_share_a_key_and_every_part_is_set() -> None:
+    keys = [lane.key for lane in lanes_.pack([("new",)] * 40)]
     assert len(set(keys)) == len(keys)
-    assert {lane.key for lane in lanes if lane.shape == "all_null"} == {(None, None)}
+    assert all(None not in key for key in keys)
 
 
 def test_a_group_of_four_differs_only_by_case_and_spaces() -> None:
-    lanes = [lane for lane in lanes_.pack([("new",)] * 8) if lane.shape == "full"]
-    assert [lane.key for lane in lanes] == [("K0", 0), ("K0 ", 0), ("K1", 1), ("K1 ", 1)]
-    shifted = lanes_.pack([("new",)] * 4, offset=1)
-    assert [lane.key for lane in shifted] == [("K0", None), ("k0", 0), (None, None), (" K0", 0)]
+    keys = [lane.key for lane in lanes_.pack([("new",)] * 5)]
+    assert keys == [("K0", 0), ("k0", 0), ("K0 ", 0), (" K0", 0), ("K1", 1)]
 
 
 @given(st.integers(0, 10_000), st.booleans())
@@ -58,7 +55,7 @@ def test_values_reach_every_look_alike_in_the_pool() -> None:
 
 
 def test_a_step_that_cant_follow_is_an_error() -> None:
-    lane = lanes_.Lane(0, ("new", "to_null", "to_null"), "full")
+    lane = lanes_.Lane(0, ("new", "to_null", "to_null"))
     with pytest.raises(ValueError, match="step 'to_null'"):
         lanes_.values_of(lane, flag=False, seed="s")
 
@@ -77,13 +74,6 @@ def test_the_ci_sequences_together_cover_the_spec(spec, monkeypatch: pytest.Monk
     )
 
 
-def test_only_one_lane_has_an_all_null_key_where_null_keys_match() -> None:
-    lanes = lanes_.pack([("new",)] * 12, null_keys_match=True)
-    assert [lane.shape for lane in lanes].count("all_null") == 1
-    keys = [lane.key for lane in lanes]
-    assert len(set(keys)) == len(keys)
-
-
 def test_cases_are_fixed_except_in_a_campaign() -> None:
     assert case_for(MERGE, "c3-f0", None) == case_for(MERGE, "c3-f0", None)
     assert case_for(MERGE, "r0", "1") == case_for(MERGE, "r0", "1")
@@ -95,12 +85,7 @@ def test_the_model_gives_a_lane_alone_the_rows_it_gets_packed(spec) -> None:
     for case_id in case_ids(spec):
         case = case_for(spec, case_id, None)
         family = FAMILIES[spec.family](case.config)
-        lanes = lanes_.pack(
-            case.histories,
-            case.offset,
-            null_keys_match=family.null_keys_match,
-            shapes=family.shapes,
-        )
+        lanes = lanes_.pack(case.histories)
         packed = family.batches(lanes, case.seed)
         for lane in lanes:
             target = alone = None
@@ -120,12 +105,6 @@ def test_every_walk_a_campaign_can_draw_gets_its_values() -> None:
 
 @pytest.mark.parametrize("ordering", ["timestamp", "string"])
 def test_every_cdc_walk_gets_the_changes_it_declares(ordering: str) -> None:
-    lanes = lanes_.pack(CDC.walks(), shapes=("full",))
+    lanes = lanes_.pack(CDC.walks())
     windows = changes_.batches(lanes, ordering=ordering, seed="walks")
     assert all(changes_.measured(lane.index, windows) == lane.history for lane in lanes)
-
-
-def test_cdc_lanes_never_have_a_null_key() -> None:
-    family = FAMILIES["cdc"](case_for(CDC, "c0-f0", None).config)
-    lanes = lanes_.pack([("insert",)] * 12, shapes=family.shapes)
-    assert all(None not in lane.key for lane in lanes)
