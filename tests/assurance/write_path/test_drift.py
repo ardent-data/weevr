@@ -52,7 +52,7 @@ def _schema(*, add: bool, drop: bool) -> StructType:
 
 
 @pytest.mark.guarantee(
-    "drift.adaptive-adds-columns-keeps-rows",
+    "drift.add-columns-keeps-rows",
     control="merge without schema evolution",
 )
 @pytest.mark.parametrize("option", ["discard", "add"])

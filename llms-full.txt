@@ -178,7 +178,8 @@ The `write:` block controls how data is written to the target:
   delete support via `on_no_match_source: soft_delete` with
   `soft_delete_column`, `soft_delete_value`, and the optional
   `soft_delete_active_value` (explicit value written on retained
-  rows; defaults to leaving the source value untouched).
+  rows; defaults to leaving the source value untouched). These settings
+  need `mode: merge`, and a null in a match key fails the thread.
 
 ## Incremental Load Modes
 
@@ -237,11 +238,19 @@ pipeline. Set on `target`:
 - `warp_mode: auto` — write or update the warp after each successful run
 - `warp_init` — create the Delta table from the warp before the first run
 
-`target.schema_drift` handles columns that no longer match the baseline:
+`target.drift` says what happens when the output no longer matches the
+target table, before anything is written:
 
-- `lenient` (default) — report drift and write as configured
-- `strict` — act on `on_drift`: `error`, `warn`, or `ignore`
-- `adaptive` — add new columns to the Delta table
+- `tables` (missing target) — `create` (default) or `abort`
+- `columns` (new output column) — `discard` (default), `add`, or `abort`.
+  A table column the output lacks is written as null, or stops the
+  thread under `abort`
+- `data_type` (type the column can't hold without loss) — `abort`
+  (default), `set_null`, `quarantine`, or `discard_row`. The last two
+  can't be combined with `on_no_match_source: hard_delete` or
+  `soft_delete`
+
+Each setting cascades on its own through `defaults.target.drift`.
 
 ### Audit Templates and Exports
 

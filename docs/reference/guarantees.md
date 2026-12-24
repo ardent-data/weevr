@@ -226,14 +226,13 @@ produce the same text. NULL is distinct from every value, including the text
 agree. Hash collisions of the algorithm itself are outside this guarantee.
 `hash_encoding: legacy` keeps the 1.x encoding and its known collisions.
 
-### Adaptive drift adds columns and keeps the table's rows {#drift-adaptive-adds-columns-keeps-rows}
+### Added columns keep the table's rows {#drift-add-columns-keeps-rows}
 
-`drift.adaptive-adds-columns-keeps-rows`
+`drift.add-columns-keeps-rows`
 
-With `schema_drift: adaptive`, a new output column is added to the Delta table
-by the thread's own write (append, overwrite, merge, CDC merge and dimension
-merge). Evolution is additive only: weevr never drops columns or changes
-column types, so adding a column never removes data already in the table.
+With `drift.columns: add`, a new output column is added to the Delta table by the
+thread's own write (append, overwrite, merge, CDC merge and dimension merge).
+weevr never drops columns, so adding one never removes data already in the table.
 
 ### Rows failing a quarantine rule are quarantined {#validation-error-rows-quarantined}
 

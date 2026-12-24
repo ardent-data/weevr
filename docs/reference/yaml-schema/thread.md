@@ -913,7 +913,7 @@ Defines where the thread writes its output.
 | `connection` | `string` | cond. | `null` | Name of a connection declared in `connections:`. Requires `table`. Mutually exclusive with `alias`. |
 | `schema` | `string` | no | `null` | Schema override within the connection's lakehouse. Overrides `connection.default_schema`. |
 | `table` | `string` | cond. | `null` | Table name within the connection's lakehouse. Required when `connection` is set; alone, a table in the [`default` connection](../../guides/connections.md#the-default-connection). |
-| `mapping_mode` | `string` | no | `"auto"` | Column mapping: `"auto"` or `"explicit"`. `"auto"` passes every column to a new table and keeps an existing table's columns; `schema_drift: adaptive` adds new ones. |
+| `mapping_mode` | `string` | no | `"auto"` | Column mapping: `"auto"` or `"explicit"`. `"auto"` passes every column to a new table and keeps an existing table's columns; `drift.columns: add` adds new ones. |
 | `columns` | `dict[string, ColumnMapping]` | no | `null` | Per-column mapping specifications |
 | `partition_by` | `list[string]` | no | `null` | Partition columns for the output table |
 | `audit_columns` | `dict[string, string]` | no | `null` | Audit column definitions as name-expression pairs |
@@ -928,8 +928,9 @@ Defines where the thread writes its output.
 | `warp_mode` | `"auto" \| null` | no | `null` | Warp generation mode. `"auto"` updates the warp the thread loaded, or writes `<target name>.warp` beside the thread file, after each successful run. Only local project folders are written to: in a project loaded from a remote source (such as OneLake) or from memory, it fails the load with `C493`. See [Warps](../../guides/warps.md#auto-generation). |
 | `warp_init` | `bool` | no | `false` | When `true` and a warp exists, create the Delta table from the effective warp before the first pipeline run. |
 | `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | no | `"warn"` | What happens when the output breaks its warp. `"abort"` stops the thread; `"warn"` reports the findings; `"ignore"` skips the check. |
-| `schema_drift` | `"lenient" \| "strict" \| "adaptive"` | no | `"lenient"` | Schema drift handling mode. `"lenient"` reports drift and writes as configured; `"strict"` applies the `on_drift` action to extra and missing columns; `"adaptive"` adds new columns to the Delta table and extends auto-generated warps. See [Schema Drift](../../guides/schema-drift.md). |
-| `on_drift` | `"error" \| "warn" \| "ignore"` | no | `"warn"` | Severity action for strict drift mode. `"error"` aborts the thread; `"warn"` drops extra columns and writes missing ones as null, with a warning; `"ignore"` does the same silently. |
+| `drift.tables` | `"create" \| "abort"` | no | `"create"` | What happens when the target table doesn't exist: create it, or stop the thread with `E127`. |
+| `drift.columns` | `"discard" \| "add" \| "abort"` | no | `"discard"` | What happens to an output column the table doesn't have: leave it out with a warning, add it to the table, or stop. A table column the output lacks is written as null, or stops the thread under `"abort"`. |
+| `drift.data_type` | `"abort" \| "set_null" \| "quarantine" \| "discard_row"` | no | `"abort"` | What happens when the table column can't hold an output type without loss: stop, write the values that don't fit as null, save their rows to the quarantine table, or leave their rows out. The last two can't be combined with `on_no_match_source: "hard_delete"` or `"soft_delete"`. See [Schema Drift](../../guides/schema-drift.md). |
 
 At least one of `alias`, `path`, `connection` + `table`, or `table` alone is required.
 

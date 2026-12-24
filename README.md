@@ -67,7 +67,7 @@ writing data.
 * **Flexible write modes** — Overwrite, append, and merge (upsert) with configurable match, update, and delete behavior
 * **Validation and data quality** — Pre-write rules that warn, quarantine the failing rows, or abort the thread; post-write assertions for row counts, null checks, uniqueness, and custom expressions
 * **DAG orchestration** — Automatic dependency resolution, parallel thread execution within weaves, sequential weave ordering, configurable failure behavior, and auto-cache management
-* **Schema contracts** — Warp files declare a target's intended shape, with enforcement, pre-initialization, and strict, lenient, or adaptive schema drift handling
+* **Schema contracts** — Warp files declare a target's intended shape, with enforcement, pre-initialization, and schema drift handling per kind of change
 * **Connections and secondary outputs** — Named OneLake connections for cross-lakehouse work, reusable audit column templates, and exports to additional locations
 * **Configuration inheritance** — Define patterns once at loom or weave level, cascade to threads with child-wins semantics
 * **Variable injection** — Environment-agnostic configs with parameter files and runtime overrides

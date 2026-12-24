@@ -136,7 +136,7 @@ class TestNewColumn:
         assert {"a2", "b"} <= {row["name"] for row in route.rows()}
 
     @pytest.mark.guarantee(
-        "drift.adaptive-adds-columns-keeps-rows",
+        "drift.add-columns-keeps-rows",
         control="append that adds a column overwrites the table",
     )
     def test_add_puts_it_in_the_table_and_keeps_the_rows(self, route: Route) -> None:

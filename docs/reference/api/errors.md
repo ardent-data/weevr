@@ -719,39 +719,36 @@ target:
 
 ### SchemaDriftError
 
-Raised when schema drift is detected in `strict` mode with
-`on_drift: error`. Carries a `drift_report` with details about
-the extra columns found.
+Raised with `E127` before the write when the output doesn't match the target table
+and `target.drift` says to stop, or when the target table doesn't exist under
+`drift.tables: abort`. Its diagnostic lists the columns in `expected`.
 
-**Attributes:**
+**Key attributes:**
 
-- `drift_report` — `DriftReport` instance with `extra_columns`,
-  `action_taken`, `drift_mode`, `baseline_source`, and `findings` (one
-  entry per extra column, with `column` and `action`)
-- `thread_name` — name of the thread that failed
+- `thread_name` — thread where the drift was found
+- `drift_report` — `extra_columns`, `missing_columns`, `type_mismatches`,
+  `baseline_source`, and `outcomes` (one entry per kind of drift); `None` when the
+  table itself is missing
 
 **Common causes:**
 
-- Upstream source added columns that flow through all transforms
-  to the target boundary
-- A new transform step introduces extra columns
+- A source added a column, or stopped sending one, under `drift.columns: abort`
+- A source or a step changed a column's type to one the table can't hold
+- The warp doesn't list every column, under `drift.columns: abort`
 
-**Resolution:**
+**Resolution steps:**
 
-1. Inspect `drift_report.extra_columns` to see which columns
-   are unexpected
-2. Add the columns to the warp if they are intentional
-3. Add a `select` step to filter unwanted columns
-4. Change `on_drift: warn` to drop extra columns with a warning
-   instead of failing
-
-**Example:**
+1. Read the columns and types in the message
+2. For a type, set `target.columns.<name>.type` or add a `cast` step to cast on
+   purpose, or choose another `drift.data_type`
+3. For a new column, add it to the table and the warp, or set
+   `drift.columns: add`
 
 ```yaml
 target:
   alias: gold.dim_customer
-  schema_drift: strict
-  on_drift: error  # raises SchemaDriftError on extra columns
+  drift:
+    columns: abort  # raises SchemaDriftError on new and missing columns
 ```
 
 **Related:** [Schema Drift guide](../../guides/schema-drift.md)

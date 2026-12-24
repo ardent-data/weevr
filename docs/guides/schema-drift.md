@@ -1,158 +1,182 @@
 # Schema Drift
 
-Schema drift occurs when the pipeline output no longer matches the
-target: upstream changes add columns, or columns the target has stop
-arriving. weevr detects drift and applies configurable handling at
-write time.
-
-## What drift detects
-
-Drift detection compares the pipeline output columns against a
-baseline, after target column mapping and before the write:
-
-- **Extra columns** — present in the output but not in the baseline.
-- **Missing columns** — present in the existing table but not in the
-  output. Detected only when the existing table is the baseline; with
-  a warp, columns the output lacks are warp-only columns that weevr
-  appends with their defaults, and
-  [warp enforcement](warps.md#enforcement) reports them.
-
-Engine-managed columns never count as drift: audit columns, SCD and
-`_weevr_` columns, soft-delete columns, and CDC operation and
-change-feed metadata columns.
-
-### Baseline sources
-
-| Condition | Baseline |
-|-----------|----------|
-| Warp exists | Warp column names |
-| No warp, table exists | Existing Delta table schema |
-| No warp, no table | No baseline (drift skipped) |
-
-## Drift modes
-
-The `schema_drift` setting controls the strategy. The `on_drift`
-setting controls the severity for strict mode.
-
-### Behavior matrix
-
-| `schema_drift` | `on_drift` | Extra columns | Missing columns |
-|-----------------|-----------|---------------|-----------------|
-| `lenient` | (ignored) | Reported; not written to an existing table | Reported; written as null |
-| `strict` | `error` | Thread fails | Thread fails |
-| `strict` | `warn` | Dropped, warning logged | Written as null, warning logged |
-| `strict` | `ignore` | Dropped silently | Written as null silently |
-| `adaptive` | (ignored) | Added to the Delta table | Reported; written as null |
-
-### lenient (default)
-
-Drift is reported for visibility — in the drift report, telemetry, and
-logs — and the write proceeds as configured. With the default
-`mapping_mode: auto`, an existing table keeps its columns, so a new
-output column is not written until you add it to the table or switch
-to `adaptive`.
-
-### strict
-
-Extra and missing columns are handled per `on_drift`:
-
-- **error** — the thread fails with a `SchemaDriftError` naming the
-  columns; nothing is written
-- **warn** — extra columns are dropped and missing columns are
-  written as null, with a logged warning
-- **ignore** — the same, silently
-
-### adaptive
-
-New columns are added to the Delta table on append, overwrite, merge,
-CDC merge, and dimension merge
-([guarantee](../reference/guarantees.md#drift-adaptive-adds-columns-keeps-rows)).
-Evolution is additive only — weevr never drops columns or changes
-column types — and is scoped to the thread's own write; no session
-configuration changes. Missing columns are reported and written as null.
-When combined with `warp_mode: auto`, the auto-generated warp file is
-updated with the new columns marked `discovered: true`.
-
-## Configuration
-
-Set drift mode on the target or cascade from defaults:
+Schema drift is when a thread's output no longer matches its target table: a
+source adds a column, stops sending one, or changes a type. `target.drift` says
+what to do about each kind, before anything is written. The result is the same in
+every write path: append, overwrite, merge, CDC, and both kinds of dimension.
 
 ```yaml
 target:
-  alias: gold.dim_customer
-  schema_drift: strict
-  on_drift: warn
+  alias: gold.fact_orders
+  drift:
+    tables: create       # create | abort
+    columns: discard     # discard | add | abort
+    data_type: abort     # abort | set_null | quarantine | discard_row
 ```
 
-### Cascade via defaults.target
+The values shown are the defaults, so a target needs a `drift` block only to
+change one.
 
-All three drift/warp keys cascade through
-`defaults.target.*` at the project, loom, and weave levels. A thread has no
-`defaults` tier; its own `target` wins:
+## Options
+
+| Kind | Option | What happens |
+|------|--------|--------------|
+| `tables` | `create` | A target table that doesn't exist is created |
+| | `abort` | The thread stops with `E127`, and nothing is created |
+| `columns` | `discard` | A new column is left out of the load, with a warning (`E128`) |
+| | `add` | A new column is added to the table (`E133`) |
+| | `abort` | The thread stops with `E127` before the write |
+| `data_type` | `abort` | The thread stops with `E127` before the write |
+| | `set_null` | Values that don't fit are written as null, with a count (`E130`) |
+| | `quarantine` | Rows with values that don't fit are saved to the quarantine table, and the rest load (`E131`) |
+| | `discard_row` | Rows with values that don't fit are left out, with a count (`E132`) |
+
+Columns weevr generates are never drift: keys, hashes, audit and SCD columns,
+`previous_columns` outputs, soft-delete columns, and CDC metadata.
+
+## New and missing columns
+
+A column is **new** when the table doesn't have it. With `add`, it joins the table
+in the thread's own write, and rows the run doesn't write get null in it
+([guarantee](../reference/guarantees.md#drift-add-columns-keeps-rows)). weevr never
+removes a column.
+
+A table column the output **lacks** is written as null in every row the run
+writes, with a warning (`E129`). A merge does this to the rows it updates too, so
+their stored values in that column are replaced. Set `columns: abort` where a
+column that stops arriving should stop the load instead.
+
+On a dimension with `track_history`, a missing column never changes closed
+versions. They keep what was true when they were written.
+
+A column that is left out can't make a row look changed: automatic change
+detection skips it. A column named in a `target.columns` expression still counts,
+because it reaches the table through the mapping.
+
+### With a warp
+
+A [warp](warps.md) doesn't decide what `discard` and `add` treat as new: a column
+the table already has keeps loading even if the warp leaves it out. The warp is
+used when there is no table yet.
+
+`abort` is stricter. It also stops on a column the warp doesn't list, so use it
+when the warp should be the full list of columns.
+
+A column the warp lists and the output lacks gets the warp's default, and isn't
+reported as missing.
+
+## Types
+
+A type **fits** when the table column can hold every value of it without loss:
+an `int` for a `bigint` column, a `decimal(10,2)` for a `decimal(12,2)`, a `date`
+for a `timestamp`. A type that fits is cast and loaded. It is not drift.
+
+Any other type is drift, even if the values in this batch would fit. A `bigint` for
+an `int` column, a `timestamp` for a `date` and a `string` for a number all need a
+decision.
+
+With `set_null`, `quarantine` and `discard_row`, weevr looks at each value. A value
+fits when casting it to the column's type and back gives the same value. For a
+`date` column:
+
+| Incoming `timestamp` | Fits | Why |
+|----------------------|------|-----|
+| `2026-01-02 00:00:00` | yes | Nothing is lost |
+| `2026-01-02 10:30:00` | no | The time of day would be lost |
+| null | yes | Null stays null |
+
+Structs, arrays and maps are compared field by field, by name. Their values can't
+be judged one by one, so a nested type that doesn't fit stops the thread under
+every option.
+
+To cast on purpose, say so. The type then matches, and there is no drift:
 
 ```yaml
-# Loom-level default (also valid in weevr.yaml or a weave)
-defaults:
-  target:
-    schema_drift: strict
-    on_drift: warn
-    on_warp_violation: warn
+target:
+  alias: gold.fact_orders
+  columns:
+    quantity:
+      type: int
 ```
 
-The thread's own `target` overrides weave, which overrides loom, which
-overrides project.
+A CDC thread doesn't apply `target.columns`; use a `cast` step there.
 
-## Drift with warps
+## Rows that are set aside
 
-When a warp is present, the warp column list is the baseline.
-This provides a stricter contract than the existing table schema
-because the warp reflects intentional declarations.
+`quarantine` writes to `{target}_quarantine`, the table that
+[validation rules](../how-to/add-validation-rules.md) use. A row appears once for
+each value that doesn't fit, with that column null and these columns added:
 
-## Drift without warps
+| Column | Description |
+|--------|-------------|
+| `__rejected_column` | The column whose value doesn't fit |
+| `__rejected_value` | The value, as text |
+| `__rejected_type` | The type it arrived with |
+| `__target_type` | The table column's type |
+| `__quarantine_ts` | When the row was set aside |
 
-When no warp exists, the existing Delta table schema is used as
-the baseline. This provides value even for threads that have not
-adopted warps — any new or missing column from source schema changes
-is detected at the target boundary.
+The value is stored as text, so give the quarantine table the same access rules as
+the target.
 
-On first write (no table exists yet), there is no baseline, so
-drift detection is skipped.
+Each run that sets rows aside replaces the table. When one run rejects rows both
+through a validation rule and through `data_type`, only the rows rejected for
+their type remain. `rows_quarantined` counts them all.
 
-## Adaptive + auto interaction
+### Rules to know
 
-When `schema_drift: adaptive` and `warp_mode: auto` are both
-active:
+- **Not with deletes.** `quarantine` and `discard_row` can't be combined with
+  `on_no_match_source: hard_delete` or `soft_delete`; the load fails with
+  [`C402`](../reference/diagnostics.md#c402). The merge would see the rejected row's
+  key as gone from the source and delete the good row it has stored.
+- **CDC uses the latest change.** If a key's latest change is rejected, its stored
+  row stays as it was, and an older change in the same window isn't applied. A
+  delete always applies.
+- **Incremental loads move on.** The watermark passes rejected rows, so the next run
+  doesn't read them again. To load them, fix the type, then reset the watermark.
+- **Keys can't become null.** `set_null` on a match key or business key fails the
+  merge ([`E102`](../reference/diagnostics.md#e102)).
 
-1. New columns are added to the Delta table (adaptive behavior)
-2. The auto-generated warp file includes the new columns
-3. New columns are marked `discovered: true` in the warp
+## Setting it for a whole project
 
-This creates a living schema document that tracks actual output
-evolution. Removing the `discovered` flag from a column signals
-intentional curation.
+Each kind is inherited on its own through `defaults.target.drift` in `weevr.yaml`, a
+loom or a weave. The nearest one that sets a kind wins, and the thread's own
+`target` beats them all:
 
-`adaptive` on its own evolves the Delta table and works on any
-project source. Writing the warp file is `warp_mode: auto`'s job,
-and that needs a local project folder: in a project loaded from a
-remote source (such as OneLake) or from memory, `warp_mode: auto` fails the load with
-`C493` (see [Auto-generation](warps.md#auto-generation)).
+```yaml
+# weevr.yaml
+defaults:
+  target:
+    drift:
+      columns: add
+      data_type: quarantine
+```
 
-## Observability
+A thread that sets only `columns: abort` keeps `data_type: quarantine`. A plan shows
+the settings in force and the file each one came from.
 
-Drift events are captured regardless of mode:
+## What a run reports
 
-- **Telemetry** — `drift_detected`, `drift_columns`,
-  `drift_missing_columns`, `drift_mode`, and `drift_action_taken`
-  fields on the thread's `ThreadNode`
-- **Drift report** — `ThreadResult.drift_report` lists
-  `extra_columns`, `missing_columns`, and the action taken
-- **Notebook output** — drift report section in the
-  `_repr_html_()` display with extra columns and action taken
-- **Logging** — drift findings logged at the appropriate level
+- **Diagnostics**: the codes above, on the thread's node, also when the thread fails
+  later.
+- **`ThreadNode.drift`**: one entry per kind of drift, with the setting, what was
+  done, the columns, and the number of rows for `data_type`. `drift_detected`,
+  `drift_columns` and `drift_missing_columns` sum it up.
+- **`ThreadResult.drift_report`**: the same entries under `outcomes`, shown as a table
+  in notebooks.
 
-## Configuration reference
+## Undoing a change
 
-| Key | Level | Default | Description |
-|-----|-------|---------|-------------|
-| `target.schema_drift` | Cascadable | `lenient` | Drift mode |
-| `target.on_drift` | Cascadable | `warn` | Strict severity |
+| Option | What it can lose | How to get it back |
+|--------|------------------|--------------------|
+| `columns: discard` | The new column's values | Set `add` and reload from the source |
+| `columns: add` | Nothing | Restore the table to the version before the run |
+| a missing column | Stored values on updated rows | Restore the table to the version before the run |
+| `set_null` | Values that don't fit | Fix the type and reload from the source |
+| `quarantine` | Nothing until the next run replaces the table | Read the quarantine table |
+| `discard_row` | The rejected rows | Fix the type, reset the watermark, and reload |
+
+## Coming from 1.x
+
+`schema_drift` and `on_drift` are gone. The
+[migration rules](../reference/migration-rules.md#drift-settings) list what each
+combination becomes, and what changes even for a setting that is migrated exactly.
