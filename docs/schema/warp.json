@@ -39,7 +39,7 @@
         },
         "discovered": {
           "default": false,
-          "description": "Marker for columns added by adaptive drift detection. Remove this flag to signal intentional curation.",
+          "description": "Marker for columns added by 'drift.columns: add'. Remove this flag to signal intentional curation.",
           "title": "Discovered",
           "type": "boolean"
         }

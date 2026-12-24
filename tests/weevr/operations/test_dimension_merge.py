@@ -708,10 +708,8 @@ class TestOverwriteInPlace:
         assert last["version"] == version_before + 1
         assert last["operation"] == "MERGE"
 
-    def test_adaptive_drift_new_unassigned_column(
-        self, spark: SparkSession, tmp_delta_path
-    ) -> None:
-        path = tmp_delta_path("ow_adaptive")
+    def test_added_column_that_is_unassigned(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("ow_added")
         dim = _ow_dim(None)
         self._write(spark, path, dim, [self._row("C1", "Bob")], "2026-01-01")
         wide = StructType([*_OW_SCHEMA.fields, StructField("segment", StringType())])

@@ -992,6 +992,46 @@
       "docs_anchor": "e126"
     },
     {
+      "code": "E127",
+      "name": "drift-aborted",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The output doesn't match the target table and `target.drift` says to stop; nothing was written.",
+      "docs_anchor": "e127"
+    },
+    {
+      "code": "E128",
+      "name": "drift-columns-discarded",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Output columns the target table doesn't have were left out of the load.",
+      "docs_anchor": "e128"
+    },
+    {
+      "code": "E129",
+      "name": "drift-columns-missing",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Target columns the output lacks were written as null.",
+      "docs_anchor": "e129"
+    },
+    {
+      "code": "E133",
+      "name": "drift-table-changed",
+      "category": "platform",
+      "severity": "info",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The target table's columns were changed to match the output.",
+      "docs_anchor": "e133"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

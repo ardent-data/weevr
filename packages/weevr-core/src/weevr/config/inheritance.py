@@ -266,6 +266,10 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
         columns = target.get("audit_columns")
         if columns is not None and not isinstance(columns, dict):
             fail("target.audit_columns", "a mapping", columns, ("target", "audit_columns"))
+        for key in _TARGET_POLICY_BLOCKS:
+            block = target.get(key)
+            if key in target and not isinstance(block, dict):
+                fail(f"target.{key}", "a mapping", block, ("target", key))
     if "exports" in defaults:
         exports = defaults["exports"]
         if not isinstance(exports, list):
@@ -393,7 +397,11 @@ def _cascade_audit(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) 
     target.pop("audit_columns_exclude", None)
 
 
-_TARGET_POLICY_KEYS = ("schema_drift", "on_drift", "on_warp_violation")
+_TARGET_POLICY_KEYS = ("on_warp_violation",)
+"""``target`` settings that cascade whole."""
+
+_TARGET_POLICY_BLOCKS = ("drift",)
+"""``target`` blocks that cascade setting by setting."""
 
 
 def _cascade_target_policies(
@@ -401,9 +409,9 @@ def _cascade_target_policies(
 ) -> None:
     """Cascade target-boundary policies from each tier's ``defaults.target`` into the thread.
 
-    Handles schema_drift, on_drift, and on_warp_violation keys, key by key:
-    the nearest tier setting a key wins, and the thread's own target beats
-    every tier.
+    Handles ``on_warp_violation`` and each setting of the ``drift`` block: the
+    nearest tier that sets one wins, and the thread's own target beats every
+    tier.
 
     Args:
         defaults: The enclosing tiers' ``defaults:`` blocks, outermost first.
@@ -417,6 +425,13 @@ def _cascade_target_policies(
         for key in _TARGET_POLICY_KEYS:
             if key in target:
                 effective[key] = target[key]
+        for key in _TARGET_POLICY_BLOCKS:
+            if key in target:
+                block, outer = target[key], effective.get(key)
+                # A thread's block of another type is left for the model to reject.
+                if isinstance(block, dict) and isinstance(outer, dict):
+                    block = {**outer, **block}
+                effective[key] = block
 
     if not effective:
         return

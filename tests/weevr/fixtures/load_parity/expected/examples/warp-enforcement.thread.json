@@ -62,14 +62,16 @@
       "columns": null,
       "connection": null,
       "dimension": null,
+      "drift": {
+        "columns": "discard",
+        "tables": "create"
+      },
       "fact": null,
       "mapping_mode": "auto",
       "naming": null,
-      "on_drift": "warn",
       "on_warp_violation": "abort",
       "partition_by": null,
       "path": null,
-      "schema_drift": "strict",
       "schema_override": null,
       "seed": null,
       "table": null,

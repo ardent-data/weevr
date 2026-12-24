@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
+from weevr.diagnostics import Diagnostic
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
 
@@ -39,7 +40,7 @@ class WarpColumn(FrozenBase):
     discovered: bool = Field(
         default=False,
         description=(
-            "Marker for columns added by adaptive drift detection. "
+            "Marker for columns added by 'drift.columns: add'. "
             "Remove this flag to signal intentional curation."
         ),
     )
@@ -201,6 +202,7 @@ class DriftReport:
     drift_mode: str = ""
     baseline_source: str = ""
     findings: list[DriftFinding] = field(default_factory=list)
+    diagnostics: list[Diagnostic] = field(default_factory=list)
 
     @classmethod
     def empty(cls) -> DriftReport:

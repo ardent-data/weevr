@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
+from weevr.model.drift import DriftConfig
 from weevr.model.target import ColumnMapping, Target
 from weevr.model.types import SparkExpr
 
@@ -250,35 +251,19 @@ class TestTargetWarpFields:
         t = Target(alias="test", on_warp_violation="ignore")
         assert t.on_warp_violation == "ignore"
 
-    def test_schema_drift_default_lenient(self):
-        """schema_drift defaults to 'lenient'."""
-        t = Target(alias="test")
-        assert t.schema_drift == "lenient"
+    def test_drift_defaults(self):
+        assert Target(alias="test").drift == DriftConfig(tables="create", columns="discard")
 
-    def test_schema_drift_strict(self):
-        """schema_drift accepts 'strict'."""
-        t = Target(alias="test", schema_drift="strict")
-        assert t.schema_drift == "strict"
-
-    def test_schema_drift_adaptive(self):
-        """schema_drift accepts 'adaptive'."""
-        t = Target(alias="test", schema_drift="adaptive")
-        assert t.schema_drift == "adaptive"
-
-    def test_on_drift_default_warn(self):
-        """on_drift defaults to 'warn'."""
-        t = Target(alias="test")
-        assert t.on_drift == "warn"
-
-    def test_on_drift_error(self):
-        """on_drift accepts 'error'."""
-        t = Target(alias="test", on_drift="error")
-        assert t.on_drift == "error"
-
-    def test_on_drift_ignore(self):
-        """on_drift accepts 'ignore'."""
-        t = Target(alias="test", on_drift="ignore")
-        assert t.on_drift == "ignore"
+    @pytest.mark.parametrize(
+        ("kind", "options"),
+        [("tables", ["create", "abort"]), ("columns", ["discard", "add", "abort"])],
+    )
+    def test_drift_options(self, kind: str, options: list[str]):
+        for option in options:
+            target = Target.model_validate({"alias": "test", "drift": {kind: option}})
+            assert getattr(target.drift, kind) == option
+        with pytest.raises(ValidationError):
+            Target.model_validate({"alias": "test", "drift": {kind: "error"}})
 
     def test_round_trip_with_warp_fields(self):
         """Target with warp fields round-trips."""
@@ -288,8 +273,7 @@ class TestTargetWarpFields:
             warp_mode="auto",
             warp_init=True,
             on_warp_violation="abort",
-            schema_drift="strict",
-            on_drift="error",
+            drift=DriftConfig(tables="abort", columns="add"),
         )
         assert Target.model_validate(t.model_dump()) == t
 

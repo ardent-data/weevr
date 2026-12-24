@@ -6,7 +6,7 @@ import copy
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from assurance.core import inheritance_model as model
@@ -67,13 +67,23 @@ VALUES = st.one_of(
 COLUMNS = st.dictionaries(st.sampled_from(["_c1", "_c2", "_x1"]), st.sampled_from(["e1", "e2"]))
 NAMING = st.fixed_dictionaries({"columns": st.sampled_from(["snake_case", "lower", "upper"])})
 POLICIES = st.fixed_dictionaries(
-    {}, optional={key: st.sampled_from(["lenient", "strict", "warn"]) for key in model.POLICIES}
+    {},
+    optional={
+        "on_warp_violation": st.sampled_from(["abort", "warn"]),
+        "drift": st.sampled_from(
+            [{"tables": "abort"}, {"columns": "add"}, {"tables": "create", "columns": "abort"}]
+        ),
+    },
 )
 EXPORTS = st.lists(
     st.fixed_dictionaries(
         {"name": st.sampled_from(["e1", "e2", "e3"])},
-        optional={"enabled": st.booleans(), "path": st.sampled_from(["p", "q"])},
+        optional={
+            "enabled": st.sampled_from([False, False, True]),
+            "path": st.sampled_from(["p", "q"]),
+        },
     ),
+    min_size=1,
     max_size=3,
     unique_by=lambda entry: entry["name"],
 )
@@ -97,7 +107,7 @@ def tier_defaults(draw: st.DrawFn) -> dict[str, Any] | None:
     if draw(st.booleans()):
         block["naming"] = draw(NAMING)
     if draw(st.booleans()):
-        target: dict[str, Any] = dict(draw(POLICIES))
+        target: dict[str, Any] = copy.deepcopy(draw(POLICIES))
         if draw(st.booleans()):
             target["audit_columns"] = draw(COLUMNS)
         block["target"] = target
@@ -136,13 +146,15 @@ def _references_a_template(chain: list[CascadeTier]) -> bool:
 
 @st.composite
 def threads(draw: st.DrawFn) -> dict[str, Any]:
-    target: dict[str, Any] = {"alias": "own.table", **draw(POLICIES)}
+    target: dict[str, Any] = {"alias": "own.table", **copy.deepcopy(draw(POLICIES))}
     if draw(st.booleans()):
         target["naming"] = draw(NAMING)
     if draw(st.booleans()):
         target["audit_columns"] = draw(COLUMNS)
-    if draw(st.booleans()):
-        target["audit_template_inherit"] = draw(st.booleans())
+    # Three outcomes of one draw: turning inheritance off is the case that matters.
+    inherit = draw(st.sampled_from([False, None, True]))
+    if inherit is not None:
+        target["audit_template_inherit"] = inherit
     if draw(st.booleans()):
         target["audit_columns_exclude"] = draw(
             st.lists(st.sampled_from(["_c1", "_x*"]), max_size=2)
@@ -164,7 +176,11 @@ def _note_cases(chain: list[CascadeTier], thread: dict[str, Any]) -> None:
         hit("several_tiers")
     if any("naming" in block for block in blocks) and "naming" not in thread["target"]:
         hit("naming_inherited")
-    if any(key in (block.get("target") or {}) for block in blocks for key in model.POLICIES):
+    if any(
+        key in (block.get("target") or {})
+        for block in blocks
+        for key in ("drift", "on_warp_violation")
+    ):
         hit("policy_inherited")
     if thread["target"].get("audit_template_inherit") is False and any(
         (block.get("target") or {}).get("audit_columns") for block in blocks
@@ -213,7 +229,11 @@ def _shared(result: Any, tiers_: list[CascadeTier]) -> list[str]:
     excluded=3,
     export_disabled=6,
 )
-@given(tiers(), threads())
+@example(
+    chain=[CascadeTier("loom", {"target": {"audit_columns": {"_c1": "e1"}}})],
+    thread={"target": {"alias": "own.table", "audit_template_inherit": False}},
+)
+@given(chain=tiers(), thread=threads())
 def test_a_thread_inherits_as_the_table_says(chain: list[CascadeTier], thread: dict) -> None:
     _note_cases(chain, thread)
     expected = model.inherit(

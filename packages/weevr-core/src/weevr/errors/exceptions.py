@@ -494,10 +494,9 @@ class WarpEnforcementError(ExecutionError):
 
 
 class SchemaDriftError(ExecutionError):
-    """Raised when schema drift is detected in strict mode with on_drift: error.
+    """Raised before the write when drift is found that ``target.drift`` says to abort on.
 
-    Carries the drift report with details about which extra columns
-    were found and the configured drift handling mode.
+    Carries the drift report, except when the target table itself is missing.
     """
 
     def __init__(
@@ -506,6 +505,7 @@ class SchemaDriftError(ExecutionError):
         cause: Exception | None = None,
         thread_name: str | None = None,
         drift_report: DriftReport | None = None,
+        diagnostics: Iterable[Diagnostic] | None = None,
     ) -> None:
         """Initialize SchemaDriftError.
 
@@ -514,8 +514,9 @@ class SchemaDriftError(ExecutionError):
             cause: Optional underlying exception.
             thread_name: Name of the thread where the error occurred.
             drift_report: DriftReport instance with drift details.
+            diagnostics: The coded problems behind the error.
         """
-        super().__init__(message, cause=cause, thread_name=thread_name)
+        super().__init__(message, cause=cause, thread_name=thread_name, diagnostics=diagnostics)
         self.drift_report = drift_report
 
     def __str__(self) -> str:

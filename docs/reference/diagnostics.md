@@ -654,6 +654,30 @@ the key step; the missing columns are in `expected`.
 
 A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.
 
+### E127
+
+`drift-aborted` · error · stable
+
+The output doesn't match the target table and `target.drift` says to stop; nothing was written.
+
+### E128
+
+`drift-columns-discarded` · warning · stable
+
+Output columns the target table doesn't have were left out of the load.
+
+### E129
+
+`drift-columns-missing` · warning · stable
+
+Target columns the output lacks were written as null.
+
+### E133
+
+`drift-table-changed` · info · stable
+
+The target table's columns were changed to match the output.
+
 ## P1xx — Variables and parameters
 
 ### P101

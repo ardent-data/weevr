@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from weevr.config.inheritance import CascadeTier, apply_tiers, cascade
+from weevr.errors import InheritanceError
 from weevr.errors.exceptions import ConfigError
 
 
@@ -999,59 +1000,43 @@ class TestAuditTemplateInheritance:
 
 
 class TestTargetPolicyInheritance:
-    """Test defaults.target.* cascade for schema_drift, on_drift, on_warp_violation."""
+    """``defaults.target`` policies cascade setting by setting."""
 
-    def test_loom_schema_drift_cascades(self):
-        """Loom defaults.target.schema_drift cascades to thread target."""
-        loom: dict[str, Any] = {"target": {"schema_drift": "strict"}}
-        thread: dict[str, Any] = {"target": {"alias": "data.out"}}
-        result = apply_tiers([CascadeTier("loom", loom)], thread)
-        assert result["target"]["schema_drift"] == "strict"
+    THREAD: dict[str, Any] = {"target": {"alias": "data.out"}}
 
-    def test_weave_on_drift_overrides_loom(self):
-        """Weave defaults.target.on_drift overrides loom."""
-        loom: dict[str, Any] = {"target": {"on_drift": "warn"}}
-        weave: dict[str, Any] = {"target": {"on_drift": "error"}}
-        thread: dict[str, Any] = {"target": {"alias": "data.out"}}
-        result = apply_tiers([CascadeTier("loom", loom), CascadeTier("weave", weave)], thread)
-        assert result["target"]["on_drift"] == "error"
+    def test_each_drift_setting_comes_from_the_nearest_tier_that_sets_it(self):
+        project: dict[str, Any] = {"target": {"drift": {"tables": "abort", "columns": "add"}}}
+        loom: dict[str, Any] = {"target": {"drift": {"columns": "abort"}}}
+        tiers = [CascadeTier("project", project), CascadeTier("loom", loom)]
+        result = apply_tiers(tiers, self.THREAD)
+        assert result["target"]["drift"] == {"tables": "abort", "columns": "abort"}
+
+    def test_the_threads_own_drift_setting_wins_and_the_rest_is_inherited(self):
+        weave: dict[str, Any] = {"target": {"drift": {"tables": "abort", "columns": "add"}}}
+        thread: dict[str, Any] = {"target": {"alias": "data.out", "drift": {"columns": "discard"}}}
+        result = apply_tiers([CascadeTier("weave", weave)], thread)
+        assert result["target"]["drift"] == {"tables": "abort", "columns": "discard"}
+        assert weave == {"target": {"drift": {"tables": "abort", "columns": "add"}}}
+
+    def test_a_drift_default_that_is_no_mapping_is_rejected(self):
+        with pytest.raises(InheritanceError) as exc_info:
+            apply_tiers([CascadeTier("loom", {"target": {"drift": "abort"}})], self.THREAD)
+        (found,) = exc_info.value.diagnostics
+        assert (found.code, found.pointer) == ("C102", "/defaults/target/drift")
 
     def test_thread_on_warp_violation_overrides_weave(self):
-        """Thread target.on_warp_violation overrides weave."""
         weave: dict[str, Any] = {"target": {"on_warp_violation": "warn"}}
         thread: dict[str, Any] = {"target": {"alias": "data.out", "on_warp_violation": "abort"}}
         result = apply_tiers([CascadeTier("weave", weave)], thread)
         assert result["target"]["on_warp_violation"] == "abort"
 
-    def test_missing_key_uses_default_not_set(self):
-        """Missing key at any level means no value is set (model defaults apply)."""
-        thread: dict[str, Any] = {"target": {"alias": "data.out"}}
-        result = apply_tiers([], thread)
-        # Keys not set in any level → not in cascaded result
-        assert "schema_drift" not in result["target"]
-        assert "on_drift" not in result["target"]
-        assert "on_warp_violation" not in result["target"]
+    def test_settings_no_tier_makes_are_left_to_the_model(self):
+        assert apply_tiers([], self.THREAD) == self.THREAD
 
     def test_non_target_keys_unaffected(self):
         """Non-target keys like mapping_mode are not touched by policy cascade."""
-        loom: dict[str, Any] = {"target": {"schema_drift": "strict"}}
+        loom: dict[str, Any] = {"target": {"drift": {"columns": "add"}}}
         thread: dict[str, Any] = {"target": {"alias": "data.out", "mapping_mode": "explicit"}}
         result = apply_tiers([CascadeTier("loom", loom)], thread)
         assert result["target"]["mapping_mode"] == "explicit"
-        assert result["target"]["schema_drift"] == "strict"
-
-    def test_full_cascade_loom_weave_thread(self):
-        """Full three-level cascade with mixed overrides."""
-        loom: dict[str, Any] = {
-            "target": {
-                "schema_drift": "lenient",
-                "on_drift": "warn",
-                "on_warp_violation": "warn",
-            }
-        }
-        weave: dict[str, Any] = {"target": {"schema_drift": "strict"}}
-        thread: dict[str, Any] = {"target": {"alias": "data.out", "on_drift": "error"}}
-        result = apply_tiers([CascadeTier("loom", loom), CascadeTier("weave", weave)], thread)
-        assert result["target"]["schema_drift"] == "strict"
-        assert result["target"]["on_drift"] == "error"
-        assert result["target"]["on_warp_violation"] == "warn"
+        assert result["target"]["drift"] == {"columns": "add"}

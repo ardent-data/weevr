@@ -1,160 +1,164 @@
-"""Schema drift detection and handling."""
+"""Drift between a thread's output and its target table: detection and handling."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 
 from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
+from pyspark.sql.types import StructType
 
+from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import SchemaDriftError
+from weevr.model.drift import DriftConfig
 from weevr.model.warp import DriftFinding, DriftReport
 
 logger = logging.getLogger(__name__)
 
 
-def handle_drift(
-    df: DataFrame,
-    baseline: list[str] | None,
-    schema_drift: str,
-    on_drift: str,
-    engine_columns: list[str] | None = None,
-    baseline_source: str = "unknown",
-) -> tuple[DataFrame, DriftReport]:
-    """Detect and handle schema drift at the target boundary.
+@dataclass(frozen=True)
+class DriftBaseline:
+    """What the output is compared with.
 
-    Compares the DataFrame columns against the baseline. Extra columns
-    are handled per the schema_drift mode and on_drift severity. Baseline
-    columns missing from the output are drift too when the baseline is the
-    existing table; against a warp, absent columns are warp-only columns
-    the engine appends, and warp enforcement reports them.
+    Attributes:
+        table: The existing table's schema, or None when there is no table yet.
+        warp: The warp's column names, or None when no warp applies.
+    """
+
+    table: StructType | None = None
+    warp: Sequence[str] | None = None
+
+
+def new_columns(
+    columns: Sequence[str],
+    drift: DriftConfig,
+    baseline: DriftBaseline,
+    engine_columns: Collection[str] = (),
+) -> list[str]:
+    """The output columns that count as new, in their order.
+
+    A column is new when the table doesn't have it, so an incomplete warp
+    never costs a stored column its values. The warp decides when there is no
+    table yet. Under ``columns: abort`` a column either one lacks is new.
 
     Args:
-        df: DataFrame at the target boundary.
-        baseline: Expected column names (from warp or table schema).
-            None means no baseline is available.
-        schema_drift: Drift mode ('lenient', 'strict', 'adaptive').
-        on_drift: Severity for strict mode ('error', 'warn', 'ignore').
-        engine_columns: Engine-managed column names to exclude from
-            drift detection, including columns a writer adds itself.
-        baseline_source: Provenance of the baseline ('warp' or 'table').
+        columns: The output's columns.
+        drift: The target's drift settings.
+        baseline: The table and warp to compare with.
+        engine_columns: Columns weevr generates, which are never drift.
 
     Returns:
-        Tuple of (possibly modified DataFrame, DriftReport). Extra columns
-        may be dropped; missing columns are left to the writer, which
-        writes them as NULL.
+        The new columns; none when there is nothing to compare with.
+    """
+    known = [set(baseline.table.names)] if baseline.table is not None else []
+    if baseline.warp is not None and (not known or drift.columns == "abort"):
+        known.append(set(baseline.warp))
+    managed = set(engine_columns)
+    return [c for c in columns if c not in managed and any(c not in names for names in known)]
+
+
+def handle_drift(
+    df: DataFrame,
+    drift: DriftConfig,
+    baseline: DriftBaseline,
+    engine_columns: Collection[str] = (),
+) -> tuple[DataFrame, DriftReport]:
+    """Apply a target's ``drift.columns`` setting to the output.
+
+    New columns (see :func:`new_columns`) are left out, kept for the write to
+    add, or stop the thread. Table columns the output lacks are added as null,
+    or stop the thread under ``abort``. A column the warp lists isn't missing:
+    it gets the warp's default later.
+
+    Args:
+        df: The output, mapped to the target's columns.
+        drift: The target's drift settings.
+        baseline: The table and warp to compare with.
+        engine_columns: Columns weevr generates or a writer adds, which are
+            never drift.
+
+    Returns:
+        The frame to write and the report of what was found and done.
 
     Raises:
-        SchemaDriftError: If schema_drift='strict' and on_drift='error'.
+        SchemaDriftError: With ``E127``, when drift is found under ``abort``.
     """
-    if baseline is None:
-        return df, DriftReport.empty()
-
-    engine_set = set(engine_columns or [])
-    baseline_set = set(baseline)
-    df_columns = [f.name for f in df.schema.fields]
-    df_set = set(df_columns)
-
-    # Detect extra columns (in df but not in baseline, excluding engine columns)
-    extra = [c for c in df_columns if c not in baseline_set and c not in engine_set]
-    missing = (
-        [c for c in baseline if c not in df_set and c not in engine_set]
-        if baseline_source == "table"
-        else []
-    )
-
+    extra = new_columns(df.columns, drift, baseline, engine_columns)
+    settled = {*df.columns, *engine_columns, *(baseline.warp or ())}
+    absent = [f for f in baseline.table.fields if f.name not in settled] if baseline.table else []
+    missing = [field.name for field in absent]
     if not extra and not missing:
         return df, DriftReport.empty()
 
-    # Build report
     report = DriftReport(
         extra_columns=extra,
         missing_columns=missing,
-        drift_mode=schema_drift,
-        baseline_source=baseline_source,
+        drift_mode=drift.columns,
+        baseline_source="table" if baseline.table is not None else "warp",
     )
+    if drift.columns == "abort":
+        raise _aborted(report)
 
-    if schema_drift == "strict" and on_drift == "error":
-        report.action_taken = "error"
-        report.findings = [DriftFinding(column=c, action="error") for c in extra + missing]
-        parts = []
-        if extra:
-            parts.append(f"{len(extra)} extra column(s): {extra}")
-        if missing:
-            parts.append(f"{len(missing)} missing column(s): {missing}")
-        raise SchemaDriftError(
-            f"Schema drift detected: {'; '.join(parts)}",
-            drift_report=report,
+    if extra:
+        report.findings += [DriftFinding(column=c, action=drift.columns) for c in extra]
+        report.diagnostics.append(_new_columns_diagnostic(extra, drift))
+        if drift.columns == "discard":
+            df = df.drop(*extra)
+    if missing:
+        report.findings += [DriftFinding(column=c, action="set_null") for c in missing]
+        report.diagnostics.append(
+            diagnostic(
+                "E129",
+                f"the output lacks {_listed(missing)}, which the target has; written as null",
+                expected=missing,
+            )
         )
-
-    df, extra_action = _handle_extra(df, extra, schema_drift, on_drift, report)
-    missing_action = _handle_missing(missing, schema_drift, on_drift, report)
-    report.action_taken = extra_action or missing_action
+        df = df.withColumns({f.name: F.lit(None).cast(f.dataType) for f in absent})
+    report.action_taken = drift.columns if extra else "set_null"
+    for problem in report.diagnostics:
+        logger.log(
+            logging.WARNING if problem.code != "E133" else logging.INFO, "%s", problem.message
+        )
     return df, report
 
 
-def _handle_extra(
-    df: DataFrame, extra: list[str], schema_drift: str, on_drift: str, report: DriftReport
-) -> tuple[DataFrame, str]:
-    """Apply the drift mode to extra columns; return the frame and the action."""
-    if not extra:
-        return df, ""
-
-    if schema_drift == "lenient":
-        report.findings += [DriftFinding(column=c, action="pass_through") for c in extra]
-        logger.info(
-            "Schema drift (lenient): %d extra column(s) passed through: %s",
-            len(extra),
-            extra,
-        )
-        return df, "pass_through"
-
-    if schema_drift == "adaptive":
-        report.findings += [DriftFinding(column=c, action="pass_through_evolve") for c in extra]
-        logger.info(
-            "Schema drift (adaptive): %d extra column(s) passed through for evolution: %s",
-            len(extra),
-            extra,
-        )
-        return df, "pass_through_evolve"
-
-    # strict mode (error already raised)
-    if on_drift == "warn":
-        report.findings += [DriftFinding(column=c, action="drop_warn") for c in extra]
-        logger.warning(
-            "Schema drift (strict/warn): dropping %d extra column(s): %s",
-            len(extra),
-            extra,
-        )
-        return df.drop(*extra), "drop_warn"
-
-    # on_drift == "ignore"
-    report.findings += [DriftFinding(column=c, action="drop_silent") for c in extra]
-    return df.drop(*extra), "drop_silent"
+def missing_table_error(target_path: str) -> SchemaDriftError:
+    """The ``E127`` error for a target that doesn't exist under ``tables: abort``."""
+    message = (
+        f"target '{target_path}' doesn't exist and drift.tables is abort; create it first, "
+        f"or set drift.tables: create"
+    )
+    return SchemaDriftError(message, diagnostics=[diagnostic("E127", message)])
 
 
-def _handle_missing(
-    missing: list[str], schema_drift: str, on_drift: str, report: DriftReport
-) -> str:
-    """Record missing columns per the drift mode; return the action."""
-    if not missing:
-        return ""
+def _listed(columns: Sequence[str]) -> str:
+    noun = "column" if len(columns) == 1 else "columns"
+    return f"{noun} {', '.join(columns)}"
 
-    if schema_drift == "strict" and on_drift == "ignore":
-        action = "null_fill_silent"
-    elif schema_drift == "strict":
-        action = "null_fill_warn"
-        logger.warning(
-            "Schema drift (strict/warn): %d column(s) missing from the output, written as NULL: %s",
-            len(missing),
-            missing,
-        )
-    else:
-        action = "null_fill"
-        logger.info(
-            "Schema drift (%s): %d column(s) missing from the output, written as NULL: %s",
-            schema_drift,
-            len(missing),
-            missing,
-        )
-    report.findings += [DriftFinding(column=c, action=action) for c in missing]
-    return action
+
+def _new_columns_diagnostic(extra: list[str], drift: DriftConfig) -> Diagnostic:
+    if drift.columns == "add":
+        return diagnostic("E133", f"added {_listed(extra)} to the target", expected=extra)
+    return diagnostic(
+        "E128",
+        f"the target doesn't have {_listed(extra)}; left out of the load. Set "
+        f"drift.columns: add to add new columns",
+        expected=extra,
+    )
+
+
+def _aborted(report: DriftReport) -> SchemaDriftError:
+    report.action_taken = "abort"
+    columns = report.extra_columns + report.missing_columns
+    report.findings = [DriftFinding(column=c, action="abort") for c in columns]
+    parts = []
+    if report.extra_columns:
+        parts.append(f"new {_listed(report.extra_columns)}")
+    if report.missing_columns:
+        parts.append(f"missing {_listed(report.missing_columns)}")
+    message = f"the output doesn't match the target: {'; '.join(parts)} (drift.columns: abort)"
+    problem = diagnostic("E127", message, expected=columns)
+    report.diagnostics = [problem]
+    return SchemaDriftError(message, drift_report=report, diagnostics=[problem])

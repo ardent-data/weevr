@@ -1236,6 +1236,34 @@
       "title": "DimensionConfig",
       "type": "object"
     },
+    "DriftConfig": {
+      "description": "Drift handling for a target, one setting for each kind of drift.",
+      "properties": {
+        "tables": {
+          "default": "create",
+          "description": "What happens when the target table doesn't exist. 'create' creates it; 'abort' stops the thread before anything is written.",
+          "enum": [
+            "create",
+            "abort"
+          ],
+          "title": "Tables",
+          "type": "string"
+        },
+        "columns": {
+          "default": "discard",
+          "description": "What happens to an output column the target table doesn't have. 'discard' leaves it out of what is loaded; 'add' adds it to the table; 'abort' stops the thread before the write, for a table column the output lacks and a column the warp doesn't list too. Otherwise a table column the output lacks is written as null.",
+          "enum": [
+            "discard",
+            "add",
+            "abort"
+          ],
+          "title": "Columns",
+          "type": "string"
+        }
+      },
+      "title": "DriftConfig",
+      "type": "object"
+    },
     "DropParams": {
       "description": "Parameters for the drop step.",
       "properties": {
@@ -4602,7 +4630,7 @@
         },
         "mapping_mode": {
           "default": "auto",
-          "description": "Column mapping mode. 'auto' passes all source columns through to a new table and keeps an existing table's columns (schema_drift: adaptive adds new ones); 'explicit' requires all output columns to be declared in columns.",
+          "description": "Column mapping mode. 'auto' passes all source columns through to a new table and keeps an existing table's columns (drift.columns: add adds new ones); 'explicit' requires all output columns to be declared in columns.",
           "enum": [
             "auto",
             "explicit"
@@ -4792,27 +4820,13 @@
           "title": "On Warp Violation",
           "type": "string"
         },
-        "schema_drift": {
-          "default": "lenient",
-          "description": "Schema drift handling mode. 'lenient' passes extra columns through; 'strict' applies on_drift action; 'adaptive' passes through and extends auto-generated warps.",
-          "enum": [
-            "lenient",
-            "strict",
-            "adaptive"
-          ],
-          "title": "Schema Drift",
-          "type": "string"
-        },
-        "on_drift": {
-          "default": "warn",
-          "description": "Severity action for strict drift mode. 'error' aborts the thread; 'warn' drops extra columns with a warning; 'ignore' drops silently.",
-          "enum": [
-            "error",
-            "warn",
-            "ignore"
-          ],
-          "title": "On Drift",
-          "type": "string"
+        "drift": {
+          "$ref": "#/$defs/DriftConfig",
+          "default": {
+            "tables": "create",
+            "columns": "discard"
+          },
+          "description": "What happens when the output no longer matches the target table, set for each kind of drift."
         }
       },
       "title": "Target",

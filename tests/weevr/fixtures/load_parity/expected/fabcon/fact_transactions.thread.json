@@ -92,16 +92,18 @@
       "columns": null,
       "connection": null,
       "dimension": null,
+      "drift": {
+        "columns": "discard",
+        "tables": "create"
+      },
       "fact": null,
       "mapping_mode": "auto",
       "naming": null,
-      "on_drift": "warn",
       "on_warp_violation": "warn",
       "partition_by": [
         "transaction_date"
       ],
       "path": null,
-      "schema_drift": "lenient",
       "schema_override": null,
       "seed": null,
       "table": null,

@@ -29,7 +29,6 @@ class Divergence:
 MERGE_KEEPS_SOURCE_FLAG = "merge-keeps-the-sources-delete-flag"
 DIMENSION_KEEPS_SOURCE_FLAG = "dimension-keeps-the-sources-delete-flag"
 FIRST_VERSION_AT_RUN_TIME = "scd2-first-version-starts-at-run-time"
-MERGE_KEEPS_MISSING_COLUMNS = "merge-keeps-missing-columns-on-update"
 
 DIVERGENCES: dict[str, Divergence] = {
     entry.name: entry
@@ -71,18 +70,6 @@ DIVERGENCES: dict[str, Divergence] = {
             documented="A key's first version starts at dates.min (default 1970-01-01).",
             engine="A key's first version starts at the run's time.",
             fix="Start a key's first version at dates.min.",
-        ),
-        Divergence(
-            name=MERGE_KEEPS_MISSING_COLUMNS,
-            families=("drift",),
-            documented=(
-                "With schema_drift: adaptive, columns the output lacks are written as null."
-            ),
-            engine=(
-                "A merge writes null only on the rows it inserts; rows it updates keep their "
-                "stored value in the missing column."
-            ),
-            fix="Decide null or kept for updated rows, and make the engine and docs agree.",
         ),
     )
 }

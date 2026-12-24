@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from weevr.engine.formatting import format_duration as _format_duration
 from weevr.engine.formatting import format_project
+from weevr.model.drift import DriftConfig
 from weevr.model.pipeline import STEP_TYPES
 
 if TYPE_CHECKING:
@@ -2879,7 +2880,7 @@ def _render_drift_report_section(report: dict[str, Any]) -> str:
 def _render_plan_warp_summary(thread_model: Any) -> str:
     """Render warp configuration summary for plan mode.
 
-    Shows warp reference, enforcement mode, drift mode, and warp-only
+    Shows warp reference, enforcement mode, drift settings, and warp-only
     status when a warp-related setting is configured on the target.
     """
     target = getattr(thread_model, "target", None)
@@ -2888,18 +2889,14 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
 
     warp_ref = getattr(target, "warp", None)
     on_warp_violation = getattr(target, "on_warp_violation", "warn")
-    schema_drift = getattr(target, "schema_drift", "lenient")
-    on_drift = getattr(target, "on_drift", "warn")
+    drift = getattr(target, "drift", None) or DriftConfig()
     warp_mode = getattr(target, "warp_mode", None)
     warp_init = getattr(target, "warp_init", False)
 
     # Only render if non-default warp settings are present
     has_explicit_warp = warp_ref is not None
     has_non_default = (
-        on_warp_violation != "warn"
-        or schema_drift != "lenient"
-        or warp_mode is not None
-        or warp_init
+        on_warp_violation != "warn" or drift != DriftConfig() or warp_mode is not None or warp_init
     )
     if not has_explicit_warp and not has_non_default:
         return ""
@@ -2918,14 +2915,10 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
         f'<tr><td style="{_S_TD}">On violation</td>'
         f'<td style="{_S_TD}">{html.escape(on_warp_violation)}</td></tr>'
     )
-    parts.append(
-        f'<tr><td style="{_S_TD}">Schema Drift</td>'
-        f'<td style="{_S_TD}">{html.escape(schema_drift)}</td></tr>'
-    )
-    if schema_drift == "strict":
+    for kind, option in drift.model_dump().items():
         parts.append(
-            f'<tr><td style="{_S_TD}">On Drift</td>'
-            f'<td style="{_S_TD}">{html.escape(on_drift)}</td></tr>'
+            f'<tr><td style="{_S_TD}">Drift: {html.escape(kind)}</td>'
+            f'<td style="{_S_TD}">{html.escape(option)}</td></tr>'
         )
     if warp_mode:
         parts.append(

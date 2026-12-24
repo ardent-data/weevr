@@ -269,12 +269,12 @@ def auto_generate_warp(
     drift_report: DriftReport | None,
     target_name: str,
     output_dir: str | Path,
-    adaptive: bool = False,
+    mark_new: bool = False,
 ) -> bool:
     """Write or update a .warp YAML file from pipeline output.
 
-    Generates a warp with auto_generated: true. When adaptive drift
-    is active and a warp already exists, new columns are marked with
+    Generates a warp with auto_generated: true. When new columns are added
+    to the target and a warp already exists, they are marked with
     discovered: true.
 
     Args:
@@ -283,7 +283,7 @@ def auto_generate_warp(
         drift_report: Drift report with extra column info.
         target_name: Target table name for the output file.
         output_dir: Directory to write the .warp file to.
-        adaptive: Whether adaptive mode is active.
+        mark_new: Whether to mark the columns the existing warp lacks.
 
     Returns:
         True if the file was written, False on failure.
@@ -291,8 +291,7 @@ def auto_generate_warp(
     try:
         columns = _columns_from_schema(df.schema)
 
-        # Mark drift-discovered columns if adaptive + existing warp
-        if adaptive and warp is not None and drift_report is not None:
+        if mark_new and warp is not None and drift_report is not None:
             existing_names = {col.name for col in warp.columns}
             for col_data in columns:
                 if col_data["name"] not in existing_names:

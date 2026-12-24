@@ -10,7 +10,7 @@ from pyspark.sql.types import BooleanType, StructField, StructType
 from pyspark.sql.window import Window, WindowSpec
 
 from weevr.config.paths import resolve_fuse_path
-from weevr.delta import delta_table_exists, is_table_alias, resolve_delta_table
+from weevr.delta import delta_table_exists, is_table_alias, read_delta, resolve_delta_table
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.seed import SeedConfig
@@ -147,10 +147,12 @@ def narrow_to_target(
     return df.select(kept)
 
 
-def existing_target_columns(
-    spark: SparkSession, target_path: str | None, handle: TargetHandle | None = None
-) -> list[str] | None:
-    """Return the existing target table's columns, or None if it doesn't exist.
+def existing_target_schema(
+    spark: SparkSession,
+    target_path: str | None,
+    handle: TargetHandle | None = None,
+) -> StructType | None:
+    """Return an existing target table's schema, or None when it doesn't exist.
 
     Handles both table aliases and paths, and probes existence first, so a
     missing table is a quiet None rather than a failed read.
@@ -161,7 +163,7 @@ def existing_target_columns(
         handle: Pre-resolved target handle for ``target_path``, if any.
 
     Returns:
-        Column names in table order, or None.
+        The table's schema, or None.
     """
     if not target_path:
         return None
@@ -170,11 +172,24 @@ def existing_target_columns(
         if handle is not None and target_path == handle.path
         else delta_table_exists(spark, target_path)
     )
-    if not target_present:
-        return None
-    if is_table_alias(target_path):
-        return spark.read.format("delta").table(target_path).columns
-    return spark.read.format("delta").load(target_path).columns
+    return read_delta(spark, target_path).schema if target_present else None
+
+
+def existing_target_columns(
+    spark: SparkSession, target_path: str | None, handle: TargetHandle | None = None
+) -> list[str] | None:
+    """Return the existing target table's columns, or None if it doesn't exist.
+
+    Args:
+        spark: Active SparkSession.
+        target_path: Table alias or path of the target.
+        handle: Pre-resolved target handle for ``target_path``, if any.
+
+    Returns:
+        Column names in table order, or None.
+    """
+    schema = existing_target_schema(spark, target_path, handle)
+    return None if schema is None else schema.names
 
 
 def write_target(
@@ -217,8 +232,8 @@ def write_target(
             is written), or the write operation fails.
     """
     mode = write_config.mode if write_config else "overwrite"
-    # adaptive drift adds new columns to the table, scoped to this write
-    evolve = target.schema_drift == "adaptive"
+    # New columns are added to the table by this write only
+    evolve = target.drift.columns == "add"
     partition_cols = target.partition_by or []
     use_table_api = is_table_alias(target_path)
     if handle is None:
@@ -693,7 +708,7 @@ def execute_cdc_merge(
         handle: Pre-resolved target handle; when absent the function
             self-resolves existence (operations stay independently usable).
         evolve: Add new source columns to the table
-            (``schema_drift: adaptive``).
+            (``drift.columns: add``).
         seeded_first_write: Seeds created the target this run, so insert
             every non-delete row, as a first write to a missing target does.
         keys_checked: The caller already ran :func:`require_cdc_keys` on ``df``.

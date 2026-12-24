@@ -1,8 +1,8 @@
-"""Adaptive schema drift on a merge: new columns arrive, existing rows stay.
+"""Schema drift on a merge: what new and missing columns do to the table and its rows.
 
-guides/schema-drift.md § adaptive: "New columns are added to the Delta table on ... merge
-... Evolution is additive only ... Missing columns are reported and written as null." The
-expected target is the merge model's, with those rules applied to the rows first.
+guides/schema-drift.md: a new column is left out by default and added to the table under
+``columns: add``; a table column the output lacks is written as null. The expected target is
+the merge model's, with those rules applied to the rows first.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from pyspark.sql import SparkSession
 from pyspark.sql.types import StringType, StructField, StructType
 
 import assurance.write_path.lanes as lanes_
-from assurance.write_path.divergences import of_family
 from assurance.write_path.harness import ThreadProject
 from assurance.write_path.model import MergeOptions, merge
 
@@ -56,15 +55,17 @@ def _schema(*, add: bool, drop: bool) -> StructType:
     "drift.adaptive-adds-columns-keeps-rows",
     control="merge without schema evolution",
 )
+@pytest.mark.parametrize("option", ["discard", "add"])
 @pytest.mark.parametrize(
     ("add", "drop"), [(True, False), (False, True), (True, True)], ids=["added", "missing", "both"]
 )
-def test_adaptive_drift_adds_columns_and_keeps_rows(
-    spark: SparkSession, tmp_path: Path, add: bool, drop: bool
+def test_a_merge_handles_new_and_missing_columns(
+    spark: SparkSession, tmp_path: Path, add: bool, drop: bool, option: str
 ) -> None:
     lanes = lanes_.pack(HISTORIES)
     first, second = lanes_.batches(lanes, flag=False, seed="drift")
-    project = ThreadProject(spark, tmp_path, target={"schema_drift": "adaptive"}, write=WRITE)
+    target = {} if option == "discard" else {"drift": {"columns": option}}
+    project = ThreadProject(spark, tmp_path, target=target, write=WRITE)
     project.write_source(first, lanes_.schema(False))
     assert project.run().ok
     batch = _drifted(second, add=add, drop=drop)
@@ -72,20 +73,11 @@ def test_adaptive_drift_adds_columns_and_keeps_rows(
     outcome = project.run()
     assert outcome.ok, outcome.error
 
-    columns = [*lanes_.schema(False).names, *([ADDED] if add else [])]
-    # Rows the run doesn't write get null in an added column; a missing column is null on
-    # the rows it writes.
-    before = [{**row, **({ADDED: None} if add else {})} for row in merge(None, first, OPTIONS)]
-
-    def expect(divergences: frozenset[str]) -> list[dict]:
-        rows = merge(before, batch, OPTIONS, divergences)
-        return sorted(({name: row.get(name) for name in columns} for row in rows), key=repr)
-
-    listed = of_family("drift")
-    expected, documented = expect(listed), expect(frozenset())
-    # The listed divergence must change the expectation exactly where it applies.
-    assert (expected != documented) == drop
+    stored = add and option == "add"
+    columns = [*lanes_.schema(False).names, *([ADDED] if stored else [])]
+    # Rows the run doesn't write get null in an added column.
+    before = [{**row, **({ADDED: None} if stored else {})} for row in merge(None, first, OPTIONS)]
+    rows = merge(before, batch, OPTIONS)
+    expected = sorted(({name: row.get(name) for name in columns} for row in rows), key=repr)
     assert list(project.target_types()) == columns
-    assert sorted(project.target_rows(), key=repr) == expected, (
-        "" if expected == documented else f"documented: {documented} (known divergence: {listed})"
-    )
+    assert sorted(project.target_rows(), key=repr) == expected

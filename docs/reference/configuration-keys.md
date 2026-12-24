@@ -114,6 +114,9 @@ same thing everywhere:
 | `set_null` | Replace the value with null |
 | `quarantine` | Set the row aside and load the rest |
 | `discard` | Leave a column out of what is loaded into the target |
+| `discard_row` | Leave a row out of what is loaded into the target |
+| `add` | Add a column to the target table |
+| `create` | Create the target table |
 | `hard_delete` | Remove a row that is already in the target |
 | `soft_delete` | Keep a row that is already in the target and flag it as deleted |
 | `abort_weave`, `skip_downstream` | What a failed thread does to the rest of its weave |
@@ -129,7 +132,7 @@ same thing everywhere:
 - `expr` is always a Spark SQL expression, and `sql` a full statement.
 
 Some settings also have words of their own, such as `version` and `overwrite` for a
-dimension's `on_change`. `on_drift` still has its own words too.
+dimension's `on_change`.
 
 Names from 1.x are in the
 [migration rules](migration-rules.md#14-rename-options-and-keys).

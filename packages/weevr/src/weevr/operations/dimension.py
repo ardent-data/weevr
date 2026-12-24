@@ -8,6 +8,7 @@ target configuration.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -286,6 +287,7 @@ def execute_dimension_merge(
     stamp: CommitStamp | None = None,
     evolve: bool = False,
     keys_checked: bool = False,
+    missing_columns: Collection[str] = (),
 ) -> DimensionMergeResult:
     """Execute the staged dimension merge against a Delta target.
 
@@ -317,8 +319,11 @@ def execute_dimension_merge(
             not a MERGE); enables exact own-commit attribution. Merge
             commits are not stamped.
         evolve: Add new source columns to the table
-            (``schema_drift: adaptive``).
+            (``drift.columns: add``).
         keys_checked: The caller already ran the merge key checks on ``source_df``.
+        missing_columns: Columns the thread's output lacked, null in
+            ``source_df``. A versioned merge writes that null to current rows
+            and new versions only, never to closed ones.
 
     Returns:
         DimensionMergeResult with row-level metrics.
@@ -367,7 +372,14 @@ def execute_dimension_merge(
 
     if config.track_history and builder.has_version_groups():
         return _execute_versioned_merge(
-            spark, source_df, builder, target_path, run_timestamp, handle=handle, evolve=evolve
+            spark,
+            source_df,
+            builder,
+            target_path,
+            run_timestamp,
+            handle=handle,
+            evolve=evolve,
+            missing_columns=missing_columns,
         )
 
     return _execute_standard_merge(
@@ -489,6 +501,7 @@ def _execute_versioned_merge(
     run_timestamp: str,
     handle: TargetHandle | None = None,
     evolve: bool = False,
+    missing_columns: Collection[str] = (),
 ) -> DimensionMergeResult:
     """SCD Type 2 staged merge: pre-join to identify changes, then MERGE.
 
@@ -558,17 +571,23 @@ def _execute_versioned_merge(
 
         # Overwrite columns: values are taken from the source on every matched
         # row that differs. The in-place trigger only compares columns the
-        # target already has. Under adaptive drift a new column is added by
+        # target already has. With ``drift.columns: add`` a new column is added by
         # this merge; closes and new versions write it in this run, and rows
         # updated in place get it on the next run that compares it.
+        current_sql = f"target.{quote_identifier(scd.is_current)} = true"
         overwrite_set: dict[str, Column] = {
             c: F.col(f"source.{quote_identifier(c)}")
             for c in [*overwrite_cols, *builder.get_overwrite_hash_columns()]
             if c in source_df.columns
         }
+        # A column that stopped arriving says nothing about closed versions.
+        for c in overwrite_set.keys() & set(missing_columns):
+            stored = F.col(f"target.{quote_identifier(c)}")
+            overwrite_set[c] = F.when(F.expr(current_sql), overwrite_set[c]).otherwise(stored)
         target_cols = set(target_all.columns)
         overwrite_changed_sql = " OR ".join(
-            f"NOT (source.{quote_identifier(c)} <=> target.{quote_identifier(c)})"
+            f"(NOT (source.{quote_identifier(c)} <=> target.{quote_identifier(c)})"
+            + (f" AND {current_sql})" if c in missing_columns else ")")
             for c in overwrite_cols
             if c in target_cols
         )

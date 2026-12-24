@@ -602,7 +602,7 @@ def _auto_warp_read_only(thread: Thread, thread_dir: ConfigSource) -> ConfigErro
                 message,
                 pointer="/target/warp_mode",
                 hint="Run the project from a writable local folder, or remove warp_mode: auto "
-                "(schema_drift: adaptive works without it).",
+                "(drift.columns: add works without it).",
                 origin=__name__,
             )
         ],
