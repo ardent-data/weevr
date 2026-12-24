@@ -12,7 +12,7 @@ import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from pydantic import TypeAdapter, ValidationError
@@ -1083,15 +1083,14 @@ def check_merge_settings(
             thread's, or that of the ``defaults:`` block it was inherited from.
     """
     if config_type == "loom":
-        thread_tiers = [thread.tiers for weave in children for thread in weave.children]
-    elif config_type == "weave":
-        thread_tiers = [thread.tiers for thread in children]
+        nodes = [thread for weave in children for thread in weave.children]
     else:
-        thread_tiers = [tiers]
+        nodes = children if config_type == "weave" else []
+    owners = [(child_name(node), node.tiers) for node in nodes]
+    if config_type == "thread":
+        owners = [(resolved.get("name") or location.stem, tiers)]
     threads = _thread_dicts(config_type, resolved, children, str(location))
-    for (thread, thread_file, at), inherited in zip(threads, thread_tiers, strict=True):
-        # A thread in its own file may leave its name to the filename.
-        name = thread.get("name") or PurePath(thread_file).stem
+    for (thread, thread_file, at), (name, inherited) in zip(threads, owners, strict=True):
         found = in_thread(merge_setting_diagnostics(thread), name, file=thread_file)
         placed = place_all(found, thread_file, thread, at)
         raise_or_record(attribute_to_defaults(placed, inherited, thread), file=thread_file)

@@ -110,6 +110,18 @@ def test_an_inherited_setting_is_reported_where_it_was_declared(tmp_path: Path, 
     assert found.line == _line_of(declared_in, "match_keys:")
 
 
+def test_each_use_of_an_aliased_thread_is_named_by_its_alias(tmp_path: Path) -> None:
+    write_project(tmp_path)
+    write_named(tmp_path, "a.thread", thread_body("out.a", write={"match_keys": ["id"]}))
+    weave = write_named(
+        tmp_path,
+        "w.weave",
+        weave_body([{"ref": "a.thread", "as": "orders"}, {"ref": "a.thread", "as": "returns"}]),
+    )
+    found = with_code(load_failure(weave).diagnostics, "C404")
+    assert {d.node for d in found} == {"orders", "returns"}
+
+
 def test_a_thread_that_replaces_the_inherited_write_loads(tmp_path: Path) -> None:
     write_project(tmp_path, defaults={"write": {"mode": "merge", "match_keys": ["id"]}})
     thread = write_named(tmp_path, "a.thread", thread_body("out.a", write={"mode": "append"}))
