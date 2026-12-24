@@ -139,7 +139,14 @@ dimension:
 ```
 
 On update, `_prev_tier` receives the old `tier` value before
-the new value is written.
+the new value is written. weevr creates the column, with the type of
+`tier`, on the first load or on a table that lacks it. It is null for a
+row that was inserted and never updated.
+
+On a dimension with `track_history`, a change closes the current version
+and inserts a new one. `_prev_tier` is set on the version being closed,
+to the `tier` it had, and is null on the new version. Read the earlier
+value from the closed version there.
 
 ## System Member Seeding
 

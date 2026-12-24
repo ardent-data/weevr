@@ -645,8 +645,9 @@ A post-write advisory check could not run; the exception class is in `expected`.
 
 `key-input-column-missing` · error · stable
 
-A column a key needs (a business key, or a generated key's input or existing column) is absent at
-the key step; the missing columns are in `expected`.
+A column a key needs (a business key, or a generated key's input or existing column), a change-
+detection group names or `previous_columns` tracks is absent from the output; the missing columns
+are in `expected`.
 
 ### E126
 

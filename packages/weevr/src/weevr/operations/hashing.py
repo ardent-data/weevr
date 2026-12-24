@@ -373,6 +373,9 @@ def compute_named_group_hashes(
 
     Returns:
         DataFrame with one hash column appended per qualifying group.
+
+    Raises:
+        ExecutionError: ``E125`` when a column a group names is missing.
     """
     result = df
 
@@ -393,6 +396,7 @@ def compute_named_group_hashes(
                 )
         else:
             columns = list(group.columns)  # type: ignore[arg-type]
+            _require_columns(result, columns, f"Columns of change_detection group '{group_key}'")
 
         preimage = build_key_preimage(result, columns, encoding)
         hash_col = _apply_hash(preimage, algorithm, group.output)

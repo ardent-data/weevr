@@ -57,7 +57,11 @@ from weevr.model.write import WriteConfig
 from weevr.operations.assertions import evaluate_assertions
 from weevr.operations.audit import build_sources_json, inject_audit_columns
 from weevr.operations.batch_keys import require_merge_keys
-from weevr.operations.dimension import DimensionMergeBuilder, execute_dimension_merge
+from weevr.operations.dimension import (
+    DimensionMergeBuilder,
+    add_previous_columns,
+    execute_dimension_merge,
+)
 from weevr.operations.drift import (
     DriftBaseline,
     conform_types,
@@ -924,6 +928,8 @@ class _WriteContext:
     # Rows left out because a value didn't fit its column, and how many were kept aside.
     rows_rejected: int = 0
     rows_quarantined: int = 0
+    # Columns the output lacked, which hold the warp's default or null.
+    warp_filled: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1690,7 +1696,6 @@ def _write_dimension(
     # Seed phase (before merge)
     keys_checked = False
     if seed_config is not None or dim_config.seed_system_members:
-        target_schema = df.schema
         all_seed_rows: list[dict[str, Any]] = []
         if seed_config is not None:
             all_seed_rows.extend(seed_config.rows)
@@ -1700,12 +1705,13 @@ def _write_dimension(
             # Ahead of the seeds, so a rejected batch leaves no seed rows behind.
             require_merge_keys(df, list(dim_config.business_key), "business key")
             keys_checked = True
+            df = add_previous_columns(spark, df, dim_config, ctx.target_path, ctx.target_handle)
             combined_seed = SeedConfig(
                 on=seed_config.on if seed_config else "first_write",
                 rows=all_seed_rows,
             )
             execute_seeds(
-                spark, combined_seed, ctx.target_path, target_schema, handle=ctx.target_handle
+                spark, combined_seed, ctx.target_path, df.schema, handle=ctx.target_handle
             )
             ctx.target_handle.refresh()
 
@@ -1720,7 +1726,7 @@ def _write_dimension(
         stamp=ctx.commit_stamp,
         evolve=thread.target.drift.columns == "add",
         keys_checked=keys_checked,
-        missing_columns=_unsent_columns(df.columns, drift_report),
+        missing_columns=[*_unsent_columns(df.columns, drift_report), *ctx.warp_filled],
     )
     # Input-rows semantic. Quarantine-free merges need no new
     # action: transforms after the eager rows_after_transforms
@@ -2628,9 +2634,13 @@ def _apply_warp_and_drift(
     warp_only: list[WarpColumn] = []
     if resolved_warp is not None:
         warp_only = build_effective_warp(resolved_warp.columns, df.columns, all_engine).warp_only
-        # A generated column the output doesn't have yet is the writer's to add.
-        managed = folded(all_engine)
+        # A generated column the output doesn't have yet is the writer's to add. It
+        # creates a previous_columns output too, in the type the warp gives it here.
+        dimension = thread.target.dimension
+        previous = folded((dimension.previous_columns or {}) if dimension is not None else ())
+        managed = folded(all_engine) - previous
         payload = [c for c in warp_only if c.name.lower() not in managed]
+        ctx.warp_filled = [c.name for c in payload]
         df = append_warp_only_columns(df, payload, table)
 
     df, drift_report = handle_drift(

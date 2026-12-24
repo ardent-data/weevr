@@ -723,10 +723,169 @@ class TestWarp:
         dimension = {**SCD2, "previous_columns": {"old_name": "name"}}
         route.target = {"dimension": dimension, "audit_columns": {"loaded_by": "'weevr'"}}
         assert codes(route.run(BASE, (1, "a"), drift={"columns": "abort"})) == []
-        spark.sql(f"ALTER TABLE delta.`{route.path}` ADD COLUMNS (old_name STRING)")
         assert codes(route.run(BASE, (1, "b"), drift={"columns": "abort"})) == []
         current = next(r for r in route.rows() if r["_is_current"])
         assert current["sk"] and current["names"] and current["loaded_by"] == "weevr"
+
+    @pytest.mark.parametrize("default", [None, "n/a"])
+    def test_a_listed_column_that_stops_arriving_keeps_history(
+        self, spark: SparkSession, tmp_path: Path, default: str | None
+    ) -> None:
+        route = Route(spark, tmp_path, "scd2")
+        route.warp = [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "string"},
+            {"name": "email", "type": "string", "default": default},
+        ]
+        route.run(WIDE, (1, "a", "e1"))
+        route.run(WIDE, (1, "b", "e1"))
+
+        # This run closes a version; the next one only updates the current row in place.
+        assert codes(route.run(BASE, (1, "c"))) == []
+        emails = {row["name"]: row["email"] for row in route.rows()}
+        assert emails == {"a": "e1", "b": "e1", "c": default}
+        route.run(WIDE, (1, "c", "e1"))
+        route.run(BASE, (1, "c"))
+        emails = {row["name"]: row["email"] for row in route.rows()}
+        assert emails == {"a": "e1", "b": "e1", "c": default}
+
+    def test_a_listed_column_the_run_adds_leaves_history_null(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "scd2")
+        route.run(BASE, (1, "a"))
+        route.run(BASE, (1, "b"))
+        route.warp = [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "string"},
+            {"name": "email", "type": "string", "default": "n/a"},
+        ]
+        assert codes(route.run(BASE, (1, "c"), drift={"columns": "add"})) == ["E133"]
+        emails = {row["name"]: row["email"] for row in route.rows()}
+        assert emails == {"a": None, "b": None, "c": "n/a"}
+
+
+class TestPreviousColumns:
+    """weevr creates and fills the ``previous_columns`` outputs itself."""
+
+    @pytest.fixture(params=["type-1", "scd2"])
+    def dimension(
+        self, request: pytest.FixtureRequest, spark: SparkSession, tmp_path: Path
+    ) -> Route:
+        route = Route(spark, tmp_path, request.param)
+        self._track(route)
+        return route
+
+    @staticmethod
+    def _track(route: Route, **settings: Any) -> None:
+        block = ROUTES[route.name]["target"]["dimension"]
+        tracked = {"previous_columns": {"old_name": "name"}, **settings}
+        route.target = {"dimension": {**block, **tracked}}
+
+    @staticmethod
+    def _previous(route: Route) -> dict[str, str | None]:
+        return {row["name"]: row["old_name"] for row in route.rows()}
+
+    @staticmethod
+    def _expected(route: Route) -> dict[str, str | None]:
+        """After ``a`` became ``b``: history keeps the value on the version that was closed."""
+        return {"a": "a", "b": None} if route.name == "scd2" else {"b": "a"}
+
+    @pytest.mark.parametrize("listed", [None, "old_name", "OLD_NAME"])
+    @pytest.mark.parametrize("option", ["discard", "abort"])
+    def test_a_change_keeps_the_previous_value(
+        self, dimension: Route, listed: str | None, option: str
+    ) -> None:
+        if listed is not None:
+            dimension.warp = [
+                {"name": "id", "type": "bigint"},
+                {"name": "name", "type": "string"},
+                {"name": listed, "type": "string"},
+            ]
+        drift = {"columns": option}
+        assert codes(dimension.run(BASE, (1, "a"), drift=drift)) == []
+        assert self._previous(dimension) == {"a": None}
+        assert codes(dimension.run(BASE, (1, "b"), drift=drift)) == []
+        assert self._previous(dimension) == self._expected(dimension)
+        version = {tuple(row) for row in dimension.rows()}
+        assert codes(dimension.run(BASE, (1, "b"), drift=drift)) == []
+        assert {tuple(row) for row in dimension.rows()} == version
+
+    @pytest.mark.parametrize("listed", [False, True])
+    def test_a_table_without_the_column_gets_it(self, dimension: Route, listed: bool) -> None:
+        dimension.target = {}
+        dimension.run(BASE, (1, "a"))
+        assert "old_name" not in dimension.columns()
+        self._track(dimension)
+        if listed:
+            dimension.warp = [
+                {"name": "id", "type": "bigint"},
+                {"name": "name", "type": "string"},
+                {"name": "old_name", "type": "string"},
+            ]
+        assert codes(dimension.run(BASE, (1, "b"))) == []
+        assert self._previous(dimension) == self._expected(dimension)
+
+    def test_a_nested_column_can_be_tracked(self, dimension: Route) -> None:
+        columns = "id long, name string, s struct<`a-b`: array<int>, c: struct<d: int>>"
+        dimension.target = {}
+        dimension.run(columns, (1, "a", ([1], (1,))))
+        self._track(dimension, previous_columns={"old_s": "s"})
+        dimension.run(columns, (1, "b", ([2], (2,))))
+        previous = [row["old_s"] for row in dimension.rows() if row["old_s"] is not None]
+        assert [tuple(value) for value in previous] == [([1], (1,))]
+
+    def test_a_tracked_column_that_is_new_to_the_table(self, dimension: Route) -> None:
+        dimension.target = {}
+        dimension.run(BASE, (1, "a"))
+        self._track(dimension, previous_columns={"old_email": "email"})
+        dimension.run(WIDE, (1, "b", "x"), drift={"columns": "add"})
+        assert {row["old_email"] for row in dimension.rows()} == {None}
+        dimension.run(WIDE, (1, "c", "y"), drift={"columns": "add"})
+        assert "x" in {row["old_email"] for row in dimension.rows()}
+
+    @pytest.mark.parametrize("on", ["first_write", "empty"])
+    @pytest.mark.parametrize("listed", [False, True])
+    def test_seeded_tables_get_it_too(self, dimension: Route, on: str, listed: bool) -> None:
+        if on == "empty":
+            dimension.target = {}
+            dimension.run(BASE, (9, "gone"))
+            dimension.spark.sql(f"DELETE FROM delta.`{dimension.path}`")
+        self._track(dimension)
+        seed = {"id": 1, "sk": "s", "name": "a"}
+        if dimension.name == "scd2":
+            seed |= {"_valid_from": "1970-01-01", "_valid_to": "9999-12-31", "_is_current": True}
+        dimension.target["seed"] = {"on": on, "rows": [seed]}
+        if listed:
+            dimension.warp = [
+                {"name": "id", "type": "bigint"},
+                {"name": "name", "type": "string"},
+                {"name": "old_name", "type": "string"},
+            ]
+        dimension.run(BASE, (2, "a2"))
+        dimension.run(BASE, (2, "b2"))
+        expected = {"a": None, "a2": "a2", "b2": None}
+        if dimension.name == "type-1":
+            expected = {"a": None, "b2": "a2"}
+        assert self._previous(dimension) == expected
+
+    def test_a_tracked_column_nobody_has_is_named(self, dimension: Route) -> None:
+        self._track(dimension, previous_columns={"old_tier": "tier"})
+        dimension.target["seed"] = {"on": "first_write", "rows": [{"id": 1, "name": "s"}]}
+        with pytest.raises(ExecutionError, match="previous_columns") as exc_info:
+            dimension.run(BASE, (1, "a"))
+        (found,) = exc_info.value.diagnostics
+        assert (found.code, found.expected) == ("E125", ("tier",))
+        assert not delta_table_exists(dimension.spark, dimension.path)
+
+    def test_a_group_column_that_stops_arriving_is_named(self, dimension: Route) -> None:
+        dimension.run(BASE, (1, "a"))
+        version = dimension.version()
+        with pytest.raises(ExecutionError, match="'names'") as exc_info:
+            dimension.run("id long, other string", (1, "x"))
+        (found,) = exc_info.value.diagnostics
+        assert (found.code, found.expected) == ("E125", ("name",))
+        assert dimension.version() == version
 
 
 class TestColumnNameCase:

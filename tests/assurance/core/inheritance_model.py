@@ -16,7 +16,6 @@ import fnmatch
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-DRIFT = ("tables", "columns")
 AUDIT_CONTROLS = ("audit_template_inherit", "audit_columns_exclude")
 MERGED = ("naming", "target", "exports", "connections")
 

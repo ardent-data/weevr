@@ -53,6 +53,10 @@ so it stops the thread unless `columns: add` adds it.
 On a dimension with `track_history`, a missing column never changes closed
 versions, nor the version a run closes. They keep what was true at the time.
 
+A column that a change-detection group names can't be missing: a null there would make
+every row look changed. The thread stops with
+[`E125`](../reference/diagnostics.md#e125) before the write, whatever `columns` says.
+
 Names that differ only in upper and lower case are the same column, as they are to
 Spark and Delta.
 
@@ -70,7 +74,8 @@ used when there is no table yet.
 when the warp should be the full list of columns.
 
 A column the warp lists and the output lacks gets the warp's default, and isn't
-reported as missing. It then follows the same rules as any other column: if the table
+reported as missing. On a dimension with `track_history`, closed versions keep their
+values here too. It then follows the same rules as any other column: if the table
 doesn't have it, it is new, and if the default doesn't fit the table's type, `data_type`
 applies.
 

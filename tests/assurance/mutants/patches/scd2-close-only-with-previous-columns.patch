@@ -1,11 +1,10 @@
 diff --git a/packages/weevr/src/weevr/operations/dimension.py b/packages/weevr/src/weevr/operations/dimension.py
-index 8ed6506d..c8fb0506 100644
 --- a/packages/weevr/src/weevr/operations/dimension.py
 +++ b/packages/weevr/src/weevr/operations/dimension.py
-@@ -598,7 +598,7 @@ def _execute_versioned_merge(
+@@ -714,7 +714,7 @@
+             # Apply previous_columns
              if config.previous_columns:
-                 for prev_col, src_col in config.previous_columns.items():
-                     close_set[prev_col] = F.col(f"target.{quote_identifier(src_col)}")
+                 close_set.update(_previous_values(config, target_all.columns))
 -            merger = merger.whenMatchedUpdate(condition=close_cond, set=close_set)
 +                merger = merger.whenMatchedUpdate(condition=close_cond, set=close_set)
  
