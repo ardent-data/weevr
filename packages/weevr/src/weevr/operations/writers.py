@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -430,7 +431,7 @@ def _require_non_null_ordering(df: DataFrame, ordering: Column, column_name: str
         )
 
 
-_CDC_REPLACE_COL = "__cdc_replace__"
+CDC_REPLACE_COL = "__cdc_replace__"
 """Marks a reduced CDC row that replaces its key: an insert after a delete."""
 
 
@@ -455,7 +456,7 @@ def _reduce_to_latest_per_key(
     insert's values. When a delete and an insert share the key's latest
     position (a Delta overwrite emits both at one commit version), the
     insert wins the tie. A kept insert preceded by a delete anywhere in the
-    window is marked in ``_CDC_REPLACE_COL`` so the merge applies it to a
+    window is marked in ``CDC_REPLACE_COL`` so the merge applies it to a
     held row instead of skipping it; every other row carries ``False``.
 
     Rows whose ordering and operation all tie are indistinguishable; an
@@ -483,7 +484,7 @@ def _reduce_to_latest_per_key(
     return (
         df.withColumn("__cdc_rn__", F.row_number().over(window))
         .filter(F.col("__cdc_rn__") == 1)
-        .withColumn(_CDC_REPLACE_COL, replaces)
+        .withColumn(CDC_REPLACE_COL, replaces)
         .drop("__cdc_rn__", "__cdc_top_del__", "__cdc_any_del__")
     )
 
@@ -509,7 +510,7 @@ def _with_delete_positions(
 
 def _cdc_data_columns(df: DataFrame, op_col: str) -> list[str]:
     """The columns of a CDC frame that reach the target."""
-    meta_cols = {"_change_type", "_commit_version", "_commit_timestamp", op_col, _CDC_REPLACE_COL}
+    meta_cols = {"_change_type", "_commit_version", "_commit_timestamp", op_col, CDC_REPLACE_COL}
     return [c for c in df.columns if c not in meta_cols]
 
 
@@ -672,6 +673,7 @@ def execute_cdc_merge(
     evolve: bool = False,
     seeded_first_write: bool = False,
     keys_checked: bool = False,
+    settle: Callable[[DataFrame, Column | None], DataFrame] | None = None,
 ) -> dict[str, int]:
     """Execute a CDC merge operation, routing rows by operation type.
 
@@ -712,6 +714,10 @@ def execute_cdc_merge(
         seeded_first_write: Seeds created the target this run, so insert
             every non-delete row, as a first write to a missing target does.
         keys_checked: The caller already ran :func:`require_cdc_keys` on ``df``.
+        settle: Takes the window reduced to one row per key, and which of its
+            rows are deletes, and returns the rows to apply with the target's
+            types. It runs after the reduction so a rejected latest change
+            leaves the key as it is, instead of an older one winning.
 
     Returns:
         Dict with counts: ``{"inserts": N, "updates": N, "deletes": N}`` —
@@ -786,7 +792,9 @@ def execute_cdc_merge(
         )
     else:
         # Unordered (insert-only) feeds are not reduced: no row replaces another.
-        df = df.withColumn(_CDC_REPLACE_COL, F.lit(False))
+        df = df.withColumn(CDC_REPLACE_COL, F.lit(False))
+    if settle is not None:
+        df = settle(df, F.col(op_col) == delete_val if delete_val else None)
 
     counts: dict[str, int] = {"inserts": 0, "updates": 0, "deletes": 0}
     if handle is None:
@@ -809,7 +817,7 @@ def execute_cdc_merge(
         # key from an unheld one, so it counts every replacement as one.
         op_counts: dict[str, int] = {}
         replacements = 0
-        for row in df.groupBy(F.col(op_col), F.col(_CDC_REPLACE_COL)).count().collect():
+        for row in df.groupBy(F.col(op_col), F.col(CDC_REPLACE_COL)).count().collect():
             op_counts[row[0]] = op_counts.get(row[0], 0) + row[2]
             if row[1]:
                 replacements += row[2]
@@ -845,7 +853,7 @@ def execute_cdc_merge(
 
         delta_table = resolve_delta_table(spark, target_path)
         merger = delta_table.alias("target").merge(
-            df.select(data_cols + [op_col, _CDC_REPLACE_COL]).alias("source"),
+            df.select(data_cols + [op_col, CDC_REPLACE_COL]).alias("source"),
             merge_condition,
         )
         if evolve:
@@ -885,7 +893,7 @@ def execute_cdc_merge(
         # A replacement (an insert after a delete for the key) overwrites a
         # held row; it is evaluated before the other matched clauses.
         merger = merger.whenMatchedUpdate(
-            condition=f"source.{quote_identifier(_CDC_REPLACE_COL)}",
+            condition=f"source.{quote_identifier(CDC_REPLACE_COL)}",
             set=update_set,
         )
 

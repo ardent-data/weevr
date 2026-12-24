@@ -672,6 +672,24 @@ Output columns the target table doesn't have were left out of the load.
 
 Target columns the output lacks were written as null.
 
+### E130
+
+`drift-values-nulled` · warning · stable
+
+Values that don't fit their target column's type were written as null.
+
+### E131
+
+`drift-rows-quarantined` · warning · stable
+
+Rows with values that don't fit their target column's type were quarantined.
+
+### E132
+
+`drift-rows-discarded` · warning · stable
+
+Rows with values that don't fit their target column's type were left out of the load.
+
 ### E133
 
 `drift-table-changed` · info · stable

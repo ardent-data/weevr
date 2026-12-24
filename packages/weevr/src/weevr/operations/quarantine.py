@@ -36,7 +36,9 @@ def write_quarantine(
         return 0
 
     quarantine_path = f"{target_path}_quarantine"
-    writer = quarantine_df.write.format("delta").mode("overwrite")
+    # Rows set aside by a rule and by a type mismatch have different columns, and the
+    # source's may change between runs; the table always takes this run's.
+    writer = quarantine_df.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
     # Table aliases (schema.table) use the metastore; file paths use save().
     if is_table_alias(quarantine_path):
         writer.saveAsTable(quarantine_path)

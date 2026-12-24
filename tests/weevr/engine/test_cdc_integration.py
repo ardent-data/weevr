@@ -20,7 +20,7 @@ from weevr.model.write import WriteConfig
 from weevr.operations.readers import read_cdc_source
 from weevr.operations.target_handle import TargetHandle
 from weevr.operations.writers import (
-    _CDC_REPLACE_COL,
+    CDC_REPLACE_COL,
     _reduce_to_latest_per_key,
     execute_cdc_merge,
 )
@@ -2057,14 +2057,14 @@ class TestCdcDeleteThenInsert:
             delete_value="D",
         )
 
-        got = {r["id"]: (r["op"], r["name"], r[_CDC_REPLACE_COL]) for r in reduced.collect()}
+        got = {r["id"]: (r["op"], r["name"], r[CDC_REPLACE_COL]) for r in reduced.collect()}
         assert got == {
             1: ("I", "z", True),  # tie on (a, b): replacement
             2: ("D", "x", False),  # delete later on b
             3: ("D", "z", False),  # insert then a later delete
         }
-        assert _CDC_REPLACE_COL in reduced.columns
-        assert not [c for c in reduced.columns if c.startswith("__cdc_") and c != _CDC_REPLACE_COL]
+        assert CDC_REPLACE_COL in reduced.columns
+        assert not [c for c in reduced.columns if c.startswith("__cdc_") and c != CDC_REPLACE_COL]
 
     def test_fallback_counts_replacements_as_updates(
         self, spark: SparkSession, tmp_delta_path

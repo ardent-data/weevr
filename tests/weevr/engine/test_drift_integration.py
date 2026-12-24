@@ -6,6 +6,7 @@ whichever way a thread writes.
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from pyspark.sql import Row, SparkSession
 from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
-from weevr.errors import SchemaDriftError
+from weevr.errors import ExecutionError, SchemaDriftError
 from weevr.model.thread import Thread
 from weevr.model.warp import WarpBinding, WarpConfig
 
@@ -317,6 +318,262 @@ class TestTypes:
         ]
         result = route.run("id long, name string, v int", (2, "b", 2))
         assert result.warp_findings is None
+
+
+TIMED = "id long, name string, v timestamp"
+DATED = "id long, name string, v date"
+DAY = dt.date(2026, 1, 2)
+MIDNIGHT = dt.datetime(2026, 1, 2)
+MORNING = dt.datetime(2026, 1, 2, 10, 30)
+
+
+class TestValuesThatDoNotFit:
+    """``set_null``, ``quarantine`` and ``discard_row`` keep what fits."""
+
+    def _run(self, route: Route, option: str) -> ThreadResult:
+        """A date column gets timestamps: one with a time of day, a midnight, and a null."""
+        route.run(DATED, (1, "a", DAY))
+        rows = ((1, "timed", MORNING), (2, "midnight", MIDNIGHT), (3, "none", None))
+        return route.run(TIMED, *rows, drift={"data_type": option})
+
+    @staticmethod
+    def _values(route: Route) -> dict[str, Any]:
+        return {row["name"]: row["v"] for row in route.rows()}
+
+    def test_set_null_loads_every_row(self, route: Route) -> None:
+        result = self._run(route, "set_null")
+        assert codes(result) == ["E130"]
+        values = self._values(route)
+        assert (values["timed"], values["midnight"], values["none"]) == (None, DAY, None)
+        found = next(d for d in result.telemetry.diagnostics if d.code == "E130")  # type: ignore[union-attr]
+        assert "v (1 value)" in found.message
+
+    def test_discard_row_leaves_the_row_out(self, route: Route) -> None:
+        result = self._run(route, "discard_row")
+        assert codes(result) == ["E132"]
+        values = self._values(route)
+        assert "timed" not in values
+        assert (values["midnight"], values["none"]) == (DAY, None)
+        assert not delta_table_exists(route.spark, f"{route.path}_quarantine")
+        assert result.telemetry is not None and result.telemetry.rows_quarantined == 0
+        assert result.rows_written == 2
+
+    def test_quarantine_saves_the_row_with_its_value(self, route: Route) -> None:
+        result = self._run(route, "quarantine")
+        assert codes(result) == ["E131"]
+        assert "timed" not in self._values(route)
+        (saved,) = route.spark.read.format("delta").load(f"{route.path}_quarantine").collect()
+        assert (saved["id"], saved["name"], saved["v"]) == (1, "timed", None)
+        assert saved["__rejected_column"] == "v"
+        assert saved["__rejected_value"] == "2026-01-02 10:30:00"
+        assert (saved["__rejected_type"], saved["__target_type"]) == ("timestamp", "date")
+        assert result.telemetry is not None and result.telemetry.rows_quarantined == 1
+        assert result.rows_written == 2
+
+    @pytest.mark.parametrize("option", ["set_null", "quarantine", "discard_row"])
+    def test_values_that_all_fit_report_nothing(self, route: Route, option: str) -> None:
+        route.run(DATED, (1, "a", DAY))
+        result = route.run(TIMED, (2, "b", MIDNIGHT), drift={"data_type": option})
+        assert codes(result) == []
+        assert self._values(route)["b"] == DAY
+
+    @pytest.mark.parametrize("option", ["set_null", "quarantine", "discard_row"])
+    def test_a_nested_column_still_stops_the_thread(self, route: Route, option: str) -> None:
+        route.run("id long, name string, v struct<a: int>", (1, "a", (1,)))
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run(
+                "id long, name string, v struct<a: long>",
+                (1, "a2", (1,)),
+                drift={"data_type": option},
+            )
+        (found,) = exc_info.value.diagnostics
+        assert (found.code, found.expected) == ("E127", ("v.a",))
+
+
+class TestRowsThatDoNotFit:
+    """What rejecting rows means beyond one column and one write path."""
+
+    def test_a_row_with_two_bad_values_counts_once_and_is_saved_twice(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run("id long, a int, b int", (1, 1, 1))
+        big = 5_000_000_000
+        result = route.run(
+            "id long, a long, b long", (2, big, big), (3, 3, 3), drift={"data_type": "quarantine"}
+        )
+        assert result.telemetry is not None and result.telemetry.rows_quarantined == 1
+        saved = spark.read.format("delta").load(f"{route.path}_quarantine").collect()
+        assert sorted((r["__rejected_column"], r["a"], r["b"]) for r in saved) == [
+            ("a", None, None),
+            ("b", None, None),
+        ]
+
+    def test_a_key_that_becomes_null_fails_the_merge(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "merge")
+        route.run("id int, name string", (1, "a"))
+        version = route.version()
+        with pytest.raises(ExecutionError) as exc_info:
+            route.run(BASE, (5_000_000_000, "b"), drift={"data_type": "set_null"})
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
+        assert route.version() == version
+
+    def test_the_result_is_the_same_with_ansi_on(self, spark: SparkSession, tmp_path: Path) -> None:
+        before = spark.conf.get("spark.sql.ansi.enabled")
+        try:
+            for ansi in ("true", "false"):
+                spark.conf.set("spark.sql.ansi.enabled", ansi)
+                route = Route(spark, tmp_path / ansi, "append")
+                route.run("id long, v int", (1, 1))
+                route.run("id long, v string", (2, "x"), (3, "3"), drift={"data_type": "set_null"})
+                found = {row["id"]: row["v"] for row in route.rows()}
+                assert found == {1: 1, 2: None, 3: 3}
+        finally:
+            spark.conf.set("spark.sql.ansi.enabled", before or "true")
+
+    def test_quarantine_tables_of_both_kinds_replace_each_other(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rule = {"name": "positive", "expr": "id > 0", "on_failure": "quarantine"}
+        monkeypatch.setitem(ROUTES, "append", {"write": {"mode": "append"}, "validations": [rule]})
+        route = Route(spark, tmp_path, "append")
+        route.run(DATED, (1, "a", DAY))
+
+        def saved() -> set[str]:
+            return set(spark.read.format("delta").load(f"{route.path}_quarantine").columns)
+
+        quarantine = {"data_type": "quarantine"}
+        route.run(DATED, (-1, "bad", DAY), drift=quarantine)
+        assert "__rule_name" in saved()
+        route.run(TIMED, (2, "timed", MORNING), drift=quarantine)
+        assert "__rejected_column" in saved()
+        route.run(DATED, (-1, "bad", DAY), drift=quarantine)
+        assert "__rule_name" in saved()
+        # Known limitation until quarantined rows are kept across writes: when one run
+        # rejects rows both ways, only those of the later write remain.
+        result = route.run(TIMED, (-1, "bad", MIDNIGHT), (3, "timed", MORNING), drift=quarantine)
+        assert result.telemetry is not None and result.telemetry.rows_quarantined == 2
+        assert "__rejected_column" in saved() and "__rule_name" not in saved()
+
+    def test_a_failed_quarantine_write_leaves_the_target_alone(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from weevr.engine import executor
+
+        route = Route(spark, tmp_path, "append")
+        route.run(DATED, (1, "a", DAY))
+        version = route.version()
+
+        def fail(*args: Any) -> int:
+            raise OSError("storage is full")
+
+        monkeypatch.setattr(executor, "write_quarantine", fail)
+        with pytest.raises(ExecutionError):
+            route.run(
+                TIMED, (2, "b", MIDNIGHT), (3, "c", MORNING), drift={"data_type": "quarantine"}
+            )
+        assert route.version() == version
+
+
+class TestChangeWindowsThatDoNotFit:
+    """A CDC window is judged by each key's latest change."""
+
+    COLUMNS = "id long, name string, v {}, op string, seq long"
+
+    def _run(self, spark: SparkSession, root: Path, option: str, *changes: tuple) -> list[Row]:
+        source, target = str(root / "source"), str(root / "target")
+        cdc = {**CDC["cdc"], "delete_value": "D"}
+        body = {
+            "name": "t",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": source}},
+            "target": {"path": target, "drift": {"data_type": option}},
+            "write": MERGE,
+            "load": {**CDC, "cdc": cdc},
+        }
+        first = [(1, "a", DAY, "I", 1), (2, "b", DAY, "I", 1)]
+        for rows, kind in ((first, "date"), (changes, "timestamp")):
+            frame = spark.createDataFrame(list(rows), self.COLUMNS.format(kind))
+            frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
+                source
+            )
+            assert execute_thread(spark, Thread.model_validate(body)).status == "success"
+        return sorted(spark.read.format("delta").load(target).collect())
+
+    @pytest.mark.parametrize("option", ["quarantine", "discard_row"])
+    def test_a_rejected_latest_change_leaves_the_key_as_it_was(
+        self, spark: SparkSession, tmp_path: Path, option: str
+    ) -> None:
+        rows = self._run(
+            spark,
+            tmp_path,
+            option,
+            (1, "older", MIDNIGHT, "U", 2),
+            (1, "latest", MORNING, "U", 3),
+            (2, "b2", MIDNIGHT, "U", 2),
+        )
+        assert [(r["id"], r["name"]) for r in rows] == [(1, "a"), (2, "b2")]
+        if option == "quarantine":
+            saved = spark.read.format("delta").load(f"{tmp_path / 'target'}_quarantine")
+            assert [r["name"] for r in saved.collect()] == ["latest"]
+            assert [c for c in saved.columns if c.startswith("__")] == [
+                "__rejected_column",
+                "__rejected_value",
+                "__rejected_type",
+                "__target_type",
+                "__quarantine_ts",
+            ]
+
+    @pytest.mark.parametrize("option", ["set_null", "quarantine", "discard_row"])
+    def test_a_delete_applies_whatever_its_values(
+        self, spark: SparkSession, tmp_path: Path, option: str
+    ) -> None:
+        rows = self._run(spark, tmp_path, option, (1, "gone", MORNING, "D", 2))
+        assert [r["id"] for r in rows] == [2]
+
+
+def test_rejected_rows_load_again_after_the_watermark_is_reset(
+    spark: SparkSession, tmp_path: Path
+) -> None:
+    source, target = str(tmp_path / "source"), str(tmp_path / "target")
+    store = str(tmp_path / "state")
+    body = {
+        "name": "t",
+        "config_version": "2.0",
+        "sources": {"main": {"type": "delta", "alias": source}},
+        "target": {"path": target, "drift": {"data_type": "discard_row"}},
+        "write": MERGE,
+        "load": {
+            "mode": "incremental_watermark",
+            "watermark_column": "seq",
+            "watermark_type": "long",
+            "watermark_store": {"type": "metadata_table", "table_path": store},
+        },
+    }
+    thread = Thread.model_validate(body)
+
+    def load(kind: str, *rows: tuple) -> None:
+        frame = spark.createDataFrame(list(rows), f"id long, v {kind}, seq long")
+        frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(source)
+
+    def ids() -> set[int]:
+        return {row["id"] for row in spark.read.format("delta").load(target).collect()}
+
+    load("date", (1, DAY, 1))
+    execute_thread(spark, thread)
+    load("timestamp", (2, MORNING, 2), (3, MIDNIGHT, 3))
+    execute_thread(spark, thread)
+    assert ids() == {1, 3}
+    # The watermark passed the rejected row: another run doesn't see it.
+    execute_thread(spark, thread)
+    assert ids() == {1, 3}
+
+    spark.sql(f"DELETE FROM delta.`{store}`")
+    fixed = {**body["target"], "columns": {"v": {"type": "date"}}}
+    execute_thread(spark, Thread.model_validate({**body, "target": fixed}))
+    assert ids() == {1, 2, 3}
 
 
 class TestWarp:

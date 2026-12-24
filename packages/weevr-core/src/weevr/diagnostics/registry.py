@@ -740,6 +740,21 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "drift-columns-missing",
         "Target columns the output lacks were written as null.",
     ),
+    _platform_warning(
+        "E130",
+        "drift-values-nulled",
+        "Values that don't fit their target column's type were written as null.",
+    ),
+    _platform_warning(
+        "E131",
+        "drift-rows-quarantined",
+        "Rows with values that don't fit their target column's type were quarantined.",
+    ),
+    _platform_warning(
+        "E132",
+        "drift-rows-discarded",
+        "Rows with values that don't fit their target column's type were left out of the load.",
+    ),
     _platform_info(
         "E133",
         "drift-table-changed",

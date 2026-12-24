@@ -1022,6 +1022,36 @@
       "docs_anchor": "e129"
     },
     {
+      "code": "E130",
+      "name": "drift-values-nulled",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Values that don't fit their target column's type were written as null.",
+      "docs_anchor": "e130"
+    },
+    {
+      "code": "E131",
+      "name": "drift-rows-quarantined",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Rows with values that don't fit their target column's type were quarantined.",
+      "docs_anchor": "e131"
+    },
+    {
+      "code": "E132",
+      "name": "drift-rows-discarded",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Rows with values that don't fit their target column's type were left out of the load.",
+      "docs_anchor": "e132"
+    },
+    {
       "code": "E133",
       "name": "drift-table-changed",
       "category": "platform",

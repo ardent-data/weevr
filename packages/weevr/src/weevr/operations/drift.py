@@ -15,6 +15,7 @@ from weevr.errors import SchemaDriftError
 from weevr.model.drift import DriftConfig
 from weevr.model.warp import DriftFinding, DriftReport
 from weevr.operations.type_fit import TypeMismatch, conformed, same_type, type_mismatches
+from weevr.operations.value_fit import Retype, castable
 from weevr.operations.writers import quote_identifier
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,9 @@ def handle_drift(
     add, or stop the thread. Table columns the output lacks are added as null,
     or stop the thread under ``abort``. A column the warp lists isn't missing:
     it gets the warp's default later. A column whose type the table's can't
-    hold stops the thread; :func:`conform_types` casts the ones that fit.
+    hold stops the thread under ``data_type: abort``, or when its values can't be
+    tested one by one (a nested column); otherwise it is listed in the report for
+    the caller to settle. :func:`conform_types` casts the ones that fit.
 
     Args:
         df: The output, mapped to the target's columns.
@@ -91,9 +94,24 @@ def handle_drift(
     df, report = _handle_columns(df, drift, baseline, engine_columns)
     if baseline.table is not None:
         mismatches = _type_mismatches(df, baseline.table, drift, engine_columns)
-        if mismatches:
-            raise _types_aborted(mismatches, report)
+        report.type_mismatches = [m.path for m in mismatches]
+        unsettled = mismatches
+        if drift.data_type != "abort":
+            testable = {c.name for c in castable(df, retyped_columns(df, baseline.table, report))}
+            unsettled = [m for m in mismatches if m.path not in testable]
+        if unsettled:
+            raise _types_aborted(unsettled, report, drift)
     return df, report
+
+
+def retyped_columns(df: DataFrame, table: StructType, report: DriftReport) -> list[Retype]:
+    """The output columns whose type doesn't fit, with both types."""
+    stored = {field.name: field.dataType for field in table}
+    return [
+        Retype(field.name, field.dataType, stored[field.name])
+        for field in df.schema
+        if field.name in report.type_mismatches
+    ]
 
 
 def _handle_columns(
@@ -153,9 +171,7 @@ def _type_mismatches(
     ]
 
 
-def conform_types(
-    df: DataFrame, table: StructType | None, engine_columns: Collection[str] = ()
-) -> DataFrame:
+def conform_types(df: DataFrame, table: StructType | None, skip: Collection[str] = ()) -> DataFrame:
     """Cast every output column that fits its table column to the table's type.
 
     An append or overwrite rejects even a narrower type, which a merge casts,
@@ -165,14 +181,15 @@ def conform_types(
     Args:
         df: The output, after :func:`handle_drift`.
         table: The existing table's schema; None when there is no table yet.
-        engine_columns: Columns weevr generates, left as they are.
+        skip: Columns to leave as they are: those weevr generates, and those
+            whose type doesn't fit.
 
     Returns:
         The frame with the table's types.
     """
     if table is None:
         return df
-    stored = {f.name: f.dataType for f in table if f.name not in set(engine_columns)}
+    stored = {f.name: f.dataType for f in table if f.name not in set(skip)}
     casts = {
         f.name: conformed(F.col(quote_identifier(f.name)), f.dataType, stored[f.name])
         for f in df.schema
@@ -221,8 +238,9 @@ def _aborted(report: DriftReport) -> SchemaDriftError:
     return SchemaDriftError(message, drift_report=report, diagnostics=[problem])
 
 
-def _types_aborted(mismatches: list[TypeMismatch], report: DriftReport) -> SchemaDriftError:
-    report.type_mismatches = [m.path for m in mismatches]
+def _types_aborted(
+    mismatches: list[TypeMismatch], report: DriftReport, drift: DriftConfig
+) -> SchemaDriftError:
     report.action_taken = "abort"
     report.findings += [DriftFinding(column=m.path, action="abort") for m in mismatches]
     parts = [
@@ -231,10 +249,12 @@ def _types_aborted(mismatches: list[TypeMismatch], report: DriftReport) -> Schem
         else f"{m.path} ({m.incoming}) is not in the target's struct"
         for m in mismatches
     ]
+    why = "" if drift.data_type == "abort" else ", and their values can't be tested one by one"
     message = (
-        f"the output has types the target can't hold without loss: {'; '.join(parts)} "
-        f"(drift.data_type: abort). To cast on purpose, set target.columns.<name>.type or "
-        f"use a cast step; otherwise change the target's column type"
+        f"the output has types the target can't hold without loss: {'; '.join(parts)}{why} "
+        f"(drift.data_type: {drift.data_type}). To cast on purpose, set "
+        f"target.columns.<name>.type or use a cast step; otherwise change the target's "
+        f"column type"
     )
     problem = diagnostic("E127", message, expected=[m.path for m in mismatches])
     report.diagnostics.append(problem)

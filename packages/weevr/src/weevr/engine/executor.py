@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,7 @@ from weevr.operations.drift import (
     handle_drift,
     missing_table_error,
     new_columns,
+    retyped_columns,
 )
 from weevr.operations.exports import resolve_exports, write_export
 from weevr.operations.fact import (
@@ -89,6 +91,7 @@ from weevr.operations.readers import (
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
+from weevr.operations.value_fit import null_unfit_values, reject_unfit_rows
 from weevr.operations.warp import (
     append_warp_only_columns,
     auto_generate_warp,
@@ -96,6 +99,7 @@ from weevr.operations.warp import (
     pre_initialize_table,
 )
 from weevr.operations.writers import (
+    CDC_REPLACE_COL,
     apply_target_mapping,
     execute_cdc_merge,
     existing_target_schema,
@@ -140,6 +144,7 @@ class _ThreadCleanup:
     cdc_window: Any = None
     working_frame: Any = None
     quarantine_frame: Any = None
+    drift_frame: Any = None
 
     def release(self) -> None:
         """Release thread-level lookups, then every persisted frame.
@@ -149,7 +154,12 @@ class _ThreadCleanup:
         """
         if self.thread_lookups:
             cleanup_lookups(self.thread_lookups)
-        for frame in (self.cdc_window, self.working_frame, self.quarantine_frame):
+        for frame in (
+            self.cdc_window,
+            self.working_frame,
+            self.quarantine_frame,
+            self.drift_frame,
+        ):
             if frame is not None:
                 try:
                     frame.unpersist()
@@ -724,7 +734,7 @@ def execute_thread(
                 assertion_results,
                 rows_read,
                 written.rows_written,
-                shaped.rows_quarantined,
+                shaped.rows_quarantined + write_ctx.rows_quarantined,
                 collector=collector,
                 steps=steps,
                 diagnostics=thread_diagnostics,
@@ -905,6 +915,9 @@ class _WriteContext:
     cleanup: _ThreadCleanup
     # Diagnostics a write route raises without failing, for the thread's node.
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    # Rows left out because a value didn't fit its column, and how many were kept aside.
+    rows_rejected: int = 0
+    rows_quarantined: int = 0
 
 
 @dataclass
@@ -1664,6 +1677,7 @@ def _write_dimension(
         ctx.audit_columns,
         ctx.audit_ctx,
         _writer_managed_columns(thread, dim_builder),
+        ctx,
     )
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
@@ -1712,7 +1726,7 @@ def _write_dimension(
     # writes report the commit's own numOutputRows.
     if was_first_write:
         rows_written: int | None = merge_result.rows_inserted
-    elif rows_quarantined:
+    elif rows_quarantined or ctx.rows_rejected:
         rows_written = df.count()
     else:
         rows_written = rows_after_transforms
@@ -1748,13 +1762,17 @@ def _write_cdc(
 
     # Warp enforcement, drift detection, warp-only append
     engine_col_names = audit_columns_applied + _writer_managed_columns(thread, None)
+    table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
     df, warp_findings, drift_report = _apply_warp_and_drift(
-        df,
-        ctx.resolved_warp,
-        thread,
-        engine_col_names,
-        table=existing_target_schema(spark, ctx.target_path, ctx.target_handle),
+        df, ctx.resolved_warp, thread, engine_col_names, table=table
     )
+
+    settle = None
+    if table is not None and drift_report.type_mismatches:
+        if thread.target.drift.data_type == "set_null":
+            df = _settle_values(spark, thread, df, table, drift_report, ctx)
+        else:
+            settle = partial(_settle_window, spark, thread, table, drift_report, ctx)
 
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
     seed_config = thread.target.seed
@@ -1782,6 +1800,7 @@ def _write_cdc(
         evolve=thread.target.drift.columns == "add",
         seeded_first_write=seeded_first_write,
         keys_checked=seed_config is not None,
+        settle=settle,
     )
     return _WriteOutcome(
         df=df,
@@ -1809,6 +1828,7 @@ def _write_standard(
         ctx.audit_columns,
         ctx.audit_ctx,
         _writer_managed_columns(thread, None),
+        ctx,
     )
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
@@ -2308,6 +2328,56 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
     return managed
 
 
+def _settle_values(
+    spark: SparkSession,
+    thread: Thread,
+    df: Any,
+    table: StructType,
+    drift_report: DriftReport,
+    ctx: _WriteContext,
+    always_load: Any = None,
+) -> Any:
+    """Apply ``drift.data_type`` to the columns whose type doesn't fit.
+
+    Rejected rows are saved before the target is written, so a failed
+    quarantine write stops the thread first.
+
+    Returns:
+        The rows to load, with the target's types.
+    """
+    columns = retyped_columns(df, table, drift_report)
+    option = thread.target.drift.data_type
+    if option == "set_null":
+        fitted = null_unfit_values(df, columns)
+    else:
+        fitted = reject_unfit_rows(
+            df, columns, keep=option == "quarantine", always_load=always_load
+        )
+    ctx.cleanup.drift_frame = fitted.cached
+    drift_report.diagnostics += fitted.diagnostics
+    for problem in fitted.diagnostics:
+        logger.warning("Thread '%s': %s", thread.name, problem.message)
+    ctx.rows_rejected = fitted.rows_rejected
+    if fitted.rejected is not None:
+        # A CDC window carries a mark of the engine's own.
+        write_quarantine(spark, fitted.rejected.drop(CDC_REPLACE_COL), ctx.target_path)
+        ctx.rows_quarantined = fitted.rows_rejected
+    return fitted.df
+
+
+def _settle_window(
+    spark: SparkSession,
+    thread: Thread,
+    table: StructType,
+    drift_report: DriftReport,
+    ctx: _WriteContext,
+    window: Any,
+    deletes: Any,
+) -> Any:
+    """:func:`_settle_values` for a CDC window reduced to one row per key; deletes always apply."""
+    return _settle_values(spark, thread, window, table, drift_report, ctx, deletes)
+
+
 def _discarded_columns(
     spark: SparkSession,
     thread: Thread,
@@ -2374,6 +2444,7 @@ def _shape_for_target(
     audit_columns: dict[str, str] | None,
     audit_ctx: Any,
     managed_columns: list[str],
+    ctx: _WriteContext,
 ) -> tuple[Any, list[dict[str, str]], Any, list[str]]:
     """Map, audit, and drift-check the working DataFrame for a mapped write.
 
@@ -2391,6 +2462,7 @@ def _shape_for_target(
         audit_columns: Audit column expressions, if configured.
         audit_ctx: Audit context for expression resolution.
         managed_columns: Writer-managed columns excluded from drift.
+        ctx: The write context, for the rows whose values don't fit.
 
     Returns:
         ``(df, warp findings, drift report, audit columns applied)``.
@@ -2412,6 +2484,8 @@ def _shape_for_target(
         audit_applied + managed_columns,
         table=table,
     )
+    if table is not None and drift_report.type_mismatches:
+        df = _settle_values(spark, thread, df, table, drift_report, ctx)
     keep = [c for c in df.columns if c not in mapped_cols]
     if thread.target.drift.columns == "add":
         # The write adds these to the table
@@ -2529,7 +2603,8 @@ def _apply_warp_and_drift(
             df = append_warp_only_columns(df, effective.warp_only)
 
     # After the warp check, which reads the output's own types
-    return conform_types(df, table, all_engine), warp_findings, drift_report
+    skip = [*all_engine, *drift_report.type_mismatches]
+    return conform_types(df, table, skip), warp_findings, drift_report
 
 
 def _build_thread_variable_context(thread: Thread) -> VariableContext:
