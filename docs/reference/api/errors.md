@@ -727,8 +727,7 @@ and `target.drift` says to stop, or when the target table doesn't exist under
 
 - `thread_name` — thread where the drift was found
 - `drift_report` — `extra_columns`, `missing_columns`, `type_mismatches`,
-  `baseline_source`, and `outcomes` (one entry per kind of drift); `None` when the
-  table itself is missing
+  `baseline_source`, and `outcomes` (one entry per kind of drift)
 
 **Common causes:**
 

@@ -46,8 +46,15 @@ writes, with a warning (`E129`). A merge does this to the rows it updates too, s
 their stored values in that column are replaced. Set `columns: abort` where a
 column that stops arriving should stop the load instead.
 
+The same goes for a field inside a struct, also in an array or a map. It is reported
+by its path, such as `address.zip`. A **new** struct field is a type that doesn't fit,
+so it stops the thread unless `columns: add` adds it.
+
 On a dimension with `track_history`, a missing column never changes closed
-versions. They keep what was true when they were written.
+versions, nor the version a run closes. They keep what was true at the time.
+
+Names that differ only in upper and lower case are the same column, as they are to
+Spark and Delta.
 
 A column that is left out can't make a row look changed: automatic change
 detection skips it. A column named in a `target.columns` expression still counts,
@@ -63,7 +70,9 @@ used when there is no table yet.
 when the warp should be the full list of columns.
 
 A column the warp lists and the output lacks gets the warp's default, and isn't
-reported as missing.
+reported as missing. It then follows the same rules as any other column: if the table
+doesn't have it, it is new, and if the default doesn't fit the table's type, `data_type`
+applies.
 
 ## Types
 
@@ -130,7 +139,7 @@ their type remain. `rows_quarantined` counts them all.
   key as gone from the source and delete the good row it has stored.
 - **CDC uses the latest change.** If a key's latest change is rejected, its stored
   row stays as it was, and an older change in the same window isn't applied. A
-  delete always applies.
+  delete applies whatever its other values are, but its key has to fit.
 - **Incremental loads move on.** The watermark passes rejected rows, so the next run
   doesn't read them again. To load them, fix the type, then reset the watermark.
 - **Keys can't become null.** `set_null` on a match key or business key fails the
@@ -171,7 +180,7 @@ the settings in force and the file each one came from.
 | `columns: discard` | The new column's values | Set `add` and reload from the source |
 | `columns: add` | Nothing | Restore the table to the version before the run |
 | a missing column | Stored values on updated rows | Restore the table to the version before the run |
-| `set_null` | Values that don't fit | Fix the type and reload from the source |
+| `set_null` | Values that don't fit | Fix the type and reload from the source. A dimension sees no change in those rows, so restore its table to the version before the run first |
 | `quarantine` | Nothing until the next run replaces the table | Read the quarantine table |
 | `discard_row` | The rejected rows | Fix the type, reset the watermark, and reload |
 

@@ -558,10 +558,11 @@ is looked up in the scopes around it in the same document.
 
 - **The two keys can sit in different documents,** such as `schema_drift: strict`
   in a loom's `defaults:` and `on_drift: error` in a thread. Neither says enough on
-  its own. The document whose setting depends on another document's is left as v1
-  and reported with both places. Set `target.drift.columns` in it by hand, then
-  migrate it.
-- A document where either key's value is a reference is left as v1 and reported.
+  its own. Both documents are left as v1 and reported, so a second run can't guess.
+  To settle it, set both keys in the document lower down, or remove `on_drift` where
+  it isn't wanted, then migrate again.
+- A document is left as v1 and reported when a key that v1 read has a reference as
+  its value: `schema_drift`, or `on_drift` under `strict`.
 
 Three things change even for a setting that is migrated exactly:
 
