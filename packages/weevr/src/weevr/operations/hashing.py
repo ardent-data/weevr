@@ -223,6 +223,7 @@ def compute_dimension_keys(
     df: DataFrame,
     dimension_config: DimensionConfig,
     audit_columns: set[str] | None = None,
+    discarded_columns: set[str] | None = None,
 ) -> DataFrame:
     """Apply all key and hash computations declared in a :class:`DimensionConfig`.
 
@@ -246,6 +247,9 @@ def compute_dimension_keys(
             key, change detection groups, additional keys, and SCD settings.
         audit_columns: Names of audit columns to exclude from ``auto`` hash
             computation. When ``None``, no audit columns are excluded.
+        discarded_columns: Columns drift handling leaves out of the load,
+            excluded from ``auto`` too: a value that is never stored can't be
+            a change to the stored row.
 
     Returns:
         DataFrame with surrogate key, change detection hash, and additional key
@@ -264,14 +268,15 @@ def compute_dimension_keys(
     result = _compute_generated_key(result, dimension_config.surrogate_key, encoding)
 
     # 3. Build the exclusion set used for auto column resolution.
-    exclude = build_auto_exclusion_set(dimension_config, audit_columns)
+    not_payload = (audit_columns or set()) | (discarded_columns or set())
+    exclude = build_auto_exclusion_set(dimension_config, not_payload)
 
     # 4. Compute change detection group hashes.
     if dimension_config.change_detection:
         result = compute_named_group_hashes(
             result, dimension_config.change_detection, exclude, encoding
         )
-        log_unassigned_columns(df.columns, dimension_config, audit_columns)
+        log_unassigned_columns(df.columns, dimension_config, not_payload)
 
     # 5. Compute additional keys.
     if dimension_config.additional_keys:

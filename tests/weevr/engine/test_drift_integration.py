@@ -167,6 +167,52 @@ class TestNewColumn:
         assert result.drift_report is None
 
 
+class TestNewColumnAndChangeDetection:
+    """A column that isn't loaded can't make a stored row look changed."""
+
+    @pytest.fixture(params=["type-1", "scd2"])
+    def dimension(
+        self, request: pytest.FixtureRequest, spark: SparkSession, tmp_path: Path
+    ) -> Route:
+        """A dimension with the default, automatic change detection."""
+        route = Route(spark, tmp_path, request.param)
+        block = {k: v for k, v in DIMENSION.items() if k != "change_detection"}
+        route.target = {"dimension": {**block, "track_history": request.param == "scd2"}}
+        return route
+
+    def test_a_discarded_column_changes_no_row(self, dimension: Route) -> None:
+        dimension.run(BASE, (1, "a"), (2, "b"))
+        before = sorted(dimension.rows())
+        dimension.run(WIDE, (1, "a", "x"), (2, "b", "y"))
+        dimension.run(WIDE, (1, "a", "x2"), (2, "b", "y2"))
+        assert sorted(dimension.rows()) == before
+
+    def test_a_real_change_beside_it_is_still_found(self, dimension: Route) -> None:
+        dimension.run(BASE, (1, "a"))
+        dimension.run(WIDE, (1, "a2", "x"))
+        names = {row["name"] for row in dimension.rows()}
+        assert names == ({"a", "a2"} if dimension.name == "scd2" else {"a2"})
+
+    def test_an_added_column_is_a_change(self, dimension: Route) -> None:
+        dimension.run(BASE, (1, "a"))
+        dimension.run(WIDE, (1, "a", "x"), drift={"columns": "add"})
+        dimension.run(WIDE, (1, "a", "x2"), drift={"columns": "add"})
+        assert "x2" in {row["email"] for row in dimension.rows()}
+
+    def test_a_column_that_feeds_a_mapped_one_still_counts(self, dimension: Route) -> None:
+        # The table has ``name``, never ``raw``: a change in ``raw`` is a change in ``name``.
+        dimension.target["columns"] = {"name": {"expr": "upper(raw)"}}
+        dimension.run("id long, name string, raw string", (1, "", "a"))
+        dimension.spark.sql(
+            f"ALTER TABLE delta.`{dimension.path}` SET TBLPROPERTIES ("
+            "'delta.columnMapping.mode'='name','delta.minReaderVersion'='2',"
+            "'delta.minWriterVersion'='5')"
+        )
+        dimension.spark.sql(f"ALTER TABLE delta.`{dimension.path}` DROP COLUMN raw")
+        dimension.run("id long, name string, raw string", (1, "", "b"))
+        assert "B" in {row["name"] for row in dimension.rows()}
+
+
 class TestMissingColumn:
     """A table column the output lacks."""
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -55,7 +56,12 @@ from weevr.operations.assertions import evaluate_assertions
 from weevr.operations.audit import build_sources_json, inject_audit_columns
 from weevr.operations.batch_keys import require_merge_keys
 from weevr.operations.dimension import DimensionMergeBuilder, execute_dimension_merge
-from weevr.operations.drift import DriftBaseline, handle_drift, missing_table_error
+from weevr.operations.drift import (
+    DriftBaseline,
+    handle_drift,
+    missing_table_error,
+    new_columns,
+)
 from weevr.operations.exports import resolve_exports, write_export
 from weevr.operations.fact import (
     check_fact_sentinels,
@@ -508,6 +514,8 @@ def execute_thread(
                 cleanup,
                 capture_samples,
                 run_timestamp,
+                target_handle=target_handle,
+                resolved_warp=resolved_warp,
                 collector=collector,
                 parent_span_id=thread_span_id,
             )
@@ -1467,6 +1475,8 @@ def _validate_and_key(
     capture_samples: bool,
     run_timestamp: str,
     *,
+    target_handle: TargetHandle,
+    resolved_warp: WarpConfig | None,
     collector: SpanCollector | None = None,
     parent_span_id: str | None = None,
 ) -> _Shaped:
@@ -1546,7 +1556,14 @@ def _validate_and_key(
     )
     if dim_config is not None:
         # Dimension mode: use dimension-aware key computation.
-        df = compute_dimension_keys(df, dim_config, audit_columns=audit_col_names)
+        df = compute_dimension_keys(
+            df,
+            dim_config,
+            audit_columns=audit_col_names,
+            discarded_columns=_discarded_columns(
+                spark, thread, df.columns, target_path, target_handle, resolved_warp
+            ),
+        )
     elif thread.keys is not None:
         df = compute_keys(df, thread.keys)
 
@@ -2288,6 +2305,44 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
         if op_col:
             managed.append(op_col)
     return managed
+
+
+def _discarded_columns(
+    spark: SparkSession,
+    thread: Thread,
+    columns: list[str],
+    target_path: str,
+    target_handle: TargetHandle,
+    resolved_warp: WarpConfig | None,
+) -> set[str]:
+    """Columns drift handling will leave out of the load, known before hashes are computed.
+
+    A column ``target.columns`` declares, or names in an expression, isn't
+    one of them: it reaches the target through the mapping. The names are
+    looked up as words in the expression's text, so a column is at worst kept
+    in the hash without need.
+
+    Returns:
+        The columns; empty unless ``drift.columns`` is ``discard`` and a
+        change-detection group picks its columns automatically.
+    """
+    dimension = thread.target.dimension
+    groups = (dimension.change_detection or {}).values() if dimension is not None else ()
+    if thread.target.drift.columns != "discard" or all(g.columns != "auto" for g in groups):
+        return set()
+    baseline = DriftBaseline(
+        table=existing_target_schema(spark, target_path, target_handle),
+        warp=None if resolved_warp is None else [c.name for c in resolved_warp.columns],
+    )
+    mapped = thread.target.columns or {}
+    used = " ".join(str(mapping.expr) for mapping in mapped.values() if mapping.expr is not None)
+    managed = {*_writer_managed_columns(thread, None), *(thread.target.audit_columns or {})}
+    return {
+        name
+        for name in new_columns(columns, thread.target.drift, baseline, managed)
+        if name not in mapped
+        and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", used, re.IGNORECASE)
+    }
 
 
 def _generated_columns(thread: Thread) -> list[str]:
