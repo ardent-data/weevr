@@ -476,7 +476,10 @@ def add_previous_columns(
     sent = {field.name.lower(): field for field in source_df.schema.fields}
     absent = sorted({c for c in previous.values() if c.lower() not in sent})
     if absent:
-        message = f"Columns that previous_columns tracks not found in the output: {absent}"
+        message = (
+            f"Columns that previous_columns tracks not found: {absent}. The output lacks them, or "
+            "they are new to the table and drift.columns: discard left them out"
+        )
         raise ExecutionError(message, diagnostics=[diagnostic("E125", message, expected=absent)])
 
     types: dict[str, DataType] = {}

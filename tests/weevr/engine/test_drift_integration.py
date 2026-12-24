@@ -878,6 +878,46 @@ class TestPreviousColumns:
         assert (found.code, found.expected) == ("E125", ("tier",))
         assert not delta_table_exists(dimension.spark, dimension.path)
 
+    def test_a_tracked_column_that_is_discarded_is_explained(self, dimension: Route) -> None:
+        dimension.target = {}
+        dimension.run(BASE, (1, "a"))
+        version = dimension.version()
+        self._track(dimension, previous_columns={"old_email": "email"})
+        with pytest.raises(ExecutionError, match="drift.columns: discard"):
+            dimension.run(WIDE, (1, "b", "x"))
+        assert dimension.version() == version
+
+    @pytest.mark.parametrize("default", [None, "n/a"], ids=["no-warp", "warp-default"])
+    def test_a_tracked_column_that_stops_arriving_is_kept_once(
+        self, dimension: Route, default: str | None
+    ) -> None:
+        self._track(dimension, previous_columns={"old_email": "email"})
+        if default is not None:
+            dimension.warp = [
+                {"name": "id", "type": "bigint"},
+                {"name": "name", "type": "string"},
+                {"name": "email", "type": "string", "default": default},
+            ]
+        dimension.run(WIDE, (1, "a", "e1"))
+        result = dimension.run(BASE, (1, "b"))
+        assert codes(result) == (["E129"] if default is None else [])
+        found = {(row["name"], row["email"], row["old_email"]) for row in dimension.rows()}
+        if dimension.name == "scd2":
+            assert found == {("a", "e1", "e1"), ("b", default, None)}
+        else:
+            assert found == {("b", default, "e1")}
+
+    def test_system_members_have_no_previous_value(self, dimension: Route) -> None:
+        self._track(dimension, seed_system_members=True)
+        dimension.warp = [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "string"},
+            {"name": "old_name", "type": "string"},
+        ]
+        dimension.run(BASE, (1, "a"))
+        assert len(dimension.rows()) == 3
+        assert {row["old_name"] for row in dimension.rows()} == {None}
+
     def test_a_group_column_that_stops_arriving_is_named(self, dimension: Route) -> None:
         dimension.run(BASE, (1, "a"))
         version = dimension.version()

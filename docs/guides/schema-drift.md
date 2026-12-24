@@ -58,7 +58,8 @@ every row look changed. The thread stops with
 [`E125`](../reference/diagnostics.md#e125) before the write, whatever `columns` says.
 
 Names that differ only in upper and lower case are the same column, as they are to
-Spark and Delta.
+Spark and Delta. Column names in `keys` and `dimension` settings are stricter: write
+them as the output spells them.
 
 A column that is left out can't make a row look changed: automatic change
 detection skips it. A column named in a `target.columns` expression still counts,

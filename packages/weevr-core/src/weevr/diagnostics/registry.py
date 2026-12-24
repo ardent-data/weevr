@@ -716,8 +716,9 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "E125",
         "key-input-column-missing",
         "A column a key needs (a business key, or a generated key's input or existing column), "
-        "a change-detection group names or `previous_columns` tracks is absent from the output; "
-        "the missing columns are in `expected`.",
+        "or that a change-detection group names, is absent from the output; or `previous_columns` "
+        "tracks a column that neither the output nor the table has. The missing columns are in "
+        "`expected`.",
     ),
     _platform_warning(
         "E126",
