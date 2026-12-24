@@ -3761,11 +3761,11 @@
       "type": "object"
     },
     "ScdDateConfig": {
-      "description": "Boundary dates used in SCD valid-from / valid-to columns.\n\nAttributes:\n    min: Earliest valid-from date for the first version of a row,\n        in ``YYYY-MM-DD`` format.\n    max: Sentinel valid-to date for currently active rows,\n        in ``YYYY-MM-DD`` format.",
+      "description": "Boundary dates used in SCD valid-from / valid-to columns.\n\nAttributes:\n    min: Valid-from date of system members, in ``YYYY-MM-DD`` format.\n        An entity's first version starts at the run's time instead.\n    max: Sentinel valid-to date for currently active rows,\n        in ``YYYY-MM-DD`` format.",
       "properties": {
         "min": {
           "default": "1970-01-01",
-          "description": "Earliest valid-from date for the first version of a row, in ``YYYY-MM-DD`` format.",
+          "description": "Valid-from date of system members, in ``YYYY-MM-DD`` format. An entity's first version starts at the time of the run that loads it.",
           "title": "Min",
           "type": "string"
         },

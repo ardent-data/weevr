@@ -23,9 +23,10 @@ target:
 Each business key must appear once per batch. A batch that holds a key
 more than once fails before anything is written, naming the key columns
 and a few of the repeated keys; de-duplicate the batch on the business key
-first (a `dedup` on the source, for example). Keys compare null-safely, so
-a null business key is a value like any other: two rows with a null key
-are duplicates, and a null-keyed entity is versioned like any other.
+first (a `dedup` on the source, for example). A null in any business key
+column fails the batch the same way, because it doesn't say which entity
+the row is: fill, filter or quarantine such rows first
+([Null keys in a merge](../concepts/idempotency.md#null-keys-in-a-merge)).
 
 ## Composable Behavioral Flags
 
@@ -343,7 +344,8 @@ Defaults when omitted:
 - `columns.valid_from`: `_valid_from`
 - `columns.valid_to`: `_valid_to`
 - `columns.is_current`: `_is_current`
-- `dates.min`: `1970-01-01` (first version `valid_from`)
+- `dates.min`: `1970-01-01` (`valid_from` of system members only; an entity's
+  first version starts at the time of the run that loads it)
 - `dates.max`: `9999-12-31` (current row `valid_to`)
 
 ```yaml

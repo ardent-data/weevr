@@ -278,25 +278,36 @@ for correct idempotent behavior:
 
 Null values in key columns are a common source of silent data quality
 issues in Spark. weevr applies **opinionated null-safe defaults** to key
-hashing, joins, and dimension merges:
+hashing and joins, and rejects null keys in merges:
 
 | Operation | Standard Spark behavior | weevr behavior |
 |---|---|---|
 | **Surrogate keys** | `hash(NULL)` produces inconsistent results | Null → sentinel before hashing; keys always non-null |
 | **Join keys** | `NULL = NULL` → `NULL` (row dropped) | Null-safe `<=>` equality; null keys participate in joins |
 | **Change detection** | `hash(NULL)` masks null↔value changes | Null → `__NULL__` sentinel before hashing ([guarantee](../reference/guarantees.md#scd2-null-change-is-a-change)) |
-| **Dimension merge keys** | `NULL = NULL` → no match (row orphaned) | Business keys compared null-safely; null keys match and version correctly ([guarantee](../reference/guarantees.md#dimension-null-business-keys-match)). A batch repeating a key (null included) fails before writing |
+| **Merge keys** | `NULL = NULL` → no match (row inserted again on every run) | A batch with a null in a match key or business key fails before writing (guarantee for [match keys](../reference/guarantees.md#merge-null-match-keys-fail), [business keys](../reference/guarantees.md#dimension-null-business-keys-fail) and [CDC](../reference/guarantees.md#cdc-null-match-keys-fail)) |
 
 These defaults prevent the most common Spark null-related pitfalls without
 requiring authors to add defensive logic to every thread.
 
-!!! warning "Standard merge match keys are not null-safe"
-    `write.mode: merge` outside a dimension target compares `match_keys`
-    with standard `=` equality. A source row whose match key is null never
-    matches a target row, so it is inserted again on every run. Fill or
-    filter null match keys before the write (for example with `fill_null`
-    or `filter`). CDC threads don't allow null match keys: a change window
-    with one fails before the write.
+### Null keys in a merge
+
+A merge key says which target row a source row is. A null means "unknown", so
+matching it to a row or inserting it as a new one would both be guesses.
+Standard, dimension and CDC merges fail with
+[E102](../reference/diagnostics.md#e102) when any key column of any row is
+null, on the first load too. Decide what such a row is before the write:
+
+- **It has a known meaning:** give it a value, for example with `fill_null`.
+- **It isn't needed:** remove it with `filter`.
+- **It needs a look:** set it aside with a validation rule.
+
+```yaml
+validations:
+  - name: customer_id_present
+    expr: customer_id is not null
+    on_failure: quarantine
+```
 
 ## Next steps
 

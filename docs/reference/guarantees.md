@@ -50,9 +50,7 @@ deletes, soft deletes or keeps target rows missing from the batch.
 
 Merge is idempotent by match key: rerunning with the same source data
 produces the same target state, because matched rows are updated to the same
-values and unmatched rows are inserted identically. Rows with a null match key
-are the exception in a standard merge: they never match, so with
-`on_no_match_target: insert` each rerun inserts them again.
+values and unmatched rows are inserted identically.
 
 ### Overwrite replaces the target {#overwrite-replaces-the-target}
 
