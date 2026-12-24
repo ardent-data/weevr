@@ -8,6 +8,9 @@ sources:
 
 target:
   alias: gold.fact_sales
+  schema_drift: strict
+  # Finance signs off every new column.
+  on_drift: error
 
 keys:
   business_key: [order_id]

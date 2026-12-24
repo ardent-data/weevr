@@ -248,11 +248,15 @@ class Tier:
         defaults: Root ``defaults:`` keys rule 8 can convert: a one-line scalar
             (or one-line list of strings) in a block ``defaults:``, in a document
             whose root ``params:`` is absent or a block mapping.
+        schema_drift: What its ``defaults.target`` passes down for that setting.
+        on_drift: Likewise.
     """
 
     file: str
     declared: frozenset[str] = frozenset()
     defaults: frozenset[str] = frozenset()
+    schema_drift: str | None = None
+    on_drift: str | None = None
 
 
 @dataclass(frozen=True)
@@ -416,12 +420,105 @@ class Parameterized:
     migrated: bool = True
 
 
+@dataclass(frozen=True)
+class SplitDrift:
+    """``schema_drift`` and ``on_drift`` that decide together from different documents.
+
+    Neither document says enough on its own, so the one reported stays v1.
+
+    Attributes:
+        file: The document left as v1, relative to the project root.
+        setting: The setting it holds.
+        value: That setting's value.
+        other_file: The document holding the other setting.
+        other_value: The other setting's value there.
+    """
+
+    file: str
+    setting: str
+    value: str
+    other_file: str
+    other_value: str
+
+
 @dataclass
 class _Found:
     """What rule 14 came across that a reader should look at."""
 
     reviews: list[Review] = field(default_factory=list)
     parameterized: list[Parameterized] = field(default_factory=list)
+    split: list[SplitDrift] = field(default_factory=list)
+
+
+_STRICT_COLUMNS = {"error": "abort", "warn": "discard", "ignore": "discard"}
+_DRIFT_COLUMNS = {"adaptive": "add", "lenient": "discard"}
+_DRIFT_KEYS = ("schema_drift", "on_drift")
+
+DriftPlan = dict[tuple[str, ...], str | None]
+"""By the path of a ``target`` holding an old drift key: its ``drift.columns``, or ``None``
+when the key it holds was never read and only has to go."""
+
+
+def _drift_plan(tree: dict[str, Any], above: Sequence[Tier], found: _Found) -> DriftPlan:
+    """What each ``target`` with ``schema_drift`` or ``on_drift`` becomes.
+
+    The two keys cascaded separately, so each is looked up at the target, then in the
+    scopes of this document around it, then in the documents above. A setting that needs
+    a document above is reported and gets no entry.
+    """
+    plan: DriftPlan = {}
+
+    def settle(target: Any, path: tuple[str, ...], drift: Any, action: Any) -> None:
+        if not isinstance(target, dict) or not any(key in target for key in _DRIFT_KEYS):
+            return
+
+        def unread(key: str, value: Any) -> None:
+            at = ".".join((*path, key))
+            found.parameterized.append(Parameterized("", at, str(value), migrated=False))
+
+        def split(key: str, other: Tier, value: Any) -> None:
+            at = ".".join((*path, key))
+            found.split.append(SplitDrift("", at, target[key], other.file, str(value)))
+
+        mode, does = target.get("schema_drift", drift), target.get("on_drift", action)
+        if mode is None:
+            # Only on_drift here: it matters when a document above says strict.
+            for tier in above:
+                if tier.schema_drift is not None and tier.schema_drift not in _DRIFT_COLUMNS:
+                    return split("on_drift", tier, tier.schema_drift)
+            plan[path] = None
+        elif mode in _DRIFT_COLUMNS:
+            plan[path] = _DRIFT_COLUMNS[mode] if "schema_drift" in target else None
+        elif mode != "strict":
+            unread("schema_drift", mode)
+        elif does is None:
+            for tier in above:
+                if tier.on_drift is not None:
+                    return split("schema_drift", tier, tier.on_drift)
+            plan[path] = _STRICT_COLUMNS["warn"]
+        elif does in _STRICT_COLUMNS:
+            plan[path] = _STRICT_COLUMNS[does]
+        else:
+            unread("on_drift", does)
+
+    def visit(scope: Any, path: tuple[str, ...], drift: Any, action: Any) -> None:
+        if not isinstance(scope, dict):
+            return
+        defaults = scope.get("defaults")
+        shared = defaults.get("target") if isinstance(defaults, dict) else None
+        settle(shared, (*path, "defaults", "target"), drift, action)
+        # A thread's own defaults reach nothing, not even the thread.
+        if isinstance(shared, dict) and ("weaves" in scope or "threads" in scope):
+            drift = shared.get("schema_drift", drift)
+            action = shared.get("on_drift", action)
+        settle(scope.get("target"), (*path, "target"), drift, action)
+        for key in ("weaves", "threads"):
+            children = scope.get(key)
+            for i, child in enumerate(children if isinstance(children, list) else ()):
+                visit(child, (*path, key, str(i)), drift, action)
+
+    visit(tree, (), None, None)
+    return plan
 
 
 def _is_reference(value: Any) -> bool:
@@ -458,10 +555,10 @@ def _is_expression_gate(path: tuple[str, ...], node: Mapping[str, Any]) -> bool:
     )
 
 
-def _rename_tree(node: Any, found: _Found, path: tuple[str, ...] = ()) -> Any:
+def _rename_tree(node: Any, found: _Found, drift: DriftPlan, path: tuple[str, ...] = ()) -> Any:
     """The parsed result of rule 14. ``found`` collects what to report."""
     if isinstance(node, list):
-        return [_rename_tree(item, found, (*path, str(i))) for i, item in enumerate(node)]
+        return [_rename_tree(item, found, drift, (*path, str(i))) for i, item in enumerate(node)]
     if not isinstance(node, dict):
         return node
     here = _scope_path(path)
@@ -477,6 +574,11 @@ def _rename_tree(node: Any, found: _Found, path: tuple[str, ...] = ()) -> Any:
     for key, value in node.items():
         at = (*path, str(key))
         inner = _scope_path(at)
+        if path in drift and key in _DRIFT_KEYS:
+            columns = drift[path]
+            if columns is not None:
+                out["drift"] = {"columns": columns}
+            continue
         if inner == ("failure",) and isinstance(value, dict):
             if "on_failure" in value:
                 policy = value["on_failure"]
@@ -499,7 +601,7 @@ def _rename_tree(node: Any, found: _Found, path: tuple[str, ...] = ()) -> Any:
             continue
         rename = _find_rename(inner)
         if rename is None:
-            out[key] = _rename_tree(value, found, at)
+            out[key] = _rename_tree(value, found, drift, at)
             continue
         new = rename.values.get(value, value) if isinstance(value, str) else value
         if isinstance(value, str) and value in rename.review:
@@ -593,19 +695,45 @@ def _action_edits(
     ]
 
 
-def _rename_edits(text: str, node: yaml.Node, path: tuple[str, ...] = ()) -> Iterator[_Edit]:
+def _drift_edits(text: str, target: yaml.MappingNode, columns: str | None) -> Iterator[_Edit]:
+    """The old drift keys of one ``target`` to its ``drift`` block, in place of the first."""
+    old = [i for i, (key, _) in enumerate(target.value) if key.value in _DRIFT_KEYS]
+    if columns is None and len(old) == len(target.value):
+        # Removing every key would leave ``target:`` empty, which is no mapping.
+        yield _Edit(target.value[0][0].start_mark.index, target.value[-1][1].end_mark.index, "{}")
+        return
+    for position in old:
+        key, value = target.value[position]
+        if columns is None or position != old[0]:
+            yield _remove_entry(text, target, position)
+            continue
+        if target.flow_style:
+            block = f"drift: {{columns: {columns}}}"
+        else:
+            indent = " " * (key.start_mark.column + 2)
+            block = f"drift:{_eol(text, key.start_mark.index)}{indent}columns: {columns}"
+        yield _Edit(key.start_mark.index, value.end_mark.index, block)
+
+
+def _rename_edits(
+    text: str, node: yaml.Node, drift: DriftPlan, path: tuple[str, ...] = ()
+) -> Iterator[_Edit]:
     """The text edits of rule 14 under ``node``, found by position, so any style works."""
     if isinstance(node, yaml.SequenceNode):
         for i, item in enumerate(node.value):
-            yield from _rename_edits(text, item, (*path, str(i)))
+            yield from _rename_edits(text, item, drift, (*path, str(i)))
         return
     if not isinstance(node, yaml.MappingNode):
         return
+    if path in drift:
+        yield from _drift_edits(text, node, drift[path])
     plain = {k.value: _scalar(v) for k, v in node.value if isinstance(k, yaml.ScalarNode)}
     gate = _is_expression_gate(_scope_path(path), plain)
     for position, (key, value) in enumerate(node.value):
         at = (*path, str(key.value))
         inner = _scope_path(at)
+        if path in drift and key.value in _DRIFT_KEYS:
+            continue
         if inner == ("failure",) and isinstance(value, yaml.MappingNode):
             if value.value:
                 yield from _flatten_failure(text, key, value)
@@ -624,10 +752,10 @@ def _rename_edits(text: str, node: yaml.Node, path: tuple[str, ...] = ()) -> Ite
             if new:
                 yield _Edit(value.start_mark.index, value.end_mark.index, new)
         else:
-            yield from _rename_edits(text, value, at)
+            yield from _rename_edits(text, value, drift, at)
 
 
-def _rename_vocabulary(text: str) -> str:
+def _rename_vocabulary(text: str, drift: DriftPlan) -> str:
     """Rule 14: rename the options and keys of the page's table.
 
     Every edit replaces only the text of the key or value it renames, so quoting,
@@ -635,7 +763,9 @@ def _rename_vocabulary(text: str) -> str:
     caught by the equivalence check, which leaves the document as v1.
     """
     root = yaml.compose(text)
-    edits = {(e.start, e.end): e for e in _rename_edits(text, root)} if root is not None else {}
+    edits = (
+        {(e.start, e.end): e for e in _rename_edits(text, root, drift)} if root is not None else {}
+    )
     for edit in sorted(edits.values(), key=lambda e: e.start, reverse=True):
         text = text[: edit.start] + edit.new + text[edit.end :]
     return text
@@ -653,12 +783,15 @@ class Report:
         reviews: The settings rule 14 changed that never did what their name says.
         parameterized: The settings whose words changed and whose value is a reference:
             check what supplies each.
+        split: The drift settings that need another document's to mean anything: set
+            ``target.drift.columns`` by hand, then migrate the document.
     """
 
     rewrites: list[Rewrite] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     reviews: list[Review] = field(default_factory=list)
     parameterized: list[Parameterized] = field(default_factory=list)
+    split: list[SplitDrift] = field(default_factory=list)
 
     @property
     def fallbacks(self) -> list[Rewrite]:
@@ -1217,7 +1350,16 @@ def scan_tier(file: str, raw: dict[str, Any], lines: list[tuple[str, str]]) -> T
     convertible = (
         frozenset(e.key for e in found[1]) if found and block != "unsupported" else frozenset()
     )
-    return Tier(file, _declared_names(raw), convertible)
+    defaults = raw.get("defaults")
+    target = defaults.get("target") if isinstance(defaults, dict) else None
+    passed_down = target if isinstance(target, dict) else {}
+    return Tier(
+        file,
+        _declared_names(raw),
+        convertible,
+        passed_down.get("schema_drift"),
+        passed_down.get("on_drift"),
+    )
 
 
 def _param_type(value: Any) -> tuple[str, bool]:
@@ -1469,14 +1611,16 @@ def migrate_document(
     found = _Found()
     if _means(joined, expected) and kind not in ("params", "warp"):
         # Rule 14: rename the option and key vocabulary.
-        joined = _rename_vocabulary(joined)
-        expected = _rename_tree(expected, found)
-    blocked = any(not p.migrated for p in found.parameterized)
+        drift = _drift_plan(expected, chain[1:], found)
+        joined = _rename_vocabulary(joined, drift)
+        expected = _rename_tree(expected, found, drift)
+    blocked = bool(found.split) or any(not p.migrated for p in found.parameterized)
     migrated = not blocked and _means(joined, expected)
     if report is not None:
         report.parameterized.extend(
             replace(p, file=file, migrated=migrated) for p in found.parameterized
         )
+        report.split.extend(replace(s, file=file) for s in found.split)
     if not migrated:
         if report is not None:
             report.skipped.append(file)

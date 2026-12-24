@@ -1192,3 +1192,113 @@ class TestVocabulary:
         text = 'config_version: "1.0"\n' + body
         assert migrate_document(text, ".thread", report=report, file="t") == text
         assert report.skipped == ["t"]
+
+
+class TestDriftSettings:
+    """Rule 14: ``schema_drift`` and ``on_drift`` become ``drift.columns``."""
+
+    def _out(self, body: str, suffix: str = ".thread") -> tuple[str, Report]:
+        report = Report()
+        out = migrate_document('config_version: "1.0"\n' + body, suffix, report=report, file="t")
+        return out.split('config_version: "2.0"\n', 1)[-1], report
+
+    def _project(self, tmp_path: Path, **files: str) -> tuple[Path, Report]:
+        """Migrate a project; ``files`` are bodies by name, ``_`` standing for the dot."""
+        source, dest = tmp_path / "v1", tmp_path / "v2"
+        source.mkdir()
+        for name, body in files.items():
+            text = 'config_version: "1.0"\n' + body
+            (source / name.replace("_", ".")).write_text(text, encoding="utf-8")
+        return dest, migrate_project(source, dest, project_id=PROJECT_ID)
+
+    @pytest.mark.parametrize(
+        ("old", "columns"),
+        [
+            ("schema_drift: adaptive", "add"),
+            ("schema_drift: lenient", "discard"),
+            ("schema_drift: strict", "discard"),
+            ("schema_drift: strict\n  on_drift: error", "abort"),
+            ("on_drift: error\n  schema_drift: strict", "abort"),
+            ("schema_drift: strict\n  on_drift: warn", "discard"),
+            ("schema_drift: strict\n  on_drift: ignore", "discard"),
+            ("schema_drift: adaptive\n  on_drift: error", "add"),
+        ],
+    )
+    def test_each_combination(self, old: str, columns: str):
+        out, report = self._out(f"target:\n  alias: a.b\n  {old}\n  warp: false\n")
+        assert out == f"target:\n  alias: a.b\n  drift:\n    columns: {columns}\n  warp: false\n"
+        assert report.skipped == []
+
+    def test_an_on_drift_nothing_read_is_removed(self):
+        assert self._out("target:\n  on_drift: error\n  alias: a.b\n")[0] == (
+            "target:\n  alias: a.b\n"
+        )
+        out, _ = self._out("defaults:\n  target:\n    on_drift: error\nthreads: []\n", ".weave")
+        assert yaml.safe_load(out) == {"defaults": {"target": {}}, "threads": []}
+
+    def test_flow_style_and_comments_are_kept(self):
+        out, _ = self._out("target: {alias: a.b, schema_drift: strict, on_drift: error}  # t\n")
+        assert out == "target: {alias: a.b, drift: {columns: abort}}  # t\n"
+        out, _ = self._out(
+            "target:\n  alias: a.b\n  # keep it closed\n  schema_drift: strict  # why\n"
+            "  on_drift: error\n"
+        )
+        assert out == (
+            "target:\n  alias: a.b\n  # keep it closed\n  drift:\n    columns: abort  # why\n"
+        )
+
+    def test_the_other_key_is_found_in_the_same_document(self):
+        body = (
+            "defaults:\n  target:\n    schema_drift: strict\n"
+            "threads:\n"
+            "  - name: a\n    target: {alias: a.b, on_drift: error}\n"
+            "  - name: b\n    target: {alias: a.c}\n"
+        )
+        out, report = self._out(body, ".weave")
+        parsed = yaml.safe_load(out)
+        assert parsed["defaults"]["target"] == {"drift": {"columns": "discard"}}
+        assert parsed["threads"][0]["target"]["drift"] == {"columns": "abort"}
+        assert "drift" not in parsed["threads"][1]["target"]
+        assert report.skipped == []
+
+    @pytest.mark.parametrize(
+        ("above", "own"),
+        [("schema_drift: strict", "on_drift: error"), ("on_drift: error", "schema_drift: strict")],
+    )
+    def test_keys_split_across_documents_are_reported(self, tmp_path: Path, above: str, own: str):
+        dest, report = self._project(
+            tmp_path,
+            n_loom=f"defaults:\n  target:\n    {above}\nweaves:\n  - ref: w.weave\n",
+            w_weave="threads:\n  - ref: a.thread\n",
+            a_thread=f"target:\n  alias: a.b\n  {own}\n",
+        )
+        (found,) = report.split
+        assert (found.file, found.other_file) == ("a.thread", "n.loom")
+        assert {found.value, found.other_value} == {"strict", "error"}
+        assert report.skipped == ["a.thread"]
+        assert own in (dest / "a.thread").read_text(encoding="utf-8")
+
+    def test_a_setting_above_that_changes_nothing_is_not_a_split(self, tmp_path: Path):
+        dest, report = self._project(
+            tmp_path,
+            w_weave="defaults:\n  target:\n    schema_drift: adaptive\n"
+            "threads:\n  - ref: a.thread\n",
+            a_thread="target:\n  alias: a.b\n  on_drift: error\n",
+        )
+        assert (report.split, report.skipped) == ([], [])
+        assert "drift" not in (dest / "a.thread").read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize(
+        "body", ["schema_drift: '${d}'", "schema_drift: strict\n  on_drift: '${d}'"]
+    )
+    def test_a_reference_leaves_the_document_as_v1(self, body: str):
+        text = f'config_version: "1.0"\ntarget:\n  alias: a.b\n  {body}\n'
+        report = Report()
+        assert migrate_document(text, ".thread", report=report, file="t") == text
+        assert report.skipped == ["t"]
+        assert [p.migrated for p in report.parameterized] == [False]
+
+    def test_the_page_lists_every_combination(self):
+        section = PAGE.read_text(encoding="utf-8").split("### Drift settings")[1].split("\n### ")[0]
+        for columns in ("add", "abort", "discard"):
+            assert f"`drift.columns: {columns}`" in section

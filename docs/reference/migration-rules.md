@@ -539,6 +539,46 @@ cell under **Value** means the value stays.
 +on_failure: skip_downstream
 ```
 
+### Drift settings
+
+Part of rule 14. `target.drift` replaces `schema_drift` and `on_drift`, which were
+read together:
+
+| `schema_drift` | `on_drift` | v2 |
+|----------------|------------|----|
+| `adaptive` | any | `drift.columns: add` |
+| `strict` | `error` | `drift.columns: abort` |
+| `strict` | `warn`, `ignore` or not set | `drift.columns: discard` |
+| `lenient` | any | `drift.columns: discard` |
+| not set | any | The key is removed: v1 read `on_drift` under `strict` only |
+
+The block takes the place of the first of the two keys, in a thread's `target` and
+in `defaults.target` at any level. When a target sets only one of them, the other
+is looked up in the scopes around it in the same document.
+
+- **The two keys can sit in different documents,** such as `schema_drift: strict`
+  in a loom's `defaults:` and `on_drift: error` in a thread. Neither says enough on
+  its own. The document whose setting depends on another document's is left as v1
+  and reported with both places. Set `target.drift.columns` in it by hand, then
+  migrate it.
+- A document where either key's value is a reference is left as v1 and reported.
+
+Three things change even for a setting that is migrated exactly:
+
+- **Types.** An output type the target column can't hold without loss stops the
+  thread in every write mode ([`E127`](diagnostics.md#e127)). A v1 merge cast the
+  value and could lose part of it. Set `target.columns.<name>.type` or add a `cast`
+  step to cast on purpose, or choose another `drift.data_type`.
+- **Missing columns.** A table column the output lacks is written as null by merges
+  too, on the rows they update. A v1 merge failed, or kept the stored value under
+  `adaptive`. Use `drift.columns: abort` to stop instead.
+- **Warnings.** `strict` with `ignore` left new columns out silently. v2 reports them
+  ([`E128`](diagnostics.md#e128)).
+
+A dimension whose source has a column its table doesn't gets **one extra round of
+versions or updates** on the first v2 run: v1 counted that column in automatic
+change detection, and v2 doesn't, so every row's hash changes once.
+
 ### Quality gates
 
 Apart from an `expression` gate's `sql` (rule 14), `quality_gate` steps keep
