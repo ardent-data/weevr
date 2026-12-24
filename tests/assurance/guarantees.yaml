@@ -11,6 +11,9 @@ entries:
   - name: merge.batch-match-keys-unique
     kind: guarantee
     anchor: merge-batch-match-keys-unique
+  - name: merge.null-match-keys-fail
+    kind: guarantee
+    anchor: merge-null-match-keys-fail
   - name: merge.delete-needs-a-full-batch
     kind: guarantee
     anchor: merge-delete-needs-a-full-batch
@@ -70,9 +73,9 @@ entries:
   - name: scd2.overwrite-columns-update-every-version
     kind: guarantee
     anchor: scd2-overwrite-columns-update-every-version
-  - name: dimension.null-business-keys-match
+  - name: dimension.null-business-keys-fail
     kind: guarantee
-    anchor: dimension-null-business-keys-match
+    anchor: dimension-null-business-keys-fail
   - name: dimension.type-1-updates-in-place
     kind: guarantee
     anchor: dimension-type-1-updates-in-place

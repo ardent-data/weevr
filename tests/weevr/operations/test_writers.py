@@ -1118,7 +1118,7 @@ class TestCdcMergeCountsFromMetrics:
 
 @pytest.mark.spark
 class TestWriteTargetMergeBatchKeys:
-    """A merge batch that repeats a non-null match key fails before the write."""
+    """A merge batch with a repeated or null match key fails before the write."""
 
     @staticmethod
     def _rows(spark: SparkSession, path: str) -> list[tuple]:
@@ -1175,19 +1175,35 @@ class TestWriteTargetMergeBatchKeys:
             write_target(spark, batch, Target(path=path), config, path)
         assert [d.code for d in exc_info.value.diagnostics] == ["E101"]
 
-    def test_null_match_key_rows_still_insert(self, spark: SparkSession, tmp_delta_path) -> None:
-        """Documented: a null match key never matches, so each such row is inserted."""
-        path = tmp_delta_path("null_mk_standard")
-        create_delta_table(spark, path, [{"id": 1, "v": "a"}])
-        batch = spark.createDataFrame([(None, "x"), (None, "y")], "id long, v string")
-        write_target(
-            spark, batch, Target(path=path), WriteConfig(mode="merge", match_keys=["id"]), path
-        )
-        assert sorted(r["v"] for r in spark.read.format("delta").load(path).collect()) == [
-            "a",
-            "x",
-            "y",
-        ]
+    @pytest.mark.guarantee(
+        "merge.null-match-keys-fail", control="skip the key checks before a standard merge"
+    )
+    @pytest.mark.parametrize("exists", [True, False], ids=["existing", "first-write"])
+    def test_a_null_match_key_fails_before_the_write(
+        self, spark: SparkSession, tmp_delta_path, exists: bool
+    ) -> None:
+        from delta.tables import DeltaTable
+
+        path = tmp_delta_path(f"null_mk_{exists}")
+        if exists:
+            create_delta_table(spark, path, [{"a": 1, "b": 1, "v": "a"}])
+        batch = spark.createDataFrame([(2, 2, "x"), (3, None, "y")], "a long, b long, v string")
+        config = WriteConfig(mode="merge", match_keys=["a", "b"])
+        with pytest.raises(ExecutionError) as exc_info:
+            write_target(spark, batch, Target(path=path), config, path)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E102"]
+        assert DeltaTable.isDeltaTable(spark, path) == exists
+        if exists:
+            assert self._rows(spark, path) == [(1, 1, "a")]
+
+    @pytest.mark.parametrize("mode", ["append", "overwrite"])
+    def test_other_modes_accept_a_null_key_column(
+        self, spark: SparkSession, tmp_delta_path, mode
+    ) -> None:
+        path = tmp_delta_path(f"null_key_{mode}")
+        batch = spark.createDataFrame([(None, "x"), (None, "x")], "id long, v string")
+        write_target(spark, batch, Target(path=path), WriteConfig(mode=mode), path)
+        assert len(self._rows(spark, path)) == 2
 
     def test_composite_match_key_differing_in_one_column_merges(
         self, spark: SparkSession, tmp_delta_path

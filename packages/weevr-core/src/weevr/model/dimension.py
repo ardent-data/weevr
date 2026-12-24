@@ -129,8 +129,8 @@ class ScdDateConfig(FrozenBase):
     """Boundary dates used in SCD valid-from / valid-to columns.
 
     Attributes:
-        min: Earliest valid-from date for the first version of a row,
-            in ``YYYY-MM-DD`` format.
+        min: Valid-from date of system members, in ``YYYY-MM-DD`` format.
+            An entity's first version starts at the run's time instead.
         max: Sentinel valid-to date for currently active rows,
             in ``YYYY-MM-DD`` format.
     """
@@ -138,7 +138,8 @@ class ScdDateConfig(FrozenBase):
     min: str = Field(
         default="1970-01-01",
         description=(
-            "Earliest valid-from date for the first version of a row, in ``YYYY-MM-DD`` format."
+            "Valid-from date of system members, in ``YYYY-MM-DD`` format. An entity's first "
+            "version starts at the time of the run that loads it."
         ),
     )
     max: str = Field(

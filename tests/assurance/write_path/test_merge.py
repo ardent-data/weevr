@@ -62,27 +62,14 @@ def test_a_rerun_over_an_unchanged_source_changes_no_row(
     version = project.target_version()
     outcome = project.run()
     assert outcome.ok, outcome.error
-    after = project.target_rows()
     assert project.target_version() > version
-
-    def keyed(rows: list[dict]) -> list[dict]:
-        return sorted((r for r in rows if r["k1"] is not None and r["k2"] is not None), key=repr)
-
-    assert keyed(after) == keyed(before)
-    # Rows with a null match key never match, so the rerun inserts them again.
-    assert len(after) - len(before) == sum(
-        1 for row in runs[1] if row["k1"] is None or row["k2"] is None
-    )
+    assert sorted(project.target_rows(), key=repr) == sorted(before, key=repr)
 
 
 def test_a_lane_alone_gets_the_rows_it_gets_when_packed(
     spark: SparkSession, tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
-    # A null key never matches, so delete and soft delete would touch every null-key lane
-    # at once if lanes weren't independent; take the first all-null lane.
     case = case_for(MERGE, "c1-f0", None)
-    lane = next(
-        lane for lane in lanes_.pack(case.histories, case.offset) if lane.shape == "all_null"
-    )
+    lane = lanes_.pack(case.histories)[-1]
     replay = replay_line(request.node.nodeid, None)
     run_sequence(spark, tmp_path, case, replay=replay, only={lane.index})

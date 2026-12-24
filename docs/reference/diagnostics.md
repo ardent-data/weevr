@@ -537,7 +537,7 @@ A merge batch has duplicate business keys or match keys.
 
 `null-batch-keys` · error · stable
 
-A CDC window has rows with null match keys.
+A merge batch or CDC window has rows with a null key.
 
 ### E103
 

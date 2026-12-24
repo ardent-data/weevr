@@ -50,9 +50,9 @@ mutants:
     guarantee: watermark.reruns-do-not-duplicate
     risk_class: data-integrity
     provenance: concern-directed
-  - id: dimension-merge-key-not-null-safe
-    patch: patches/dimension-merge-key-not-null-safe.patch
-    guarantee: dimension.null-business-keys-match
+  - id: dimension-key-checks-skipped
+    patch: patches/dimension-key-checks-skipped.patch
+    guarantee: dimension.null-business-keys-fail
     risk_class: data-integrity
     provenance: concern-directed
   - id: cdc-hard-delete-ignored

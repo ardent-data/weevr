@@ -3,13 +3,14 @@
 A **lane** is one key and its **history**, one step per run: whether the key is in that
 run's batch, and how its values relate to the last ones written. A **sequence** runs one
 table configuration over all its lanes together. Lanes never share a key, so a merge can't
-make them interact; the ``lane`` column names a row's lane even when its key is null.
+make them interact; the ``lane`` column names a row's lane.
 
 Keys come in groups of four whose first part differs only by case or whitespace
-(``K3``, ``k3``, ``K3 ``, `` K3``), in three shapes: every part set, the second part null, or
-every part null. Values are drawn from a pool of look-alikes (null, empty, case, spaces,
-the text ``__NULL__``, pipes) by a generator seeded from the family, the configuration,
-the lane and the fill, so a lane replayed alone gets the values it had when packed.
+(``K3``, ``k3``, ``K3 ``, `` K3``). Every part is set: a merge rejects a batch with a null
+in a key, which ``test_rejected_input.py`` checks. Values are drawn from a pool of
+look-alikes (null, empty, case, spaces, the text ``__NULL__``, pipes) by a generator seeded
+from the family, the configuration, the lane and the fill, so a lane replayed alone gets
+the values it had when packed.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ FLAG = "is_deleted"
 POOL: tuple[str | None, ...] = (None, "", "x", "X", "x ", "__NULL__", "a|b", "a", "b|c")
 FLAGS: tuple[bool | None, ...] = (None, True, False)
 TEXTS = ("K{}", "k{}", "K{} ", " K{}")
-SHAPES = ("full", "k2_null", "full", "all_null")
 PIPED: Values = {"v": "a|b", "w": "c"}
 SHIFTED: Values = {"v": "a", "w": "b|c"}
 OUT = ("absent", "gone", "still_gone")
@@ -43,38 +43,17 @@ class Lane:
 
     index: int
     history: tuple[str, ...]
-    shape: str
 
     @property
-    def key(self) -> tuple[str | None, int | None]:
+    def key(self) -> tuple[str, int]:
         """The lane's match key: a group of four shares the second part."""
         group, place = divmod(self.index, len(TEXTS))
-        k1 = None if self.shape == "all_null" else TEXTS[place].format(group)
-        k2 = group if self.shape == "full" else None
-        return k1, k2
+        return TEXTS[place].format(group), group
 
 
-def pack(
-    histories: Sequence[Sequence[str]],
-    offset: int = 0,
-    *,
-    null_keys_match: bool = False,
-    shapes: Sequence[str] | None = None,
-) -> list[Lane]:
-    """One lane per history; key shapes rotate from ``offset`` so arrays vary them.
-
-    Where null keys match (dimensions), two all-null lanes would share a key, so only the
-    first lane keeps that shape and later ones get a null second part instead. ``shapes``
-    limits the shapes used (CDC keys are never null).
-    """
-    shapes = shapes or SHAPES
-    lanes: list[Lane] = []
-    for i, history in enumerate(histories):
-        shape = shapes[(i + offset) % len(shapes)]
-        if null_keys_match and shape == "all_null" and any(lane.shape == shape for lane in lanes):
-            shape = "k2_null"
-        lanes.append(Lane(i, tuple(history), shape))
-    return lanes
+def pack(histories: Sequence[Sequence[str]]) -> list[Lane]:
+    """One lane per history."""
+    return [Lane(i, tuple(history)) for i, history in enumerate(histories)]
 
 
 def schema(flag: bool) -> StructType:

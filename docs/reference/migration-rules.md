@@ -557,6 +557,34 @@ changes them, because the fix depends on what the author meant:
 `severity: info`, `warn` or `error` on a gate was ignored in v1 and is
 reported in v2.
 
+### Merge keys and merge settings
+
+v2 rejects two things about merges that v1 accepted. No rule changes them: a
+migration can't know what the author meant.
+
+**A null in a merge key.** v1 inserted a row with a null match key again on every
+run, and a dimension merge treated a null business key as a value. In v2 any merge
+fails with [`E102`](diagnostics.md#e102) when a key column is null. This depends on
+the data, so no tool can find it in a config. Before upgrading, look for null keys
+in the source, and for the rows v1 left in each merge target:
+
+```sql
+SELECT count(*) AS null_key_rows
+FROM gold.fact_orders
+WHERE order_id IS NULL OR source_system IS NULL
+```
+
+Fill, filter or quarantine such rows in the thread. weevr doesn't remove the rows
+v1 already wrote. No later batch matches them, so delete them by hand, or let
+`on_no_match_source` treat them as rows missing from the source.
+
+**Merge settings without `mode: merge`.** v1 ignored `match_keys`, `on_match`,
+`on_no_match_target`, `on_no_match_source` and the `soft_delete_*` settings under
+`overwrite` and `append`. In v2 they fail the load with `C404`. Report each one with
+its file, and whether `mode` was missing: a missing `mode` means `overwrite`, which
+replaces the target on every run, so the author may have meant `merge`. Dimension
+targets are exempt.
+
 ### Example
 
 A v1 thread with a root `type:` and its v2 result:

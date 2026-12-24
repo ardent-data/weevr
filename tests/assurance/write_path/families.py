@@ -46,8 +46,7 @@ class Family:
     """One kind of write, bound to one configuration.
 
     ``append`` writes each batch onto the source (a change log) instead of replacing it;
-    ``shapes`` limits the lanes' key shapes; ``mirror_exempt`` turns on the upstream mirror
-    and names the steps it leaves out.
+    ``mirror_exempt`` turns on the upstream mirror and names the steps it leaves out.
     """
 
     name: str
@@ -59,10 +58,8 @@ class Family:
     measured: Measure
     surrogate_key: str | None = None
     hashes: tuple[str, ...] = ()
-    null_keys_match: bool = False
     versioned: bool = False
     append: bool = False
-    shapes: tuple[str, ...] | None = None
     mirror_exempt: tuple[str, ...] | None = None
     match_keys: tuple[str, ...] = lanes_.KEYS
     flag: str | None = None
@@ -167,7 +164,6 @@ def _dimension_family(config: Config, *, track_history: bool) -> Family:
         flag=options.flag,
         surrogate_key=options.surrogate_key,
         hashes=options.hash_columns,
-        null_keys_match=True,
         versioned=track_history,
     )
 
@@ -223,7 +219,6 @@ def cdc_family(config: Config) -> Family:
         build,
         changes_.measured,
         append=True,
-        shapes=("full",),
         mirror_exempt=CDC_MIRROR_EXEMPT,
         flag=options.flag,
     )

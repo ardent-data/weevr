@@ -52,6 +52,7 @@ from weevr.model.warp import DriftReport, WarpConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.assertions import evaluate_assertions
 from weevr.operations.audit import build_sources_json, inject_audit_columns
+from weevr.operations.batch_keys import require_merge_keys
 from weevr.operations.dimension import DimensionMergeBuilder, execute_dimension_merge
 from weevr.operations.drift import handle_drift
 from weevr.operations.exports import resolve_exports, write_export
@@ -91,6 +92,7 @@ from weevr.operations.writers import (
     execute_cdc_merge,
     existing_target_columns,
     narrow_to_target,
+    require_cdc_keys,
     seed_cdc_target,
     write_target,
 )
@@ -356,6 +358,7 @@ def execute_thread(
     # incremental slice could otherwise overwrite the whole target.
     if load_mode != "full":
         _reject_invalid_incremental(thread)
+    _reject_unused_merge_settings(thread)
 
     # Action spans go under the thread span; without a collector there is none.
     thread_span_id = span_builder.span_id if span_builder is not None else None
@@ -1567,9 +1570,9 @@ def _capture_output(
     Exports reuse one compute of the working DataFrame: the persist anchors
     after warp/drift, before the route-specific write — the point common to
     all routes (the CDC route deliberately skips target mapping, so mapping
-    is not a valid anchor). Seeding only reads the frame's schema, so routes
-    that seed call this after seeding. Released in ``execute_thread``'s
-    finally.
+    is not a valid anchor). Routes call this before their merge key check and
+    seeds, so the rows checked are the rows written. Released in
+    ``execute_thread``'s finally.
 
     Returns:
         The (possibly persisted) frame, its output schema, and the optional
@@ -1632,8 +1635,10 @@ def _write_dimension(
         ctx.audit_ctx,
         _writer_managed_columns(thread, dim_builder),
     )
+    df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
     # Seed phase (before merge)
+    keys_checked = False
     if seed_config is not None or dim_config.seed_system_members:
         target_schema = df.schema
         all_seed_rows: list[dict[str, Any]] = []
@@ -1642,6 +1647,9 @@ def _write_dimension(
         if dim_config.seed_system_members:
             all_seed_rows.extend(build_system_member_rows(dim_config, df))
         if all_seed_rows:
+            # Ahead of the seeds, so a rejected batch leaves no seed rows behind.
+            require_merge_keys(df, list(dim_config.business_key), "business key")
+            keys_checked = True
             combined_seed = SeedConfig(
                 on=seed_config.on if seed_config else "first_write",
                 rows=all_seed_rows,
@@ -1651,7 +1659,6 @@ def _write_dimension(
             )
             ctx.target_handle.refresh()
 
-    df, output_schema, output_sample = _capture_output(df, thread, ctx)
     was_first_write = not ctx.target_handle.exists()
     merge_result = execute_dimension_merge(
         spark,
@@ -1662,6 +1669,7 @@ def _write_dimension(
         handle=ctx.target_handle,
         stamp=ctx.commit_stamp,
         evolve=thread.target.schema_drift == "adaptive",
+        keys_checked=keys_checked,
     )
     # Input-rows semantic. Quarantine-free merges need no new
     # action: transforms after the eager rows_after_transforms
@@ -1720,6 +1728,9 @@ def _write_cdc(
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
     seed_config = thread.target.seed
     cdc_write = _validate_cdc_write_config(thread)
+    if seed_config is not None:
+        # Ahead of the seeds, so a rejected window leaves no seed rows behind.
+        require_cdc_keys(df, cdc_write, cdc, load)
     seeded_first_write = seed_config is not None and seed_cdc_target(
         spark,
         df,
@@ -1739,6 +1750,7 @@ def _write_cdc(
         handle=ctx.target_handle,
         evolve=thread.target.schema_drift == "adaptive",
         seeded_first_write=seeded_first_write,
+        keys_checked=seed_config is not None,
     )
     return _WriteOutcome(
         df=df,
@@ -1767,14 +1779,19 @@ def _write_standard(
         ctx.audit_ctx,
         _writer_managed_columns(thread, None),
     )
+    df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
     # General seed phase (non-dimension)
     seed_config = thread.target.seed
+    keys_checked = False
     if seed_config is not None:
+        if thread.write is not None and thread.write.mode == "merge" and thread.write.match_keys:
+            # Ahead of the seeds, so a rejected batch leaves no seed rows behind.
+            require_merge_keys(df, thread.write.match_keys, "match key")
+            keys_checked = True
         execute_seeds(spark, seed_config, ctx.target_path, df.schema, handle=ctx.target_handle)
         ctx.target_handle.refresh()
 
-    df, output_schema, output_sample = _capture_output(df, thread, ctx)
     rows_written = write_target(
         spark,
         df,
@@ -1783,6 +1800,7 @@ def _write_standard(
         ctx.target_path,
         handle=ctx.target_handle,
         stamp=ctx.commit_stamp,
+        keys_checked=keys_checked,
     )
     return _WriteOutcome(
         df=df,
@@ -2645,6 +2663,24 @@ def _build_telemetry(
     if collector is not None and collector.dispatch is not None:
         collector.dispatch.node_completed(node)
     return node
+
+
+def _reject_unused_merge_settings(thread: Thread) -> None:
+    """Raise for merge-only write settings on a thread that doesn't merge.
+
+    The load rejects them; this covers a thread built in code, whose write
+    would otherwise ignore them and could replace the target.
+
+    Raises:
+        ExecutionError: Naming the thread and every such setting.
+    """
+    from weevr.config.validation import merge_setting_thread_diagnostics
+
+    errors = merge_setting_thread_diagnostics(thread)
+    if errors:
+        raise ExecutionError(
+            "; ".join(d.message for d in errors), thread_name=thread.name, diagnostics=errors
+        )
 
 
 def _reject_invalid_incremental(thread: Thread) -> None:

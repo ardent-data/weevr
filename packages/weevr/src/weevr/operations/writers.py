@@ -16,7 +16,11 @@ from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.seed import SeedConfig
 from weevr.model.target import Target
 from weevr.model.write import WriteConfig
-from weevr.operations.batch_keys import require_non_null_keys, require_unique_keys
+from weevr.operations.batch_keys import (
+    require_merge_keys,
+    require_non_null_keys,
+    require_unique_keys,
+)
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.seeding import execute_seeds
 from weevr.operations.target_handle import CommitStamp, TargetHandle
@@ -181,6 +185,7 @@ def write_target(
     target_path: str,
     handle: TargetHandle | None = None,
     stamp: CommitStamp | None = None,
+    keys_checked: bool = False,
 ) -> int | None:
     """Write a DataFrame to a Delta table.
 
@@ -200,6 +205,7 @@ def write_target(
         stamp: Lineage stamp for single-pass commits; enables exact
             own-commit attribution. True MERGE commits are not stamped
             (per-write userMetadata is not honored there).
+        keys_checked: The caller already ran the merge key checks on ``df``.
 
     Returns:
         Number of rows written (input rows for merge), or ``None`` when a
@@ -207,7 +213,8 @@ def write_target(
         the engine's own commit — unknown, never a false 0.
 
     Raises:
-        ExecutionError: If the write operation fails.
+        ExecutionError: If a merge batch has a null or repeated match key (nothing
+            is written), or the write operation fails.
     """
     mode = write_config.mode if write_config else "overwrite"
     # adaptive drift adds new columns to the table, scoped to this write
@@ -227,11 +234,9 @@ def write_target(
             f"overwrite it; resolve the probe failure and re-run"
         )
 
-    if mode == "merge" and write_config is not None and write_config.match_keys:
+    if mode == "merge" and write_config and write_config.match_keys and not keys_checked:
         # Before the batch is written, so a failing batch writes none of its rows.
-        # Rows with a null match key never match under ``=`` and are
-        # inserted as documented, so they aren't duplicates here.
-        require_unique_keys(df, write_config.match_keys, "match key", ignore_null_keys=True)
+        require_merge_keys(df, write_config.match_keys, "match key")
 
     try:
         # Merge keeps an eager input count — merge metrics express outcome
@@ -543,6 +548,57 @@ def _count_matched_deletes(
     )
 
 
+def require_cdc_keys(
+    df: DataFrame,
+    write_config: WriteConfig,
+    cdc_config: CdcConfig,
+    load_config: LoadConfig | None,
+) -> None:
+    """Fail when a change window's match keys can't be merged.
+
+    Every window needs non-null match keys. A window with no change ordering
+    (an insert-only feed) isn't reduced to one row per key, so it must also
+    hold each key once. Rows whose operation the mapping doesn't recognize are
+    never applied and aren't checked.
+
+    Args:
+        df: Source DataFrame containing CDC rows with operation column.
+        write_config: Write configuration, for the match keys.
+        cdc_config: CDC configuration (preset or explicit mapping).
+        load_config: Thread-level load configuration, for the watermark ordering.
+
+    Raises:
+        ExecutionError: ``E102`` for a null match key, ``E101`` for a repeated one.
+    """
+    keys = write_config.match_keys or []
+    window = _recognized_changes(df, resolve_cdc_columns(cdc_config))
+    require_non_null_keys(window, keys, "match key")
+    if cdc_config.preset != "delta_cdf" and _typed_watermark(load_config) is None:
+        require_unique_keys(window, keys, "match key")
+
+
+def _recognized_changes(df: DataFrame, columns: dict[str, str | None]) -> DataFrame:
+    """The rows whose operation the mapping names (not, e.g., CDF ``update_preimage``)."""
+    op_col = columns["operation_column"]
+    operations = [v for k, v in columns.items() if k != "operation_column" and v]
+    if op_col is None or not operations:
+        return df
+    return df.filter(F.col(op_col).isin(operations))
+
+
+def _typed_watermark(load_config: LoadConfig | None) -> tuple[str, Column] | None:
+    """The watermark column's name and typed ordering, or None when changes can't be ordered."""
+    if (
+        load_config is None
+        or load_config.watermark_column is None
+        or load_config.watermark_type is None
+    ):
+        return None
+    column = load_config.watermark_column
+    ordering = typed_watermark_col(column, load_config.watermark_type, load_config.watermark_format)
+    return column, ordering
+
+
 def seed_cdc_target(
     spark: SparkSession,
     df: DataFrame,
@@ -600,6 +656,7 @@ def execute_cdc_merge(
     handle: TargetHandle | None = None,
     evolve: bool = False,
     seeded_first_write: bool = False,
+    keys_checked: bool = False,
 ) -> dict[str, int]:
     """Execute a CDC merge operation, routing rows by operation type.
 
@@ -639,6 +696,7 @@ def execute_cdc_merge(
             (``schema_drift: adaptive``).
         seeded_first_write: Seeds created the target this run, so insert
             every non-delete row, as a first write to a missing target does.
+        keys_checked: The caller already ran :func:`require_cdc_keys` on ``df``.
 
     Returns:
         Dict with counts: ``{"inserts": N, "updates": N, "deletes": N}`` —
@@ -669,14 +727,12 @@ def execute_cdc_merge(
 
     data_cols = _cdc_data_columns(df, op_col)
 
-    # Filter to recognized operation values only (e.g., exclude CDF update_preimage)
-    recognized_ops = [v for v in (insert_val, update_val, delete_val) if v]
-    if recognized_ops:
-        df = df.filter(F.col(op_col).isin(recognized_ops))
-
     # The merge matches with plain ``=``: a null match key would insert a row
-    # per update and count deletes that remove nothing.
-    require_non_null_keys(df, write_config.match_keys, "match key")
+    # per update and count deletes that remove nothing. An unordered window isn't
+    # reduced below, so a repeated key would be inserted once per row.
+    if not keys_checked:
+        require_cdc_keys(df, write_config, cdc_config, load_config)
+    df = _recognized_changes(df, cols)
 
     # Reduce the window to the latest state per key — Delta MERGE rejects
     # multiple source rows matching one target row, and a key changing more
@@ -701,17 +757,9 @@ def execute_cdc_merge(
             insert_value=insert_val,
             delete_value=delete_val,
         )
-    elif (
-        load_config is not None
-        and load_config.watermark_column is not None
-        and load_config.watermark_type is not None
-    ):
-        ordering = typed_watermark_col(
-            load_config.watermark_column,
-            load_config.watermark_type,
-            load_config.watermark_format,
-        )
-        _require_non_null_ordering(df, ordering, load_config.watermark_column)
+    elif (watermark := _typed_watermark(load_config)) is not None:
+        watermark_column, ordering = watermark
+        _require_non_null_ordering(df, ordering, watermark_column)
         df = _reduce_to_latest_per_key(
             df,
             write_config.match_keys,
@@ -722,10 +770,7 @@ def execute_cdc_merge(
             delete_value=delete_val,
         )
     else:
-        # Unordered (insert-only) feeds are not reduced: no row replaces another,
-        # so a key repeated in the window would be inserted once per row.
-        # Reduced windows hold one row per key already.
-        require_unique_keys(df, write_config.match_keys, "match key")
+        # Unordered (insert-only) feeds are not reduced: no row replaces another.
         df = df.withColumn(_CDC_REPLACE_COL, F.lit(False))
 
     counts: dict[str, int] = {"inserts": 0, "updates": 0, "deletes": 0}

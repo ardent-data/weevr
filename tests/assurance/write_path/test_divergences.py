@@ -28,12 +28,7 @@ def _results(spec: Spec, divergences: frozenset[str]) -> list:
     for case_id in case_ids(spec):
         case = case_for(spec, case_id, None)
         family = FAMILIES[spec.family](case.config)
-        lanes = lanes_.pack(
-            case.histories,
-            case.offset,
-            null_keys_match=family.null_keys_match,
-            shapes=family.shapes,
-        )
+        lanes = lanes_.pack(case.histories)
         target = None
         batches = family.batches(lanes, case.seed)
         for run, batch in enumerate(batches, start=1):

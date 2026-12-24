@@ -1014,7 +1014,7 @@ for detailed examples.
 | `additional_keys` | `dict[string, GeneratedKey]` | no | `null` | Other generated key columns, by name (see below) |
 | `hash_encoding` | `string` | no | `"canonical"` | How the dimension's hash inputs are encoded (see [Hash encoding](#hash-encoding)) |
 | `columns` | `ScdColumnConfig` | no | defaults | SCD column names: `valid_from` (`_valid_from`), `valid_to` (`_valid_to`), `is_current` (`_is_current`) |
-| `dates` | `ScdDateConfig` | no | defaults | SCD boundary dates: `min` (`1970-01-01`), `max` (`9999-12-31`) |
+| `dates` | `ScdDateConfig` | no | defaults | SCD boundary dates: `min` (`1970-01-01`), the start date of system members, and `max` (`9999-12-31`), the end date of current rows |
 | `seed_system_members` | `bool` | no | `false` | Insert Kimball sentinel rows on first write |
 | `system_members` | `list[SystemMemberConfig]` | no | defaults | Custom sentinel rows (`sk`, `code`, `label`). `sk` must be a negative integer. Defaults: -1/unknown, -2/not_applicable |
 | `label_column` | `string` | no | `null` | Column for system member labels |
@@ -1128,13 +1128,18 @@ Controls how data is written to the target.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `mode` | `string` | no | `"overwrite"` | Write mode: `"overwrite"`, `"append"`, `"merge"` |
-| `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. Each batch must hold each key once, or the run fails before the write. |
+| `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. Each batch must hold each key once, with no null in it, or the run fails before the write. |
 | `on_match` | `string` | no | `"update"` | Merge behavior when a match is found: `"update"` or `"ignore"` |
 | `on_no_match_target` | `string` | no | `"insert"` | Merge behavior for new source rows: `"insert"` or `"ignore"` |
 | `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"hard_delete"`, `"soft_delete"`, `"ignore"`. `"hard_delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. |
 | `soft_delete_column` | `string` | no | `null` | Column to flag soft deletes. Required when `on_no_match_source` is `"soft_delete"`. |
 | `soft_delete_value` | `bool` | no | `true` | Value written to the soft delete column when a row is soft-deleted. |
 | `soft_delete_active_value` | `bool` | no | `null` | Value written to the soft delete column for active rows (matched updates and new inserts). When omitted, those rows receive `null`. |
+
+Every key but `mode` applies to `mode: merge` only. Setting one without it fails
+the load with [C404](../diagnostics.md#c404). A dimension target always merges: it
+takes `on_no_match_target`, `on_no_match_source` and the `soft_delete_*` keys
+without a `mode`, and rejects `mode`, `match_keys` and `on_match`.
 
 ```yaml
 write:

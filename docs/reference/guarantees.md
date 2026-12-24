@@ -15,10 +15,16 @@ promise itself.
 `merge.batch-match-keys-unique`
 
 A merge batch that repeats a match key fails before any of its rows are
-written. Rows with a null match key are exempt (see
-[Null-safe key handling](../concepts/idempotency.md#null-safe-key-handling)).
-De-duplicate the batch on the match keys first, for example with a source
+written. De-duplicate the batch on the match keys first, for example with a source
 `dedup`.
+
+### A null match key fails a merge {#merge-null-match-keys-fail}
+
+`merge.null-match-keys-fail`
+
+A standard merge needs a value in every match key column. A batch with a null
+in one, first load included, fails with [E102](diagnostics.md#e102) before any
+row or seed row is written.
 
 ### Delete and soft delete need a full batch {#merge-delete-needs-a-full-batch}
 
@@ -36,10 +42,7 @@ its config loads, with [C488](diagnostics.md#c488), before any data is read.
 A merge handles each match outcome as its option says, independently of the
 other two: `on_match` updates or ignores matched rows, `on_no_match_target`
 inserts or ignores source rows with no match, and `on_no_match_source`
-deletes, soft deletes or keeps target rows missing from the batch. A standard
-merge (not a dimension or CDC merge) compares match keys with `=`, so a source
-row with a null match key never matches (see
-[Null-safe key handling](../concepts/idempotency.md#null-safe-key-handling)).
+deletes, soft deletes or keeps target rows missing from the batch.
 
 ### A merge rerun changes nothing {#merge-rerun-changes-nothing}
 
@@ -47,9 +50,7 @@ row with a null match key never matches (see
 
 Merge is idempotent by match key: rerunning with the same source data
 produces the same target state, because matched rows are updated to the same
-values and unmatched rows are inserted identically. Rows with a null match key
-are the exception in a standard merge: they never match, so with
-`on_no_match_target: insert` each rerun inserts them again.
+values and unmatched rows are inserted identically.
 
 ### Overwrite replaces the target {#overwrite-replaces-the-target}
 
@@ -191,13 +192,13 @@ row and all closed rows, without inserting a new version or changing the
 validity columns (see
 [Dimension Modeling](../guides/dimension-modeling.md)).
 
-### Null business keys match in a dimension merge {#dimension-null-business-keys-match}
+### A null business key fails a dimension merge {#dimension-null-business-keys-fail}
 
-`dimension.null-business-keys-match`
+`dimension.null-business-keys-fail`
 
-A dimension merge compares business keys null-safely: a row whose business
-key is null, or partly null, matches its earlier version and is versioned like
-any other key.
+A dimension merge needs a value in every business key column. A batch with a
+null in one, first load included, fails with [E102](diagnostics.md#e102) before
+any row, seed row or system member is written.
 
 ### A standard dimension updates changed rows in place {#dimension-type-1-updates-in-place}
 

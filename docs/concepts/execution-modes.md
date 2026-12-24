@@ -226,10 +226,10 @@ Merge requires `match_keys` -- the columns used to match source rows to
 target rows. Each run's batch must hold each match key once: a batch that
 repeats a match key fails before any of its rows are written, with an error
 that names the key columns and some of the repeated keys. De-duplicate the
-batch on the match keys first, for example with a source `dedup`. Rows
-with a null match key are exempt (see the warning in
-[Idempotency](idempotency.md#null-safe-key-handling)). The behavior for
-each match outcome is independently configurable
+batch on the match keys first, for example with a source `dedup`. A null in
+a match key fails the batch the same way (see
+[Null keys in a merge](idempotency.md#null-keys-in-a-merge)). The behavior
+for each match outcome is independently configurable
 ([guarantee](../reference/guarantees.md#merge-options-decide-each-outcome)):
 
 | Parameter | Options | Default |
@@ -237,6 +237,11 @@ each match outcome is independently configurable
 | `on_match` | `update`, `ignore` | `update` |
 | `on_no_match_target` | `insert`, `ignore` | `insert` |
 | `on_no_match_source` | `hard_delete`, `soft_delete`, `ignore` | `ignore` |
+
+`match_keys`, the settings above and the `soft_delete_*` settings only apply to
+a merge. `mode` defaults to `overwrite`, so a thread that sets one of them
+without `mode: merge` would replace its target; it fails when its config loads,
+with [C404](../reference/diagnostics.md#c404).
 
 For soft deletes, specify the marker column and value:
 

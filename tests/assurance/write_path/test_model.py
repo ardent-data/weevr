@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from assurance.write_path.divergences import (
     DIMENSION_KEEPS_SOURCE_FLAG,
     FIRST_VERSION_AT_RUN_TIME,
@@ -92,20 +94,16 @@ def test_a_returning_row_stays_flagged_when_matches_are_ignored() -> None:
     assert merge(flagged, [{"k": "a"}], options) == [{"k": "a", "is_deleted": True}]
 
 
-def test_a_null_match_key_never_matches() -> None:
-    # idempotency.md § Null-safe key handling: inserted again on every run.
-    target = merge(None, [{"k": None, "v": 1}], UPSERT)
-    assert merge(target, [{"k": None, "v": 1}], UPSERT) == [{"k": None, "v": 1}] * 2
-    # ... and, never matching, it counts as missing from the batch.
-    deleting = replace(UPSERT, on_no_match_source="hard_delete")
-    assert merge(target, [{"k": None, "v": 2}], deleting) == [{"k": None, "v": 2}]
-
-
-def test_a_composite_key_needs_every_part() -> None:
-    options = MergeOptions(("k", "j"))
-    target = merge(None, [{"k": "a", "j": None, "v": 1}], options)
-    after = merge(target, [{"k": "a", "j": None, "v": 2}], options)
-    assert len(after) == 2
+@pytest.mark.parametrize("row", [{"k": None, "j": 1}, {"k": "a", "j": None}])
+@pytest.mark.parametrize("target", [None, []], ids=["first", "later"])
+def test_a_null_in_a_key_is_rejected(target: list | None, row: dict) -> None:
+    with pytest.raises(ValueError, match="null in key"):
+        merge(target, [row], MergeOptions(("k", "j")))
+    dimension = DimensionOptions(("k", "j"))
+    with pytest.raises(ValueError, match="null in key"):
+        type_1(target, [row], dimension)
+    with pytest.raises(ValueError, match="null in key"):
+        scd2(target, [row], replace(dimension, track_history=True), run=1)
 
 
 def test_the_source_flag_divergence_applies_only_after_the_first_write() -> None:
@@ -129,14 +127,6 @@ def test_a_type_1_dimension_updates_in_place_and_inserts_new_keys() -> None:
     target = type_1(None, [{"k": "a", "v": "1", "w": "1"}], DIM)
     after = type_1(target, [{"k": "a", "v": "2", "w": "1"}, {"k": "b", "v": "1", "w": "1"}], DIM)
     assert after == [{"k": "a", "v": "2", "w": "1"}, {"k": "b", "v": "1", "w": "1"}]
-
-
-def test_a_null_business_key_matches_itself() -> None:
-    # dimension-modeling.md: "a null business key is a value like any other".
-    target = type_1(None, [{"k": None, "v": "1", "w": "1"}], DIM)
-    assert type_1(target, [{"k": None, "v": "2", "w": "1"}], DIM) == [
-        {"k": None, "v": "2", "w": "1"}
-    ]
 
 
 def test_static_columns_never_change_and_others_overwrite() -> None:
