@@ -632,3 +632,39 @@ def test_provenance_fields_match_the_recorded_blocks() -> None:
     blocks = set(layer_declarations(None, "loom", None, {}))
     fields = {each.name for each in dataclasses.fields(Provenance)}
     assert fields == {"params", *blocks}
+
+
+def test_each_policy_setting_names_the_nearest_tier_that_makes_it(tmp_path: Path) -> None:
+    drift = {"tables": "abort", "columns": "add"}
+    write_project(tmp_path, defaults={"target": {"drift": drift}})
+    thread = thread_body("out.a")
+    thread["target"]["drift"] = {"data_type": "set_null"}
+    write_named(tmp_path, "t.thread", thread)
+    weave = write_named(
+        tmp_path,
+        "w.weave",
+        weave_body(
+            [{"ref": "t.thread"}],
+            defaults={"target": {"drift": {"columns": "abort"}, "on_warp_violation": "abort"}},
+        ),
+    )
+    node = load_at(weave).document.children["t"]
+    assert isinstance(node.model, Thread)
+    assert node.model.target.drift.model_dump() == {
+        "tables": "abort",
+        "columns": "abort",
+        "data_type": "set_null",
+    }
+    project = str(tmp_path / "weevr.yaml")
+    assert dict(node.provenance.policies) == {
+        "drift.tables": RegistryDeclaration("project", project, "/defaults/target/drift/tables"),
+        "drift.columns": RegistryDeclaration("weave", str(weave), "/defaults/target/drift/columns"),
+        "drift.data_type": RegistryDeclaration(
+            "thread", str(tmp_path / "t.thread"), "/target/drift/data_type"
+        ),
+        "on_warp_violation": RegistryDeclaration(
+            "weave", str(weave), "/defaults/target/on_warp_violation"
+        ),
+    }
+    labels = {name: found.label for name, found in node.provenance.policies.items()}
+    assert labels["drift.columns"] == "weave, w.weave"

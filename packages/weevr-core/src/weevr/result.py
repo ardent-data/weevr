@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from weevr.config.connection_binding_types import ConnectionBinding
     from weevr.config.document import ResolvedDocument
     from weevr.config.manifest_types import ParamManifest
+    from weevr.config.param_provenance import RegistryDeclaration
     from weevr.config.warp import WarpUse
     from weevr.diagnostics import Diagnostic
     from weevr.engine.planner import ExecutionPlan
@@ -109,6 +110,9 @@ class RunResult:
         thread_models: The run's threads by effective name, from the resolved
             config tree; reports and diagrams read sources, targets and
             steps from them. ``None`` when not populated.
+        setting_sources: By thread, then by setting (``drift.columns``), where
+            the ``target`` settings that cascade one by one were declared. Set
+            for plan results; a setting left at its default is absent.
         preview_metadata: Per-thread output schema, row count, samples and
             pipeline steps (preview mode only).
         project: The project the run loaded under (its ``weevr.yaml``);
@@ -150,6 +154,7 @@ class RunResult:
         "_run_diagnostics",
         "_validation_errors",
         "thread_models",
+        "setting_sources",
         "preview_metadata",
         "project",
         "project_root",
@@ -174,6 +179,7 @@ class RunResult:
         preview_data: dict[str, Any] | None = None,
         validation_errors: list[str] | None = None,
         thread_models: Mapping[str, Thread] | None = None,
+        setting_sources: Mapping[str, Mapping[str, RegistryDeclaration]] | None = None,
         preview_metadata: dict[str, PreviewThreadMetadata] | None = None,
         diagnostics: Sequence[Diagnostic] | None = None,
         run_diagnostics: Sequence[Diagnostic] = (),
@@ -206,6 +212,9 @@ class RunResult:
         self._run_diagnostics: tuple[Diagnostic, ...] = tuple(run_diagnostics)
         self.thread_models: Mapping[str, Thread] | None = (
             MappingProxyType(dict(thread_models)) if thread_models is not None else None
+        )
+        self.setting_sources: Mapping[str, Mapping[str, RegistryDeclaration]] = MappingProxyType(
+            dict(setting_sources or {})
         )
         self.preview_metadata = preview_metadata
         self.project = project
@@ -303,6 +312,18 @@ class RunResult:
         if len(plans) == 1:
             return DAGDiagram(render_dag_svg(plans[0], self.thread_models, dark=dark))
         return DAGDiagram(render_loom_dag_svg(plans, self.thread_models, dark=dark))
+
+    def _explain_drift(self, name: str, thread: Thread) -> str | None:
+        """The thread's drift settings with their sources, or None when all are defaults."""
+        sources = self.setting_sources.get(name, {})
+        if not any(setting.startswith("drift.") for setting in sources):
+            return None
+        settings = [
+            f"{kind}={option} ({source.label if source is not None else 'default'})"
+            for kind, option in thread.target.drift.model_dump().items()
+            for source in [sources.get(f"drift.{kind}")]
+        ]
+        return f"drift: {', '.join(settings)}"
 
     def explain(self) -> str:
         """Return a detailed text breakdown of the execution plan.
@@ -412,6 +433,8 @@ class RunResult:
                     if tpl_ref:
                         label = f"{thread_name} ({tpl_ref})"
                     lines.append(f"  {label}: {detail}")
+                    if (drift := self._explain_drift(thread_name, thread)) is not None:
+                        lines.append(f"    {drift}")
                     # Show exports if configured
                     exports = getattr(thread, "exports", None)
                     if exports:

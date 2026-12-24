@@ -13,10 +13,11 @@ from pyspark.sql.types import StructType
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import SchemaDriftError
 from weevr.model.drift import DriftConfig
-from weevr.model.warp import DriftFinding, DriftReport
+from weevr.model.warp import DriftReport
 from weevr.operations.type_fit import TypeMismatch, conformed, same_type, type_mismatches
 from weevr.operations.value_fit import Retype, castable
 from weevr.operations.writers import quote_identifier
+from weevr.telemetry.results import DriftOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -128,19 +129,18 @@ def _handle_columns(
     report = DriftReport(
         extra_columns=extra,
         missing_columns=missing,
-        drift_mode=drift.columns,
         baseline_source="table" if baseline.table is not None else "warp",
     )
     if drift.columns == "abort":
         raise _aborted(report)
 
     if extra:
-        report.findings += [DriftFinding(column=c, action=drift.columns) for c in extra]
+        report.outcomes.append(_columns_outcome(drift, drift.columns, extra))
         report.diagnostics.append(_new_columns_diagnostic(extra, drift))
         if drift.columns == "discard":
             df = df.drop(*extra)
     if missing:
-        report.findings += [DriftFinding(column=c, action="set_null") for c in missing]
+        report.outcomes.append(_columns_outcome(drift, "set_null", missing))
         report.diagnostics.append(
             diagnostic(
                 "E129",
@@ -149,7 +149,6 @@ def _handle_columns(
             )
         )
         df = df.withColumns({f.name: F.lit(None).cast(f.dataType) for f in absent})
-    report.action_taken = drift.columns if extra else "set_null"
     for problem in report.diagnostics:
         logger.log(
             logging.WARNING if problem.code != "E133" else logging.INFO, "%s", problem.message
@@ -212,6 +211,10 @@ def _listed(columns: Sequence[str]) -> str:
     return f"{noun} {', '.join(columns)}"
 
 
+def _columns_outcome(drift: DriftConfig, action: str, columns: list[str]) -> DriftOutcome:
+    return DriftOutcome(kind="columns", setting=drift.columns, action=action, columns=columns)
+
+
 def _new_columns_diagnostic(extra: list[str], drift: DriftConfig) -> Diagnostic:
     if drift.columns == "add":
         return diagnostic("E133", f"added {_listed(extra)} to the target", expected=extra)
@@ -224,9 +227,10 @@ def _new_columns_diagnostic(extra: list[str], drift: DriftConfig) -> Diagnostic:
 
 
 def _aborted(report: DriftReport) -> SchemaDriftError:
-    report.action_taken = "abort"
     columns = report.extra_columns + report.missing_columns
-    report.findings = [DriftFinding(column=c, action="abort") for c in columns]
+    report.outcomes = [
+        DriftOutcome(kind="columns", setting="abort", action="abort", columns=columns)
+    ]
     parts = []
     if report.extra_columns:
         parts.append(f"new {_listed(report.extra_columns)}")
@@ -241,8 +245,14 @@ def _aborted(report: DriftReport) -> SchemaDriftError:
 def _types_aborted(
     mismatches: list[TypeMismatch], report: DriftReport, drift: DriftConfig
 ) -> SchemaDriftError:
-    report.action_taken = "abort"
-    report.findings += [DriftFinding(column=m.path, action="abort") for m in mismatches]
+    report.outcomes.append(
+        DriftOutcome(
+            kind="data_type",
+            setting=drift.data_type,
+            action="abort",
+            columns=[m.path for m in mismatches],
+        )
+    )
     parts = [
         f"{m.path} is {m.incoming}, the target has {m.stored}"
         if m.stored is not None

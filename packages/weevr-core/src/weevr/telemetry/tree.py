@@ -24,6 +24,7 @@ from weevr.telemetry.payloads import HookResult, LookupResult
 from weevr.telemetry.results import (
     AssertionResult,
     ColumnSetResult,
+    DriftOutcome,
     ExportResult,
     ValidationResult,
 )
@@ -333,8 +334,8 @@ class ThreadNode(_Node):
         drift_detected: Whether schema drift was detected against the target.
         drift_columns: Columns present in the output but not the target.
         drift_missing_columns: Columns present in the target but not the output.
-        drift_mode: Configured schema drift handling mode.
-        drift_action_taken: What the engine did about the drift.
+        drift: Each kind of drift met, with the setting in force, what was
+            done, and the rows concerned; empty without drift.
         key_strategies: Each generated key column (surrogate and additional
             keys) mapped to its derivation strategy (a hash algorithm,
             ``concat``, ``copy`` or ``none``); ``None`` when the thread
@@ -390,8 +391,7 @@ class ThreadNode(_Node):
     drift_detected: bool = False
     drift_columns: list[str] = []
     drift_missing_columns: list[str] = []
-    drift_mode: str | None = None
-    drift_action_taken: str | None = None
+    drift: list[DriftOutcome] = []
     key_strategies: dict[str, str] | None = None
     hash_encoding: str | None = None
     steps: list[StepRecord] = []

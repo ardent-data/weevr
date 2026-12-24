@@ -23,6 +23,7 @@ from weevr.config.document import ResolvedDocument, ScopeRegistries, registry_as
 from weevr.config.loader import collect_resolved_config, load_resolved_config
 from weevr.config.manifest import param_manifest
 from weevr.config.manifest_types import ParamManifest
+from weevr.config.param_provenance import RegistryDeclaration
 from weevr.config.parser import TYPED_EXTENSIONS, declared_kind
 from weevr.config.paths import resolve_fuse_path
 from weevr.config.remote import RemoteSource
@@ -1950,6 +1951,7 @@ class Context:
             diagnostics=loaded.diagnostics,
             run_diagnostics=filter_misses,
             connection_bindings=bindings,
+            setting_sources=_setting_sources(loaded),
         )
 
         # Thread models for explain() thread detail
@@ -2375,6 +2377,20 @@ def _thread_models(loaded: LoadedConfig) -> dict[str, Thread]:
     for threads in document.weave_threads().values():
         merged.update(threads)
     return merged
+
+
+def _setting_sources(loaded: LoadedConfig) -> dict[str, Mapping[str, RegistryDeclaration]]:
+    """By thread, where the ``target`` settings that cascade one by one were declared.
+
+    Names as in :func:`_thread_models`.
+    """
+    document = loaded.document
+    weaves = [document] if document.kind == "weave" else document.children.values()
+    return {
+        name: thread.provenance.policies
+        for weave in weaves
+        for name, thread in weave.children.items()
+    }
 
 
 def _standalone_weave_lookups(

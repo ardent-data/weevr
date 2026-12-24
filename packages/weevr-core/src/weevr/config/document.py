@@ -189,6 +189,9 @@ class Provenance:
             ``defaults:`` is not a cascade tier and is not recorded.
         sinks: Likewise, each telemetry sink (``telemetry.sinks``) in this
             config's effective ``telemetry``.
+        policies: By setting (``on_warp_violation``, ``drift.columns``), the
+            nearest tier that sets a ``target`` setting cascading on its own,
+            a thread's own ``target`` included. One no tier sets is absent.
     """
 
     params: Mapping[str, ParamProvenance] = field(default_factory=_frozen_params)
@@ -199,6 +202,7 @@ class Provenance:
     variables: Mapping[str, RegistryDeclaration] = field(default_factory=_frozen_declarations)
     defaults: Mapping[str, RegistryDeclaration] = field(default_factory=_frozen_declarations)
     sinks: Mapping[str, RegistryDeclaration] = field(default_factory=_frozen_declarations)
+    policies: Mapping[str, RegistryDeclaration] = field(default_factory=_frozen_declarations)
 
     def __post_init__(self) -> None:
         """Freeze every mapping."""

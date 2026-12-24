@@ -622,6 +622,54 @@ class TestWarp:
         assert current["sk"] and current["names"] and current["loaded_by"] == "weevr"
 
 
+class TestReporting:
+    """The thread's node says what was found and done for each kind of drift."""
+
+    def test_each_kind_has_its_own_outcome(self, route: Route) -> None:
+        route.run("id long, name string, v date, w string", (1, "a", DAY, "w"))
+        result = route.run(
+            "id long, name string, v timestamp, x string",
+            (1, "timed", MORNING, "x"),
+            (2, "b", MIDNIGHT, "y"),
+            drift={"data_type": "discard_row"},
+        )
+        assert result.telemetry is not None and result.drift_report is not None
+        found = [(o.kind, o.action, o.columns, o.rows) for o in result.telemetry.drift]
+        assert found == [
+            ("columns", "discard", ["x"], None),
+            ("columns", "set_null", ["w"], None),
+            ("data_type", "discard_row", ["v"], 1),
+        ]
+        assert [o["kind"] for o in result.drift_report["outcomes"]] == [o[0] for o in found]
+        assert result.telemetry.drift_columns == ["x"]
+        assert result.telemetry.drift_missing_columns == ["w"]
+
+    def test_a_write_that_fails_later_keeps_the_drift_it_met(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from weevr.engine import executor
+        from weevr.engine.runner import failed_thread_node
+        from weevr.telemetry.collector import SpanCollector
+
+        route = Route(spark, tmp_path, "append")
+        route.run(DATED, (1, "a", DAY))
+
+        def fail(*args: Any, **kwargs: Any) -> int:
+            raise ExecutionError("the write failed")
+
+        monkeypatch.setattr(executor, "write_target", fail)
+        collector = SpanCollector("0" * 32)
+        frame = spark.createDataFrame([(2, "b", MORNING, "x")], f"{TIMED}, email string")
+        frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
+            str(tmp_path / "source")
+        )
+        with pytest.raises(ExecutionError):
+            execute_thread(spark, route.thread({"data_type": "set_null"}), collector=collector)
+        node = failed_thread_node(collector, None, [])
+        assert node is not None
+        assert [d.code for d in node.diagnostics] == ["E128", "E130"]
+
+
 class TestMissingTable:
     """``drift.tables`` decides whether a missing target is created."""
 

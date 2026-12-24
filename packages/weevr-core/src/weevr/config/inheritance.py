@@ -75,6 +75,9 @@ _DEFAULTS_BLOCK = "defaults"
 _SINKS_BLOCK = "sinks"
 """The ``telemetry.sinks`` registry, recorded under this name."""
 
+POLICIES_BLOCK = "policies"
+"""The ``target`` settings that cascade one by one, recorded as ``<block>.<setting>``."""
+
 _NESTED_BLOCKS: dict[str, tuple[str, ...]] = {_SINKS_BLOCK: ("telemetry", "sinks")}
 """Registries declared below the top level, by recorded name: their path in a scope's dict."""
 
@@ -108,8 +111,8 @@ def layer_declarations(
         at: Where the scope sits in ``file``; empty for a config in its own file.
 
     Returns:
-        The scope's declarations by block (each registry and ``defaults``,
-        every one present), then by name.
+        The scope's declarations by block (each registry, ``defaults`` and
+        ``policies``, every one present), then by name.
     """
     blocks = (*_REGISTRY_BLOCKS, _DEFAULTS_BLOCK, *_NESTED_BLOCKS)
     layered = {block: dict((outer or {}).get(block, {})) for block in blocks}
@@ -124,7 +127,34 @@ def layer_declarations(
             continue
         for name in declared:
             layered[block][name] = RegistryDeclaration(tier, file, json_pointer((*at, *path, name)))
+    layered[POLICIES_BLOCK] = {
+        **(outer or {}).get(POLICIES_BLOCK, {}),
+        **_policy_declarations(tier, file, data, at),
+    }
     return layered
+
+
+def _policy_declarations(
+    tier: ParamTier, file: str | None, data: Mapping[str, Any], at: tuple[str | int, ...]
+) -> dict[str, RegistryDeclaration]:
+    """The policy settings one scope makes: a thread's in ``target``, another's in its defaults."""
+    path = ("target",) if tier == "thread" else (_DEFAULTS_BLOCK, "target")
+    target: Any = data
+    for key in path:
+        target = target.get(key) if isinstance(target, Mapping) else None
+    if not isinstance(target, Mapping):
+        return {}
+    found = {
+        key: RegistryDeclaration(tier, file, json_pointer((*at, *path, key)))
+        for key in _TARGET_POLICY_KEYS
+        if key in target
+    }
+    for block in _TARGET_POLICY_BLOCKS:
+        settings = target.get(block)
+        for name in settings if isinstance(settings, Mapping) else ():
+            pointer = json_pointer((*at, *path, block, name))
+            found[f"{block}.{name}"] = RegistryDeclaration(tier, file, pointer)
+    return found
 
 
 def cascade(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:

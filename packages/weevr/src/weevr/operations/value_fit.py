@@ -54,6 +54,7 @@ class FittedRows:
         rejected: The rows set aside, one per value that doesn't fit; None
             when there are none, or the option doesn't set rows aside.
         rows_rejected: Rows left out of ``df``, each counted once.
+        rows_unfit: Rows with a value that didn't fit, whatever was done.
         diagnostics: ``E130``, ``E131`` or ``E132`` with the count, when any
             value didn't fit.
     """
@@ -62,6 +63,7 @@ class FittedRows:
     cached: DataFrame
     rejected: DataFrame | None = None
     rows_rejected: int = 0
+    rows_unfit: int = 0
     diagnostics: list[Diagnostic] = field(default_factory=list)
 
 
@@ -93,11 +95,11 @@ def null_unfit_values(df: DataFrame, columns: Sequence[Retype]) -> FittedRows:
     Returns:
         Every row of ``df``, with an ``E130`` naming each column's count.
     """
-    tagged, counts, _ = _tagged(df, columns)
+    tagged, counts, rows = _tagged(df, columns)
     fitted = tagged.withColumns(
         {c.name: F.when(F.col(_FITS.format(i)), c.cast()) for i, c in enumerate(columns)}
     ).select(*map(quote_identifier, df.columns))
-    result = FittedRows(fitted, tagged)
+    result = FittedRows(fitted, tagged, rows_unfit=rows)
     if any(counts.values()):
         listed = _counts(counts)
         result.diagnostics.append(
@@ -134,7 +136,7 @@ def reject_unfit_rows(
     flags = [F.col(_FITS.format(i)) for i in range(len(columns))]
     casts = {c.name: F.when(c.fits(), c.cast()) for c in columns}
     loaded = tagged.filter(reduce(operator.and_, flags)).withColumns(casts).select(*names)
-    result = FittedRows(loaded, tagged, rows_rejected=rows)
+    result = FittedRows(loaded, tagged, rows_rejected=rows, rows_unfit=rows)
     if not rows:
         return result
     if keep:

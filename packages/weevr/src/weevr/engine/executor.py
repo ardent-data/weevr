@@ -118,7 +118,7 @@ from weevr.telemetry.context import (
     set_attribution,
 )
 from weevr.telemetry.payloads import HookResult
-from weevr.telemetry.results import ExportResult, ValidationResult
+from weevr.telemetry.results import DriftOutcome, ExportResult, ValidationResult
 from weevr.telemetry.span import (
     ExecutionSpan,
     SpanLink,
@@ -568,6 +568,8 @@ def execute_thread(
                 run_timestamp=run_timestamp,
                 capture_samples=capture_samples,
                 cleanup=cleanup,
+                collector=collector,
+                span_id=thread_span_id,
             )
             # The route and its writer are decided together, so the span's route
             # attribute always names the branch taken.
@@ -758,8 +760,7 @@ def execute_thread(
                 drift_detected=drift_report.has_drift if drift_report else False,
                 drift_columns=drift_report.extra_columns if drift_report else None,
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
-                drift_mode=drift_report.drift_mode if drift_report else None,
-                drift_action_taken=drift_report.action_taken if drift_report else None,
+                drift=drift_report.outcomes if drift_report else None,
                 key_strategies=key_strategies,
                 hash_encoding=hash_encoding,
                 write_mode=write_mode,
@@ -915,6 +916,8 @@ class _WriteContext:
     cleanup: _ThreadCleanup
     # Diagnostics a write route raises without failing, for the thread's node.
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    collector: SpanCollector | None = None
+    span_id: str | None = None
     # Rows left out because a value didn't fit its column, and how many were kept aside.
     rows_rejected: int = 0
     rows_quarantined: int = 0
@@ -1766,6 +1769,7 @@ def _write_cdc(
     df, warp_findings, drift_report = _apply_warp_and_drift(
         df, ctx.resolved_warp, thread, engine_col_names, table=table
     )
+    _keep_for_failure(thread, ctx, drift_report.diagnostics)
 
     settle = None
     if table is not None and drift_report.type_mismatches:
@@ -2091,9 +2095,9 @@ def _drift_report_dict(drift_report: DriftReport | None) -> dict[str, Any] | Non
     return {
         "extra_columns": drift_report.extra_columns,
         "missing_columns": drift_report.missing_columns,
-        "action_taken": drift_report.action_taken,
-        "drift_mode": drift_report.drift_mode,
+        "type_mismatches": drift_report.type_mismatches,
         "baseline_source": drift_report.baseline_source,
+        "outcomes": [outcome.model_dump() for outcome in drift_report.outcomes],
     }
 
 
@@ -2328,6 +2332,17 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
     return managed
 
 
+def _keep_for_failure(thread: Thread, ctx: _WriteContext, found: list[Diagnostic]) -> None:
+    """Keep drift diagnostics for the thread's node in case the write then fails.
+
+    A failed thread's node is built from its collector; a successful one gets
+    them from the drift report.
+    """
+    if ctx.collector is not None:
+        for problem in _for_thread(thread, thread.qualified_key or thread.name, found):
+            ctx.collector.add_diagnostic(ctx.span_id, problem)
+
+
 def _settle_values(
     spark: SparkSession,
     thread: Thread,
@@ -2354,7 +2369,17 @@ def _settle_values(
             df, columns, keep=option == "quarantine", always_load=always_load
         )
     ctx.cleanup.drift_frame = fitted.cached
+    drift_report.outcomes.append(
+        DriftOutcome(
+            kind="data_type",
+            setting=option,
+            action=option,
+            columns=[column.name for column in columns],
+            rows=fitted.rows_unfit,
+        )
+    )
     drift_report.diagnostics += fitted.diagnostics
+    _keep_for_failure(thread, ctx, fitted.diagnostics)
     for problem in fitted.diagnostics:
         logger.warning("Thread '%s': %s", thread.name, problem.message)
     ctx.rows_rejected = fitted.rows_rejected
@@ -2484,6 +2509,7 @@ def _shape_for_target(
         audit_applied + managed_columns,
         table=table,
     )
+    _keep_for_failure(thread, ctx, drift_report.diagnostics)
     if table is not None and drift_report.type_mismatches:
         df = _settle_values(spark, thread, df, table, drift_report, ctx)
     keep = [c for c in df.columns if c not in mapped_cols]
@@ -2745,8 +2771,7 @@ def _build_telemetry(
     drift_detected: bool = False,
     drift_columns: list[str] | None = None,
     drift_missing_columns: list[str] | None = None,
-    drift_mode: str | None = None,
-    drift_action_taken: str | None = None,
+    drift: list[DriftOutcome] | None = None,
     key_strategies: dict[str, str] | None = None,
     hash_encoding: str | None = None,
     steps: list[StepRecord] | None = None,
@@ -2807,8 +2832,7 @@ def _build_telemetry(
         drift_detected=drift_detected,
         drift_columns=drift_columns or [],
         drift_missing_columns=drift_missing_columns or [],
-        drift_mode=drift_mode,
-        drift_action_taken=drift_action_taken,
+        drift=drift or [],
         key_strategies=key_strategies,
         hash_encoding=hash_encoding,
         steps=steps or [],

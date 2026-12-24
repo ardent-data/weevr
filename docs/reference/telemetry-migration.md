@@ -67,11 +67,11 @@ keeps its name and meaning on `X`.
 | `ThreadTelemetry` | `cdc_deletes` | `ThreadNode.cdc_deletes` |
 | `ThreadTelemetry` | `cdc_inserts` | `ThreadNode.cdc_inserts` |
 | `ThreadTelemetry` | `cdc_updates` | `ThreadNode.cdc_updates` |
-| `ThreadTelemetry` | `drift_action_taken` | `ThreadNode.drift_action_taken` |
+| `ThreadTelemetry` | `drift_action_taken` | `ThreadNode.drift[].action`, one entry per kind of drift |
 | `ThreadTelemetry` | `drift_columns` | `ThreadNode.drift_columns` |
 | `ThreadTelemetry` | `drift_detected` | `ThreadNode.drift_detected` |
 | `ThreadTelemetry` | `drift_missing_columns` | `ThreadNode.drift_missing_columns` |
-| `ThreadTelemetry` | `drift_mode` | `ThreadNode.drift_mode` |
+| `ThreadTelemetry` | `drift_mode` | `ThreadNode.drift[].setting`, one entry per kind of drift |
 | `ThreadTelemetry` | `export_results` | `ThreadNode.export_results` |
 | `ThreadTelemetry` | `load_mode` | `ThreadNode.load_mode` |
 | `ThreadTelemetry` | `resolved_params` | `ThreadNode.resolved_params` |
