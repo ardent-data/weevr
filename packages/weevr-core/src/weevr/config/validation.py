@@ -519,6 +519,70 @@ def incremental_diagnostics(thread: Thread, authored: dict[str, Any] | None = No
     return render_diagnostics(incremental_thread_diagnostics(thread, authored))
 
 
+#: ``write`` settings only a merge reads
+_MERGE_ONLY_WRITE_FIELDS = (
+    "match_keys",
+    "on_match",
+    "on_no_match_target",
+    "on_no_match_source",
+    "soft_delete_column",
+    "soft_delete_value",
+    "soft_delete_active_value",
+)
+
+
+def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
+    """Check that merge-only ``write`` settings come with ``mode: merge`` (``C404``).
+
+    Another mode ignores them, and ``mode`` defaults to ``overwrite``: a thread
+    that lists match keys but not the mode would replace its target. Dimension
+    targets are exempt: they always merge (``C486`` rejects a ``mode`` there).
+
+    Args:
+        thread_config: The resolved, cascaded thread config dict.
+
+    Returns:
+        One diagnostic per misplaced setting, at ``/write/<setting>``; a setting
+        given its default value counts, a null one doesn't.
+    """
+    target = thread_config.get("target")
+    write = thread_config.get("write")
+    if not isinstance(write, dict) or (isinstance(target, dict) and target.get("dimension")):
+        return []
+    mode = write.get("mode")
+    if mode == "merge":
+        return []
+    if mode is None:
+        reason = "mode is not set, so it defaults to 'overwrite', which replaces the target"
+    else:
+        reason = f"mode is '{mode}'"
+    return [
+        diagnostic(
+            "C404",
+            f"write.{field} only applies to a merge, but {reason}; set mode: merge, or "
+            f"remove {field}",
+            resolved_path=f"/write/{field}",
+            expected=["mode: merge"],
+        )
+        for field in _MERGE_ONLY_WRITE_FIELDS
+        if write.get(field) is not None
+    ]
+
+
+def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
+    """Run :func:`merge_setting_diagnostics` on a hydrated thread.
+
+    Args:
+        thread: The hydrated thread.
+
+    Returns:
+        The diagnostics for the ``write`` settings the thread was given.
+    """
+    if thread.write is None or thread.target.dimension is not None:
+        return []
+    return merge_setting_diagnostics({"write": thread.write.model_dump(exclude_unset=True)})
+
+
 # ---------------------------------------------------------------------------
 # Post-resolution cross-cutting validators for dimension mode
 # ---------------------------------------------------------------------------

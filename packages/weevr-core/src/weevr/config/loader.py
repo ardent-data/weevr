@@ -67,6 +67,7 @@ from weevr.config.validation import (
     execution_scope_diagnostics,
     in_thread,
     incremental_thread_diagnostics,
+    merge_setting_diagnostics,
     partition_diagnostics,
     render_diagnostics,
     telemetry_scope_diagnostics,
@@ -293,6 +294,8 @@ def resolve_config(
         config_type, data, children, str(location), project_declarations
     )
     data, tiers = _apply_cascade(config_type, data, children, project_tier, str(location))
+    if config_type in COMPONENT_TYPES:
+        check_merge_settings(config_type, data, children, tiers, location)
 
     if config_type == "thread":
         reject_foreach_in_with(data)
@@ -1037,9 +1040,7 @@ def check_dimension_overrides(
         ConfigError: Naming the field and the thread's own file (the enclosing
             file for an inline thread).
     """
-    for thread, thread_file, at in _pre_cascade_threads(
-        config_type, resolved, children, str(location)
-    ):
+    for thread, thread_file, at in _thread_dicts(config_type, resolved, children, str(location)):
         errors = [d for d in dimension_override_diagnostics(thread) if d.is_error]
         if errors:
             located = fill_lines(
@@ -1059,6 +1060,42 @@ def check_dimension_overrides(
                 file_path=thread_file,
                 diagnostics=located,
             )
+
+
+def check_merge_settings(
+    config_type: str,
+    resolved: dict[str, Any],
+    children: list[ResolvedChild],
+    tiers: tuple[CascadeTier, ...],
+    location: ConfigSource,
+) -> None:
+    """Reject merge-only ``write`` settings on threads that don't merge, after the cascade.
+
+    Args:
+        config_type: The loaded config's kind.
+        resolved: Its cascaded dict.
+        children: Its cascaded children.
+        tiers: The tiers a standalone thread was cascaded under.
+        location: The loaded config.
+
+    Raises:
+        ConfigError: Naming each setting and the file it is written in: the
+            thread's, or that of the ``defaults:`` block it was inherited from.
+    """
+    if config_type == "loom":
+        thread_tiers = [thread.tiers for weave in children for thread in weave.children]
+    elif config_type == "weave":
+        thread_tiers = [thread.tiers for thread in children]
+    else:
+        thread_tiers = [tiers]
+    threads = _thread_dicts(config_type, resolved, children, str(location))
+    for (thread, thread_file, at), inherited in zip(threads, thread_tiers, strict=True):
+        found = [
+            replace(d, file=thread_file, node=thread.get("name") or None)
+            for d in merge_setting_diagnostics(thread)
+        ]
+        placed = place_all(found, thread_file, thread, at)
+        raise_or_record(attribute_to_defaults(placed, inherited, thread), file=thread_file)
 
 
 def collect_execution_warnings(
@@ -1087,7 +1124,7 @@ def collect_execution_warnings(
         weave_label = f"weave '{resolved.get('name') or '(unnamed)'}'"
         defaults_by_scope.append((weave_label, resolved.get("defaults")))
 
-    threads = [thread for thread, _, _ in _pre_cascade_threads(config_type, resolved, children, "")]
+    threads = [thread for thread, _, _ in _thread_dicts(config_type, resolved, children, "")]
     weaves = [weave.data for weave in children] if config_type == "loom" else []
     nested = threads if config_type != "thread" else []
     return [
@@ -1096,7 +1133,7 @@ def collect_execution_warnings(
     ]
 
 
-def _pre_cascade_threads(
+def _thread_dicts(
     config_type: str,
     resolved: dict[str, Any],
     children: list[ResolvedChild],

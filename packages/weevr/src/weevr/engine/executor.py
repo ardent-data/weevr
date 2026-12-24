@@ -358,6 +358,7 @@ def execute_thread(
     # incremental slice could otherwise overwrite the whole target.
     if load_mode != "full":
         _reject_invalid_incremental(thread)
+    _reject_unused_merge_settings(thread)
 
     # Action spans go under the thread span; without a collector there is none.
     thread_span_id = span_builder.span_id if span_builder is not None else None
@@ -2662,6 +2663,24 @@ def _build_telemetry(
     if collector is not None and collector.dispatch is not None:
         collector.dispatch.node_completed(node)
     return node
+
+
+def _reject_unused_merge_settings(thread: Thread) -> None:
+    """Raise for merge-only write settings on a thread that doesn't merge.
+
+    The load rejects them; this covers a thread built in code, whose write
+    would otherwise ignore them and could replace the target.
+
+    Raises:
+        ExecutionError: Naming the thread and every such setting.
+    """
+    from weevr.config.validation import merge_setting_thread_diagnostics
+
+    errors = merge_setting_thread_diagnostics(thread)
+    if errors:
+        raise ExecutionError(
+            "; ".join(d.message for d in errors), thread_name=thread.name, diagnostics=errors
+        )
 
 
 def _reject_invalid_incremental(thread: Thread) -> None:
