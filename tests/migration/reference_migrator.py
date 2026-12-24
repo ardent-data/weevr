@@ -485,7 +485,8 @@ def _drift_plan(tree: dict[str, Any], above: Sequence[Tier], found: _Found) -> D
             # Only on_drift here: it matters when a document above says strict.
             for tier in above:
                 if tier.schema_drift is not None and tier.schema_drift not in _DRIFT_COLUMNS:
-                    return split("on_drift", tier, tier.schema_drift)
+                    split("on_drift", tier, tier.schema_drift)
+                    return
             plan[path] = None
         elif mode in _DRIFT_COLUMNS:
             plan[path] = _DRIFT_COLUMNS[mode] if "schema_drift" in target else None
@@ -494,7 +495,8 @@ def _drift_plan(tree: dict[str, Any], above: Sequence[Tier], found: _Found) -> D
         elif does is None:
             for tier in above:
                 if tier.on_drift is not None:
-                    return split("schema_drift", tier, tier.on_drift)
+                    split("schema_drift", tier, tier.on_drift)
+                    return
             plan[path] = _STRICT_COLUMNS["warn"]
         elif does in _STRICT_COLUMNS:
             plan[path] = _STRICT_COLUMNS[does]
