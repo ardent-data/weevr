@@ -21,14 +21,14 @@ writes nor checks it.
 ## Settings
 
 | Setting | Delta table property | What it does |
-|---------|----------------------|--------------| | `cluster_by` | none (liquid
-clustering) | Columns to cluster the table by, in order | | `deletion_vectors` |
-`delta.enableDeletionVectors` | Marks deleted rows instead of rewriting their files | |
-`optimize_write` | `delta.autoOptimize.optimizeWrite` | Writes fewer, larger files | |
-`auto_compact` | `delta.autoOptimize.autoCompact` | Compacts small files after a write | |
-`v_order` | `delta.parquet.vorder.enabled` | Writes files in V-Order | | `properties` |
-the names you give | Any other table property | | `reconcile` | none | Alters an existing
-table to match; `false` unless set |
+|---------|----------------------|--------------|
+| `cluster_by` | none (liquid clustering) | Columns to cluster the table by, in order |
+| `deletion_vectors` | `delta.enableDeletionVectors` | Marks deleted rows instead of rewriting their files |
+| `optimize_write` | `delta.autoOptimize.optimizeWrite` | Writes fewer, larger files |
+| `auto_compact` | `delta.autoOptimize.autoCompact` | Compacts small files after a write |
+| `v_order` | `delta.parquet.vorder.enabled` | Writes files in V-Order |
+| `properties` | the names you give | Any other table property |
+| `reconcile` | none | Alters an existing table to match; `false` unless set |
 
 - **One spelling per setting.** A property that has its own setting isn't allowed in
   `properties` ([`C404`](../reference/diagnostics.md#c404)): use `deletion_vectors`, not
@@ -60,9 +60,9 @@ defaults:
 ```
 
 A thread that adds `cluster_by` keeps `deletion_vectors: false`. A null counts as not
-set, so it doesn't hide an inherited value, and neither does an empty `storage:`. `cluster_by` names one table's columns, so it
-can't be set in `defaults`. A plan shows the settings in force and the file each one came
-from.
+set, so it doesn't hide an inherited value, and neither does an empty `storage:`.
+`cluster_by` names one table's columns, so it can't be set in `defaults`. A plan shows the
+settings in force and the file each one came from.
 
 ## New tables
 
