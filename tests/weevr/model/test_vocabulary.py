@@ -17,6 +17,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from weevr.diagnostics.pydantic import from_validation_error
 from weevr.model.column_set import ColumnSet, ReservedWordConfig
+from weevr.model.drift import DriftConfig
 from weevr.model.loom import Loom
 from weevr.model.naming import NamingConfig
 from weevr.model.pipeline import (
@@ -131,9 +132,7 @@ FEATURE_WORDS = frozenset(
 
 SEVERITIES = frozenset({"info", "warn", "error"})
 
-EXCEPTIONS = {
-    ("Target", "on_drift"): "replaced with the rest of the drift settings",
-}
+EXCEPTIONS: dict[tuple[str, str], str] = {}
 """``on_*`` fields outside the vocabulary, each with why it is still allowed."""
 
 
@@ -181,9 +180,19 @@ def _config_models() -> list[type[BaseModel]]:
     return sorted(seen.values(), key=lambda model: model.__name__)
 
 
+DRIFT_WORDS = {
+    "tables": frozenset({"create", "abort"}),
+    "columns": frozenset({"discard", "add", "abort"}),
+    "data_type": frozenset({"abort", "set_null", "quarantine", "discard_row"}),
+}
+"""The options of each ``drift:`` setting, which names a kind of drift, not an event."""
+
+
 def _problem(model: type[BaseModel], name: str, annotation: Any) -> str | None:
     """How a field breaks the vocabulary, or ``None``."""
     options = _options(annotation)
+    if model is DriftConfig:
+        return None if set(options or ()) == DRIFT_WORDS.get(name) else f"drift options {options}"
     if name == "severity":
         return None if options and set(options) <= SEVERITIES else f"severities {options}"
     if not name.startswith("on_"):
@@ -196,7 +205,7 @@ def _problem(model: type[BaseModel], name: str, annotation: Any) -> str | None:
 
 def test_the_walk_reaches_nested_models() -> None:
     names = {model.__name__ for model in _config_models()}
-    assert {"ResolveBatchItem", "ExpressionGate", "ReservedWordConfig", "WriteConfig"} <= names
+    assert {"ResolveBatchItem", "ExpressionGate", "WriteConfig", "DriftConfig"} <= names
 
 
 def test_every_option_is_in_the_vocabulary() -> None:

@@ -258,6 +258,10 @@ def build_system_member_rows(
         if dimension_config.label_column is not None:
             row[dimension_config.label_column] = member.label
 
+        # A sentinel row was never updated, so it has no previous values.
+        outputs = {c.lower() for c in dimension_config.previous_columns or {}}
+        row.update({c: None for c in schema_by_name if c.lower() in outputs})
+
         # Set SCD columns for system member rows
         if dimension_config.track_history:
             scd = dimension_config.columns

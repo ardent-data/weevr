@@ -24,16 +24,12 @@ def _make_thread(
     warp_mode: str | None = None,
     warp_init: bool = False,
     on_warp_violation: str = "warn",
-    schema_drift: str = "lenient",
-    on_drift: str = "warn",
     **extra_target: Any,
 ) -> Thread:
     """Create a minimal Thread with warp/drift settings."""
     target: dict[str, Any] = {
         "alias": target_alias,
         "on_warp_violation": on_warp_violation,
-        "schema_drift": schema_drift,
-        "on_drift": on_drift,
     }
     if warp is not None:
         target["warp"] = warp
@@ -110,10 +106,10 @@ class TestOnWarpViolation:
 
 
 class TestDefaultBehavior:
-    """Default settings (no warp, lenient drift) should not change existing behavior."""
+    """Default settings (no warp, default drift) create the table as the output is."""
 
-    def test_no_warp_lenient_default(self, spark: SparkSession, tmp_delta_path):
-        """Thread without warp and lenient drift: existing behavior unchanged."""
+    def test_no_warp_default_drift(self, spark: SparkSession, tmp_delta_path):
+        """Thread without warp and with default drift settings."""
         path = tmp_delta_path("default_behavior")
         spark.createDataFrame([(1, "Alice")], ["id", "name"]).write.format("delta").save(
             path + "_src"
@@ -167,13 +163,14 @@ class TestWarpEnforcementIntegration:
 class TestDriftDetectionIntegration:
     """Test drift detection through the executor pipeline."""
 
-    def test_lenient_passes_extra_columns(self, spark: SparkSession, tmp_delta_path):
-        """Lenient drift: extra columns pass through to target."""
-        path = tmp_delta_path("lenient_drift")
+    def test_a_first_load_without_a_warp_keeps_every_column(
+        self, spark: SparkSession, tmp_delta_path
+    ):
+        """Nothing to compare with: every column is loaded."""
+        path = tmp_delta_path("first_load_drift")
         thread = _make_thread(
             target_alias=path,
             warp=False,
-            schema_drift="lenient",
         )
         source_df = spark.createDataFrame([(1, "Alice", "extra")], ["id", "name", "new_col"])
         with patch("weevr.engine.executor.read_source") as mock_read:
@@ -183,8 +180,8 @@ class TestDriftDetectionIntegration:
         output_df = spark.read.format("delta").load(path)
         assert "new_col" in output_df.columns
 
-    def test_strict_error_with_warp_raises(self, spark: SparkSession, tmp_delta_path):
-        """Strict drift with warp baseline and on_drift=error raises SchemaDriftError."""
+    def test_abort_with_warp_raises(self, spark: SparkSession, tmp_delta_path):
+        """columns: abort stops on a column the warp doesn't list."""
         from pathlib import Path as PyPath
 
         path = tmp_delta_path("strict_drift_warp_error")
@@ -196,8 +193,7 @@ class TestDriftDetectionIntegration:
                 "target": {
                     "path": path,
                     "warp": "test_warp",
-                    "schema_drift": "strict",
-                    "on_drift": "error",
+                    "drift": {"columns": "abort"},
                 },
             }
         )
@@ -227,8 +223,8 @@ class TestDriftDetectionIntegration:
             assert exc_info.value.drift_report is not None
             assert "new_col" in exc_info.value.drift_report.extra_columns
 
-    def test_strict_warn_drops_extra_columns(self, spark: SparkSession, tmp_delta_path):
-        """Strict drift with on_drift=warn drops extra columns and reports."""
+    def test_discard_drops_extra_columns(self, spark: SparkSession, tmp_delta_path):
+        """columns: discard leaves out a column the warp doesn't list on a first load."""
         from pathlib import Path as PyPath
 
         path = tmp_delta_path("strict_drift_warn")
@@ -240,8 +236,7 @@ class TestDriftDetectionIntegration:
                 "target": {
                     "path": path,
                     "warp": "test_warp",
-                    "schema_drift": "strict",
-                    "on_drift": "warn",
+                    "drift": {"columns": "discard"},
                 },
             }
         )

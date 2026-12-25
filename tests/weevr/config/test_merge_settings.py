@@ -26,6 +26,7 @@ SETTINGS: dict[str, Any] = {
     "soft_delete_value": True,
     "soft_delete_active_value": False,
 }
+MERGE = {"mode": "merge", "match_keys": ["id"]}
 DIMENSION = {"business_key": ["id"], "surrogate_key": {"name": "sk", "columns": ["id"]}}
 
 
@@ -147,3 +148,50 @@ def test_a_thread_built_in_code_fails_before_any_read() -> None:
     assert exc_info.value.thread_name == "fact"
     assert [d.code for d in exc_info.value.diagnostics] == ["C404"]
     spark.read.format.assert_not_called()
+
+
+@pytest.mark.parametrize("rejecting", ["quarantine", "discard_row"])
+@pytest.mark.parametrize("deleting", ["hard_delete", "soft_delete"])
+@pytest.mark.parametrize("dimension", [False, True], ids=["merge", "dimension"])
+def test_rejecting_rows_cannot_be_combined_with_deleting_unmatched_ones(
+    tmp_path: Path, rejecting: str, deleting: str, dimension: bool
+) -> None:
+    write_project(tmp_path, defaults={"target": {"drift": {"data_type": rejecting}}})
+    write = {"on_no_match_source": deleting, "soft_delete_column": "gone"}
+    body = thread_body("out.a", write=write if dimension else {**write, **MERGE})
+    if dimension:
+        body["target"]["dimension"] = DIMENSION
+    thread = write_named(tmp_path, "a.thread", body)
+    found = with_code(load_failure(thread).diagnostics, "C402")
+    assert {(d.file, d.pointer) for d in found} == {
+        (str(tmp_path / "weevr.yaml"), "/defaults/target/drift/data_type"),
+        (str(thread), "/write/on_no_match_source"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("data_type", "on_no_match_source"),
+    [("abort", "hard_delete"), ("set_null", "hard_delete"), ("quarantine", "ignore")],
+)
+def test_the_other_combinations_load(
+    tmp_path: Path, data_type: str, on_no_match_source: str
+) -> None:
+    write_project(tmp_path)
+    body = thread_body("out.a", write={**MERGE, "on_no_match_source": on_no_match_source})
+    body["target"]["drift"] = {"data_type": data_type}
+    assert isinstance(load_config(write_named(tmp_path, "a.thread", body)), Thread)
+
+
+def test_a_thread_built_in_code_cannot_combine_them_either() -> None:
+    thread = Thread.model_validate(
+        {
+            "name": "fact",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": "raw.orders"}},
+            "target": {"alias": "gold.fact", "drift": {"data_type": "discard_row"}},
+            "write": {**MERGE, "on_no_match_source": "hard_delete"},
+        }
+    )
+    with pytest.raises(ExecutionError) as exc_info:
+        execute_thread(MagicMock(spec=SparkSession), thread)
+    assert {d.code for d in exc_info.value.diagnostics} == {"C402"}

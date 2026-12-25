@@ -73,8 +73,8 @@ class TestAutoWarpOnReadOnlySources:
         binding = _thread(LocalSource(root)).warp_binding
         assert binding is not None and binding.writable is True
 
-    def test_adaptive_without_auto_warp_loads_from_memory(self, tmp_path: Path) -> None:
-        root = _tree(tmp_path, {"alias": "gold.dim_customer", "schema_drift": "adaptive"})
+    def test_adding_columns_without_auto_warp_loads_from_memory(self, tmp_path: Path) -> None:
+        root = _tree(tmp_path, {"alias": "gold.dim_customer", "drift": {"columns": "add"}})
         src = InMemorySource(parts_from_tree(root))
         weave = load_config(src.join("main.weave"), project_root=src)
         assert isinstance(weave, Weave)

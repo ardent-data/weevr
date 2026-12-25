@@ -75,6 +75,9 @@ _DEFAULTS_BLOCK = "defaults"
 _SINKS_BLOCK = "sinks"
 """The ``telemetry.sinks`` registry, recorded under this name."""
 
+POLICIES_BLOCK = "policies"
+"""The ``target`` settings that cascade one by one, recorded as ``<block>.<setting>``."""
+
 _NESTED_BLOCKS: dict[str, tuple[str, ...]] = {_SINKS_BLOCK: ("telemetry", "sinks")}
 """Registries declared below the top level, by recorded name: their path in a scope's dict."""
 
@@ -108,8 +111,8 @@ def layer_declarations(
         at: Where the scope sits in ``file``; empty for a config in its own file.
 
     Returns:
-        The scope's declarations by block (each registry and ``defaults``,
-        every one present), then by name.
+        The scope's declarations by block (each registry, ``defaults`` and
+        ``policies``, every one present), then by name.
     """
     blocks = (*_REGISTRY_BLOCKS, _DEFAULTS_BLOCK, *_NESTED_BLOCKS)
     layered = {block: dict((outer or {}).get(block, {})) for block in blocks}
@@ -124,7 +127,34 @@ def layer_declarations(
             continue
         for name in declared:
             layered[block][name] = RegistryDeclaration(tier, file, json_pointer((*at, *path, name)))
+    layered[POLICIES_BLOCK] = {
+        **(outer or {}).get(POLICIES_BLOCK, {}),
+        **_policy_declarations(tier, file, data, at),
+    }
     return layered
+
+
+def _policy_declarations(
+    tier: ParamTier, file: str | None, data: Mapping[str, Any], at: tuple[str | int, ...]
+) -> dict[str, RegistryDeclaration]:
+    """The policy settings one scope makes: a thread's in ``target``, another's in its defaults."""
+    path = ("target",) if tier == "thread" else (_DEFAULTS_BLOCK, "target")
+    target: Any = data
+    for key in path:
+        target = target.get(key) if isinstance(target, Mapping) else None
+    if not isinstance(target, Mapping):
+        return {}
+    found = {
+        key: RegistryDeclaration(tier, file, json_pointer((*at, *path, key)))
+        for key in _TARGET_POLICY_KEYS
+        if key in target
+    }
+    for block in _TARGET_POLICY_BLOCKS:
+        settings = target.get(block)
+        for name in settings if isinstance(settings, Mapping) else ():
+            pointer = json_pointer((*at, *path, block, name))
+            found[f"{block}.{name}"] = RegistryDeclaration(tier, file, pointer)
+    return found
 
 
 def cascade(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:
@@ -266,6 +296,10 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
         columns = target.get("audit_columns")
         if columns is not None and not isinstance(columns, dict):
             fail("target.audit_columns", "a mapping", columns, ("target", "audit_columns"))
+        for key in _TARGET_POLICY_BLOCKS:
+            block = target.get(key)
+            if key in target and not isinstance(block, dict):
+                fail(f"target.{key}", "a mapping", block, ("target", key))
     if "exports" in defaults:
         exports = defaults["exports"]
         if not isinstance(exports, list):
@@ -393,7 +427,11 @@ def _cascade_audit(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) 
     target.pop("audit_columns_exclude", None)
 
 
-_TARGET_POLICY_KEYS = ("schema_drift", "on_drift", "on_warp_violation")
+_TARGET_POLICY_KEYS = ("on_warp_violation",)
+"""``target`` settings that cascade whole."""
+
+_TARGET_POLICY_BLOCKS = ("drift",)
+"""``target`` blocks that cascade setting by setting."""
 
 
 def _cascade_target_policies(
@@ -401,9 +439,9 @@ def _cascade_target_policies(
 ) -> None:
     """Cascade target-boundary policies from each tier's ``defaults.target`` into the thread.
 
-    Handles schema_drift, on_drift, and on_warp_violation keys, key by key:
-    the nearest tier setting a key wins, and the thread's own target beats
-    every tier.
+    Handles ``on_warp_violation`` and each setting of the ``drift`` block: the
+    nearest tier that sets one wins, and the thread's own target beats every
+    tier.
 
     Args:
         defaults: The enclosing tiers' ``defaults:`` blocks, outermost first.
@@ -417,6 +455,13 @@ def _cascade_target_policies(
         for key in _TARGET_POLICY_KEYS:
             if key in target:
                 effective[key] = target[key]
+        for key in _TARGET_POLICY_BLOCKS:
+            if key in target:
+                block, outer = target[key], effective.get(key)
+                # A thread's block of another type is left for the model to reject.
+                if isinstance(block, dict) and isinstance(outer, dict):
+                    block = {**outer, **block}
+                effective[key] = block
 
     if not effective:
         return

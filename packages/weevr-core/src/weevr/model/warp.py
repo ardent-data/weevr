@@ -7,8 +7,10 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
+from weevr.diagnostics import Diagnostic
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
+from weevr.model.drift import DriftOutcome
 
 
 class WarpColumn(FrozenBase):
@@ -39,7 +41,7 @@ class WarpColumn(FrozenBase):
     discovered: bool = Field(
         default=False,
         description=(
-            "Marker for columns added by adaptive drift detection. "
+            "Marker for columns added by 'drift.columns: add'. "
             "Remove this flag to signal intentional curation."
         ),
     )
@@ -151,18 +153,6 @@ class EffectiveWarp:
         return declared_names + warp_only_names + self.engine
 
 
-@dataclass
-class DriftFinding:
-    """A single drift finding for a column."""
-
-    column: str
-    action: str
-
-    def __repr__(self) -> str:
-        """Return string representation."""
-        return f"DriftFinding(column={self.column!r}, action={self.action!r})"
-
-
 @dataclass(frozen=True)
 class WarpBinding:
     """The warp a config load resolved for a thread, and where it came from.
@@ -189,18 +179,25 @@ class WarpBinding:
 
 @dataclass
 class DriftReport:
-    """Result of schema drift detection for a single thread execution.
+    """What drift detection found for one thread, and what was done about it.
 
-    Captures which extra and missing columns were found and what action
-    was taken for each.
+    Attributes:
+        extra_columns: Output columns that count as new.
+        missing_columns: Table columns the output lacks.
+        type_mismatches: Columns (nested fields by path) whose type the
+            table's can't hold.
+        baseline_source: What new columns were compared with: ``table``, or
+            ``warp`` when there was no table yet.
+        outcomes: One entry per kind of drift found and what it led to.
+        diagnostics: The coded problems, in the order they were found.
     """
 
     extra_columns: list[str] = field(default_factory=list)
     missing_columns: list[str] = field(default_factory=list)
-    action_taken: str = ""
-    drift_mode: str = ""
+    type_mismatches: list[str] = field(default_factory=list)
     baseline_source: str = ""
-    findings: list[DriftFinding] = field(default_factory=list)
+    outcomes: list[DriftOutcome] = field(default_factory=list)
+    diagnostics: list[Diagnostic] = field(default_factory=list)
 
     @classmethod
     def empty(cls) -> DriftReport:
@@ -210,4 +207,4 @@ class DriftReport:
     @property
     def has_drift(self) -> bool:
         """Return whether any drift was detected."""
-        return bool(self.extra_columns or self.missing_columns)
+        return bool(self.extra_columns or self.missing_columns or self.type_mismatches)

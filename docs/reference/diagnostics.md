@@ -645,14 +645,57 @@ A post-write advisory check could not run; the exception class is in `expected`.
 
 `key-input-column-missing` · error · stable
 
-A column a key needs (a business key, or a generated key's input or existing column) is absent at
-the key step; the missing columns are in `expected`.
+A column a key needs (a business key, or a generated key's input or existing column), or that a
+change-detection group names, is absent from the output; or `previous_columns` tracks a column that
+neither the output nor the table has. The missing columns are in `expected`.
 
 ### E126
 
 `unmapped-values` · warning · stable
 
 A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.
+
+### E127
+
+`drift-aborted` · error · stable
+
+The output doesn't match the target table and `target.drift` says to stop; nothing was written.
+
+### E128
+
+`drift-columns-discarded` · warning · stable
+
+Output columns the target table doesn't have were left out of the load.
+
+### E129
+
+`drift-columns-missing` · warning · stable
+
+Target columns the output lacks were written as null.
+
+### E130
+
+`drift-values-nulled` · warning · stable
+
+Values that don't fit their target column's type were written as null.
+
+### E131
+
+`drift-rows-quarantined` · warning · stable
+
+Rows with values that don't fit their target column's type were quarantined.
+
+### E132
+
+`drift-rows-discarded` · warning · stable
+
+Rows with values that don't fit their target column's type were left out of the load.
+
+### E133
+
+`drift-table-changed` · info · stable
+
+The target table's columns were changed to match the output.
 
 ## P1xx — Variables and parameters
 

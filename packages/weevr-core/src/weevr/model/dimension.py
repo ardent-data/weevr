@@ -295,12 +295,18 @@ class DimensionConfig(FrozenBase):
 
     def computes_hashes(self) -> bool:
         """Whether the dimension computes any hash, so ``hash_encoding`` applies to it."""
-        groups = self.change_detection or {}
-        hashing_group = any(
-            not (g.on_change == "static" and g.name is None and g.algorithm is None)
-            for g in groups.values()
-        )
-        return hashing_group or hashes_any(self.key_strategies())
+        return bool(self.change_hash_columns()) or hashes_any(self.key_strategies())
+
+    def change_hash_columns(self) -> list[str]:
+        """The hash column of each change-detection group that has one.
+
+        A static group with no name and no algorithm computes no hash.
+        """
+        return [
+            group.name if group.name is not None else key
+            for key, group in (self.change_detection or {}).items()
+            if not (group.on_change == "static" and group.name is None and group.algorithm is None)
+        ]
 
     @model_validator(mode="before")
     @classmethod

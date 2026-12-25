@@ -569,18 +569,60 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
     ]
 
 
+def rejected_row_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
+    """Check that rows aren't rejected on a merge that deletes unmatched rows (``C402``).
+
+    ``drift.data_type: quarantine`` and ``discard_row`` take a row out of the
+    batch, and ``on_no_match_source`` would then delete or flag the good row
+    the target holds for its key.
+
+    Args:
+        thread_config: The resolved, cascaded thread config dict.
+
+    Returns:
+        Two diagnostics when they are combined, one at each setting.
+    """
+    target, write = thread_config.get("target"), thread_config.get("write")
+    drift = target.get("drift") if isinstance(target, dict) else None
+    if not isinstance(drift, dict) or not isinstance(write, dict):
+        return []
+    rejecting, deleting = drift.get("data_type"), write.get("on_no_match_source")
+    if rejecting not in ("quarantine", "discard_row") or deleting not in (
+        "hard_delete",
+        "soft_delete",
+    ):
+        return []
+    message = (
+        f"target.drift.data_type: {rejecting} can't be combined with "
+        f"write.on_no_match_source: {deleting}: a rejected row would count as gone from the "
+        f"source, and its stored row would be deleted. Use data_type abort or set_null, or "
+        f"on_no_match_source: ignore"
+    )
+    return [
+        diagnostic("C402", message, resolved_path=path)
+        for path in ("/target/drift/data_type", "/write/on_no_match_source")
+    ]
+
+
 def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
-    """Run :func:`merge_setting_diagnostics` on a hydrated thread.
+    """Run :func:`merge_setting_diagnostics` and :func:`rejected_row_diagnostics` on a thread.
 
     Args:
         thread: The hydrated thread.
 
     Returns:
-        The diagnostics for the ``write`` settings the thread was given.
+        The diagnostics for the settings the thread was given.
     """
-    if thread.write is None or thread.target.dimension is not None:
+    if thread.write is None:
         return []
-    return merge_setting_diagnostics({"write": thread.write.model_dump(exclude_unset=True)})
+    config = {
+        "write": thread.write.model_dump(exclude_unset=True),
+        "target": {
+            "drift": thread.target.drift.model_dump(),
+            "dimension": thread.target.dimension,
+        },
+    }
+    return merge_setting_diagnostics(config) + rejected_row_diagnostics(config)
 
 
 # ---------------------------------------------------------------------------

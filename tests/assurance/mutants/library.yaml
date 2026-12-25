@@ -85,9 +85,9 @@ mutants:
     guarantee: scd2.null-change-is-a-change
     risk_class: data-integrity
     provenance: concern-directed
-  - id: adaptive-drift-append-overwrites
-    patch: patches/adaptive-drift-append-overwrites.patch
-    guarantee: drift.adaptive-adds-columns-keeps-rows
+  - id: added-column-append-overwrites
+    patch: patches/added-column-append-overwrites.patch
+    guarantee: drift.add-columns-keeps-rows
     risk_class: data-integrity
     provenance: concern-directed
   - id: merge-on-match-ignore-updates

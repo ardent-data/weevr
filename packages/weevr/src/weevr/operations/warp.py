@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pyspark.sql import DataFrame
+from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
@@ -56,9 +56,10 @@ def enforce_warp(
     if mode == "ignore":
         return []
 
-    engine_set = set(engine_columns or [])
-    warp_only_set = set(warp_only_columns or [])
-    df_fields = {field.name: field for field in df.schema.fields}
+    # Names that differ only in case are one column, as they are to Spark and Delta.
+    engine_set = {name.lower() for name in engine_columns or []}
+    warp_only_set = {name.lower() for name in warp_only_columns or []}
+    df_fields = {field.name.lower(): field for field in df.schema.fields}
 
     # Findings are buffered per column so the batched nullable probe can
     # slot its results back in declaration order, interleaved with the
@@ -68,17 +69,17 @@ def enforce_warp(
 
     for col in warp.columns:
         # Skip engine-managed columns
-        if col.name in engine_set:
+        if col.name.lower() in engine_set:
             continue
 
         # Skip warp-only columns (will be appended after enforcement)
-        if col.name in warp_only_set:
+        if col.name.lower() in warp_only_set:
             continue
 
         slot: list[dict[str, str]] = []
         column_slots.append(slot)
 
-        if col.name not in df_fields:
+        if col.name.lower() not in df_fields:
             slot.append(
                 {
                     "type": "missing_column",
@@ -89,7 +90,7 @@ def enforce_warp(
             )
             continue
 
-        df_field = df_fields[col.name]
+        df_field = df_fields[col.name.lower()]
 
         # Type comparison: normalize Spark type strings
         expected_type = col.type.lower()
@@ -159,6 +160,7 @@ def enforce_warp(
 def append_warp_only_columns(
     df: DataFrame,
     warp_only: list[WarpColumn],
+    table: T.StructType | None = None,
 ) -> DataFrame:
     """Append warp-declared columns absent from the DataFrame.
 
@@ -168,23 +170,24 @@ def append_warp_only_columns(
     Args:
         df: Input DataFrame.
         warp_only: WarpColumn instances to append.
+        table: The existing target table's schema. A null for a column it has
+            takes the table's type, which a null always fits.
 
     Returns:
         DataFrame with warp-only columns appended.
     """
-    if not warp_only:
-        return df
-
-    existing = {field.name for field in df.schema.fields}
+    existing = {field.name.lower() for field in df.schema.fields}
+    stored = {field.name.lower(): field.dataType for field in table or []}
+    added: dict[str, Column] = {}
     for col in warp_only:
-        if col.name in existing:
+        name = col.name.lower()
+        if name in existing:
             continue
         spark_type = _parse_spark_type(col.type)
-        if col.default is not None:
-            df = df.withColumn(col.name, F.lit(col.default).cast(spark_type))
-        else:
-            df = df.withColumn(col.name, F.lit(None).cast(spark_type))
-    return df
+        if col.default is None:
+            spark_type = stored.get(name, spark_type)
+        added[col.name] = F.lit(col.default).cast(spark_type)
+    return df.withColumns(added) if added else df
 
 
 # ---------------------------------------------------------------------------
@@ -269,12 +272,12 @@ def auto_generate_warp(
     drift_report: DriftReport | None,
     target_name: str,
     output_dir: str | Path,
-    adaptive: bool = False,
+    mark_new: bool = False,
 ) -> bool:
     """Write or update a .warp YAML file from pipeline output.
 
-    Generates a warp with auto_generated: true. When adaptive drift
-    is active and a warp already exists, new columns are marked with
+    Generates a warp with auto_generated: true. When new columns are added
+    to the target and a warp already exists, they are marked with
     discovered: true.
 
     Args:
@@ -283,7 +286,7 @@ def auto_generate_warp(
         drift_report: Drift report with extra column info.
         target_name: Target table name for the output file.
         output_dir: Directory to write the .warp file to.
-        adaptive: Whether adaptive mode is active.
+        mark_new: Whether to mark the columns the existing warp lacks.
 
     Returns:
         True if the file was written, False on failure.
@@ -291,11 +294,10 @@ def auto_generate_warp(
     try:
         columns = _columns_from_schema(df.schema)
 
-        # Mark drift-discovered columns if adaptive + existing warp
-        if adaptive and warp is not None and drift_report is not None:
-            existing_names = {col.name for col in warp.columns}
+        if mark_new and warp is not None and drift_report is not None:
+            existing_names = {col.name.lower() for col in warp.columns}
             for col_data in columns:
-                if col_data["name"] not in existing_names:
+                if col_data["name"].lower() not in existing_names:
                     col_data["discovered"] = True
 
         output_path = Path(output_dir) / f"{target_name}.warp"

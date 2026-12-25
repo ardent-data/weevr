@@ -8,6 +8,7 @@ from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
 from weevr.model.connection import table_means_default_connection
 from weevr.model.dimension import DimensionConfig
+from weevr.model.drift import DriftConfig
 from weevr.model.fact import FactConfig
 from weevr.model.naming import NamingConfig
 from weevr.model.seed import SeedConfig
@@ -78,7 +79,7 @@ class Target(FrozenBase):
         default="auto",
         description=(
             "Column mapping mode. 'auto' passes all source columns through to a new "
-            "table and keeps an existing table's columns (schema_drift: adaptive adds "
+            "table and keeps an existing table's columns (drift.columns: add adds "
             "new ones); 'explicit' requires all output columns to be declared in columns."
         ),
     )
@@ -158,19 +159,11 @@ class Target(FrozenBase):
             "thread; 'warn' reports the findings; 'ignore' skips the check."
         ),
     )
-    schema_drift: Literal["lenient", "strict", "adaptive"] = Field(
-        default="lenient",
+    drift: DriftConfig = Field(
+        default=DriftConfig(),
         description=(
-            "Schema drift handling mode. 'lenient' passes extra columns through; "
-            "'strict' applies on_drift action; 'adaptive' passes through and "
-            "extends auto-generated warps."
-        ),
-    )
-    on_drift: Literal["error", "warn", "ignore"] = Field(
-        default="warn",
-        description=(
-            "Severity action for strict drift mode. 'error' aborts the thread; "
-            "'warn' drops extra columns with a warning; 'ignore' drops silently."
+            "What happens when the output no longer matches the target table, set for each "
+            "kind of drift."
         ),
     )
 

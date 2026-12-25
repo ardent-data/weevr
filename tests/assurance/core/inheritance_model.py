@@ -16,7 +16,6 @@ import fnmatch
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-POLICIES = ("schema_drift", "on_drift", "on_warp_violation")
 AUDIT_CONTROLS = ("audit_template_inherit", "audit_columns_exclude")
 MERGED = ("naming", "target", "exports", "connections")
 
@@ -49,13 +48,16 @@ def inherit(
     if "naming" not in target and tier_naming:
         target["naming"] = tier_naming[-1]
 
-    # "target.schema_drift, target.on_drift, target.on_warp_violation: Per-key merge: the
-    # nearest tier that sets the key wins; the thread's own target beats every tier."
-    for key in POLICIES:
-        if key not in target:
-            values = [t[key] for t in tier_targets if key in t]
-            if values:
-                target[key] = values[-1]
+    # "target.on_warp_violation, and each target.drift setting: Per-setting merge: the
+    # nearest tier that sets it wins; the thread's own target beats every tier."
+    violations = [t["on_warp_violation"] for t in tier_targets if "on_warp_violation" in t]
+    if "on_warp_violation" not in target and violations:
+        target["on_warp_violation"] = violations[-1]
+    drift: Config = {}
+    for owner in (*tier_targets, own_target):
+        drift.update(owner.get("drift") or {})
+    if drift:
+        target["drift"] = drift
 
     # "target.audit_columns: Merge by column name, outermost tier first, then the thread's
     # own; a nearer tier wins a name clash. The thread's audit_template_inherit: false also

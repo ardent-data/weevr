@@ -102,6 +102,11 @@ def _platform_warning(code: str, name: str, summary: str, **kwargs: Any) -> Regi
     return RegistryEntry(code, name, Category.PLATFORM, Severity.WARNING, summary, **kwargs)
 
 
+def _platform_info(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
+    """A platform-category entry with info severity."""
+    return RegistryEntry(code, name, Category.PLATFORM, Severity.INFO, summary, **kwargs)
+
+
 def _data(code: str, name: str, summary: str, **kwargs: Any) -> RegistryEntry:
     """A data-category entry with error severity."""
     return RegistryEntry(code, name, Category.DATA, Severity.ERROR, summary, **kwargs)
@@ -710,13 +715,52 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform(
         "E125",
         "key-input-column-missing",
-        "A column a key needs (a business key, or a generated key's input or existing column) "
-        "is absent at the key step; the missing columns are in `expected`.",
+        "A column a key needs (a business key, or a generated key's input or existing column), "
+        "or that a change-detection group names, is absent from the output; or `previous_columns` "
+        "tracks a column that neither the output nor the table has. The missing columns are in "
+        "`expected`.",
     ),
     _platform_warning(
         "E126",
         "unmapped-values",
         "A map step with `on_unmapped: warn` met values its mapping doesn't list; they were kept.",
+    ),
+    # E127–E133 — drift between the output and the target table (`target.drift`)
+    _platform(
+        "E127",
+        "drift-aborted",
+        "The output doesn't match the target table and `target.drift` says to stop; nothing "
+        "was written.",
+    ),
+    _platform_warning(
+        "E128",
+        "drift-columns-discarded",
+        "Output columns the target table doesn't have were left out of the load.",
+    ),
+    _platform_warning(
+        "E129",
+        "drift-columns-missing",
+        "Target columns the output lacks were written as null.",
+    ),
+    _platform_warning(
+        "E130",
+        "drift-values-nulled",
+        "Values that don't fit their target column's type were written as null.",
+    ),
+    _platform_warning(
+        "E131",
+        "drift-rows-quarantined",
+        "Rows with values that don't fit their target column's type were quarantined.",
+    ),
+    _platform_warning(
+        "E132",
+        "drift-rows-discarded",
+        "Rows with values that don't fit their target column's type were left out of the load.",
+    ),
+    _platform_info(
+        "E133",
+        "drift-table-changed",
+        "The target table's columns were changed to match the output.",
     ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(

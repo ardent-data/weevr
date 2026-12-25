@@ -8,6 +8,8 @@ defaults:
     surrogate_key:
       name: order_sk
   target:
+    drift:
+      columns: add  # new source columns reach the facts
     on_warp_violation: ignore
     audit_columns:  # stamped on every fact
       _loaded_by: "'sales'"

@@ -10,6 +10,7 @@ and pointers only, never the values themselves.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Literal
 
 from weevr.diagnostics.positions import json_pointer
@@ -122,3 +123,10 @@ class RegistryDeclaration:
     tier: ParamTier
     file: str | None
     pointer: str
+
+    @property
+    def label(self) -> str:
+        """The tier and file name, for people: ``weave, dims.weave``."""
+        if self.file is None:
+            return self.tier
+        return f"{self.tier}, {PurePath(self.file).name}"

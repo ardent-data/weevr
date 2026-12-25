@@ -8,14 +8,18 @@ target configuration.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
 from pyspark import StorageLevel
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.types import ArrayType, DataType, MapType, StructType
 
 from weevr.delta import is_table_alias, read_delta, resolve_delta_table
+from weevr.diagnostics import diagnostic
+from weevr.errors.exceptions import ExecutionError
 from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.batch_keys import require_merge_keys
@@ -286,6 +290,7 @@ def execute_dimension_merge(
     stamp: CommitStamp | None = None,
     evolve: bool = False,
     keys_checked: bool = False,
+    missing_columns: Collection[str] = (),
 ) -> DimensionMergeResult:
     """Execute the staged dimension merge against a Delta target.
 
@@ -317,15 +322,20 @@ def execute_dimension_merge(
             not a MERGE); enables exact own-commit attribution. Merge
             commits are not stamped.
         evolve: Add new source columns to the table
-            (``schema_drift: adaptive``).
+            (``drift.columns: add``).
         keys_checked: The caller already ran the merge key checks on ``source_df``.
+        missing_columns: Columns the thread's output lacked, in whole or in
+            part: ``source_df`` has null or the warp's default there. A
+            versioned merge writes that value to rows that stay current and to
+            new versions, never to a closed version or the one this merge closes.
 
     Returns:
         DimensionMergeResult with row-level metrics.
 
     Raises:
         ExecutionError: When the batch has a null in a business key column or
-            holds a business key more than once; nothing is written.
+            holds a business key more than once, or lacks a column
+            ``previous_columns`` tracks; nothing is written.
     """
     config = builder.config
     result = DimensionMergeResult()
@@ -339,6 +349,9 @@ def execute_dimension_merge(
 
     if handle is None:
         handle = TargetHandle(spark, target_path)
+    # Before either merge reads the target or notes its version, so the
+    # merge's counts stay attributed to its own commit.
+    source_df = add_previous_columns(spark, source_df, config, target_path, handle)
     if not handle.exists():
         # First write — insert all rows directly; the count comes from the
         # write's own commit metrics (stamped, else version-guarded), not
@@ -361,13 +374,19 @@ def execute_dimension_merge(
         handle.mark_exists()
         return result
 
-    # Before either merge reads the target or notes its version, so the
-    # merge's counts stay attributed to its own commit.
+    # Ahead of the merge for the same reason.
     _ensure_soft_delete_column(spark, target_path, builder)
 
     if config.track_history and builder.has_version_groups():
         return _execute_versioned_merge(
-            spark, source_df, builder, target_path, run_timestamp, handle=handle, evolve=evolve
+            spark,
+            source_df,
+            builder,
+            target_path,
+            run_timestamp,
+            handle=handle,
+            evolve=evolve,
+            missing_columns=missing_columns,
         )
 
     return _execute_standard_merge(
@@ -408,14 +427,102 @@ def _ensure_soft_delete_column(
     flag = builder.soft_delete_column()
     if flag is None or flag in read_delta(spark, target_path).columns:
         return
+    _add_table_columns(spark, target_path, {flag: "BOOLEAN"})
+    active = builder.build_write_config().soft_delete_active_value
+    if active is not None:
+        resolve_delta_table(spark, target_path).update(set={flag: F.lit(active)})
+
+
+def _add_table_columns(spark: SparkSession, target_path: str, columns: dict[str, str]) -> None:
+    """Add columns to an existing target; ``columns`` maps names to SQL types."""
     if is_table_alias(target_path):
         table_ref = target_path
     else:
         table_ref = f"delta.{quote_identifier(target_path)}"
-    spark.sql(f"ALTER TABLE {table_ref} ADD COLUMNS ({quote_identifier(flag)} BOOLEAN)")
-    active = builder.build_write_config().soft_delete_active_value
-    if active is not None:
-        resolve_delta_table(spark, target_path).update(set={flag: F.lit(active)})
+    added = ", ".join(f"{quote_identifier(name)} {kind}" for name, kind in columns.items())
+    spark.sql(f"ALTER TABLE {table_ref} ADD COLUMNS ({added})")
+
+
+def add_previous_columns(
+    spark: SparkSession,
+    source_df: DataFrame,
+    config: DimensionConfig,
+    target_path: str,
+    handle: TargetHandle,
+) -> DataFrame:
+    """Give the batch, and an existing target, the ``previous_columns`` outputs.
+
+    A batch without an output gets it as null, in the tracked column's type:
+    an inserted row has no previous value. A value the batch does have is kept.
+    Outputs take the spelling ``previous_columns`` gives them.
+
+    Args:
+        spark: Active SparkSession.
+        source_df: The batch.
+        config: The dimension's configuration.
+        target_path: The target's path or alias.
+        handle: The target's handle.
+
+    Returns:
+        The batch with every output.
+
+    Raises:
+        ExecutionError: ``E125`` when the batch lacks a tracked column; the
+            target is unchanged.
+    """
+    previous = config.previous_columns
+    if not previous:
+        return source_df
+    sent = {field.name.lower(): field for field in source_df.schema.fields}
+    absent = sorted({c for c in previous.values() if c.lower() not in sent})
+    if absent:
+        message = (
+            f"Columns that previous_columns tracks not found: {absent}. The output lacks them, or "
+            "they are new to the table and drift.columns: discard left them out"
+        )
+        raise ExecutionError(message, diagnostics=[diagnostic("E125", message, expected=absent)])
+
+    types: dict[str, DataType] = {}
+    for output, tracked in previous.items():
+        existing = sent.get(output.lower())
+        types[output] = (existing or sent[tracked.lower()]).dataType
+        if existing is None:
+            source_df = source_df.withColumn(output, F.lit(None).cast(types[output]))
+        elif existing.name != output:
+            source_df = source_df.withColumnRenamed(existing.name, output)
+
+    if handle.exists():
+        stored = {c.lower() for c in read_delta(spark, target_path).columns}
+        lacking = {c: _sql_type(kind) for c, kind in types.items() if c.lower() not in stored}
+        if lacking:
+            _add_table_columns(spark, target_path, lacking)
+    return source_df
+
+
+def _sql_type(kind: DataType) -> str:
+    """A type as SQL. ``simpleString`` leaves struct field names unquoted."""
+    if isinstance(kind, StructType):
+        fields = (f"{quote_identifier(f.name)}: {_sql_type(f.dataType)}" for f in kind.fields)
+        return f"struct<{', '.join(fields)}>"
+    if isinstance(kind, ArrayType):
+        return f"array<{_sql_type(kind.elementType)}>"
+    if isinstance(kind, MapType):
+        return f"map<{_sql_type(kind.keyType)}, {_sql_type(kind.valueType)}>"
+    return kind.simpleString()
+
+
+def _previous_values(config: DimensionConfig, target_columns: Collection[str]) -> dict[str, Column]:
+    """What an update writes to the ``previous_columns`` outputs: the stored values.
+
+    A tracked column this merge is adding to the target has no stored value yet.
+    """
+    stored = {c.lower() for c in target_columns}
+    return {
+        output: F.col(f"target.{quote_identifier(tracked)}")
+        if tracked.lower() in stored
+        else F.lit(None)
+        for output, tracked in (config.previous_columns or {}).items()
+    }
 
 
 def _split_new_versions(
@@ -489,6 +596,7 @@ def _execute_versioned_merge(
     run_timestamp: str,
     handle: TargetHandle | None = None,
     evolve: bool = False,
+    missing_columns: Collection[str] = (),
 ) -> DimensionMergeResult:
     """SCD Type 2 staged merge: pre-join to identify changes, then MERGE.
 
@@ -558,19 +666,28 @@ def _execute_versioned_merge(
 
         # Overwrite columns: values are taken from the source on every matched
         # row that differs. The in-place trigger only compares columns the
-        # target already has. Under adaptive drift a new column is added by
+        # target already has. With ``drift.columns: add`` a new column is added by
         # this merge; closes and new versions write it in this run, and rows
         # updated in place get it on the next run that compares it.
+        current_sql = f"target.{quote_identifier(scd.is_current)} = true"
         overwrite_set: dict[str, Column] = {
             c: F.col(f"source.{quote_identifier(c)}")
             for c in [*overwrite_cols, *builder.get_overwrite_hash_columns()]
             if c in source_df.columns
         }
-        target_cols = set(target_all.columns)
+        # A column that stopped arriving says nothing about closed versions.
+        target_cols = {c.lower() for c in target_all.columns}
+        sent_as = {c.lower() for c in missing_columns}
+        unsent = {c for c in source_df.columns if c.lower() in sent_as}
+        for c in overwrite_set.keys() & unsent:
+            in_target = c.lower() in target_cols
+            stored = F.col(f"target.{quote_identifier(c)}") if in_target else F.lit(None)
+            overwrite_set[c] = F.when(F.expr(current_sql), overwrite_set[c]).otherwise(stored)
         overwrite_changed_sql = " OR ".join(
-            f"NOT (source.{quote_identifier(c)} <=> target.{quote_identifier(c)})"
+            f"(NOT (source.{quote_identifier(c)} <=> target.{quote_identifier(c)})"
+            + (f" AND {current_sql})" if c in unsent else ")")
             for c in overwrite_cols
-            if c in target_cols
+            if c.lower() in target_cols
         )
 
         delta_table = resolve_delta_table(spark, target_path)
@@ -594,12 +711,12 @@ def _execute_versioned_merge(
             close_set: dict[str, Column] = {
                 scd.valid_to: F.lit(run_timestamp),
                 scd.is_current: F.lit(False),
-                **overwrite_set,
+                # The closing row keeps a column that stopped arriving: it was true then.
+                **{c: v for c, v in overwrite_set.items() if c not in unsent},
             }
             # Apply previous_columns
             if config.previous_columns:
-                for prev_col, src_col in config.previous_columns.items():
-                    close_set[prev_col] = F.col(f"target.{quote_identifier(src_col)}")
+                close_set.update(_previous_values(config, target_all.columns))
             merger = merger.whenMatchedUpdate(condition=close_cond, set=close_set)
 
         # Any other matched row (current or closed) whose overwrite columns
@@ -695,8 +812,7 @@ def _execute_standard_merge(
 
     # Handle previous_columns
     if config.previous_columns:
-        for prev_col, src_col in config.previous_columns.items():
-            update_set[prev_col] = F.col(f"target.{quote_identifier(src_col)}")
+        update_set.update(_previous_values(config, read_delta(spark, target_path).columns))
 
     merger = delta_table.alias("target").merge(source_df.alias("source"), merge_cond)
     if evolve:

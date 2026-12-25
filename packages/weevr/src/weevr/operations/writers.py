@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -10,7 +11,7 @@ from pyspark.sql.types import BooleanType, StructField, StructType
 from pyspark.sql.window import Window, WindowSpec
 
 from weevr.config.paths import resolve_fuse_path
-from weevr.delta import delta_table_exists, is_table_alias, resolve_delta_table
+from weevr.delta import delta_table_exists, is_table_alias, read_delta, resolve_delta_table
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.seed import SeedConfig
@@ -98,7 +99,7 @@ def apply_target_mapping(
             )
         existing_cols = existing_target_columns(spark, location, handle) if narrow else None
         if existing_cols is not None:
-            keep = [c for c in existing_cols if c in result.columns and c not in cols_to_drop]
+            keep = [c for c in _in_table_order(result, existing_cols) if c not in cols_to_drop]
             return result.select(keep)
         # New target (or narrowing deferred) — pass all columns through,
         # honoring drop markers.
@@ -142,15 +143,23 @@ def narrow_to_target(
     if target.mapping_mode != "auto" or existing_columns is None:
         return df
     keep_set = set(keep or ())
-    kept = [c for c in existing_columns if c in df.columns]
+    kept = _in_table_order(df, existing_columns)
     kept += [c for c in df.columns if c in keep_set and c not in kept]
     return df.select(kept)
 
 
-def existing_target_columns(
-    spark: SparkSession, target_path: str | None, handle: TargetHandle | None = None
-) -> list[str] | None:
-    """Return the existing target table's columns, or None if it doesn't exist.
+def _in_table_order(df: DataFrame, table_columns: list[str]) -> list[str]:
+    """The frame's columns the table has, in table order, matched whatever their case."""
+    own = {name.lower(): name for name in df.columns}
+    return [own[name.lower()] for name in table_columns if name.lower() in own]
+
+
+def existing_target_schema(
+    spark: SparkSession,
+    target_path: str | None,
+    handle: TargetHandle | None = None,
+) -> StructType | None:
+    """Return an existing target table's schema, or None when it doesn't exist.
 
     Handles both table aliases and paths, and probes existence first, so a
     missing table is a quiet None rather than a failed read.
@@ -161,7 +170,7 @@ def existing_target_columns(
         handle: Pre-resolved target handle for ``target_path``, if any.
 
     Returns:
-        Column names in table order, or None.
+        The table's schema, or None.
     """
     if not target_path:
         return None
@@ -170,11 +179,24 @@ def existing_target_columns(
         if handle is not None and target_path == handle.path
         else delta_table_exists(spark, target_path)
     )
-    if not target_present:
-        return None
-    if is_table_alias(target_path):
-        return spark.read.format("delta").table(target_path).columns
-    return spark.read.format("delta").load(target_path).columns
+    return read_delta(spark, target_path).schema if target_present else None
+
+
+def existing_target_columns(
+    spark: SparkSession, target_path: str | None, handle: TargetHandle | None = None
+) -> list[str] | None:
+    """Return the existing target table's columns, or None if it doesn't exist.
+
+    Args:
+        spark: Active SparkSession.
+        target_path: Table alias or path of the target.
+        handle: Pre-resolved target handle for ``target_path``, if any.
+
+    Returns:
+        Column names in table order, or None.
+    """
+    schema = existing_target_schema(spark, target_path, handle)
+    return None if schema is None else schema.names
 
 
 def write_target(
@@ -217,8 +239,8 @@ def write_target(
             is written), or the write operation fails.
     """
     mode = write_config.mode if write_config else "overwrite"
-    # adaptive drift adds new columns to the table, scoped to this write
-    evolve = target.schema_drift == "adaptive"
+    # New columns are added to the table by this write only
+    evolve = target.drift.columns == "add"
     partition_cols = target.partition_by or []
     use_table_api = is_table_alias(target_path)
     if handle is None:
@@ -415,7 +437,7 @@ def _require_non_null_ordering(df: DataFrame, ordering: Column, column_name: str
         )
 
 
-_CDC_REPLACE_COL = "__cdc_replace__"
+CDC_REPLACE_COL = "__cdc_replace__"
 """Marks a reduced CDC row that replaces its key: an insert after a delete."""
 
 
@@ -440,7 +462,7 @@ def _reduce_to_latest_per_key(
     insert's values. When a delete and an insert share the key's latest
     position (a Delta overwrite emits both at one commit version), the
     insert wins the tie. A kept insert preceded by a delete anywhere in the
-    window is marked in ``_CDC_REPLACE_COL`` so the merge applies it to a
+    window is marked in ``CDC_REPLACE_COL`` so the merge applies it to a
     held row instead of skipping it; every other row carries ``False``.
 
     Rows whose ordering and operation all tie are indistinguishable; an
@@ -468,7 +490,7 @@ def _reduce_to_latest_per_key(
     return (
         df.withColumn("__cdc_rn__", F.row_number().over(window))
         .filter(F.col("__cdc_rn__") == 1)
-        .withColumn(_CDC_REPLACE_COL, replaces)
+        .withColumn(CDC_REPLACE_COL, replaces)
         .drop("__cdc_rn__", "__cdc_top_del__", "__cdc_any_del__")
     )
 
@@ -494,7 +516,7 @@ def _with_delete_positions(
 
 def _cdc_data_columns(df: DataFrame, op_col: str) -> list[str]:
     """The columns of a CDC frame that reach the target."""
-    meta_cols = {"_change_type", "_commit_version", "_commit_timestamp", op_col, _CDC_REPLACE_COL}
+    meta_cols = {"_change_type", "_commit_version", "_commit_timestamp", op_col, CDC_REPLACE_COL}
     return [c for c in df.columns if c not in meta_cols]
 
 
@@ -657,6 +679,7 @@ def execute_cdc_merge(
     evolve: bool = False,
     seeded_first_write: bool = False,
     keys_checked: bool = False,
+    settle: Callable[[DataFrame, Column | None], DataFrame] | None = None,
 ) -> dict[str, int]:
     """Execute a CDC merge operation, routing rows by operation type.
 
@@ -693,10 +716,14 @@ def execute_cdc_merge(
         handle: Pre-resolved target handle; when absent the function
             self-resolves existence (operations stay independently usable).
         evolve: Add new source columns to the table
-            (``schema_drift: adaptive``).
+            (``drift.columns: add``).
         seeded_first_write: Seeds created the target this run, so insert
             every non-delete row, as a first write to a missing target does.
         keys_checked: The caller already ran :func:`require_cdc_keys` on ``df``.
+        settle: Takes the window reduced to one row per key, and which of its
+            rows are deletes, and returns the rows to apply with the target's
+            types. It runs after the reduction so a rejected latest change
+            leaves the key as it is, instead of an older one winning.
 
     Returns:
         Dict with counts: ``{"inserts": N, "updates": N, "deletes": N}`` —
@@ -771,7 +798,9 @@ def execute_cdc_merge(
         )
     else:
         # Unordered (insert-only) feeds are not reduced: no row replaces another.
-        df = df.withColumn(_CDC_REPLACE_COL, F.lit(False))
+        df = df.withColumn(CDC_REPLACE_COL, F.lit(False))
+    if settle is not None:
+        df = settle(df, F.col(op_col) == delete_val if delete_val else None)
 
     counts: dict[str, int] = {"inserts": 0, "updates": 0, "deletes": 0}
     if handle is None:
@@ -794,7 +823,7 @@ def execute_cdc_merge(
         # key from an unheld one, so it counts every replacement as one.
         op_counts: dict[str, int] = {}
         replacements = 0
-        for row in df.groupBy(F.col(op_col), F.col(_CDC_REPLACE_COL)).count().collect():
+        for row in df.groupBy(F.col(op_col), F.col(CDC_REPLACE_COL)).count().collect():
             op_counts[row[0]] = op_counts.get(row[0], 0) + row[2]
             if row[1]:
                 replacements += row[2]
@@ -830,7 +859,7 @@ def execute_cdc_merge(
 
         delta_table = resolve_delta_table(spark, target_path)
         merger = delta_table.alias("target").merge(
-            df.select(data_cols + [op_col, _CDC_REPLACE_COL]).alias("source"),
+            df.select(data_cols + [op_col, CDC_REPLACE_COL]).alias("source"),
             merge_condition,
         )
         if evolve:
@@ -870,7 +899,7 @@ def execute_cdc_merge(
         # A replacement (an insert after a delete for the key) overwrites a
         # held row; it is evaluated before the other matched clauses.
         merger = merger.whenMatchedUpdate(
-            condition=f"source.{quote_identifier(_CDC_REPLACE_COL)}",
+            condition=f"source.{quote_identifier(CDC_REPLACE_COL)}",
             set=update_set,
         )
 

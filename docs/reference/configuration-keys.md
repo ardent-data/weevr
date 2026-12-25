@@ -114,6 +114,9 @@ same thing everywhere:
 | `set_null` | Replace the value with null |
 | `quarantine` | Set the row aside and load the rest |
 | `discard` | Leave a column out of what is loaded into the target |
+| `discard_row` | Leave a row out of what is loaded into the target |
+| `add` | Add a column to the target table |
+| `create` | Create the target table |
 | `hard_delete` | Remove a row that is already in the target |
 | `soft_delete` | Keep a row that is already in the target and flag it as deleted |
 | `abort_weave`, `skip_downstream` | What a failed thread does to the rest of its weave |
@@ -129,7 +132,7 @@ same thing everywhere:
 - `expr` is always a Spark SQL expression, and `sql` a full statement.
 
 Some settings also have words of their own, such as `version` and `overwrite` for a
-dimension's `on_change`. `on_drift` still has its own words too.
+dimension's `on_change`.
 
 Names from 1.x are in the
 [migration rules](migration-rules.md#14-rename-options-and-keys).
@@ -314,7 +317,7 @@ Write destination with column mapping and partitioning.
 | `connection` | `str` | `None` | Named connection reference. Requires `table`. Mutually exclusive with `alias`. |
 | `schema` | `str` | `None` | Schema override within the connection's lakehouse |
 | `table` | `str` | `None` | Table name within the connection's lakehouse. Without `connection`, the `default` connection's. |
-| `mapping_mode` | `"auto" \| "explicit"` | `"auto"` | Column mapping strategy. `auto` passes every column to a new table and keeps an existing table's columns (`schema_drift: adaptive` adds new ones) |
+| `mapping_mode` | `"auto" \| "explicit"` | `"auto"` | Column mapping strategy. `auto` passes every column to a new table and keeps an existing table's columns (`drift.columns: add` adds new ones) |
 | `columns` | `dict[str, ColumnMapping]` | `None` | Per-column mapping |
 | `partition_by` | `list[str]` | `None` | Partition columns |
 | `audit_columns` | `dict[str, str]` | `None` | Audit column definitions as name-expression pairs |
@@ -326,8 +329,9 @@ Write destination with column mapping and partitioning.
 | `warp_mode` | `"auto" \| null` | `null` | Auto-generate warp after write |
 | `warp_init` | `bool` | `false` | Pre-initialize table from warp |
 | `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | `"warn"` | What happens when the output breaks its warp |
-| `schema_drift` | `"lenient" \| "strict" \| "adaptive"` | `"lenient"` | Schema drift handling mode |
-| `on_drift` | `"error" \| "warn" \| "ignore"` | `"warn"` | Severity for strict drift mode |
+| `drift.tables` | `"create" \| "abort"` | `"create"` | What happens when the target table doesn't exist. See [Schema Drift](../guides/schema-drift.md) |
+| `drift.columns` | `"discard" \| "add" \| "abort"` | `"discard"` | What happens to a new output column |
+| `drift.data_type` | `"abort" \| "set_null" \| "quarantine" \| "discard_row"` | `"abort"` | What happens to a type the target column can't hold without loss |
 | `dimension` | `DimensionConfig` | `None` | SCD Type 2 behavior. Mutually exclusive with `fact`. See [thread schema: target.dimension](yaml-schema/thread.md#targetdimension-dimensionconfig). |
 | `fact` | `FactConfig` | `None` | Fact table FK validation. Mutually exclusive with `dimension`. See [thread schema: target.fact](yaml-schema/thread.md#targetfact-factconfig). |
 | `seed` | `SeedConfig` | `None` | Static seed rows inserted on initial load. See [thread schema: target.seed](yaml-schema/thread.md#targetseed-seedconfig). |

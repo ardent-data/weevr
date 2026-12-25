@@ -14,7 +14,6 @@ from typing import Any
 from assurance.write_path.divergences import (
     DIMENSION_KEEPS_SOURCE_FLAG,
     FIRST_VERSION_AT_RUN_TIME,
-    MERGE_KEEPS_MISSING_COLUMNS,
     MERGE_KEEPS_SOURCE_FLAG,
 )
 
@@ -88,9 +87,7 @@ def merge(
         if options.on_match == "update":
             written = _written(row, options, first=False, divergences=divergences)
             # schema-drift.md: a column the batch lacks is written as null.
-            if MERGE_KEEPS_MISSING_COLUMNS in divergences:
-                written = {**rows[at], **written}
-            rows[at] = written
+            rows[at] = {**dict.fromkeys(rows[at]), **written}
     kept: Rows = []
     for i, row in enumerate(rows):
         if i in matched or options.on_no_match_source == "ignore":

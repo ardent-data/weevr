@@ -8,6 +8,9 @@ sources:
 
 target:
   alias: gold.fact_sales
+  drift:
+    columns: abort
+  # Finance signs off every new column.
 
 keys:
   hash_encoding: legacy

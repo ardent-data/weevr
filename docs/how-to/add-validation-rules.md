@@ -120,7 +120,10 @@ All original data columns are preserved alongside these metadata columns, making
 it straightforward to inspect and reprocess quarantined records.
 
 The table holds one row per failed rule, so a source row that fails two
-quarantine rules appears twice, once for each rule.
+quarantine rules appears twice, once for each rule. Each run that quarantines rows
+replaces the table. Rows set aside for a
+[type that doesn't fit](../guides/schema-drift.md#rows-that-are-set-aside) go to the
+same table, with columns of their own.
 
 !!! warning "Aborting rules stop early"
     If any `on_failure: abort` rule has failing rows, the thread stops

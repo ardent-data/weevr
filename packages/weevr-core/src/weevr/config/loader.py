@@ -69,6 +69,7 @@ from weevr.config.validation import (
     incremental_thread_diagnostics,
     merge_setting_diagnostics,
     partition_diagnostics,
+    rejected_row_diagnostics,
     render_diagnostics,
     telemetry_scope_diagnostics,
     trace_composition_diagnostics,
@@ -602,7 +603,7 @@ def _auto_warp_read_only(thread: Thread, thread_dir: ConfigSource) -> ConfigErro
                 message,
                 pointer="/target/warp_mode",
                 hint="Run the project from a writable local folder, or remove warp_mode: auto "
-                "(schema_drift: adaptive works without it).",
+                "(drift.columns: add works without it).",
                 origin=__name__,
             )
         ],
@@ -1069,7 +1070,10 @@ def check_merge_settings(
     tiers: tuple[CascadeTier, ...],
     location: ConfigSource,
 ) -> None:
-    """Reject merge-only ``write`` settings on threads that don't merge, after the cascade.
+    """Reject merge settings that would be ignored or lose stored rows, after the cascade.
+
+    Covers merge-only ``write`` settings on a thread that doesn't merge, and rejecting
+    rows on a merge that deletes unmatched ones.
 
     Args:
         config_type: The loaded config's kind.
@@ -1091,7 +1095,8 @@ def check_merge_settings(
         owners = [(resolved.get("name") or location.stem, tiers)]
     threads = _thread_dicts(config_type, resolved, children, str(location))
     for (thread, thread_file, at), (name, inherited) in zip(threads, owners, strict=True):
-        found = in_thread(merge_setting_diagnostics(thread), name, file=thread_file)
+        problems = merge_setting_diagnostics(thread) + rejected_row_diagnostics(thread)
+        found = in_thread(problems, name, file=thread_file)
         placed = place_all(found, thread_file, thread, at)
         raise_or_record(attribute_to_defaults(placed, inherited, thread), file=thread_file)
 

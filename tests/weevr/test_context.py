@@ -13,7 +13,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pyspark.sql import SparkSession
 
-from documents import TEST_PROJECT_ID, project_yaml, write_document, write_project
+from documents import (
+    TEST_PROJECT_ID,
+    project_yaml,
+    thread_body,
+    weave_body,
+    write_document,
+    write_named,
+    write_project,
+)
 from weevr.config.connection_registry import SessionSeed
 from weevr.context import Context
 from weevr.delta import resolve_delta_table
@@ -4395,3 +4403,38 @@ class TestSessionSeed:
         ctx = Context(spark=self._spark({}), project=_project_dir(tmp_path))
         ctx._seed_arguments = ("kw-ws", "kw-lh")  # as Context(workspace=, lakehouse=) sets
         assert ctx._session_seed() == SessionSeed(workspace="kw-ws", lakehouse="kw-lh")
+
+
+class TestPlanShowsDriftSettings:
+    """A plan says which drift settings apply and where each was declared."""
+
+    def _plan(self, tmp_path: Path, **project: Any) -> RunResult:
+        write_project(tmp_path, **project)
+        write_named(tmp_path, "t.thread", thread_body("out.a"))
+        write_named(tmp_path, "w.weave", weave_body([{"ref": "t.thread"}]))
+        return Context(MagicMock(spec=SparkSession), project=tmp_path).run("w.weave", mode="plan")
+
+    def test_an_inherited_setting_names_its_file(self, tmp_path: Path) -> None:
+        result = self._plan(tmp_path, defaults={"target": {"drift": {"columns": "add"}}})
+        line = (
+            "drift: tables=create (default), columns=add (project, weevr.yaml), "
+            "data_type=abort (default)"
+        )
+        assert line in result.explain()
+        assert "add (project, weevr.yaml)" in result._repr_html_()
+
+    def test_defaults_are_shown_as_defaults(self, tmp_path: Path) -> None:
+        line = (
+            "drift: tables=create (default), columns=discard (default), data_type=abort (default)"
+        )
+        assert line in self._plan(tmp_path).explain()
+
+    def test_a_thread_planned_alone_shows_its_own(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        body = thread_body("out.a")
+        body["target"]["drift"] = {"columns": "abort"}
+        write_named(tmp_path, "t.thread", body)
+        context = Context(MagicMock(spec=SparkSession), project=tmp_path)
+        result = context.run("t.thread", mode="plan")
+        assert "columns=abort (thread, t.thread)" in result.explain()
+        assert "abort (thread, t.thread)" in result._repr_html_()

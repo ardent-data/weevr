@@ -5,11 +5,13 @@ from __future__ import annotations
 import html
 import logging
 import types
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from weevr.engine.formatting import format_duration as _format_duration
 from weevr.engine.formatting import format_project
+from weevr.model.drift import DriftConfig
 from weevr.model.pipeline import STEP_TYPES
 
 if TYPE_CHECKING:
@@ -2421,7 +2423,8 @@ def render_plan_html(
             except Exception:
                 logger.debug("Plan flow diagram unavailable for '%s'", tname, exc_info=True)
                 parts.append(f'<span style="{_S_NONE}">(flow diagram unavailable)</span>')
-            parts.append(_render_plan_warp_summary(thread_model))
+            sources = (getattr(result, "setting_sources", None) or {}).get(tname, {})
+            parts.append(_render_plan_warp_summary(thread_model, sources))
             parts.append("</div></details>")
 
     parts.append("</div>")
@@ -2855,31 +2858,33 @@ def _render_warp_findings_section(findings: list[dict[str, str]]) -> str:
 
 
 def _render_drift_report_section(report: dict[str, Any]) -> str:
-    """Render drift report section."""
-    extra = report.get("extra_columns", [])
-    if not extra:
+    """Render what drift was found and what was done, one row per outcome."""
+    outcomes = report.get("outcomes", [])
+    if not outcomes:
         return ""
-    mode = html.escape(str(report.get("drift_mode", "")))
-    action = html.escape(str(report.get("action_taken", "")))
-    baseline = html.escape(str(report.get("baseline_source", "")))
-    parts = [f'<h4 style="{_S_H4}">Schema Drift Report</h4>']
-    parts.append(f'<table style="{_S_TABLE}">')
-    parts.append(f'<tr><th style="{_S_TH}">Property</th><th style="{_S_TH}">Value</th></tr>')
-    parts.append(f'<tr><td style="{_S_TD}">Drift Mode</td><td style="{_S_TD}">{mode}</td></tr>')
-    parts.append(f'<tr><td style="{_S_TD}">Action</td><td style="{_S_TD}">{action}</td></tr>')
-    parts.append(f'<tr><td style="{_S_TD}">Baseline</td><td style="{_S_TD}">{baseline}</td></tr>')
-    cols_str = html.escape(", ".join(extra))
-    parts.append(
-        f'<tr><td style="{_S_TD}">Extra Columns</td><td style="{_S_TD}">{cols_str}</td></tr>'
-    )
+    parts = [f'<h4 style="{_S_H4}">Schema Drift Report</h4>', f'<table style="{_S_TABLE}">']
+    headings = ("Kind", "Setting", "Columns", "Done", "Rows")
+    parts.append("<tr>" + "".join(f'<th style="{_S_TH}">{h}</th>' for h in headings) + "</tr>")
+    for outcome in outcomes:
+        rows = outcome.get("rows")
+        cells = (
+            outcome["kind"],
+            outcome["setting"],
+            ", ".join(outcome["columns"]),
+            outcome["action"],
+            "" if rows is None else str(rows),
+        )
+        parts.append(
+            "<tr>" + "".join(f'<td style="{_S_TD}">{html.escape(c)}</td>' for c in cells) + "</tr>"
+        )
     parts.append("</table>")
     return "\n".join(parts)
 
 
-def _render_plan_warp_summary(thread_model: Any) -> str:
-    """Render warp configuration summary for plan mode.
+def _render_plan_warp_summary(thread_model: Any, sources: Mapping[str, Any]) -> str:
+    """Render warp and drift configuration for plan mode, with where each was declared.
 
-    Shows warp reference, enforcement mode, drift mode, and warp-only
+    Shows warp reference, enforcement mode, drift settings, and warp-only
     status when a warp-related setting is configured on the target.
     """
     target = getattr(thread_model, "target", None)
@@ -2888,8 +2893,7 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
 
     warp_ref = getattr(target, "warp", None)
     on_warp_violation = getattr(target, "on_warp_violation", "warn")
-    schema_drift = getattr(target, "schema_drift", "lenient")
-    on_drift = getattr(target, "on_drift", "warn")
+    drift = getattr(target, "drift", None) or DriftConfig()
     warp_mode = getattr(target, "warp_mode", None)
     warp_init = getattr(target, "warp_init", False)
 
@@ -2897,7 +2901,8 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
     has_explicit_warp = warp_ref is not None
     has_non_default = (
         on_warp_violation != "warn"
-        or schema_drift != "lenient"
+        or drift != DriftConfig()
+        or any(setting.startswith("drift.") for setting in sources)
         or warp_mode is not None
         or warp_init
     )
@@ -2918,14 +2923,12 @@ def _render_plan_warp_summary(thread_model: Any) -> str:
         f'<tr><td style="{_S_TD}">On violation</td>'
         f'<td style="{_S_TD}">{html.escape(on_warp_violation)}</td></tr>'
     )
-    parts.append(
-        f'<tr><td style="{_S_TD}">Schema Drift</td>'
-        f'<td style="{_S_TD}">{html.escape(schema_drift)}</td></tr>'
-    )
-    if schema_drift == "strict":
+    for kind, option in drift.model_dump().items():
+        source = sources.get(f"drift.{kind}")
+        shown = f"{option} ({source.label if source is not None else 'default'})"
         parts.append(
-            f'<tr><td style="{_S_TD}">On Drift</td>'
-            f'<td style="{_S_TD}">{html.escape(on_drift)}</td></tr>'
+            f'<tr><td style="{_S_TD}">Drift: {html.escape(kind)}</td>'
+            f'<td style="{_S_TD}">{html.escape(shown)}</td></tr>'
         )
     if warp_mode:
         parts.append(

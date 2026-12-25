@@ -8,6 +8,7 @@ defaults:
     surrogate_key:
       name: order_sk
   target:
+    schema_drift: adaptive  # new source columns reach the facts
     warp_enforcement: "off"
   failure: {on_failure: skip_downstream}
 

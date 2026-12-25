@@ -69,8 +69,6 @@ class TestSchemaDriftError:
         """SchemaDriftError constructs with message and drift report."""
         report = DriftReport(
             extra_columns=["new_col1", "new_col2"],
-            action_taken="error",
-            drift_mode="strict",
             baseline_source="warp",
         )
         err = SchemaDriftError("Schema drift detected", drift_report=report)
@@ -83,8 +81,6 @@ class TestSchemaDriftError:
         """String representation includes extra column info."""
         report = DriftReport(
             extra_columns=["col_a", "col_b"],
-            action_taken="error",
-            drift_mode="strict",
         )
         err = SchemaDriftError("Drift detected", drift_report=report)
         result = str(err)

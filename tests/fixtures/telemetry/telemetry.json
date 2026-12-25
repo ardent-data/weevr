@@ -1,14 +1,14 @@
 {
-  "trace_id": "1312a62418a4f035f4d0928caaaffa83",
+  "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
   "root": {
     "span": {
-      "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-      "span_id": "24e4ec860c652f4e",
+      "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+      "span_id": "d5f89ba3ce033a31",
       "parent_span_id": null,
       "name": "loom:l_loom",
       "status": "OK",
-      "start_time": "2026-12-23T03:26:11.203122Z",
-      "end_time": "2026-12-23T03:26:14.305731Z",
+      "start_time": "2026-12-24T18:33:48.476737Z",
+      "end_time": "2026-12-24T18:33:51.979701Z",
       "attributes": {},
       "events": [],
       "kind": "INTERNAL",
@@ -19,14 +19,14 @@
       "dropped_attributes_count": 0,
       "dropped_events_count": 0,
       "dropped_links_count": 0,
-      "duration_ms": 3102.6090000000004
+      "duration_ms": 3502.964
     },
     "child_spans": [],
     "diagnostics": [],
     "measurements": [
       {
         "name": "weevr.node.duration",
-        "value": 3102.6090000000004,
+        "value": 3502.964,
         "unit": "ms",
         "kind": "histogram",
         "labels": {
@@ -39,13 +39,13 @@
     "weaves": {
       "l_weave": {
         "span": {
-          "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-          "span_id": "ecccdbe57fd9b6fc",
-          "parent_span_id": "24e4ec860c652f4e",
+          "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+          "span_id": "4174e11c587a5de1",
+          "parent_span_id": "d5f89ba3ce033a31",
           "name": "weave:l_weave",
           "status": "OK",
-          "start_time": "2026-12-23T03:26:11.203367Z",
-          "end_time": "2026-12-23T03:26:14.305521Z",
+          "start_time": "2026-12-24T18:33:48.476941Z",
+          "end_time": "2026-12-24T18:33:51.979458Z",
           "attributes": {
             "weevr.execution.group_thread_counts": "1,1"
           },
@@ -58,17 +58,17 @@
           "dropped_attributes_count": 0,
           "dropped_events_count": 0,
           "dropped_links_count": 0,
-          "duration_ms": 3102.154
+          "duration_ms": 3502.5170000000003
         },
         "child_spans": [
           {
-            "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-            "span_id": "7dc5e40addaf3fe5",
-            "parent_span_id": "ecccdbe57fd9b6fc",
+            "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+            "span_id": "4daf2b249ec255f9",
+            "parent_span_id": "4174e11c587a5de1",
             "name": "hook:pre:log_message",
             "status": "OK",
-            "start_time": "2026-12-23T03:26:11.203390Z",
-            "end_time": "2026-12-23T03:26:11.203420Z",
+            "start_time": "2026-12-24T18:33:48.476962Z",
+            "end_time": "2026-12-24T18:33:48.476992Z",
             "attributes": {
               "weevr.hook.phase": "pre",
               "weevr.hook.step_type": "log_message",
@@ -77,7 +77,7 @@
             "events": [
               {
                 "name": "log",
-                "timestamp": "2026-12-23T03:26:11.203408Z",
+                "timestamp": "2026-12-24T18:33:48.476981Z",
                 "attributes": {
                   "weevr.event.message": "starting",
                   "weevr.event.level": "info"
@@ -95,13 +95,13 @@
             "duration_ms": 0.030000000000000002
           },
           {
-            "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-            "span_id": "4101ba66b1d46bd0",
-            "parent_span_id": "ecccdbe57fd9b6fc",
+            "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+            "span_id": "c3ec5fad8d6fe426",
+            "parent_span_id": "4174e11c587a5de1",
             "name": "lookup:materialize:labels",
             "status": "OK",
-            "start_time": "2026-12-23T03:26:11.203453Z",
-            "end_time": "2026-12-23T03:26:11.623781Z",
+            "start_time": "2026-12-24T18:33:48.477020Z",
+            "end_time": "2026-12-24T18:33:48.967228Z",
             "attributes": {
               "weevr.lookup.name": "labels",
               "weevr.lookup.strategy": "cache",
@@ -118,16 +118,16 @@
             "dropped_attributes_count": 0,
             "dropped_events_count": 0,
             "dropped_links_count": 0,
-            "duration_ms": 420.328
+            "duration_ms": 490.20799999999997
           },
           {
-            "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-            "span_id": "1f1e207bb6d3259a",
-            "parent_span_id": "ecccdbe57fd9b6fc",
+            "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+            "span_id": "3c6866acc5c222d0",
+            "parent_span_id": "4174e11c587a5de1",
             "name": "hook:post:quality_gate",
             "status": "OK",
-            "start_time": "2026-12-23T03:26:14.184515Z",
-            "end_time": "2026-12-23T03:26:14.301942Z",
+            "start_time": "2026-12-24T18:33:51.844517Z",
+            "end_time": "2026-12-24T18:33:51.976042Z",
             "attributes": {
               "weevr.hook.phase": "post",
               "weevr.hook.step_type": "quality_gate",
@@ -136,9 +136,9 @@
             "events": [
               {
                 "name": "warning",
-                "timestamp": "2026-12-23T03:26:14.301906Z",
+                "timestamp": "2026-12-24T18:33:51.976007Z",
                 "attributes": {
-                  "weevr.event.message": "[TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog.\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 28;\n'Aggregate [count(1) AS cnt#8793L]\n+- 'UnresolvedRelation [/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_b], [], false\n"
+                  "weevr.event.message": "[TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-7064/popen-gw0/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog.\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 28;\n'Aggregate [count(1) AS cnt#8793L]\n+- 'UnresolvedRelation [/tmp/pytest-of-vscode/pytest-7064/popen-gw0/characterization0/l_tgt_b], [], false\n"
                 }
               }
             ],
@@ -150,7 +150,7 @@
             "dropped_attributes_count": 0,
             "dropped_events_count": 0,
             "dropped_links_count": 0,
-            "duration_ms": 117.427
+            "duration_ms": 131.525
           }
         ],
         "diagnostics": [
@@ -159,7 +159,7 @@
             "name": "quality-gate-unevaluable",
             "severity": "warning",
             "category": "data",
-            "message": "Quality gate 'row_count' could not be evaluated: [TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog.",
+            "message": "Quality gate 'row_count' could not be evaluated: [TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-7064/popen-gw0/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog.",
             "file": null,
             "pointer": null,
             "line": null,
@@ -179,7 +179,7 @@
         "measurements": [
           {
             "name": "weevr.node.duration",
-            "value": 3102.154,
+            "value": 3502.5170000000003,
             "unit": "ms",
             "kind": "histogram",
             "labels": {
@@ -189,7 +189,7 @@
           },
           {
             "name": "weevr.lookup.materialize.duration",
-            "value": 420.26884999359027,
+            "value": 490.14888994861394,
             "unit": "ms",
             "kind": "histogram",
             "labels": {
@@ -213,7 +213,7 @@
           },
           {
             "name": "weevr.action.duration",
-            "value": 420.328,
+            "value": 490.20799999999997,
             "unit": "ms",
             "kind": "histogram",
             "labels": {
@@ -225,7 +225,7 @@
           },
           {
             "name": "weevr.action.duration",
-            "value": 117.427,
+            "value": 131.525,
             "unit": "ms",
             "kind": "histogram",
             "labels": {
@@ -240,13 +240,13 @@
         "threads": {
           "l_a": {
             "span": {
-              "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-              "span_id": "6e985769bc2fe39e",
-              "parent_span_id": "ecccdbe57fd9b6fc",
+              "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+              "span_id": "27dcc7330863fb5a",
+              "parent_span_id": "4174e11c587a5de1",
               "name": "thread:l_a",
               "status": "OK",
-              "start_time": "2026-12-23T03:26:11.624281Z",
-              "end_time": "2026-12-23T03:26:13.592052Z",
+              "start_time": "2026-12-24T18:33:48.967720Z",
+              "end_time": "2026-12-24T18:33:51.172642Z",
               "attributes": {},
               "events": [],
               "kind": "INTERNAL",
@@ -257,17 +257,17 @@
               "dropped_attributes_count": 0,
               "dropped_events_count": 0,
               "dropped_links_count": 0,
-              "duration_ms": 1967.771
+              "duration_ms": 2204.922
             },
             "child_spans": [
               {
-                "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                "span_id": "d5845434c9d94b71",
-                "parent_span_id": "6e985769bc2fe39e",
+                "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                "span_id": "080003f039eb73e3",
+                "parent_span_id": "27dcc7330863fb5a",
                 "name": "read:main",
                 "status": "OK",
-                "start_time": "2026-12-23T03:26:11.626283Z",
-                "end_time": "2026-12-23T03:26:11.633284Z",
+                "start_time": "2026-12-24T18:33:48.969311Z",
+                "end_time": "2026-12-24T18:33:48.983709Z",
                 "attributes": {
                   "weevr.source.alias": "main",
                   "weevr.load.mode": "full",
@@ -282,16 +282,16 @@
                 "dropped_attributes_count": 0,
                 "dropped_events_count": 0,
                 "dropped_links_count": 0,
-                "duration_ms": 7.001
+                "duration_ms": 14.398
               },
               {
-                "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                "span_id": "6820ae960e9bce6a",
-                "parent_span_id": "6e985769bc2fe39e",
+                "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                "span_id": "9c09ca21ce97f690",
+                "parent_span_id": "27dcc7330863fb5a",
                 "name": "cte:none",
                 "status": "OK",
-                "start_time": "2026-12-23T03:26:11.633363Z",
-                "end_time": "2026-12-23T03:26:11.899265Z",
+                "start_time": "2026-12-24T18:33:48.983818Z",
+                "end_time": "2026-12-24T18:33:49.290487Z",
                 "attributes": {
                   "weevr.cte.from": "main",
                   "weevr.cte.step_count": 1,
@@ -306,16 +306,16 @@
                 "dropped_attributes_count": 0,
                 "dropped_events_count": 0,
                 "dropped_links_count": 0,
-                "duration_ms": 265.90200000000004
+                "duration_ms": 306.66900000000004
               },
               {
-                "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                "span_id": "5b9eea67992ccb27",
-                "parent_span_id": "6e985769bc2fe39e",
+                "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                "span_id": "a17adf1db6d740a1",
+                "parent_span_id": "27dcc7330863fb5a",
                 "name": "validation",
                 "status": "OK",
-                "start_time": "2026-12-23T03:26:11.913580Z",
-                "end_time": "2026-12-23T03:26:12.821117Z",
+                "start_time": "2026-12-24T18:33:49.306939Z",
+                "end_time": "2026-12-24T18:33:50.358525Z",
                 "attributes": {
                   "weevr.validation.rule_count": 1,
                   "weevr.rows.quarantined": 1
@@ -329,16 +329,16 @@
                 "dropped_attributes_count": 0,
                 "dropped_events_count": 0,
                 "dropped_links_count": 0,
-                "duration_ms": 907.537
+                "duration_ms": 1051.586
               },
               {
-                "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                "span_id": "d2c99733e9c35ceb",
-                "parent_span_id": "6e985769bc2fe39e",
+                "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                "span_id": "8df1b255aff6521e",
+                "parent_span_id": "27dcc7330863fb5a",
                 "name": "write",
                 "status": "OK",
-                "start_time": "2026-12-23T03:26:12.821252Z",
-                "end_time": "2026-12-23T03:26:13.307488Z",
+                "start_time": "2026-12-24T18:33:50.358642Z",
+                "end_time": "2026-12-24T18:33:50.894874Z",
                 "attributes": {
                   "weevr.write.mode": "overwrite",
                   "weevr.write.route": "standard",
@@ -353,16 +353,16 @@
                 "dropped_attributes_count": 0,
                 "dropped_events_count": 0,
                 "dropped_links_count": 0,
-                "duration_ms": 486.236
+                "duration_ms": 536.2320000000001
               },
               {
-                "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                "span_id": "6e65266e94128031",
-                "parent_span_id": "6e985769bc2fe39e",
+                "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                "span_id": "c0da77f5ab60f4e0",
+                "parent_span_id": "27dcc7330863fb5a",
                 "name": "assert",
                 "status": "OK",
-                "start_time": "2026-12-23T03:26:13.307566Z",
-                "end_time": "2026-12-23T03:26:13.588952Z",
+                "start_time": "2026-12-24T18:33:50.894957Z",
+                "end_time": "2026-12-24T18:33:51.168961Z",
                 "attributes": {},
                 "events": [],
                 "kind": "INTERNAL",
@@ -373,14 +373,14 @@
                 "dropped_attributes_count": 0,
                 "dropped_events_count": 0,
                 "dropped_links_count": 0,
-                "duration_ms": 281.386
+                "duration_ms": 274.004
               }
             ],
             "diagnostics": [],
             "measurements": [
               {
                 "name": "weevr.node.duration",
-                "value": 1967.771,
+                "value": 2204.922,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -420,7 +420,7 @@
               },
               {
                 "name": "weevr.action.duration",
-                "value": 7.001,
+                "value": 14.398,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -432,7 +432,7 @@
               },
               {
                 "name": "weevr.action.duration",
-                "value": 265.90200000000004,
+                "value": 306.66900000000004,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -444,7 +444,7 @@
               },
               {
                 "name": "weevr.action.duration",
-                "value": 907.537,
+                "value": 1051.586,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -456,7 +456,7 @@
               },
               {
                 "name": "weevr.action.duration",
-                "value": 486.236,
+                "value": 536.2320000000001,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -468,7 +468,7 @@
               },
               {
                 "name": "weevr.action.duration",
-                "value": 281.386,
+                "value": 274.004,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -524,8 +524,7 @@
             "drift_detected": false,
             "drift_columns": [],
             "drift_missing_columns": [],
-            "drift_mode": "",
-            "drift_action_taken": "",
+            "drift": [],
             "key_strategies": null,
             "hash_encoding": null,
             "steps": [
@@ -561,7 +560,7 @@
             "status": "success",
             "error": null,
             "write_mode": "overwrite",
-            "target_path": "/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_a",
+            "target_path": "/tmp/pytest-of-vscode/pytest-7064/popen-gw0/characterization0/l_tgt_a",
             "output_schema": [
               [
                 "id",
@@ -575,13 +574,13 @@
           },
           "l_b": {
             "span": {
-              "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-              "span_id": "33068a51e14571fe",
-              "parent_span_id": "ecccdbe57fd9b6fc",
+              "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+              "span_id": "147249475729ba0d",
+              "parent_span_id": "4174e11c587a5de1",
               "name": "thread:l_b",
               "status": "OK",
-              "start_time": "2026-12-23T03:26:13.594619Z",
-              "end_time": "2026-12-23T03:26:14.183551Z",
+              "start_time": "2026-12-24T18:33:51.174828Z",
+              "end_time": "2026-12-24T18:33:51.843664Z",
               "attributes": {},
               "events": [],
               "kind": "INTERNAL",
@@ -590,16 +589,16 @@
               "trace_state": null,
               "links": [
                 {
-                  "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                  "span_id": "6e985769bc2fe39e",
+                  "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                  "span_id": "27dcc7330863fb5a",
                   "attributes": {
                     "weevr.link.kind": "upstream"
                   },
                   "dropped_attributes_count": 0
                 },
                 {
-                  "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                  "span_id": "4101ba66b1d46bd0",
+                  "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                  "span_id": "c3ec5fad8d6fe426",
                   "attributes": {
                     "weevr.link.kind": "lookup"
                   },
@@ -609,17 +608,17 @@
               "dropped_attributes_count": 0,
               "dropped_events_count": 0,
               "dropped_links_count": 0,
-              "duration_ms": 588.932
+              "duration_ms": 668.836
             },
             "child_spans": [
               {
-                "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                "span_id": "220ab629e1426d27",
-                "parent_span_id": "33068a51e14571fe",
+                "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                "span_id": "98972e779a315604",
+                "parent_span_id": "147249475729ba0d",
                 "name": "read:main",
                 "status": "OK",
-                "start_time": "2026-12-23T03:26:13.595897Z",
-                "end_time": "2026-12-23T03:26:13.601250Z",
+                "start_time": "2026-12-24T18:33:51.176252Z",
+                "end_time": "2026-12-24T18:33:51.190555Z",
                 "attributes": {
                   "weevr.source.alias": "main",
                   "weevr.load.mode": "full",
@@ -634,16 +633,16 @@
                 "dropped_attributes_count": 0,
                 "dropped_events_count": 0,
                 "dropped_links_count": 0,
-                "duration_ms": 5.353
+                "duration_ms": 14.302999999999999
               },
               {
-                "trace_id": "1312a62418a4f035f4d0928caaaffa83",
-                "span_id": "17fcf0e2e552216c",
-                "parent_span_id": "33068a51e14571fe",
+                "trace_id": "ea2c3acbd42972ff6cee4abc4ba979c1",
+                "span_id": "1f88d19e724b0e6b",
+                "parent_span_id": "147249475729ba0d",
                 "name": "write",
                 "status": "OK",
-                "start_time": "2026-12-23T03:26:13.616295Z",
-                "end_time": "2026-12-23T03:26:14.180663Z",
+                "start_time": "2026-12-24T18:33:51.210667Z",
+                "end_time": "2026-12-24T18:33:51.841827Z",
                 "attributes": {
                   "weevr.write.mode": "overwrite",
                   "weevr.write.route": "standard",
@@ -658,14 +657,14 @@
                 "dropped_attributes_count": 0,
                 "dropped_events_count": 0,
                 "dropped_links_count": 0,
-                "duration_ms": 564.3679999999999
+                "duration_ms": 631.1600000000001
               }
             ],
             "diagnostics": [],
             "measurements": [
               {
                 "name": "weevr.node.duration",
-                "value": 588.932,
+                "value": 668.836,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -705,7 +704,7 @@
               },
               {
                 "name": "weevr.action.duration",
-                "value": 5.353,
+                "value": 14.302999999999999,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -717,7 +716,7 @@
               },
               {
                 "name": "weevr.action.duration",
-                "value": 564.3679999999999,
+                "value": 631.1600000000001,
                 "unit": "ms",
                 "kind": "histogram",
                 "labels": {
@@ -755,8 +754,7 @@
             "drift_detected": false,
             "drift_columns": [],
             "drift_missing_columns": [],
-            "drift_mode": "",
-            "drift_action_taken": "",
+            "drift": [],
             "key_strategies": null,
             "hash_encoding": null,
             "steps": [
@@ -784,7 +782,7 @@
             "status": "success",
             "error": null,
             "write_mode": "overwrite",
-            "target_path": "/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_b",
+            "target_path": "/tmp/pytest-of-vscode/pytest-7064/popen-gw0/characterization0/l_tgt_b",
             "output_schema": [
               [
                 "id",
@@ -807,7 +805,7 @@
             "step_name": null,
             "phase": "pre",
             "status": "passed",
-            "duration_ms": 0.023266009520739317,
+            "duration_ms": 0.02406409475952387,
             "gate_result": null,
             "error": null,
             "severity": null,
@@ -818,9 +816,9 @@
             "step_name": null,
             "phase": "post",
             "status": "warned",
-            "duration_ms": 117.36900301184505,
+            "duration_ms": 131.469213985838,
             "gate_result": null,
-            "error": "[TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog.\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 28;\n'Aggregate [count(1) AS cnt#8793L]\n+- 'UnresolvedRelation [/tmp/pytest-of-vscode/pytest-6928/characterization0/l_tgt_b], [], false\n",
+            "error": "[TABLE_OR_VIEW_NOT_FOUND] The table or view `/tmp/pytest-of-vscode/pytest-7064/popen-gw0/characterization0/l_tgt_b` cannot be found. Verify the spelling and correctness of the schema and catalog.\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 28;\n'Aggregate [count(1) AS cnt#8793L]\n+- 'UnresolvedRelation [/tmp/pytest-of-vscode/pytest-7064/popen-gw0/characterization0/l_tgt_b], [], false\n",
             "severity": "warn",
             "check": "row_count"
           }
@@ -831,7 +829,7 @@
             "materialized": true,
             "strategy": "cache",
             "row_count": 2,
-            "duration_ms": 420.26884999359027,
+            "duration_ms": 490.14888994861394,
             "key_columns": null,
             "value_columns": null,
             "filter_applied": false,

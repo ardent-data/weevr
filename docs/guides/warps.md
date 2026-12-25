@@ -54,7 +54,7 @@ keys:
 | `nullable` | No | `true` | Whether the column allows nulls |
 | `default` | No | `null` | Default value for warp-only append |
 | `description` | No | — | Human-readable column description |
-| `discovered` | No | `false` | Set by adaptive drift auto-gen |
+| `discovered` | No | `false` | Set on columns added by `drift.columns: add` |
 
 ### Top-level fields
 
@@ -221,7 +221,7 @@ true` as a marker.
   OneLake) or from memory fails the load with `C493 auto-warp-read-only-source`, so no run
   quietly drops the warp it was asked to write. Run such a project from
   a local folder to generate its warps, or remove `warp_mode: auto`;
-  `schema_drift: adaptive` doesn't need it.
+  `drift.columns: add` doesn't need it.
 
 ```yaml
 target:
@@ -229,7 +229,7 @@ target:
   warp_mode: auto
 ```
 
-When combined with `schema_drift: adaptive`, new pipeline columns
+When combined with `drift.columns: add`, new pipeline columns
 are marked with `discovered: true` in the generated warp.
 
 ## Pre-initialization
@@ -259,5 +259,5 @@ them in the warp if using `warp_init` with dimension targets.
 | `target.warp_init` | Thread | `false` | Pre-init from warp |
 | `target.on_warp_violation` | Cascadable | `warn` | Enforcement mode |
 
-See [Schema Drift](schema-drift.md) for `target.schema_drift`
-and `target.on_drift` settings.
+See [Schema Drift](schema-drift.md) for the `target.drift` settings, and
+[how they use a warp](schema-drift.md#with-a-warp).

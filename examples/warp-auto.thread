@@ -1,4 +1,4 @@
-# Warp auto-generation — with `warp_mode: auto` and `schema_drift: adaptive`,
+# Warp auto-generation — with `warp_mode: auto` and `drift.columns: add`,
 # the engine writes and evolves a .warp schema contract from the thread output.
 
 kind: thread
@@ -21,4 +21,5 @@ steps:
 target:
   alias: gold.fact_orders
   warp_mode: auto
-  schema_drift: adaptive
+  drift:
+    columns: add

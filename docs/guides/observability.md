@@ -741,9 +741,12 @@ every v1 field to its new home.
 - **warp_name**, **warp_source**, **warp_enforcement** -- Which warp
   applied (description), how it was resolved (`explicit`/`auto`),
   and the `on_warp_violation` action in force
-- **drift_detected**, **drift_columns**, **drift_missing_columns**,
-  **drift_mode**, **drift_action_taken** -- Schema drift outcome for
-  this run (extra and missing columns); see the
+- **drift_detected**, **drift_columns**, **drift_missing_columns** --
+  Whether the output differed from the target table, and its new and
+  missing columns
+- **drift** -- One entry per kind of drift met (`columns`,
+  `data_type`): the setting in force, what was done, the columns, and
+  the rows with values that didn't fit; see the
   [Schema Drift guide](schema-drift.md)
 - **key_strategies** -- Each generated key column (surrogate and
   additional keys) mapped to how it was derived: a hash algorithm,

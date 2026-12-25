@@ -248,7 +248,7 @@ with the other assurance assets.
 
 `tests/assurance/write_path/` checks what each write leaves in the target:
 merge, standard and history-tracking dimensions, CDC, a `delta_cdf` change
-feed, adaptive drift, a rewound source, and batches the docs say must fail.
+feed, schema drift, a rewound source, and batches the docs say must fail.
 Each check writes a small project, runs it through the public `Context` API
 and compares the target with a model of the documented rules
 (`model.py`, each rule citing the docs section it comes from). A change feed is

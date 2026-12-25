@@ -82,9 +82,9 @@ entries:
   - name: keys.encoding-injective
     kind: guarantee
     anchor: keys-encoding-injective
-  - name: drift.adaptive-adds-columns-keeps-rows
+  - name: drift.add-columns-keeps-rows
     kind: guarantee
-    anchor: drift-adaptive-adds-columns-keeps-rows
+    anchor: drift-add-columns-keeps-rows
   - name: validation.error-rows-quarantined
     kind: guarantee
     anchor: validation-error-rows-quarantined

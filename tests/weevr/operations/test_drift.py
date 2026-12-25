@@ -1,135 +1,87 @@
-"""Tests for schema drift detection and handling."""
+"""Drift detection: which columns count as new or missing, and what each option does."""
+
+from __future__ import annotations
+
+from typing import Any
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql.types import LongType, StringType, StructField, StructType
 
 from weevr.errors import SchemaDriftError
-from weevr.operations.drift import handle_drift
+from weevr.model.drift import DriftConfig
+from weevr.operations.drift import DriftBaseline, handle_drift, new_columns
 
-pytestmark = pytest.mark.spark
-
-
-class TestHandleDrift:
-    """Test drift detection and handling."""
-
-    def test_lenient_extra_columns_pass_through(self, spark: SparkSession):
-        """lenient + extra columns: pass through, report populated."""
-        df = spark.createDataFrame([(1, "a", "extra")], ["id", "name", "new_col"])
-        result_df, report = handle_drift(df, ["id", "name"], "lenient", "warn")
-        assert "new_col" in result_df.columns
-        assert report.has_drift
-        assert report.extra_columns == ["new_col"]
-        assert report.action_taken == "pass_through"
-
-    def test_strict_error_raises(self, spark: SparkSession):
-        """strict + error + extra columns: SchemaDriftError raised."""
-        df = spark.createDataFrame([(1, "extra")], ["id", "new_col"])
-        with pytest.raises(SchemaDriftError) as exc_info:
-            handle_drift(df, ["id"], "strict", "error")
-        assert exc_info.value.drift_report is not None
-        assert exc_info.value.drift_report.extra_columns == ["new_col"]
-
-    def test_strict_warn_drops_columns(self, spark: SparkSession):
-        """strict + warn + extra columns: columns dropped with warning."""
-        df = spark.createDataFrame([(1, "extra")], ["id", "new_col"])
-        result_df, report = handle_drift(df, ["id"], "strict", "warn")
-        assert "new_col" not in result_df.columns
-        assert report.action_taken == "drop_warn"
-
-    def test_strict_ignore_drops_silently(self, spark: SparkSession):
-        """strict + ignore + extra columns: columns dropped silently."""
-        df = spark.createDataFrame([(1, "extra")], ["id", "new_col"])
-        result_df, report = handle_drift(df, ["id"], "strict", "ignore")
-        assert "new_col" not in result_df.columns
-        assert report.action_taken == "drop_silent"
-
-    def test_adaptive_pass_through_evolve(self, spark: SparkSession):
-        """adaptive + extra columns: pass through with evolve action."""
-        df = spark.createDataFrame([(1, "extra")], ["id", "new_col"])
-        result_df, report = handle_drift(df, ["id"], "adaptive", "warn")
-        assert "new_col" in result_df.columns
-        assert report.action_taken == "pass_through_evolve"
-
-    def test_no_extra_columns_empty_report(self, spark: SparkSession):
-        """No extra columns produces empty DriftReport."""
-        df = spark.createDataFrame([(1, "Alice")], ["id", "name"])
-        result_df, report = handle_drift(df, ["id", "name"], "strict", "error")
-        assert not report.has_drift
-        assert report.extra_columns == []
-
-    def test_no_baseline_empty_report(self, spark: SparkSession):
-        """No baseline (None) produces empty DriftReport."""
-        df = spark.createDataFrame([(1, "extra")], ["id", "new_col"])
-        result_df, report = handle_drift(df, None, "strict", "error")
-        assert not report.has_drift
-        assert result_df.columns == ["id", "new_col"]
-
-    def test_engine_columns_excluded(self, spark: SparkSession):
-        """Engine columns excluded from extra detection."""
-        df = spark.createDataFrame([(1, "val", "audit")], ["id", "name", "_loaded_at"])
-        result_df, report = handle_drift(
-            df, ["id", "name"], "strict", "error", engine_columns=["_loaded_at"]
-        )
-        assert not report.has_drift
-        assert "_loaded_at" in result_df.columns
+TABLE = StructType([StructField("id", LongType()), StructField("name", StringType())])
 
 
-class TestHandleDriftMissingColumns:
-    """Baseline columns missing from the output are drift (table baseline)."""
-
-    @staticmethod
-    def _df(spark: SparkSession):
-        return spark.createDataFrame([(1, "a")], ["id", "name"])
-
-    BASELINE = ["id", "name", "email"]
-
-    def test_strict_error_raises_naming_missing(self, spark: SparkSession):
-        with pytest.raises(SchemaDriftError, match="missing.*email"):
-            handle_drift(self._df(spark), self.BASELINE, "strict", "error", baseline_source="table")
-
-    def test_strict_warn_reports_and_keeps_frame(self, spark: SparkSession, caplog):
-        import logging
-
-        with caplog.at_level(logging.WARNING):
-            df, report = handle_drift(
-                self._df(spark), self.BASELINE, "strict", "warn", baseline_source="table"
-            )
-        assert df.columns == ["id", "name"]
-        assert report.missing_columns == ["email"]
-        assert report.has_drift
-        assert any("email" in m for m in caplog.messages)
-
-    @pytest.mark.parametrize(
-        ("mode", "on_drift"), [("strict", "ignore"), ("lenient", "warn"), ("adaptive", "warn")]
+@pytest.mark.parametrize(
+    ("option", "table", "warp", "expected"),
+    [
+        ("discard", TABLE, None, ["x"]),
+        ("discard", None, None, []),
+        ("discard", None, ["id"], ["name", "x"]),
+        # A warp that leaves out a stored column doesn't make it new ...
+        ("discard", TABLE, ["id"], ["x"]),
+        ("add", TABLE, ["id"], ["x"]),
+        # ... and a listed column the table lacks still is.
+        ("add", TABLE, ["id", "x"], ["x"]),
+        # abort holds the output to the warp and the table.
+        ("abort", TABLE, ["id"], ["name", "x"]),
+        ("abort", TABLE, ["id", "name", "x"], ["x"]),
+        ("abort", TABLE, None, ["x"]),
+    ],
+)
+def test_what_counts_as_a_new_column(
+    option: Any, table: StructType | None, warp: list[str] | None, expected: list[str]
+) -> None:
+    found = new_columns(
+        ["id", "name", "x", "_sk"], DriftConfig(columns=option), DriftBaseline(table, warp), ["_sk"]
     )
-    def test_other_modes_report(self, spark: SparkSession, mode: str, on_drift: str):
-        df, report = handle_drift(
-            self._df(spark), self.BASELINE, mode, on_drift, baseline_source="table"
+    assert found == expected
+
+
+@pytest.mark.spark
+class TestHandleDrift:
+    def _handle(self, spark: SparkSession, columns: str, option: Any, **kwargs: Any):
+        frame = spark.createDataFrame([tuple(range(len(columns.split(","))))], columns)
+        engine = kwargs.pop("engine", ())
+        return handle_drift(
+            frame, DriftConfig(columns=option), DriftBaseline(**{"table": TABLE, **kwargs}), engine
         )
+
+    def test_a_missing_column_is_added_as_null_with_the_tables_type(self, spark: SparkSession):
+        df, report = self._handle(spark, "id long", "discard")
+        assert df.dtypes == [("id", "bigint"), ("name", "string")]
+        assert df.collect()[0]["name"] is None
+        assert report.missing_columns == ["name"]
+        assert [d.code for d in report.diagnostics] == ["E129"]
+
+    @pytest.mark.parametrize("option", ["discard", "add"])
+    def test_a_missing_column_the_warp_lists_is_left_to_the_warp(
+        self, spark: SparkSession, option: str
+    ):
+        df, report = self._handle(spark, "id long", option, warp=["id", "name"])
+        assert df.columns == ["id"]
+        assert not report.has_drift
+
+    def test_new_and_missing_columns_are_reported_together(self, spark: SparkSession):
+        df, report = self._handle(spark, "id long, x long", "discard")
         assert df.columns == ["id", "name"]
-        assert report.missing_columns == ["email"]
-        assert report.extra_columns == []
+        assert [(d.code, d.expected) for d in report.diagnostics] == [
+            ("E128", ("x",)),
+            ("E129", ("name",)),
+        ]
 
-    def test_engine_columns_never_missing(self, spark: SparkSession):
-        _, report = handle_drift(
-            self._df(spark),
-            ["id", "name", "is_deleted"],
-            "strict",
-            "error",
-            engine_columns=["is_deleted"],
-            baseline_source="table",
-        )
+    def test_abort_names_every_column_in_one_error(self, spark: SparkSession):
+        with pytest.raises(SchemaDriftError) as exc_info:
+            self._handle(spark, "id long, x long", "abort")
+        (found,) = exc_info.value.diagnostics
+        assert (found.code, found.expected) == ("E127", ("x", "name"))
+        assert exc_info.value.drift_report is not None
+
+    @pytest.mark.parametrize("option", ["discard", "add", "abort"])
+    def test_generated_columns_are_never_drift(self, spark: SparkSession, option: str):
+        df, report = self._handle(spark, "id long, sk long", option, engine=["sk", "name"])
+        assert df.columns == ["id", "sk"]
         assert not report.has_drift
-
-    def test_warp_baseline_does_not_report_missing(self, spark: SparkSession):
-        # Warp columns absent from the output are warp-only columns, appended later
-        _, report = handle_drift(
-            self._df(spark), self.BASELINE, "strict", "error", baseline_source="warp"
-        )
-        assert not report.has_drift
-
-    def test_extra_and_missing_both_reported(self, spark: SparkSession):
-        df = spark.createDataFrame([(1, "a", "x")], ["id", "name", "phone"])
-        with pytest.raises(SchemaDriftError) as exc:
-            handle_drift(df, self.BASELINE, "strict", "error", baseline_source="table")
-        assert "phone" in str(exc.value) and "email" in str(exc.value)

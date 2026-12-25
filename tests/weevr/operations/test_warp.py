@@ -425,7 +425,7 @@ class TestAutoGenerateWarp:
         col_names = [c["name"] for c in data["columns"]]
         assert col_names == ["id", "name", "amount"]
 
-    def test_adaptive_discovered_marker(self, spark: SparkSession, tmp_path: Path):
+    def test_new_columns_are_marked_discovered(self, spark: SparkSession, tmp_path: Path):
         """Adaptive + existing warp: new columns marked discovered: true."""
         import yaml
 
@@ -443,7 +443,7 @@ class TestAutoGenerateWarp:
                 ]
             ),
         )
-        auto_generate_warp(df, existing_warp, drift_report, "test", str(tmp_path), adaptive=True)
+        auto_generate_warp(df, existing_warp, drift_report, "test", str(tmp_path), mark_new=True)
         with open(tmp_path / "test.warp") as f:
             data = yaml.safe_load(f)
         new_col = next(c for c in data["columns"] if c["name"] == "new_col")

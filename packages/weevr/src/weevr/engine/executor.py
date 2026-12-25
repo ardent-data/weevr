@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from pyspark import StorageLevel
 from pyspark.sql import Observation, SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.types import StructType
 
 from weevr.config.audit_templates import AuditContext
 from weevr.config.connection_registry import ConnectionRegistry
@@ -44,17 +47,30 @@ from weevr.errors.exceptions import (
     WarpEnforcementError,
 )
 from weevr.model.column_set import ColumnSet
+from weevr.model.drift import DriftOutcome
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.lookup import Lookup
 from weevr.model.seed import SeedConfig
 from weevr.model.thread import Thread
-from weevr.model.warp import DriftReport, WarpConfig
+from weevr.model.warp import DriftReport, WarpColumn, WarpConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.assertions import evaluate_assertions
 from weevr.operations.audit import build_sources_json, inject_audit_columns
 from weevr.operations.batch_keys import require_merge_keys
-from weevr.operations.dimension import DimensionMergeBuilder, execute_dimension_merge
-from weevr.operations.drift import handle_drift
+from weevr.operations.dimension import (
+    DimensionMergeBuilder,
+    add_previous_columns,
+    execute_dimension_merge,
+)
+from weevr.operations.drift import (
+    DriftBaseline,
+    conform_types,
+    folded,
+    handle_drift,
+    missing_table_error,
+    new_columns,
+    retyped_columns,
+)
 from weevr.operations.exports import resolve_exports, write_export
 from weevr.operations.fact import (
     check_fact_sentinels,
@@ -81,6 +97,7 @@ from weevr.operations.readers import (
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
+from weevr.operations.value_fit import loadable_rows, null_unfit_values, reject_unfit_rows
 from weevr.operations.warp import (
     append_warp_only_columns,
     auto_generate_warp,
@@ -88,11 +105,13 @@ from weevr.operations.warp import (
     pre_initialize_table,
 )
 from weevr.operations.writers import (
+    CDC_REPLACE_COL,
     apply_target_mapping,
     execute_cdc_merge,
-    existing_target_columns,
+    existing_target_schema,
     narrow_to_target,
     require_cdc_keys,
+    resolve_cdc_columns,
     seed_cdc_target,
     write_target,
 )
@@ -132,6 +151,7 @@ class _ThreadCleanup:
     cdc_window: Any = None
     working_frame: Any = None
     quarantine_frame: Any = None
+    drift_frame: Any = None
 
     def release(self) -> None:
         """Release thread-level lookups, then every persisted frame.
@@ -141,7 +161,12 @@ class _ThreadCleanup:
         """
         if self.thread_lookups:
             cleanup_lookups(self.thread_lookups)
-        for frame in (self.cdc_window, self.working_frame, self.quarantine_frame):
+        for frame in (
+            self.cdc_window,
+            self.working_frame,
+            self.quarantine_frame,
+            self.drift_frame,
+        ):
             if frame is not None:
                 try:
                     frame.unpersist()
@@ -434,6 +459,12 @@ def execute_thread(
             # downstream consumers observe post-commit state exactly as
             # their previous independent probes did.
             target_handle = TargetHandle(spark, target_path)
+            if (
+                thread.target.drift.tables == "abort"
+                and not target_handle.exists()
+                and not target_handle.exists_uncertain()
+            ):
+                raise missing_table_error(target_path)
 
             resolved_warp = _resolve_warp(spark, thread, target_path, target_handle)
             watermark_store, prior_state = _load_watermark_state(
@@ -501,6 +532,8 @@ def execute_thread(
                 cleanup,
                 capture_samples,
                 run_timestamp,
+                target_handle=target_handle,
+                resolved_warp=resolved_warp,
                 collector=collector,
                 parent_span_id=thread_span_id,
             )
@@ -542,6 +575,8 @@ def execute_thread(
                 run_timestamp=run_timestamp,
                 capture_samples=capture_samples,
                 cleanup=cleanup,
+                collector=collector,
+                span_id=thread_span_id,
             )
             # The route and its writer are decided together, so the span's route
             # attribute always names the branch taken.
@@ -602,6 +637,11 @@ def execute_thread(
                         f"reported as unknown",
                         node=node_path,
                     )
+                )
+
+            if written.drift_report is not None:
+                thread_diagnostics.extend(
+                    _for_thread(thread, node_path, written.drift_report.diagnostics)
                 )
 
             # Steps 13b-13c — fact sentinel advisory, auto warp generation
@@ -703,7 +743,7 @@ def execute_thread(
                 assertion_results,
                 rows_read,
                 written.rows_written,
-                shaped.rows_quarantined,
+                shaped.rows_quarantined + write_ctx.rows_quarantined,
                 collector=collector,
                 steps=steps,
                 diagnostics=thread_diagnostics,
@@ -727,8 +767,7 @@ def execute_thread(
                 drift_detected=drift_report.has_drift if drift_report else False,
                 drift_columns=drift_report.extra_columns if drift_report else None,
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
-                drift_mode=drift_report.drift_mode if drift_report else None,
-                drift_action_taken=drift_report.action_taken if drift_report else None,
+                drift=drift_report.outcomes if drift_report else None,
                 key_strategies=key_strategies,
                 hash_encoding=hash_encoding,
                 write_mode=write_mode,
@@ -884,6 +923,13 @@ class _WriteContext:
     cleanup: _ThreadCleanup
     # Diagnostics a write route raises without failing, for the thread's node.
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    collector: SpanCollector | None = None
+    span_id: str | None = None
+    # Rows left out because a value didn't fit its column, and how many were kept aside.
+    rows_rejected: int = 0
+    rows_quarantined: int = 0
+    # Columns the output lacked, which hold the warp's default or null.
+    warp_filled: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1455,6 +1501,8 @@ def _validate_and_key(
     capture_samples: bool,
     run_timestamp: str,
     *,
+    target_handle: TargetHandle,
+    resolved_warp: WarpConfig | None,
     collector: SpanCollector | None = None,
     parent_span_id: str | None = None,
 ) -> _Shaped:
@@ -1534,7 +1582,14 @@ def _validate_and_key(
     )
     if dim_config is not None:
         # Dimension mode: use dimension-aware key computation.
-        df = compute_dimension_keys(df, dim_config, audit_columns=audit_col_names)
+        df = compute_dimension_keys(
+            df,
+            dim_config,
+            audit_columns=audit_col_names,
+            discarded_columns=_discarded_columns(
+                spark, thread, df.columns, target_path, target_handle, resolved_warp
+            ),
+        )
     elif thread.keys is not None:
         df = compute_keys(df, thread.keys)
 
@@ -1634,13 +1689,13 @@ def _write_dimension(
         ctx.audit_columns,
         ctx.audit_ctx,
         _writer_managed_columns(thread, dim_builder),
+        ctx,
     )
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
     # Seed phase (before merge)
     keys_checked = False
     if seed_config is not None or dim_config.seed_system_members:
-        target_schema = df.schema
         all_seed_rows: list[dict[str, Any]] = []
         if seed_config is not None:
             all_seed_rows.extend(seed_config.rows)
@@ -1650,12 +1705,13 @@ def _write_dimension(
             # Ahead of the seeds, so a rejected batch leaves no seed rows behind.
             require_merge_keys(df, list(dim_config.business_key), "business key")
             keys_checked = True
+            df = add_previous_columns(spark, df, dim_config, ctx.target_path, ctx.target_handle)
             combined_seed = SeedConfig(
                 on=seed_config.on if seed_config else "first_write",
                 rows=all_seed_rows,
             )
             execute_seeds(
-                spark, combined_seed, ctx.target_path, target_schema, handle=ctx.target_handle
+                spark, combined_seed, ctx.target_path, df.schema, handle=ctx.target_handle
             )
             ctx.target_handle.refresh()
 
@@ -1668,8 +1724,9 @@ def _write_dimension(
         ctx.run_timestamp,
         handle=ctx.target_handle,
         stamp=ctx.commit_stamp,
-        evolve=thread.target.schema_drift == "adaptive",
+        evolve=thread.target.drift.columns == "add",
         keys_checked=keys_checked,
+        missing_columns=[*_unsent_columns(df.columns, drift_report), *ctx.warp_filled],
     )
     # Input-rows semantic. Quarantine-free merges need no new
     # action: transforms after the eager rows_after_transforms
@@ -1681,7 +1738,7 @@ def _write_dimension(
     # writes report the commit's own numOutputRows.
     if was_first_write:
         rows_written: int | None = merge_result.rows_inserted
-    elif rows_quarantined:
+    elif rows_quarantined or ctx.rows_rejected:
         rows_written = df.count()
     else:
         rows_written = rows_after_transforms
@@ -1717,17 +1774,29 @@ def _write_cdc(
 
     # Warp enforcement, drift detection, warp-only append
     engine_col_names = audit_columns_applied + _writer_managed_columns(thread, None)
+    table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
     df, warp_findings, drift_report = _apply_warp_and_drift(
-        df,
-        ctx.resolved_warp,
-        thread,
-        engine_col_names,
-        table_columns=existing_target_columns(spark, ctx.target_path, ctx.target_handle),
+        df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
     )
 
-    df, output_schema, output_sample = _capture_output(df, thread, ctx)
-    seed_config = thread.target.seed
     cdc_write = _validate_cdc_write_config(thread)
+    settle, output = None, df
+    if table is not None and drift_report.type_mismatches:
+        if thread.target.drift.data_type == "set_null":
+            df = output = _settle_values(spark, thread, df, table, drift_report, ctx)
+        else:
+            # The merge judges each key's latest change; exports get every change that fits.
+            settle = partial(_settle_window, spark, thread, table, drift_report, ctx)
+            columns = resolve_cdc_columns(cdc)
+            op, delete = columns["operation_column"], columns["delete_value"]
+            deletes = F.col(op) == delete if op and delete else None
+            retyped = retyped_columns(df, table, drift_report)
+            output = loadable_rows(df, retyped, deletes, cdc_write.match_keys or [])
+
+    output, output_schema, output_sample = _capture_output(output, thread, ctx)
+    if settle is None:
+        df = output
+    seed_config = thread.target.seed
     if seed_config is not None:
         # Ahead of the seeds, so a rejected window leaves no seed rows behind.
         require_cdc_keys(df, cdc_write, cdc, load)
@@ -1748,12 +1817,13 @@ def _write_cdc(
         cdc,
         load_config=load,
         handle=ctx.target_handle,
-        evolve=thread.target.schema_drift == "adaptive",
+        evolve=thread.target.drift.columns == "add",
         seeded_first_write=seeded_first_write,
         keys_checked=seed_config is not None,
+        settle=settle,
     )
     return _WriteOutcome(
-        df=df,
+        df=output,
         rows_written=sum(cdc_counts.values()),
         warp_findings=warp_findings,
         drift_report=drift_report,
@@ -1778,6 +1848,7 @@ def _write_standard(
         ctx.audit_columns,
         ctx.audit_ctx,
         _writer_managed_columns(thread, None),
+        ctx,
     )
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
@@ -1864,7 +1935,7 @@ def _run_post_write_checks(
                     written.drift_report,
                     destination[1],
                     destination[0],
-                    adaptive=thread.target.schema_drift == "adaptive",
+                    mark_new=thread.target.drift.columns == "add",
                 )
     return _for_thread(thread, node, found)
 
@@ -2040,9 +2111,9 @@ def _drift_report_dict(drift_report: DriftReport | None) -> dict[str, Any] | Non
     return {
         "extra_columns": drift_report.extra_columns,
         "missing_columns": drift_report.missing_columns,
-        "action_taken": drift_report.action_taken,
-        "drift_mode": drift_report.drift_mode,
+        "type_mismatches": drift_report.type_mismatches,
         "baseline_source": drift_report.baseline_source,
+        "outcomes": [outcome.model_dump() for outcome in drift_report.outcomes],
     }
 
 
@@ -2248,7 +2319,9 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
     """Columns the writer adds or consumes itself, which are never drift.
 
     The soft-delete column (from ``write`` or the dimension's overrides)
-    exists in the table but not in the working DataFrame; CDC operation and
+    exists in the table but not in the working DataFrame, and so do
+    ``previous_columns`` outputs; generated keys, hashes and SCD columns are in
+    both once the table has them; CDC operation and
     change-feed metadata columns exist in the DataFrame but not the table.
 
     Args:
@@ -2258,9 +2331,7 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
     Returns:
         Column names to exclude from drift detection.
     """
-    from weevr.operations.writers import resolve_cdc_columns
-
-    managed: list[str] = []
+    managed = _generated_columns(thread)
     if thread.write is not None and thread.write.soft_delete_column:
         managed.append(thread.write.soft_delete_column)
     if dim_builder is not None:
@@ -2275,6 +2346,149 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
     return managed
 
 
+def _unsent_columns(columns: list[str], drift_report: DriftReport) -> list[str]:
+    """The columns the output lacked, in whole or in part.
+
+    A struct with a missing field is only partly known, so the whole column counts.
+    """
+    names = folded(columns)
+    return [
+        path if path.lower() in names else re.split(r"[.\[{]", path)[0]
+        for path in drift_report.missing_columns
+    ]
+
+
+def _keep_for_failure(thread: Thread, ctx: _WriteContext, found: list[Diagnostic]) -> None:
+    """Keep drift diagnostics for the thread's node in case the write then fails.
+
+    A failed thread's node is built from its collector; a successful one gets
+    them from the drift report.
+    """
+    if ctx.collector is not None:
+        for problem in _for_thread(thread, thread.qualified_key or thread.name, found):
+            ctx.collector.add_diagnostic(ctx.span_id, problem)
+
+
+def _settle_values(
+    spark: SparkSession,
+    thread: Thread,
+    df: Any,
+    table: StructType,
+    drift_report: DriftReport,
+    ctx: _WriteContext,
+    always_load: Any = None,
+) -> Any:
+    """Apply ``drift.data_type`` to the columns whose type doesn't fit.
+
+    Rejected rows are saved before the target is written, so a failed
+    quarantine write stops the thread first.
+
+    Returns:
+        The rows to load, with the target's types.
+    """
+    columns = retyped_columns(df, table, drift_report)
+    option = thread.target.drift.data_type
+    if option == "set_null":
+        fitted = null_unfit_values(df, columns)
+    else:
+        fitted = reject_unfit_rows(
+            df,
+            columns,
+            keep=option == "quarantine",
+            always_load=always_load,
+            keys=thread.write.match_keys or [] if thread.write is not None else [],
+        )
+    ctx.cleanup.drift_frame = fitted.cached
+    drift_report.outcomes.append(
+        DriftOutcome(
+            kind="data_type",
+            setting=option,
+            action=option,
+            columns=[column.name for column in columns],
+            rows=fitted.rows_unfit,
+        )
+    )
+    drift_report.diagnostics += fitted.diagnostics
+    _keep_for_failure(thread, ctx, fitted.diagnostics)
+    for problem in fitted.diagnostics:
+        logger.warning("Thread '%s': %s", thread.name, problem.message)
+    ctx.rows_rejected = fitted.rows_rejected
+    if fitted.rejected is not None:
+        # A CDC window carries a mark of the engine's own.
+        write_quarantine(spark, fitted.rejected.drop(CDC_REPLACE_COL), ctx.target_path)
+        ctx.rows_quarantined = fitted.rows_rejected
+    return fitted.df
+
+
+def _settle_window(
+    spark: SparkSession,
+    thread: Thread,
+    table: StructType,
+    drift_report: DriftReport,
+    ctx: _WriteContext,
+    window: Any,
+    deletes: Any,
+) -> Any:
+    """:func:`_settle_values` for a CDC window reduced to one row per key; deletes always apply."""
+    return _settle_values(spark, thread, window, table, drift_report, ctx, deletes)
+
+
+def _discarded_columns(
+    spark: SparkSession,
+    thread: Thread,
+    columns: list[str],
+    target_path: str,
+    target_handle: TargetHandle,
+    resolved_warp: WarpConfig | None,
+) -> set[str]:
+    """Columns drift handling will leave out of the load, known before hashes are computed.
+
+    A column ``target.columns`` declares, or names in an expression, isn't
+    one of them: it reaches the target through the mapping. The names are
+    looked up as words in the expression's text, so a column is at worst kept
+    in the hash without need.
+
+    Returns:
+        The columns; empty unless ``drift.columns`` is ``discard`` and a
+        change-detection group picks its columns automatically.
+    """
+    dimension = thread.target.dimension
+    groups = (dimension.change_detection or {}).values() if dimension is not None else ()
+    if thread.target.drift.columns != "discard" or all(g.columns != "auto" for g in groups):
+        return set()
+    baseline = DriftBaseline(
+        table=existing_target_schema(spark, target_path, target_handle),
+        warp=None if resolved_warp is None else [c.name for c in resolved_warp.columns],
+    )
+    mapped = thread.target.columns or {}
+    used = " ".join(str(mapping.expr) for mapping in mapped.values() if mapping.expr is not None)
+    managed = {*_writer_managed_columns(thread, None), *(thread.target.audit_columns or {})}
+    return {
+        name
+        for name in new_columns(columns, thread.target.drift, baseline, managed)
+        if name.lower() not in folded(mapped)
+        and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", used, re.IGNORECASE)
+    }
+
+
+def _generated_columns(thread: Thread) -> list[str]:
+    """Columns the thread's keys and dimension settings generate."""
+    dimension, keys = thread.target.dimension, thread.keys
+    generated: list[str] = []
+    if dimension is not None:
+        generated += dimension.key_strategies()
+        generated += dimension.change_hash_columns()
+        generated += dimension.previous_columns or {}
+        if dimension.track_history:
+            scd = dimension.columns
+            generated += [scd.valid_from, scd.valid_to, scd.is_current]
+    elif keys is not None:
+        generated += keys.key_strategies()
+        if keys.change_detection is not None:
+            generated.append(keys.change_detection.name)
+    return generated
+
+
 def _shape_for_target(
     df: Any,
     thread: Thread,
@@ -2285,6 +2499,7 @@ def _shape_for_target(
     audit_columns: dict[str, str] | None,
     audit_ctx: Any,
     managed_columns: list[str],
+    ctx: _WriteContext,
 ) -> tuple[Any, list[dict[str, str]], Any, list[str]]:
     """Map, audit, and drift-check the working DataFrame for a mapped write.
 
@@ -2302,12 +2517,13 @@ def _shape_for_target(
         audit_columns: Audit column expressions, if configured.
         audit_ctx: Audit context for expression resolution.
         managed_columns: Writer-managed columns excluded from drift.
+        ctx: The write context, for the rows whose values don't fit.
 
     Returns:
         ``(df, warp findings, drift report, audit columns applied)``.
     """
-    # One read of the existing table's columns serves drift and narrowing
-    table_columns = existing_target_columns(spark, target_path, target_handle)
+    # One read of the existing table's schema serves drift and narrowing
+    table = existing_target_schema(spark, target_path, target_handle)
     df = apply_target_mapping(df, thread.target, spark, handle=target_handle, narrow=False)
     mapped_cols = set(df.columns)
     audit_applied: list[str] = []
@@ -2321,13 +2537,16 @@ def _shape_for_target(
         resolved_warp,
         thread,
         audit_applied + managed_columns,
-        table_columns=table_columns,
+        ctx,
+        table=table,
     )
+    if table is not None and drift_report.type_mismatches:
+        df = _settle_values(spark, thread, df, table, drift_report, ctx)
     keep = [c for c in df.columns if c not in mapped_cols]
-    if thread.target.schema_drift == "adaptive" and drift_report is not None:
-        # adaptive keeps new columns; the write adds them to the table
+    if thread.target.drift.columns == "add":
+        # The write adds these to the table
         keep += drift_report.extra_columns
-    df = narrow_to_target(df, thread.target, table_columns, keep=keep)
+    df = narrow_to_target(df, thread.target, None if table is None else table.names, keep=keep)
     return df, warp_findings, drift_report, audit_applied
 
 
@@ -2380,72 +2599,72 @@ def _auto_warp_destination(thread: Thread, target_path: str | None) -> tuple[str
 
 def _apply_warp_and_drift(
     df: Any,
-    resolved_warp: Any,
+    resolved_warp: WarpConfig | None,
     thread: Thread,
     engine_col_names: list[str],
-    table_columns: list[str] | None = None,
-) -> tuple[Any, list[dict[str, str]], Any]:
-    """Apply warp enforcement, drift detection, and warp-only append.
+    ctx: _WriteContext,
+    table: StructType | None = None,
+) -> tuple[Any, list[dict[str, str]], DriftReport]:
+    """Fill in the warp's defaults, handle drift, and check the output against the warp.
 
-    Called after audit column injection, before writing. Handles drift
-    detection, warp enforcement, and warp-only column append in sequence.
+    Called after audit column injection, before writing. The defaults come
+    first, so a column the warp adds follows the same column and type rules as
+    one the output sends. The warp check reads the output as the thread
+    produced it.
 
     Args:
         df: Working DataFrame.
         resolved_warp: Resolved WarpConfig, or None.
         thread: Thread configuration.
         engine_col_names: Engine-managed column names (audit, SCD, etc.).
-        table_columns: The existing target table's columns, the drift
-            baseline when there is no warp; None when the table doesn't exist.
+        ctx: The write context, which keeps what is found if the thread fails.
+        table: The existing target table's schema; None when it doesn't exist.
 
     Returns:
         Tuple of (modified df, warp findings, drift report).
     """
     from weevr.config.warp import build_effective_warp
 
-    warp_findings: list[dict[str, str]] = []
-
     # Include _weevr_-prefixed engine columns (SCD, soft-delete)
     # consistently across all write paths
     weevr_cols = [c for c in df.schema.names if c.startswith("_weevr_")]
     all_engine = list(set(engine_col_names + weevr_cols))
 
-    # Drift detection (works with or without warp)
-    baseline = (
-        [col.name for col in resolved_warp.columns] if resolved_warp is not None else table_columns
-    )
-    baseline_source = (
-        "warp" if resolved_warp is not None else ("table" if baseline is not None else "none")
-    )
+    produced = df
+    warp_only: list[WarpColumn] = []
+    if resolved_warp is not None:
+        warp_only = build_effective_warp(resolved_warp.columns, df.columns, all_engine).warp_only
+        # A generated column the output doesn't have yet is the writer's to add. It
+        # creates a previous_columns output too, in the type the warp gives it here.
+        dimension = thread.target.dimension
+        previous = folded((dimension.previous_columns or {}) if dimension is not None else ())
+        managed = folded(all_engine) - previous
+        payload = [c for c in warp_only if c.name.lower() not in managed]
+        ctx.warp_filled = [c.name for c in payload]
+        df = append_warp_only_columns(df, payload, table)
+
     df, drift_report = handle_drift(
         df,
-        baseline,
-        thread.target.schema_drift,
-        thread.target.on_drift,
+        thread.target.drift,
+        DriftBaseline(
+            table=table,
+            warp=None if resolved_warp is None else [c.name for c in resolved_warp.columns],
+        ),
         engine_columns=all_engine,
-        baseline_source=baseline_source,
     )
+    _keep_for_failure(thread, ctx, drift_report.diagnostics)
 
-    # Warp enforcement (only with warp)
+    warp_findings: list[dict[str, str]] = []
     if resolved_warp is not None:
-        # Compute effective warp to identify warp-only columns
-        pipeline_cols = [f.name for f in df.schema.fields]
-        effective = build_effective_warp(resolved_warp.columns, pipeline_cols, all_engine)
-        warp_only_names = [c.name for c in effective.warp_only]
-
         warp_findings = enforce_warp(
-            df,
+            produced,
             resolved_warp,
             thread.target.on_warp_violation,
             engine_columns=all_engine,
-            warp_only_columns=warp_only_names,
+            warp_only_columns=[c.name for c in warp_only],
         )
-
-        # Warp-only column append
-        if effective.warp_only:
-            df = append_warp_only_columns(df, effective.warp_only)
-
-    return df, warp_findings, drift_report
+    skip = [*all_engine, *drift_report.type_mismatches]
+    return conform_types(df, table, skip), warp_findings, drift_report
 
 
 def _build_thread_variable_context(thread: Thread) -> VariableContext:
@@ -2586,8 +2805,7 @@ def _build_telemetry(
     drift_detected: bool = False,
     drift_columns: list[str] | None = None,
     drift_missing_columns: list[str] | None = None,
-    drift_mode: str | None = None,
-    drift_action_taken: str | None = None,
+    drift: list[DriftOutcome] | None = None,
     key_strategies: dict[str, str] | None = None,
     hash_encoding: str | None = None,
     steps: list[StepRecord] | None = None,
@@ -2648,8 +2866,7 @@ def _build_telemetry(
         drift_detected=drift_detected,
         drift_columns=drift_columns or [],
         drift_missing_columns=drift_missing_columns or [],
-        drift_mode=drift_mode,
-        drift_action_taken=drift_action_taken,
+        drift=drift or [],
         key_strategies=key_strategies,
         hash_encoding=hash_encoding,
         steps=steps or [],

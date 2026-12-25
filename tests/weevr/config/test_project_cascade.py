@@ -259,14 +259,16 @@ class TestDefaultsCascade:
 
     @pytest.mark.parametrize("tier", LOWER_TIERS)
     def test_target_policies_cascade_per_key(self, tmp_path: Path, tier: str) -> None:
-        write_project(tmp_path, defaults={"target": {"schema_drift": "strict", "on_drift": "warn"}})
+        write_project(
+            tmp_path, defaults={"target": {"drift": {"tables": "abort", "columns": "add"}}}
+        )
         if tier == "thread":
-            lower = {"thread": {"target": {"alias": "out.t", "on_drift": "error"}}}
+            lower = {"thread": {"target": {"alias": "out.t", "drift": {"columns": "abort"}}}}
         else:
-            lower = {tier: {"defaults": {"target": {"on_drift": "error"}}}}
+            lower = {tier: {"defaults": {"target": {"drift": {"columns": "abort"}}}}}
         target = _thread(load_at(_tree(tmp_path, **lower))).target
-        assert target.schema_drift == "strict"
-        assert target.on_drift == "error"
+        assert target.drift.tables == "abort"
+        assert target.drift.columns == "abort"
 
     def test_project_execution_default_warns_c490(self, tmp_path: Path) -> None:
         write_project(tmp_path, defaults={"execution": {"log_level": "minimal"}})

@@ -708,10 +708,8 @@ class TestOverwriteInPlace:
         assert last["version"] == version_before + 1
         assert last["operation"] == "MERGE"
 
-    def test_adaptive_drift_new_unassigned_column(
-        self, spark: SparkSession, tmp_delta_path
-    ) -> None:
-        path = tmp_delta_path("ow_adaptive")
+    def test_added_column_that_is_unassigned(self, spark: SparkSession, tmp_delta_path) -> None:
+        path = tmp_delta_path("ow_added")
         dim = _ow_dim(None)
         self._write(spark, path, dim, [self._row("C1", "Bob")], "2026-01-01")
         wide = StructType([*_OW_SCHEMA.fields, StructField("segment", StringType())])
@@ -868,6 +866,40 @@ class TestPreviousColumns:
         row = target.collect()[0]
         assert row["name"] == "Alicia"
         assert row["_prev_name"] == "Alice"
+
+    def test_an_alias_target_without_the_column_gets_it(
+        self, spark: SparkSession, tmp_path, request: pytest.FixtureRequest
+    ) -> None:
+        spark.sql(f"CREATE DATABASE prev_alias LOCATION '{tmp_path / 'prev_alias.db'}'")
+        request.addfinalizer(lambda: spark.sql("DROP DATABASE IF EXISTS prev_alias CASCADE"))
+        plain = _make_dim()
+        first = compute_dimension_keys(
+            spark.createDataFrame([{"customer_id": "C1", "name": "Alice"}]), plain
+        )
+        first.write.format("delta").saveAsTable("prev_alias.dim")
+
+        dim = _make_dim(previous_columns={"_prev_name": "name"})
+        second = compute_dimension_keys(
+            spark.createDataFrame([{"customer_id": "C1", "name": "Alicia"}]), dim
+        )
+        execute_dimension_merge(
+            spark, second, DimensionMergeBuilder(dim), "prev_alias.dim", "2026-02-01"
+        )
+        (row,) = spark.table("prev_alias.dim").collect()
+        assert (row["name"], row["_prev_name"]) == ("Alicia", "Alice")
+
+    def test_a_value_the_source_sends_is_kept_on_insert(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        path = tmp_delta_path("dim_prev_sent")
+        dim = _make_dim(previous_columns={"_prev_name": "name"})
+        source = spark.createDataFrame([{"customer_id": "C1", "name": "A", "_PREV_NAME": "Z"}])
+        source = compute_dimension_keys(source.withColumnRenamed("_PREV_NAME", "_prev_name"), dim)
+        source = source.withColumnRenamed("_prev_name", "_PREV_NAME")
+        execute_dimension_merge(spark, source, DimensionMergeBuilder(dim), path, "2026-01-01")
+        target = spark.read.format("delta").load(path)
+        assert "_prev_name" in target.columns
+        assert target.collect()[0]["_prev_name"] == "Z"
 
 
 @pytest.mark.spark

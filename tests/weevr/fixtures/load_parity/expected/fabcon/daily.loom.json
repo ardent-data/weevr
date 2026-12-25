@@ -175,6 +175,11 @@
           "columns": null,
           "connection": null,
           "dimension": null,
+          "drift": {
+            "columns": "discard",
+            "data_type": "abort",
+            "tables": "create"
+          },
           "fact": null,
           "mapping_mode": "auto",
           "naming": {
@@ -184,11 +189,9 @@
             "reserved_words": null,
             "tables": null
           },
-          "on_drift": "warn",
           "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
-          "schema_drift": "lenient",
           "schema_override": null,
           "seed": null,
           "table": null,
@@ -291,6 +294,11 @@
           "columns": null,
           "connection": null,
           "dimension": null,
+          "drift": {
+            "columns": "discard",
+            "data_type": "abort",
+            "tables": "create"
+          },
           "fact": null,
           "mapping_mode": "auto",
           "naming": {
@@ -300,11 +308,9 @@
             "reserved_words": null,
             "tables": null
           },
-          "on_drift": "warn",
           "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
-          "schema_drift": "lenient",
           "schema_override": null,
           "seed": null,
           "table": null,
@@ -424,6 +430,11 @@
           "columns": null,
           "connection": null,
           "dimension": null,
+          "drift": {
+            "columns": "discard",
+            "data_type": "abort",
+            "tables": "create"
+          },
           "fact": null,
           "mapping_mode": "auto",
           "naming": {
@@ -433,11 +444,9 @@
             "reserved_words": null,
             "tables": null
           },
-          "on_drift": "warn",
           "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
-          "schema_drift": "lenient",
           "schema_override": null,
           "seed": null,
           "table": null,
@@ -529,6 +538,11 @@
           "columns": null,
           "connection": null,
           "dimension": null,
+          "drift": {
+            "columns": "discard",
+            "data_type": "abort",
+            "tables": "create"
+          },
           "fact": null,
           "mapping_mode": "auto",
           "naming": {
@@ -538,11 +552,9 @@
             "reserved_words": null,
             "tables": null
           },
-          "on_drift": "warn",
           "on_warp_violation": "warn",
           "partition_by": null,
           "path": null,
-          "schema_drift": "lenient",
           "schema_override": null,
           "seed": null,
           "table": null,
@@ -716,6 +728,11 @@
           "columns": null,
           "connection": null,
           "dimension": null,
+          "drift": {
+            "columns": "discard",
+            "data_type": "abort",
+            "tables": "create"
+          },
           "fact": null,
           "mapping_mode": "auto",
           "naming": {
@@ -725,13 +742,11 @@
             "reserved_words": null,
             "tables": null
           },
-          "on_drift": "warn",
           "on_warp_violation": "warn",
           "partition_by": [
             "order_date"
           ],
           "path": null,
-          "schema_drift": "lenient",
           "schema_override": null,
           "seed": null,
           "table": null,
