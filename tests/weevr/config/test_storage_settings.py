@@ -126,6 +126,19 @@ def test_a_protocol_version_is_rejected(tmp_path: Path, name: str) -> None:
     assert name in found.message and "itself" in found.message
 
 
+def test_a_property_name_that_is_not_text_is_reported(tmp_path: Path) -> None:
+    thread = {"storage": {"properties": {2: "b"}}}
+    outer = {"properties": {1: "a"}}
+    found = load_failure(_project(tmp_path, thread, project=outer)).diagnostics
+    assert found and all(d.code.startswith("C1") for d in found)
+
+
+def test_one_block_can_not_set_a_delta_property_twice(tmp_path: Path) -> None:
+    twice = {"delta.appendOnly": "true", "delta.APPENDONLY": "false"}
+    [found] = load_failure(_project(tmp_path, {}, weave={"properties": twice})).diagnostics
+    assert (found.code, found.file) == ("C402", str(tmp_path / "w.weave"))
+
+
 def test_an_empty_block_keeps_the_inherited_settings(tmp_path: Path) -> None:
     inherited = {"deletion_vectors": False, "reconcile": True}
     assert _loaded(tmp_path, {"storage": None}, project=inherited, weave=None) == inherited

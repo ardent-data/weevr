@@ -243,6 +243,17 @@ class TestRejectedSettings:
             self._create(spark, tmp_path / "t", {"properties": properties})
         assert "appendOnly" not in str(info.value)
 
+    def test_an_unrelated_error_blames_no_property(self, spark: SparkSession) -> None:
+        # ``name`` and ``supported`` are ordinary words in Spark's messages.
+        properties = {
+            "delta.columnMapping.mode": "name",
+            "delta.feature.columnMapping": "supported",
+        }
+        target = Target.model_validate({"alias": "x.y", "storage": {"properties": properties}})
+        with pytest.raises(Exception, match="no_such_schema") as info:
+            create_table(spark, spark.range(1), "no_such_schema.t", TableLayout.of(target))
+        assert "Delta rejected" not in str(info.value)
+
     def test_a_clustering_column_the_output_lacks_stops_before_the_write(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:

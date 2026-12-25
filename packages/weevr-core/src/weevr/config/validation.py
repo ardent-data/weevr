@@ -31,7 +31,7 @@ from weevr.diagnostics.removed_keys import removed_key_diagnostics
 from weevr.errors import ConfigSchemaError
 from weevr.model.params import ParamsConfig
 from weevr.model.project import Project
-from weevr.model.storage import PROTOCOL_VERSIONS, STORAGE_PROPERTIES
+from weevr.model.storage import PROTOCOL_VERSIONS, STORAGE_PROPERTIES, property_key
 from weevr.model.telemetry import TelemetryConfig
 from weevr.model.warp import WarpConfig
 
@@ -648,7 +648,18 @@ def storage_diagnostics(
     settings = {name.lower(): setting for setting, name in STORAGE_PROPERTIES.items()}
     properties = storage.get("properties")
     versions = {name.lower() for name in PROTOCOL_VERSIONS}
+    seen: dict[str, str] = {}
     for name in properties if isinstance(properties, dict) else ():
+        first = seen.setdefault(property_key(str(name)), str(name))
+        if first != str(name):
+            found.append(
+                diagnostic(
+                    "C402",
+                    f"target.storage.properties sets '{first}' and '{name}'"
+                    f"{where(f'properties.{name}')}, which are one property to Delta; keep one",
+                    resolved_path=json_pointer(("target", "storage", "properties", name)),
+                )
+            )
         if str(name).lower() in versions:
             found.append(
                 diagnostic(

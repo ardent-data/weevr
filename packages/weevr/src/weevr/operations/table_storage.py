@@ -358,12 +358,10 @@ def _rejected_properties(layout: TableLayout, message: str, kind: str) -> str | 
     named = {n: pair for n, pair in declared.items() if n.lower() in message.lower()}
     illegal = kind == "IllegalArgumentException"
     if not named:
-        # ``true`` or a number can be in a message that is about something else.
         named = {
             n: pair
             for n, pair in declared.items()
-            if (illegal or not re.fullmatch(r"true|false|[\d.]*", pair[0], re.IGNORECASE))
-            and _mentions(message, pair[0])
+            if _mentions(message, pair[0], quoted=not illegal)
         }
     if not named and illegal:
         named = declared
@@ -375,9 +373,14 @@ def _rejected_properties(layout: TableLayout, message: str, kind: str) -> str | 
     )
 
 
-def _mentions(message: str, value: str) -> bool:
-    """Whether a message holds a value as a word of its own."""
-    return bool(value) and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", message) is not None
+def _mentions(message: str, value: str, *, quoted: bool) -> bool:
+    """Whether a message holds a value as a word, or only in quotes.
+
+    A value such as ``name`` or ``supported`` is an ordinary word too, so an
+    error that may be about something else has to quote it.
+    """
+    before, after = ("[`'\"]", "[`'\"]") if quoted else (r"(?<!\w)", r"(?!\w)")
+    return bool(value) and re.search(f"{before}{re.escape(value)}{after}", message) is not None
 
 
 def _alter(spark: SparkSession, target_path: str, change: str, setting: str) -> None:

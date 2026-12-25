@@ -159,7 +159,9 @@ def _policy_declarations(
             nested = value if (block, name) == ("storage", "properties") else None
             for inner in [(name, each) for each in nested] if nested else [(name,)]:
                 pointer = json_pointer((*at, *path, block, *inner))
-                found[".".join((block, *inner))] = RegistryDeclaration(tier, file, pointer)
+                found[".".join((block, *map(str, inner)))] = RegistryDeclaration(
+                    tier, file, pointer
+                )
     return found
 
 
@@ -490,8 +492,8 @@ def _merge_settings(key: str, outer: Any, block: Any) -> Any:
     merged = {**outer, **block}
     ours, theirs = block.get("properties"), outer.get("properties")
     if key == "storage" and isinstance(ours, dict) and isinstance(theirs, dict):
-        nearer = {property_key(name) for name in ours}
-        kept = {k: v for k, v in theirs.items() if property_key(k) not in nearer}
+        nearer = {property_key(str(name)) for name in ours}
+        kept = {k: v for k, v in theirs.items() if property_key(str(k)) not in nearer}
         merged["properties"] = {**kept, **ours}
     return merged
 
