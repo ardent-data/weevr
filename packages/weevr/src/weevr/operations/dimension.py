@@ -24,6 +24,7 @@ from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.batch_keys import require_merge_keys
 from weevr.operations.hashing import resolve_unassigned_columns
+from weevr.operations.null_safe import same_sql
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.writers import quote_identifier
 
@@ -684,7 +685,7 @@ def _execute_versioned_merge(
             stored = F.col(f"target.{quote_identifier(c)}") if in_target else F.lit(None)
             overwrite_set[c] = F.when(F.expr(current_sql), overwrite_set[c]).otherwise(stored)
         overwrite_changed_sql = " OR ".join(
-            f"(NOT (source.{quote_identifier(c)} <=> target.{quote_identifier(c)})"
+            f"(NOT ({same_sql(c, source_df.schema, target_all.schema)})"
             + (f" AND {current_sql})" if c in unsent else ")")
             for c in overwrite_cols
             if c.lower() in target_cols
@@ -812,7 +813,18 @@ def _execute_standard_merge(
 
     # Handle previous_columns
     if config.previous_columns:
-        update_set.update(_previous_values(config, read_delta(spark, target_path).columns))
+        # Keep the previous value unless this update changes its column.
+        stored = read_delta(spark, target_path).schema
+        kept = {c.lower() for c in static_cols}
+        for output, previous in _previous_values(config, stored.names).items():
+            tracked = config.previous_columns[output]
+            if tracked.lower() in kept:
+                continue
+            if tracked.lower() in {c.lower() for c in stored.names}:
+                unchanged = F.expr(same_sql(tracked, source_df.schema, stored))
+                current = F.col(f"target.{quote_identifier(output)}")
+                previous = F.when(unchanged, current).otherwise(previous)
+            update_set[output] = previous
 
     merger = delta_table.alias("target").merge(source_df.alias("source"), merge_cond)
     if evolve:

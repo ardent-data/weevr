@@ -811,6 +811,45 @@ class TestPreviousColumns:
         assert codes(dimension.run(BASE, (1, "b"), drift=drift)) == []
         assert {tuple(row) for row in dimension.rows()} == version
 
+    def test_it_changes_only_with_its_column(self, spark: SparkSession, tmp_path: Path) -> None:
+        dimension = Route(spark, tmp_path, "type-1")
+        groups = {"all": {"columns": ["name", "email"], "on_change": "overwrite"}}
+        self._track(dimension, change_detection=groups)
+        dimension.run(WIDE, (1, "silver", "x"))
+        dimension.run(WIDE, (1, "gold", "x"))
+        assert self._previous(dimension) == {"gold": "silver"}
+        dimension.run(WIDE, (1, "gold", "y"))
+        assert self._previous(dimension) == {"gold": "silver"}
+        dimension.run(WIDE, (1, None, "y"))
+        assert self._previous(dimension) == {None: "gold"}
+        dimension.run(WIDE, (1, None, "z"))
+        assert self._previous(dimension) == {None: "gold"}
+
+    def test_a_static_column_has_no_previous_value(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        dimension = Route(spark, tmp_path, "type-1")
+        groups = {
+            "all": {"columns": ["email"], "on_change": "overwrite"},
+            "fixed": {"columns": ["name"], "on_change": "static"},
+        }
+        self._track(dimension, change_detection=groups)
+        dimension.run(WIDE, (1, "a", "x"))
+        dimension.run(WIDE, (1, "b", "y"))
+        assert self._previous(dimension) == {"a": None}
+
+    def test_a_tracked_map_changes_only_with_its_entries(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        dimension = Route(spark, tmp_path, "type-1")
+        self._track(dimension, previous_columns={"old_m": "m"})
+        columns = "id long, name string, m map<string, int>"
+        dimension.run(columns, (1, "a", {"k": 1, "l": 2}))
+        dimension.run(columns, (1, "b", {"l": 2, "k": 1}))
+        assert [row["old_m"] for row in dimension.rows()] == [None]
+        dimension.run(columns, (1, "c", {"k": 3}))
+        assert [row["old_m"] for row in dimension.rows()] == [{"k": 1, "l": 2}]
+
     @pytest.mark.parametrize("listed", [False, True])
     def test_a_table_without_the_column_gets_it(self, dimension: Route, listed: bool) -> None:
         dimension.target = {}
@@ -1024,6 +1063,42 @@ class TestMissingStructField:
         route.run("id long, name string, s struct<a: string>", (1, "b", ("z",)))
         closed = next(r for r in route.rows() if not r["_is_current"])
         assert closed["s"].asDict() == {"a": "x", "b": "keep"}
+
+
+class TestMapColumns:
+    """Spark can't compare maps, so a versioned merge compares their entries."""
+
+    @pytest.mark.parametrize(
+        ("kind", "wrap"),
+        [
+            ("map<string, int>", lambda m: m),
+            ("map<string, map<string, int>>", lambda m: {"outer": m}),
+            ("struct<`a-b`: map<string, int>, c: int>", lambda m: (m, 1)),
+            ("array<struct<m: map<string, int>>>", lambda m: [(m,)]),
+        ],
+        ids=["map", "map-in-map", "map-in-struct", "map-in-array"],
+    )
+    def test_a_change_updates_every_version(
+        self, spark: SparkSession, tmp_path: Path, kind: str, wrap: Any
+    ) -> None:
+        route = Route(spark, tmp_path, "scd2")
+        columns = f"id long, name string, m {kind}"
+
+        def stored() -> list[Any]:
+            return spark.read.format("delta").load(route.path).select("m").collect()
+
+        route.run(columns, (1, "a", wrap({"k": 1, "l": 2})))
+        route.run(columns, (1, "b", wrap({"k": 1, "l": 2})))
+        before = stored()
+        assert len(before) == 2
+        # The same entries in another order are the same map: no row is updated.
+        route.run(columns, (1, "b", wrap({"l": 2, "k": 1})))
+        updated = spark.sql(f"DESCRIBE HISTORY delta.`{route.path}` LIMIT 1").collect()[0]
+        assert updated["operationMetrics"].get("numTargetRowsUpdated", "0") == "0"
+        for entries in ({"k": 1, "l": 3}, {"k": None}, None, {}):
+            route.run(columns, (1, "b", wrap(entries)))
+            expected = spark.createDataFrame([(wrap(entries),)], f"m {kind}").collect()
+            assert stored() == expected * 2
 
 
 class TestReporting:
