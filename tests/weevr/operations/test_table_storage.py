@@ -20,12 +20,14 @@ from weevr.errors import ExecutionError
 from weevr.model.target import Target
 from weevr.model.thread import Thread
 from weevr.model.warp import WarpBinding, WarpConfig
+from weevr.model.write import WriteConfig
 from weevr.operations.table_storage import (
     TableLayout,
-    TableState,
     check_storage,
     create_table,
 )
+from weevr.operations.target_handle import CommitStamp, TableState, TargetHandle
+from weevr.operations.writers import write_target
 
 SCHEMA = "id long, name string, day string"
 MERGE = {"mode": "merge", "match_keys": ["id"]}
@@ -49,6 +51,7 @@ WARP = [
 ]
 ROUTES: dict[str, dict[str, Any]] = {
     "standard": {"write": {"mode": "append"}},
+    "overwrite": {"write": {"mode": "overwrite"}},
     "cdc": {"write": MERGE, "load": CDC},
     "type-1": {"target": {"dimension": TYPE_1}},
     "scd2": {"target": {"dimension": SCD2}},
@@ -154,8 +157,9 @@ class TestEveryRoute:
         assert detail["properties"].items() >= PROPERTIES.items()
         assert [c.lower() for c in detail["clusteringColumns"]] == ["name", "id"]
         # A run that changes a row reads and writes the same table.
-        made.run((1, "a2", "d1"))
+        made.run((1, "a2", "d1"), (2, "b", "d1"))
         assert {"a2", "b"} <= made.names()
+        assert [c.lower() for c in made.detail()["clusteringColumns"]] == ["name", "id"]
         assert not (tmp_path / "made.target").exists()
 
     def test_a_partitioned_table_is_partitioned(self, made: Made) -> None:
@@ -179,7 +183,7 @@ class TestEveryRoute:
         first, second = made.history()[:2]
         assert second["operation"] == "CLUSTER BY"
         # Delta records no stamp on a table that is created by name and must not exist yet.
-        unstamped = "/" not in made.target_at and made.route not in ("standard", "cdc")
+        unstamped = "/" not in made.target_at and made.route not in ("standard", "overwrite", "cdc")
         if not unstamped:
             assert json.loads(first["userMetadata"])["thread"] == "t"
 
@@ -420,6 +424,91 @@ def test_validate_reports_the_same_and_changes_nothing(spark: SparkSession, tmp_
     assert "(project, weevr.yaml)" in found.message
     detail = spark.sql(f"DESCRIBE DETAIL {table_ref(there)}").collect()[0]
     assert "delta.autoOptimize.autoCompact" not in detail["properties"]
+
+
+@pytest.mark.spark
+class TestOverwriteKeepsClustering:
+    def _overwrite(
+        self,
+        spark: SparkSession,
+        location: str,
+        rows: list[tuple],
+        columns: str = "id long, name string",
+        **target: Any,
+    ) -> int | None:
+        key = "path" if "/" in location else "alias"
+        return write_target(
+            spark,
+            spark.createDataFrame(rows, columns),
+            Target.model_validate({key: location, **target}),
+            WriteConfig(mode="overwrite"),
+            location,
+            stamp=CommitStamp(run_id="r", thread="t"),
+        )
+
+    def _last(self, spark: SparkSession, location: str) -> tuple[int, str, list[str]]:
+        history = spark.sql(f"DESCRIBE HISTORY {table_ref(location)} LIMIT 1").collect()[0]
+        detail = spark.sql(f"DESCRIBE DETAIL {table_ref(location)}").collect()[0]
+        return history["version"], history["userMetadata"], detail["clusteringColumns"]
+
+    def test_in_one_stamped_commit_with_the_right_count(
+        self, spark: SparkSession, location: str
+    ) -> None:
+        self._overwrite(spark, location, [(1, "a")], storage={"cluster_by": ["id"]})
+        batches: list[tuple[list[tuple], str, dict[str, Any]]] = [
+            ([(2, "b"), (3, "c")], "id long, name string", {}),
+            ([], "id long, name string", {}),
+            ([(4, "d", 1)], "id long, name string, n int", {"drift": {"columns": "add"}}),
+            # What the target declares doesn't matter here: changing it is reconcile's job.
+            ([(5, "e", 1)], "id long, name string, n int", {"storage": {"cluster_by": ["name"]}}),
+        ]
+        for step, (rows, columns, target) in enumerate(batches, start=2):
+            assert self._overwrite(spark, location, rows, columns, **target) == len(rows)
+            version, stamp, clustering = self._last(spark, location)
+            assert (version, clustering) == (step, ["id"])
+            assert json.loads(stamp)["run_id"] == "r"
+            assert spark.sql(f"SELECT * FROM {table_ref(location)}").count() == len(rows)
+
+    def test_an_empty_batch_on_an_empty_table_counts_zero(
+        self, spark: SparkSession, location: str
+    ) -> None:
+        self._overwrite(spark, location, [], storage={"cluster_by": ["id"]})
+        assert self._overwrite(spark, location, []) == 0
+
+    def test_an_unclustered_table_is_overwritten_as_before(
+        self, spark: SparkSession, location: str
+    ) -> None:
+        self._overwrite(spark, location, [(1, "a")])
+        assert self._overwrite(spark, location, [(2, "b")]) == 1
+        history = spark.sql(f"DESCRIBE HISTORY {table_ref(location)} LIMIT 1").collect()[0]
+        assert "predicate" not in (history["operationParameters"] or {})
+
+    def test_the_table_is_read_once_with_storage(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = Made(spark, tmp_path, "overwrite", str(tmp_path / "target"))
+        made.target = {"storage": {"cluster_by": ["id"]}}
+        made.run((1, "a", "d1"))
+        reads: list[str] = []
+        read = TableState.read
+        monkeypatch.setattr(
+            TableState, "read", lambda spark, path: reads.append(path) or read(spark, path)
+        )
+        made.run((2, "b", "d1"))
+        assert reads == [made.target_at]
+
+    def test_an_unreadable_table_is_still_overwritten(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = str(tmp_path / "t")
+        self._overwrite(spark, path, [(1, "a")])
+
+        def fail(spark: SparkSession, target_path: str) -> TableState:
+            raise RuntimeError("no metadata")
+
+        monkeypatch.setattr(TableState, "read", fail)
+        assert not TargetHandle(spark, path).is_clustered()
+        assert self._overwrite(spark, path, [(2, "b")]) == 1
 
 
 def test_each_setting_has_its_property() -> None:

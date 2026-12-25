@@ -296,6 +296,9 @@ def write_target(
 
         elif mode == "overwrite":
             writer = df.write.format("delta").mode("overwrite")
+            if handle.is_clustered():
+                # A plain overwrite drops the clustering; replacing every row keeps it.
+                writer = writer.option("replaceWhere", "true")
             if evolve:
                 writer = writer.option("mergeSchema", "true")
             if stamp is not None:

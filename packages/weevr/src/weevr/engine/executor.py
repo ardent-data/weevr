@@ -617,7 +617,11 @@ def execute_thread(
             storage = thread.target.storage
             if storage is not None and target_handle.exists():
                 changes = check_storage(
-                    spark, target_path, write_ctx.layout, reconcile=storage.reconcile
+                    spark,
+                    target_path,
+                    write_ctx.layout,
+                    reconcile=storage.reconcile,
+                    handle=target_handle,
                 )
                 found = _for_thread(thread, thread.qualified_key or thread.name, changes)
                 write_ctx.diagnostics.extend(found)

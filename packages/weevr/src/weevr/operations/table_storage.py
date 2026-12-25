@@ -15,7 +15,7 @@ from weevr.errors.exceptions import ExecutionError, failure_reason
 from weevr.model.storage import STORAGE_PROPERTIES, StorageConfig
 from weevr.model.target import Target
 from weevr.model.thread import Thread
-from weevr.operations.target_handle import CommitStamp, TargetHandle
+from weevr.operations.target_handle import CommitStamp, TableState, TargetHandle
 
 logger = logging.getLogger(__name__)
 
@@ -157,25 +157,6 @@ def create_table(
 
 
 @dataclass(frozen=True)
-class TableState:
-    """What an existing table has: properties, clustering and partition columns."""
-
-    properties: Mapping[str, str]
-    clustering: tuple[str, ...]
-    partitioning: tuple[str, ...]
-
-    @classmethod
-    def read(cls, spark: SparkSession, target_path: str) -> TableState:
-        """Read the table's state from its metadata."""
-        row = spark.sql(f"DESCRIBE DETAIL {table_ref(target_path)}").collect()[0]
-        return cls(
-            dict(row["properties"] or {}),
-            tuple(row["clusteringColumns"] or ()),
-            tuple(row["partitionColumns"] or ()),
-        )
-
-
-@dataclass(frozen=True)
 class StorageMismatch:
     """One declared setting an existing table doesn't have.
 
@@ -215,7 +196,12 @@ def storage_mismatches(layout: TableLayout, state: TableState) -> list[StorageMi
 
 
 def check_storage(
-    spark: SparkSession, target_path: str, layout: TableLayout, *, reconcile: bool = False
+    spark: SparkSession,
+    target_path: str,
+    layout: TableLayout,
+    *,
+    reconcile: bool = False,
+    handle: TargetHandle | None = None,
 ) -> list[Diagnostic]:
     """Compare an existing table with what its target declares, and alter it when asked.
 
@@ -225,6 +211,7 @@ def check_storage(
         layout: What the target declares. Without a declared setting nothing
             is read.
         reconcile: Alter the table to match.
+        handle: The table's handle, which keeps what is read for the write.
 
     Returns:
         One diagnostic per difference: ``S202``, or ``S203`` for one that was
@@ -236,7 +223,7 @@ def check_storage(
     if not layout.properties() and not layout.cluster_by():
         return []
     try:
-        state = TableState.read(spark, target_path)
+        state = (handle or TargetHandle(spark, target_path)).state()
     except Exception as exc:
         logger.debug("Reading the settings of '%s' failed", target_path, exc_info=True)
         message = (
@@ -261,6 +248,8 @@ def check_storage(
                 f"{_first_line(exc)}",
                 cause=exc,
             ) from exc
+        if handle is not None:
+            handle.forget_state()
         message = f"'{target_path}' was altered: {what}, was {each.actual}"
         found.append(diagnostic("S203", message, expected=[each.declared, each.actual]))
     return found

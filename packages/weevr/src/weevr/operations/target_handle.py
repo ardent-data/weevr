@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -132,6 +133,25 @@ def stamped_hwm(user_metadata: str | None, thread: str) -> str | None:
     return hwm if isinstance(hwm, str) else None
 
 
+@dataclass(frozen=True)
+class TableState:
+    """What an existing table has: properties, clustering and partition columns."""
+
+    properties: Mapping[str, str]
+    clustering: tuple[str, ...]
+    partitioning: tuple[str, ...]
+
+    @classmethod
+    def read(cls, spark: SparkSession, target_path: str) -> TableState:
+        """Read the table's state from its metadata."""
+        row = spark.sql(f"DESCRIBE DETAIL {_delta.table_ref(target_path)}").collect()[0]
+        return cls(
+            dict(row["properties"] or {}),
+            tuple(row["clusteringColumns"] or ()),
+            tuple(row["partitionColumns"] or ()),
+        )
+
+
 class TargetHandle:
     """Cached target existence resolution for one thread execution.
 
@@ -148,6 +168,7 @@ class TargetHandle:
         self._exists_uncertain = False
         self._version_read_failed = False
         self._history_read_failed = False
+        self._state: TableState | None = None
 
     def exists(self) -> bool:
         """Whether a Delta table exists at the target (cached until refresh).
@@ -216,6 +237,7 @@ class TargetHandle:
         """
         self._exists = None
         self._exists_uncertain = False
+        self._state = None
 
     def mark_exists(self) -> None:
         """Record that the target now exists without re-probing.
@@ -225,6 +247,29 @@ class TargetHandle:
         """
         self._exists = True
         self._exists_uncertain = False
+
+    def state(self) -> TableState:
+        """The existing table's properties, clustering and partitioning (cached until altered)."""
+        if self._state is None:
+            self._state = TableState.read(self._spark, self.path)
+        return self._state
+
+    def forget_state(self) -> None:
+        """Read the table's state again next time, after a commit that changed it."""
+        self._state = None
+
+    def is_clustered(self) -> bool:
+        """Whether the existing table has clustering columns; False, with a warning, if unread."""
+        try:
+            return bool(self.state().clustering)
+        except Exception:
+            logger.warning(
+                "The settings of '%s' can't be read; if it is clustered, this overwrite drops "
+                "its clustering",
+                self.path,
+                exc_info=True,
+            )
+            return False
 
     def current_version(self) -> int | None:
         """The target's latest Delta commit version, or None when absent.
@@ -346,4 +391,8 @@ class TargetHandle:
             )
             return None
         latest = max(own, key=lambda row: int(row["version"]))
-        return dict(latest["operationMetrics"])
+        metrics = dict(latest["operationMetrics"])
+        if "numOutputRows" not in metrics and metrics.get("numFiles") == "0":
+            # Replacing a clustered table's rows with none gives no row metric.
+            metrics["numOutputRows"] = "0"
+        return metrics
