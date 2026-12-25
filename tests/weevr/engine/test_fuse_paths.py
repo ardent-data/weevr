@@ -12,7 +12,7 @@ from documents import write_document
 from resolving import load_at, with_code
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.paths import resolve_fuse_path
-from weevr.engine.executor import _resolve_target_path, _write_exports
+from weevr.engine.executor import _write_exports, resolve_target_path
 from weevr.model import Thread
 
 WS, LH = "ws-id", "lh-id"
@@ -41,18 +41,18 @@ class TestTargetsAndExports:
     def test_target_writes_where_the_source_reads(self) -> None:
         spark = _spark()
         thread = _thread()
-        target = _resolve_target_path(thread, ConnectionRegistry(), spark)
+        target = resolve_target_path(thread, ConnectionRegistry(), spark)
         assert target == MOUNTED
         assert target == resolve_fuse_path(thread.sources["s"].alias or "", spark)
 
     def test_without_a_session_the_path_is_unchanged(self) -> None:
-        target = _resolve_target_path(_thread(), ConnectionRegistry(), _spark(session=False))
+        target = resolve_target_path(_thread(), ConnectionRegistry(), _spark(session=False))
         assert target == "/lakehouse/default/Tables/out"
 
     def test_a_declared_default_does_not_retarget_a_mount_path(self) -> None:
         other = {"type": "onelake", "workspace": "elsewhere", "lakehouse": "Other"}
         thread = _thread(connections={"default": other})
-        target = _resolve_target_path(thread, ConnectionRegistry(thread.connections), _spark())
+        target = resolve_target_path(thread, ConnectionRegistry(thread.connections), _spark())
         assert target == MOUNTED
 
     def test_export_path_is_resolved(self) -> None:

@@ -37,11 +37,16 @@ from weevr.config.validation import (
     rename_column_set_diagnostics,
     render_diagnostics,
 )
-from weevr.delta import is_table_alias, probe_delta_table_exists
+from weevr.delta import delta_table_exists, is_table_alias, probe_delta_table_exists
 from weevr.diagnostics import Diagnostic, Severity, diagnostic
 from weevr.diagnostics.positions import json_pointer
 from weevr.engine.environment import RunEnvironmentRecorder
-from weevr.engine.executor import RunObservation, execute_thread, resolve_with_block
+from weevr.engine.executor import (
+    RunObservation,
+    execute_thread,
+    resolve_target_path,
+    resolve_with_block,
+)
 from weevr.engine.lookups import resolve_lookup_frames
 from weevr.engine.planner import (
     build_plan,
@@ -73,6 +78,7 @@ from weevr.model.source import Source
 from weevr.model.telemetry import SinkDeclaration, TelemetryConfig, resolve_effective_telemetry
 from weevr.model.thread import Thread
 from weevr.model.weave import ConditionSpec, Weave
+from weevr.operations.table_storage import TableLayout, check_storage
 from weevr.result import (
     ExecutionMode,
     LoadedConfig,
@@ -1601,6 +1607,7 @@ class Context:
         validation_errors.extend(
             d.message for d in source_errors if d.severity is not Severity.INFO
         )
+        diagnostics.extend(self._storage_diagnostics(all_threads))
         diagnostics.extend(self._run_store_diagnostics())
 
         failed = any(d.is_error for d in diagnostics)
@@ -1617,6 +1624,34 @@ class Context:
                 loaded.document.connection_bindings, self._session_seed()
             ),
         )
+
+    def _storage_diagnostics(self, threads: dict[str, Thread]) -> list[Diagnostic]:
+        """Compare each existing target table with its thread's ``target.storage``.
+
+        Nothing is altered, whatever ``reconcile`` says, and a target that
+        doesn't exist yet or can't be located is left to the run.
+
+        Returns:
+            ``S202`` for each difference and ``S204`` for a table whose
+            settings can't be read, each naming its thread.
+        """
+        found: list[Diagnostic] = []
+        for name, thread in threads.items():
+            layout = TableLayout.of_thread(thread)
+            if not layout.properties() and not layout.cluster_by():
+                continue
+            try:
+                path = resolve_target_path(thread, self._thread_registry(thread), self._spark)
+            except (ConfigLocationError, ExecutionError):
+                logger.debug("Thread '%s': target not located", name, exc_info=True)
+                continue
+            if not delta_table_exists(self._spark, path):
+                continue
+            found += [
+                replace(d, node=name, message=f"Thread '{name}': {d.message}")
+                for d in check_storage(self._spark, path, layout)
+            ]
+        return found
 
     def _run_store_diagnostics(self) -> list[Diagnostic]:
         """Warn (``S201``) when the project's own Run Store schema holds another project's runs.

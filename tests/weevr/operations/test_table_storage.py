@@ -10,15 +10,22 @@ from typing import Any
 import pytest
 from pyspark.sql import Row, SparkSession
 
-from documents import thread_body, write_named, write_project
+from documents import thread_body, weave_body, write_named, write_project
 from weevr.config import load_config
+from weevr.context import Context
 from weevr.delta import table_ref
 from weevr.engine.executor import execute_thread
+from weevr.engine.result import ThreadResult
 from weevr.errors import ExecutionError
 from weevr.model.target import Target
 from weevr.model.thread import Thread
 from weevr.model.warp import WarpBinding, WarpConfig
-from weevr.operations.table_storage import TableLayout, create_table
+from weevr.operations.table_storage import (
+    TableLayout,
+    TableState,
+    check_storage,
+    create_table,
+)
 
 SCHEMA = "id long, name string, day string"
 MERGE = {"mode": "merge", "match_keys": ["id"]}
@@ -71,6 +78,7 @@ class Made:
     target_at: str
     target: dict[str, Any] = field(default_factory=dict)
     runs: int = 0
+    result: ThreadResult | None = None
 
     def thread(self) -> Thread:
         blocks = ROUTES[self.route]
@@ -98,7 +106,12 @@ class Made:
         frame = self.spark.createDataFrame(list(rows), schema)
         writer = frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
         writer.save(str(self.root / "source"))
-        return execute_thread(self.spark, self.thread()).rows_written
+        self.result = result = execute_thread(self.spark, self.thread())
+        return result.rows_written
+
+    def storage_codes(self) -> list[str]:
+        assert self.result is not None and self.result.telemetry is not None
+        return [d.code for d in self.result.telemetry.diagnostics if d.code.startswith("S2")]
 
     def detail(self) -> Row:
         return self.spark.sql(f"DESCRIBE DETAIL {table_ref(self.target_at)}").collect()[0]
@@ -249,6 +262,164 @@ class TestRejectedSettings:
         detail = spark.sql(f"DESCRIBE DETAIL {table_ref(path)}").collect()[0]
         assert detail["properties"] == {"it's": "a\\b'c"}
         assert len(detail["clusteringColumns"]) == 2
+
+
+@pytest.mark.spark
+class TestExistingTables:
+    CHANGED = {
+        "deletion_vectors": False,
+        "cluster_by": ["id"],
+        "properties": {"delta.logRetentionDuration": "interval 60 days", "team.owner": "us"},
+    }
+
+    def test_each_difference_is_reported_and_nothing_changes(self, made: Made) -> None:
+        made.run((1, "a", "d1"))
+        before = made.detail()
+        made.target = {"storage": self.CHANGED}
+        made.run((1, "a2", "d1"))
+        assert made.storage_codes() == ["S202"] * 4
+        after = made.detail()
+        assert after["clusteringColumns"] == before["clusteringColumns"]
+        assert "delta.enableDeletionVectors" not in after["properties"]
+        assert "a2" in made.names()
+
+    def test_reconcile_alters_the_table_once(self, made: Made) -> None:
+        made.run((1, "a", "d1"))
+        made.target = {"storage": {**self.CHANGED, "reconcile": True}}
+        assert made.run((1, "a2", "d1"), (2, "b", "d1")) == 2
+        assert made.storage_codes() == ["S203"] * 4
+        assert "a2" in made.names()
+        made.run((1, "a3", "d1"))
+        assert made.storage_codes() == []
+        properties = made.detail()["properties"]
+        assert properties["delta.enableDeletionVectors"] == "false"
+        assert properties["team.owner"] == "us"
+        assert made.detail()["clusteringColumns"] == ["id"]
+
+    def test_a_table_just_created_matches(self, made: Made) -> None:
+        made.target = {"storage": self.CHANGED}
+        made.run((1, "a", "d1"))
+        assert made.storage_codes() == []
+        made.run((1, "a2", "d1"))
+        assert made.storage_codes() == []
+
+
+@pytest.mark.spark
+class TestCheck:
+    @pytest.fixture()
+    def table(self, spark: SparkSession, tmp_path: Path) -> str:
+        path = str(tmp_path / "t")
+        frame = spark.createDataFrame([(1, "a")], "id long, name string")
+        storage = {"optimize_write": True, "cluster_by": ["id", "name"]}
+        create_table(spark, frame, path, self._layout(storage))
+        return path
+
+    @staticmethod
+    def _layout(storage: dict[str, Any]) -> TableLayout:
+        target = Target.model_validate({"alias": "a.b", "storage": storage})
+        return TableLayout.of(target, {"storage.auto_compact": "project, weevr.yaml"})
+
+    @pytest.mark.parametrize(
+        "storage",
+        [
+            {"optimize_write": True},
+            {"cluster_by": ["ID", "Name"]},
+            {"properties": {"DELTA.autooptimize.OPTIMIZEWRITE": "TRUE"}},
+            {"reconcile": True},
+        ],
+        ids=["same", "clustering-case", "property-case", "nothing-declared"],
+    )
+    def test_a_match_reports_nothing(
+        self, spark: SparkSession, table: str, storage: dict[str, Any]
+    ) -> None:
+        assert check_storage(spark, table, self._layout(storage)) == []
+
+    def test_a_difference_says_what_why_and_how_to_fix_it(
+        self, spark: SparkSession, table: str
+    ) -> None:
+        [found] = check_storage(spark, table, self._layout({"auto_compact": True}))
+        assert found.code == "S202" and found.expected == ("'true'", "not set")
+        assert "(project, weevr.yaml)" in found.message
+        change = "SET TBLPROPERTIES ('delta.autoOptimize.autoCompact' = 'true')"
+        statement = f"ALTER TABLE {table_ref(table)} {change}"
+        assert statement in found.message
+        spark.sql(statement)
+        assert check_storage(spark, table, self._layout({"auto_compact": True})) == []
+
+    def test_clustering_order_counts(self, spark: SparkSession, table: str) -> None:
+        [found] = check_storage(spark, table, self._layout({"cluster_by": ["name", "id"]}))
+        assert found.expected == ("[name, id]", "[id, name]")
+
+    def test_a_partitioned_table_can_not_be_clustered_in_place(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        path = str(tmp_path / "p")
+        frame = spark.createDataFrame([(1, "a")], "id long, name string")
+        create_table(spark, frame, path, TableLayout(partition_by=("name",)))
+        layout = self._layout({"cluster_by": ["id"]})
+        [found] = check_storage(spark, path, layout)
+        assert "partitioned by name" in found.message and "ALTER TABLE" not in found.message
+        with pytest.raises(ExecutionError, match="storage.cluster_by"):
+            check_storage(spark, path, layout, reconcile=True)
+
+    def test_a_rejected_change_names_its_setting(self, spark: SparkSession, table: str) -> None:
+        layout = self._layout({"properties": {"delta.logRetentionDuration": "soon"}})
+        with pytest.raises(ExecutionError, match="properties.delta.logRetentionDuration"):
+            check_storage(spark, table, layout, reconcile=True)
+
+    def test_unreadable_settings_are_reported(self, spark: SparkSession, tmp_path: Path) -> None:
+        layout = self._layout({"v_order": True})
+        for reconcile in (False, True):
+            [found] = check_storage(spark, str(tmp_path / "none"), layout, reconcile=reconcile)
+            assert found.code == "S204"
+
+    def test_the_table_is_read_once_and_only_when_something_is_declared(
+        self, spark: SparkSession, table: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reads: list[str] = []
+        read = TableState.read
+        monkeypatch.setattr(
+            TableState, "read", lambda spark, path: reads.append(path) or read(spark, path)
+        )
+        check_storage(spark, table, self._layout({"reconcile": True}))
+        check_storage(spark, table, TableLayout())
+        assert reads == []
+        check_storage(spark, table, self._layout({"v_order": True, "cluster_by": ["name"]}))
+        assert reads == [table]
+
+
+@pytest.mark.spark
+def test_a_rejected_change_stops_the_thread_before_the_write(
+    spark: SparkSession, tmp_path: Path
+) -> None:
+    made = Made(spark, tmp_path, "standard", str(tmp_path / "target"))
+    made.run((1, "a", "d1"))
+    bad = {"delta.logRetentionDuration": "soon"}
+    made.target = {"storage": {"reconcile": True, "properties": bad}}
+    with pytest.raises(ExecutionError, match="logRetentionDuration"):
+        made.run((2, "b", "d1"))
+    assert made.names() == {"a"}
+
+
+@pytest.mark.spark
+def test_validate_reports_the_same_and_changes_nothing(spark: SparkSession, tmp_path: Path) -> None:
+    storage = {"auto_compact": True, "reconcile": True}
+    write_project(tmp_path, defaults={"target": {"storage": storage}})
+    source, there = str(tmp_path / "source"), str(tmp_path / "there")
+    for path in (source, there):
+        spark.range(1).write.format("delta").save(path)
+    for name, target in (("a", there), ("b", str(tmp_path / "absent"))):
+        body = thread_body("x.y")
+        body["sources"] = {"main": {"type": "delta", "alias": source}}
+        body["target"] = {"path": target}
+        write_named(tmp_path, f"{name}.thread", body)
+    weave = write_named(tmp_path, "w.weave", weave_body([{"ref": "a.thread"}, {"ref": "b.thread"}]))
+    result = Context(spark, project=tmp_path).run(weave.name, mode="validate")
+    [found] = [d for d in result.diagnostics if d.code.startswith("S2")]
+    assert (result.status, found.code, found.node) == ("success", "S202", "a")
+    assert "(project, weevr.yaml)" in found.message
+    detail = spark.sql(f"DESCRIBE DETAIL {table_ref(there)}").collect()[0]
+    assert "delta.autoOptimize.autoCompact" not in detail["properties"]
 
 
 def test_each_setting_has_its_property() -> None:

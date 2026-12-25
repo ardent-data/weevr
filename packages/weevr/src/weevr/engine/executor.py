@@ -95,7 +95,7 @@ from weevr.operations.readers import (
     read_source_incremental,
 )
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
-from weevr.operations.table_storage import TableLayout
+from weevr.operations.table_storage import TableLayout, check_storage
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
 from weevr.operations.value_fit import loadable_rows, null_unfit_values, reject_unfit_rows
@@ -453,7 +453,7 @@ def execute_thread(
         # --- Core execution pipeline ---
         try:
             # Resolve target path early (needed for watermark store resolution)
-            target_path = _resolve_target_path(thread, registry, spark)
+            target_path = resolve_target_path(thread, registry, spark)
 
             # One existence/identity resolution per thread. Refreshed after
             # every engine-internal commit (warp pre-init, seeds) so
@@ -613,6 +613,15 @@ def execute_thread(
 
                 def write_route() -> _WriteOutcome:
                     return _write_standard(spark, thread, shaped.df, write_ctx)
+
+            storage = thread.target.storage
+            if storage is not None and target_handle.exists():
+                changes = check_storage(
+                    spark, target_path, write_ctx.layout, reconcile=storage.reconcile
+                )
+                found = _for_thread(thread, thread.qualified_key or thread.name, changes)
+                write_ctx.diagnostics.extend(found)
+                _keep_for_failure(thread, write_ctx, changes)
 
             with action_span(
                 collector,
@@ -1049,7 +1058,7 @@ def _prepare_thread_resources(
     return resources
 
 
-def _resolve_target_path(thread: Thread, registry: ConnectionRegistry, spark: SparkSession) -> str:
+def resolve_target_path(thread: Thread, registry: ConnectionRegistry, spark: SparkSession) -> str:
     """Resolve the Target's write location from alias, path, or connection.
 
     A ``/lakehouse/<mount>/...`` path resolves to the session's mounted

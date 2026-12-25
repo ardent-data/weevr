@@ -1,15 +1,17 @@
-"""Create a target's Delta table with its declared partitioning and storage settings."""
+"""Create a target's Delta table as declared, and compare an existing one with it."""
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from pyspark.sql import DataFrame, SparkSession
 
 from weevr.delta import is_table_alias, quote_identifier, table_ref
-from weevr.errors.exceptions import ExecutionError
+from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.errors.exceptions import ExecutionError, failure_reason
 from weevr.model.storage import STORAGE_PROPERTIES, StorageConfig
 from weevr.model.target import Target
 from weevr.model.thread import Thread
@@ -152,6 +154,155 @@ def create_table(
         cluster_by = f"CLUSTER BY ({', '.join(clustering)})"
         _alter(spark, target_path, cluster_by, layout.described("storage.cluster_by"))
     return metrics
+
+
+@dataclass(frozen=True)
+class TableState:
+    """What an existing table has: properties, clustering and partition columns."""
+
+    properties: Mapping[str, str]
+    clustering: tuple[str, ...]
+    partitioning: tuple[str, ...]
+
+    @classmethod
+    def read(cls, spark: SparkSession, target_path: str) -> TableState:
+        """Read the table's state from its metadata."""
+        row = spark.sql(f"DESCRIBE DETAIL {table_ref(target_path)}").collect()[0]
+        return cls(
+            dict(row["properties"] or {}),
+            tuple(row["clusteringColumns"] or ()),
+            tuple(row["partitionColumns"] or ()),
+        )
+
+
+@dataclass(frozen=True)
+class StorageMismatch:
+    """One declared setting an existing table doesn't have.
+
+    Attributes:
+        setting: The setting's name (``storage.v_order``).
+        declared: Its declared value.
+        actual: The table's value, or ``not set``.
+        change: The ``ALTER TABLE`` clause that sets it.
+    """
+
+    setting: str
+    declared: str
+    actual: str
+    change: str
+
+
+def storage_mismatches(layout: TableLayout, state: TableState) -> list[StorageMismatch]:
+    """The declared settings a table doesn't have. What isn't declared is never compared."""
+    found: list[StorageMismatch] = []
+    actual = {_property_key(name): value for name, value in state.properties.items()}
+    for name, (value, setting) in layout.properties().items():
+        has = actual.get(_property_key(name))
+        same = has == value or (_is_delta(name) and (has or "").lower() == value.lower())
+        if not same:
+            change = f"SET TBLPROPERTIES ({_literal(name)} = {_literal(value)})"
+            shown = "not set" if has is None else f"'{has}'"
+            found.append(StorageMismatch(setting, f"'{value}'", shown, change))
+    declared = layout.cluster_by()
+    if declared and not _same_columns(declared, state.clustering):
+        columns = ", ".join(_quoted_path(name) for name in declared)
+        shown = f"[{', '.join(state.clustering)}]" if state.clustering else "not set"
+        change = f"CLUSTER BY ({columns})"
+        found.append(
+            StorageMismatch("storage.cluster_by", f"[{', '.join(declared)}]", shown, change)
+        )
+    return found
+
+
+def check_storage(
+    spark: SparkSession, target_path: str, layout: TableLayout, *, reconcile: bool = False
+) -> list[Diagnostic]:
+    """Compare an existing table with what its target declares, and alter it when asked.
+
+    Args:
+        spark: Active SparkSession.
+        target_path: Alias or path of a table that exists.
+        layout: What the target declares. Without a declared setting nothing
+            is read.
+        reconcile: Alter the table to match.
+
+    Returns:
+        One diagnostic per difference: ``S202``, or ``S203`` for one that was
+        altered. ``S204`` alone when the table's settings can't be read.
+
+    Raises:
+        ExecutionError: If Delta rejects a change.
+    """
+    if not layout.properties() and not layout.cluster_by():
+        return []
+    try:
+        state = TableState.read(spark, target_path)
+    except Exception as exc:
+        logger.debug("Reading the settings of '%s' failed", target_path, exc_info=True)
+        message = (
+            f"the settings of '{target_path}' can't be read, so target.storage wasn't compared "
+            f"with them: {failure_reason(exc)}"
+        )
+        return [diagnostic("S204", message, expected=[type(exc).__name__])]
+
+    found: list[Diagnostic] = []
+    for each in storage_mismatches(layout, state):
+        what = f"{layout.described(each.setting)} is {each.declared}"
+        if not reconcile:
+            remedy = _remedy(each, state, target_path)
+            message = f"{what}, but '{target_path}' has {each.actual}; {remedy}"
+            found.append(diagnostic("S202", message, expected=[each.declared, each.actual]))
+            continue
+        try:
+            spark.sql(f"ALTER TABLE {table_ref(target_path)} {each.change}")
+        except Exception as exc:
+            raise ExecutionError(
+                f"Cannot change '{target_path}' to match {layout.described(each.setting)}: "
+                f"{_first_line(exc)}",
+                cause=exc,
+            ) from exc
+        message = f"'{target_path}' was altered: {what}, was {each.actual}"
+        found.append(diagnostic("S203", message, expected=[each.declared, each.actual]))
+    return found
+
+
+def _remedy(mismatch: StorageMismatch, state: TableState, target_path: str) -> str:
+    """What to do about a difference weevr leaves alone."""
+    if mismatch.setting == "storage.cluster_by" and state.partitioning:
+        return (
+            f"Delta can't cluster a table partitioned by {', '.join(state.partitioning)}, so it "
+            "has to be created again"
+        )
+    return (
+        f"to change it, run ALTER TABLE {table_ref(target_path)} {mismatch.change}, or set "
+        "storage.reconcile: true"
+    )
+
+
+def _property_key(name: str) -> str:
+    """A property's name for comparison: Delta reads its own without regard to case."""
+    return name.lower() if _is_delta(name) else name
+
+
+def _path_parts(name: str) -> list[str]:
+    """The parts of a column path, with any backquotes around a part removed."""
+    parts = re.findall(r"`(?:[^`]|``)*`|[^.`]+", name)
+    return [p[1:-1].replace("``", "`") if p.startswith("`") else p for p in parts]
+
+
+def _quoted_path(name: str) -> str:
+    return ".".join(quote_identifier(part) for part in name.split("."))
+
+
+def _same_columns(declared: list[str], actual: tuple[str, ...]) -> bool:
+    """Whether two clustering lists name the same columns in the same order.
+
+    A declared name with a dot may be a struct field's path or one column's name.
+    """
+    return len(declared) == len(actual) and all(
+        [part.lower() for part in _path_parts(has)] in (name.lower().split("."), [name.lower()])
+        for name, has in zip(declared, actual, strict=True)
+    )
 
 
 def _is_delta(name: str) -> bool:

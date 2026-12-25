@@ -920,6 +920,25 @@ A source's existence could not be checked, because probing its location failed.
 
 The project's own Run Store schema already holds another project's execution history.
 
+### S202
+
+`storage-mismatch` · warning · stable
+
+An existing table doesn't have a setting `target.storage` declares; the message gives the statement
+that changes it.
+
+### S203
+
+`storage-reconciled` · info · stable
+
+An existing table was altered to match a `target.storage` setting (`reconcile: true`).
+
+### S204
+
+`storage-state-unreadable` · warning · stable
+
+An existing table's settings couldn't be read, so `target.storage` wasn't compared with them.
+
 ## Removed and renamed keys
 
 A key listed here fails the load with `C111` (removed) or `C112` (renamed),
