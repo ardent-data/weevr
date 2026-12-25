@@ -12,6 +12,7 @@ from weevr.model.drift import DriftConfig
 from weevr.model.fact import FactConfig
 from weevr.model.naming import NamingConfig
 from weevr.model.seed import SeedConfig
+from weevr.model.storage import StorageConfig
 from weevr.model.types import SparkExpr
 
 
@@ -165,6 +166,10 @@ class Target(FrozenBase):
             "What happens when the output no longer matches the target table, set for each "
             "kind of drift."
         ),
+    )
+    storage: StorageConfig | None = Field(
+        default=None,
+        description="Settings of the target's Delta table, such as clustering and properties.",
     )
 
     @model_validator(mode="before")

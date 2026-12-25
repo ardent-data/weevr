@@ -109,6 +109,7 @@
       "path": null,
       "schema_override": null,
       "seed": null,
+      "storage": null,
       "table": null,
       "warp": null,
       "warp_init": false,

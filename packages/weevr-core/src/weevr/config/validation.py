@@ -31,10 +31,13 @@ from weevr.diagnostics.removed_keys import removed_key_diagnostics
 from weevr.errors import ConfigSchemaError
 from weevr.model.params import ParamsConfig
 from weevr.model.project import Project
+from weevr.model.storage import STORAGE_PROPERTIES
 from weevr.model.telemetry import TelemetryConfig
 from weevr.model.warp import WarpConfig
 
 if TYPE_CHECKING:
+    from weevr.config.inheritance import CascadeTier
+    from weevr.config.param_provenance import RegistryDeclaration
     from weevr.model.thread import Thread
 
 
@@ -604,8 +607,95 @@ def rejected_row_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
     ]
 
 
+def storage_diagnostics(
+    thread_config: dict[str, Any],
+    declared: Mapping[str, RegistryDeclaration] | None = None,
+) -> list[Diagnostic]:
+    """Check a thread's effective ``target.storage`` for settings that clash.
+
+    Clustering excludes partitioning (``C402``), and a property with its own
+    setting has to use it (``C404``).
+
+    Args:
+        thread_config: The resolved, cascaded thread config dict.
+        declared: By setting (``storage.cluster_by``), where it was declared;
+            absent for a thread built in code.
+
+    Returns:
+        The diagnostics, each at the setting it concerns.
+    """
+    target = thread_config.get("target")
+    storage = target.get("storage") if isinstance(target, dict) else None
+    if not isinstance(target, dict) or not isinstance(storage, dict):
+        return []
+    declared = declared or {}
+
+    def where(setting: str) -> str:
+        source = declared.get(f"storage.{setting}")
+        return "" if source is None else f" ({source.label})"
+
+    found: list[Diagnostic] = []
+    if storage.get("cluster_by") and target.get("partition_by"):
+        message = (
+            f"target.storage.cluster_by{where('cluster_by')} and target.partition_by"
+            f"{where('cluster_by')} can't be combined; Delta clusters or partitions a table"
+        )
+        found += [
+            diagnostic("C402", message, resolved_path=path)
+            for path in ("/target/storage/cluster_by", "/target/partition_by")
+        ]
+    settings = {name.lower(): setting for setting, name in STORAGE_PROPERTIES.items()}
+    properties = storage.get("properties")
+    for name in properties if isinstance(properties, dict) else ():
+        setting = settings.get(str(name).lower())
+        if setting is None:
+            continue
+        also = f"; storage.{setting} is set too{where(setting)}" if setting in storage else ""
+        found.append(
+            diagnostic(
+                "C404",
+                f"target.storage.properties can't hold '{name}'{where(f'properties.{name}')}: "
+                f"use storage.{setting}{also}",
+                resolved_path=json_pointer(("target", "storage", "properties", name)),
+                expected=[f"storage.{setting}"],
+            )
+        )
+    return found
+
+
+def inherited_clustering_diagnostics(tiers: Sequence[CascadeTier]) -> list[Diagnostic]:
+    """Check that no ``defaults:`` block sets ``target.storage.cluster_by`` (``C404``).
+
+    It names one table's columns, so it belongs on a thread's own target.
+
+    Args:
+        tiers: Every enclosing tier of the threads being loaded.
+
+    Returns:
+        One diagnostic per block that sets it, placed in the tier's file.
+    """
+    found: dict[tuple[str | None, str], Diagnostic] = {}
+    for tier in tiers:
+        target = (tier.defaults or {}).get("target")
+        storage = target.get("storage") if isinstance(target, dict) else None
+        if not isinstance(storage, dict) or storage.get("cluster_by") is None:
+            continue
+        pointer = json_pointer((*tier.at, "defaults", "target", "storage", "cluster_by"))
+        found[tier.file, pointer] = diagnostic(
+            "C404",
+            f"{tier.level} defaults.target.storage.cluster_by names one table's columns, so it "
+            f"can't be inherited; set it on a thread's target",
+            file=tier.file,
+            pointer=pointer,
+        )
+    return list(found.values())
+
+
 def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
-    """Run :func:`merge_setting_diagnostics` and :func:`rejected_row_diagnostics` on a thread.
+    """Run the checks on ``write`` and ``target`` settings that clash on a hydrated thread.
+
+    These are :func:`merge_setting_diagnostics`, :func:`rejected_row_diagnostics`
+    and :func:`storage_diagnostics`.
 
     Args:
         thread: The hydrated thread.
@@ -613,16 +703,21 @@ def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
     Returns:
         The diagnostics for the settings the thread was given.
     """
-    if thread.write is None:
-        return []
+    target, write = thread.target, thread.write
     config = {
-        "write": thread.write.model_dump(exclude_unset=True),
+        "write": None if write is None else write.model_dump(exclude_unset=True),
         "target": {
-            "drift": thread.target.drift.model_dump(),
-            "dimension": thread.target.dimension,
+            "drift": target.drift.model_dump(),
+            "dimension": target.dimension,
+            "partition_by": target.partition_by,
+            "storage": target.storage and target.storage.model_dump(exclude_none=True),
         },
     }
-    return merge_setting_diagnostics(config) + rejected_row_diagnostics(config)
+    return [
+        *merge_setting_diagnostics(config),
+        *rejected_row_diagnostics(config),
+        *storage_diagnostics(config),
+    ]
 
 
 # ---------------------------------------------------------------------------

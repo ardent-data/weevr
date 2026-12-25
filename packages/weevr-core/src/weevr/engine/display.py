@@ -13,6 +13,7 @@ from weevr.engine.formatting import format_duration as _format_duration
 from weevr.engine.formatting import format_project
 from weevr.model.drift import DriftConfig
 from weevr.model.pipeline import STEP_TYPES
+from weevr.model.storage import declared_storage, setting_text
 
 if TYPE_CHECKING:
     from weevr.model.thread import Thread
@@ -2425,6 +2426,7 @@ def render_plan_html(
                 parts.append(f'<span style="{_S_NONE}">(flow diagram unavailable)</span>')
             sources = (getattr(result, "setting_sources", None) or {}).get(tname, {})
             parts.append(_render_plan_warp_summary(thread_model, sources))
+            parts.append(_render_plan_storage(thread_model, sources))
             parts.append("</div></details>")
 
     parts.append("</div>")
@@ -2938,6 +2940,28 @@ def _render_plan_warp_summary(thread_model: Any, sources: Mapping[str, Any]) -> 
     if warp_init:
         parts.append(
             f'<tr><td style="{_S_TD}">Pre-initialize</td><td style="{_S_TD}">yes</td></tr>'
+        )
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
+def _render_plan_storage(thread_model: Any, sources: Mapping[str, Any]) -> str:
+    """The table settings a thread declares or inherits, with where from; empty without any."""
+    storage = getattr(getattr(thread_model, "target", None), "storage", None)
+    settings = {} if storage is None else declared_storage(storage)
+    if not settings:
+        return ""
+    parts = [
+        f'<h4 style="{_S_H4}">Table Storage</h4>',
+        f'<table style="{_S_TABLE}">',
+        f'<tr><th style="{_S_TH}">Setting</th><th style="{_S_TH}">Value</th></tr>',
+    ]
+    for name, value in settings.items():
+        source = sources.get(f"storage.{name}")
+        shown = f"{setting_text(value)} ({source.label if source is not None else 'default'})"
+        parts.append(
+            f'<tr><td style="{_S_TD}">{html.escape(name)}</td>'
+            f'<td style="{_S_TD}">{html.escape(shown)}</td></tr>'
         )
     parts.append("</table>")
     return "\n".join(parts)
