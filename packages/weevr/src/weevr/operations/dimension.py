@@ -24,6 +24,7 @@ from weevr.model.dimension import DimensionConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.batch_keys import require_merge_keys
 from weevr.operations.hashing import resolve_unassigned_columns
+from weevr.operations.null_safe import same_sql
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.writers import quote_identifier
 
@@ -679,12 +680,9 @@ def _execute_versioned_merge(
         target_cols = {c.lower() for c in target_all.columns}
         sent_as = {c.lower() for c in missing_columns}
         unsent = {c for c in source_df.columns if c.lower() in sent_as}
-        for c in overwrite_set.keys() & unsent:
-            in_target = c.lower() in target_cols
-            stored = F.col(f"target.{quote_identifier(c)}") if in_target else F.lit(None)
-            overwrite_set[c] = F.when(F.expr(current_sql), overwrite_set[c]).otherwise(stored)
+        sent_set = {c: v for c, v in overwrite_set.items() if c not in unsent}
         overwrite_changed_sql = " OR ".join(
-            f"(NOT (source.{quote_identifier(c)} <=> target.{quote_identifier(c)})"
+            f"(NOT ({same_sql(c, source_df.schema, target_all.schema)})"
             + (f" AND {current_sql})" if c in unsent else ")")
             for c in overwrite_cols
             if c.lower() in target_cols
@@ -712,7 +710,7 @@ def _execute_versioned_merge(
                 scd.valid_to: F.lit(run_timestamp),
                 scd.is_current: F.lit(False),
                 # The closing row keeps a column that stopped arriving: it was true then.
-                **{c: v for c, v in overwrite_set.items() if c not in unsent},
+                **sent_set,
             }
             # Apply previous_columns
             if config.previous_columns:
@@ -722,7 +720,12 @@ def _execute_versioned_merge(
         # Any other matched row (current or closed) whose overwrite columns
         # differ → update them in place, without touching validity.
         if overwrite_changed_sql:
-            merger = merger.whenMatchedUpdate(condition=overwrite_changed_sql, set=overwrite_set)
+            changed = overwrite_changed_sql
+            if len(sent_set) < len(overwrite_set):
+                current_changed = f"{current_sql} AND ({changed})"
+                merger = merger.whenMatchedUpdate(condition=current_changed, set=overwrite_set)
+            if sent_set:
+                merger = merger.whenMatchedUpdate(condition=changed, set=sent_set)
 
         # Not matched → insert (includes new entities AND new version rows).
         # IMPORTANT: use source_df.columns (not merged_source.columns) to
@@ -812,7 +815,20 @@ def _execute_standard_merge(
 
     # Handle previous_columns
     if config.previous_columns:
-        update_set.update(_previous_values(config, read_delta(spark, target_path).columns))
+        # Keep the previous value unless this update changes its column. One it doesn't
+        # write (static) can't change.
+        written = {c.lower() for c in update_set}
+        stored = read_delta(spark, target_path).schema
+        for output, previous in _previous_values(config, stored.names).items():
+            tracked = config.previous_columns[output]
+            if tracked.lower() not in written:
+                update_set.pop(output, None)
+                continue
+            if tracked.lower() in {c.lower() for c in stored.names}:
+                unchanged = F.expr(same_sql(tracked, source_df.schema, stored))
+                current = F.col(f"target.{quote_identifier(output)}")
+                previous = F.when(unchanged, current).otherwise(previous)
+            update_set[output] = previous
 
     merger = delta_table.alias("target").merge(source_df.alias("source"), merge_cond)
     if evolve:

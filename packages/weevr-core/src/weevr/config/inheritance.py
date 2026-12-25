@@ -13,6 +13,7 @@ from weevr.config.param_provenance import ParamTier, RegistryDeclaration
 from weevr.diagnostics import diagnostic
 from weevr.diagnostics.positions import json_pointer
 from weevr.errors import InheritanceError
+from weevr.model.target import Target
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +266,9 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
     """Reject ``defaults`` keys the cascade merges but no schema has typed yet.
 
     ``defaults`` is free-form until the cascade copies it into each thread,
-    so a wrong shape here would otherwise surface as a builtin error.
+    so a wrong shape here would otherwise surface as a builtin error. A key
+    ``target`` doesn't have would never reach a thread, so it is rejected here
+    (``C110``) rather than ignored.
 
     Raises:
         InheritanceError: Naming the scope and the key.
@@ -293,6 +296,7 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
         target = defaults["target"]
         if not isinstance(target, dict):
             fail("target", "a mapping", target, ("target",))
+        _reject_unknown_target_keys(target, scope)
         columns = target.get("audit_columns")
         if columns is not None and not isinstance(columns, dict):
             fail("target.audit_columns", "a mapping", columns, ("target", "audit_columns"))
@@ -307,6 +311,29 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
         for index, export in enumerate(exports):
             if not isinstance(export, dict):
                 fail("exports[]", "a mapping", export, ("exports", index))
+
+
+def _reject_unknown_target_keys(target: dict[str, Any], scope: str) -> None:
+    """Raise ``C110`` for each key of a ``defaults.target`` block that no target has."""
+    fields = Target.model_fields
+    known = {*fields, *(info.alias for info in fields.values() if info.alias)}
+    unknown = [key for key in target if key not in known]
+    if not unknown:
+        return
+    found = [
+        diagnostic(
+            "C110",
+            f"{scope} defaults.target has no setting '{key}'",
+            pointer=json_pointer(("defaults", "target", key)),
+            origin=__name__,
+        )
+        for key in unknown
+    ]
+    raise InheritanceError(
+        "; ".join(d.message for d in found),
+        config_key=f"defaults.target.{unknown[0]}",
+        diagnostics=found,
+    )
 
 
 def _cascade_naming(defaults: Sequence[dict[str, Any]], thread_config: dict[str, Any]) -> None:

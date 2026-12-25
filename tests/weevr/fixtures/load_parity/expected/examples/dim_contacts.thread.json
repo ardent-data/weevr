@@ -143,7 +143,16 @@
     "validations": null,
     "variables": null,
     "with_": null,
-    "write": null
+    "write": {
+      "match_keys": null,
+      "mode": "overwrite",
+      "on_match": "update",
+      "on_no_match_source": "ignore",
+      "on_no_match_target": "insert",
+      "soft_delete_active_value": null,
+      "soft_delete_column": null,
+      "soft_delete_value": true
+    }
   },
   "threads": {},
   "tree": {

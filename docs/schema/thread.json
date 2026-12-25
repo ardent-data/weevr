@@ -1237,6 +1237,7 @@
       "type": "object"
     },
     "DriftConfig": {
+      "additionalProperties": false,
       "description": "Drift handling for a target, one setting for each kind of drift.",
       "properties": {
         "tables": {
@@ -4573,6 +4574,7 @@
       "type": "object"
     },
     "Target": {
+      "additionalProperties": false,
       "description": "Write destination with column mapping and partitioning configuration.",
       "properties": {
         "alias": {

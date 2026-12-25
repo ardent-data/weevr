@@ -49,7 +49,7 @@ class ColumnMapping(FrozenBase):
 class Target(FrozenBase):
     """Write destination with column mapping and partitioning configuration."""
 
-    model_config = {"frozen": True, "populate_by_name": True}
+    model_config = {"frozen": True, "populate_by_name": True, "extra": "forbid"}
 
     alias: str | None = Field(
         default=None,

@@ -138,14 +138,15 @@ dimension:
     _prev_tier: tier
 ```
 
-On update, `_prev_tier` receives the old `tier` value before
-the new value is written. weevr creates the column, with the type of
-`tier`, on the first load or on a table that lacks it. It is null for a
-row that was inserted and never updated, unless a warp gives it a default.
+When an update changes `tier`, `_prev_tier` receives the old value. An
+update that leaves `tier` as it was keeps `_prev_tier` too. weevr
+creates the column, with the type of `tier`, on the first load or on a
+table that lacks it. It is null for a row that was inserted and never
+updated, unless a warp gives it a default.
 
 If `tier` stops arriving, it follows the rules for
 [missing columns](schema-drift.md#new-and-missing-columns): the stored value
-is replaced with null, and `_prev_tier` keeps it until the row's next update.
+is replaced with null, and `_prev_tier` keeps it until `tier` changes again.
 
 On a dimension with `track_history`, a change closes the current version
 and inserts a new one. `_prev_tier` is set on the version being closed,

@@ -47,4 +47,6 @@ steps:
 
 target:
   alias: dim_contacts
+
+write:
   mode: overwrite

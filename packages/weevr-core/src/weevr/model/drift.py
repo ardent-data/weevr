@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from weevr.model.base import FrozenBase
 
 
 class DriftConfig(FrozenBase):
     """Drift handling for a target, one setting for each kind of drift."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     tables: Literal["create", "abort"] = Field(
         default="create",
