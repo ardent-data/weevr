@@ -564,6 +564,12 @@ is looked up in the scopes around it in the same document.
 - A document is left as v1 and reported when a key that v1 read has a reference as
   its value: `schema_drift`, or `on_drift` under `strict`.
 
+A v2 document that still has either key fails the load with
+[`C110`](diagnostics.md#c110), and so does any other key that `target` or
+`target.drift` doesn't have. v1 ignored unknown keys there, so a config can hold one
+that never did anything, such as a `mode` under `target` instead of `write`. Remove it,
+or move it to the block it belongs to.
+
 Three things change even for a setting that is migrated exactly:
 
 - **Types.** An output type the target column can't hold without loss stops the

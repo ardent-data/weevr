@@ -192,6 +192,7 @@ the settings in force and the file each one came from.
 
 ## Coming from 1.x
 
-`schema_drift` and `on_drift` are gone. The
+`schema_drift` and `on_drift` are gone, and a load that finds one stops with
+[`C110`](../reference/diagnostics.md#c110). The
 [migration rules](../reference/migration-rules.md#drift-settings) list what each
 combination becomes, and what changes even for a setting that is migrated exactly.

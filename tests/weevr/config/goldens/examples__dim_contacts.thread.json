@@ -65,7 +65,8 @@
     ],
     "target": {
       "alias": "dim_contacts"
-    }
+    },
+    "write": {}
   },
   "threads": {},
   "weaves": {}
