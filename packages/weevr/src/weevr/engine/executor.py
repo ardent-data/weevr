@@ -616,16 +616,22 @@ def execute_thread(
 
             storage = thread.target.storage
             if storage is not None and target_handle.exists():
-                changes = check_storage(
-                    spark,
-                    target_path,
-                    write_ctx.layout,
-                    reconcile=storage.reconcile,
-                    handle=target_handle,
+                changes: list[Diagnostic] = []
+                try:
+                    check_storage(
+                        spark,
+                        target_path,
+                        write_ctx.layout,
+                        reconcile=storage.reconcile,
+                        handle=target_handle,
+                        found=changes,
+                    )
+                finally:
+                    # Also what was changed before Delta rejected a change.
+                    _keep_for_failure(thread, write_ctx, changes)
+                write_ctx.diagnostics.extend(
+                    _for_thread(thread, thread.qualified_key or thread.name, changes)
                 )
-                found = _for_thread(thread, thread.qualified_key or thread.name, changes)
-                write_ctx.diagnostics.extend(found)
-                _keep_for_failure(thread, write_ctx, changes)
 
             with action_span(
                 collector,

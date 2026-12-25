@@ -135,11 +135,12 @@ def stamped_hwm(user_metadata: str | None, thread: str) -> str | None:
 
 @dataclass(frozen=True)
 class TableState:
-    """What an existing table has: properties, clustering and partition columns."""
+    """What an existing table has: properties, clustering, partitioning and table features."""
 
     properties: Mapping[str, str]
     clustering: tuple[str, ...]
     partitioning: tuple[str, ...]
+    features: tuple[str, ...] = ()
 
     @classmethod
     def read(cls, spark: SparkSession, target_path: str) -> TableState:
@@ -149,6 +150,7 @@ class TableState:
             dict(row["properties"] or {}),
             tuple(row["clusteringColumns"] or ()),
             tuple(row["partitionColumns"] or ()),
+            tuple(row["tableFeatures"] or ()),
         )
 
 

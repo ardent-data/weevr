@@ -20,11 +20,11 @@ from weevr.model.thread import Thread
 VECTORS = "delta.enableDeletionVectors"
 
 
-def _storage(block: dict[str, Any]) -> dict[str, Any]:
+def _storage(block: Any) -> dict[str, Any]:
     return {"defaults": {"target": {"storage": block}}}
 
 
-def _project(root: Path, thread: dict[str, Any], **blocks: dict[str, Any]) -> Path:
+def _project(root: Path, thread: dict[str, Any], **blocks: Any) -> Path:
     """A project, loom and weave whose defaults hold ``blocks``, over one thread."""
     levels = {name: _storage(block) for name, block in blocks.items()}
     write_project(root, **levels.get("project", {}))
@@ -35,7 +35,7 @@ def _project(root: Path, thread: dict[str, Any], **blocks: dict[str, Any]) -> Pa
     return write_named(root, "l.loom", loom_body([{"ref": "w.weave"}], **levels.get("loom", {})))
 
 
-def _loaded(root: Path, thread: dict[str, Any], **blocks: dict[str, Any]) -> dict[str, Any]:
+def _loaded(root: Path, thread: dict[str, Any], **blocks: Any) -> dict[str, Any]:
     loom = _project(root, thread, **blocks)
     result = Context(MagicMock(spec=SparkSession), project=root).run(loom.name, mode="plan")
     assert result.thread_models is not None
@@ -91,7 +91,7 @@ def test_clustering_and_partitioning_exclude_each_other(tmp_path: Path) -> None:
         ("C402", "/target/storage/cluster_by"),
         ("C402", "/target/partition_by"),
     }
-    assert all("(thread, t.thread)" in d.message for d in found)
+    assert all(d.message.count("(thread, t.thread)") == 1 for d in found)
 
 
 @pytest.mark.parametrize("name", [VECTORS, VECTORS.lower()])
@@ -116,6 +116,27 @@ def test_a_clash_across_levels_names_both(tmp_path: Path) -> None:
     )
     [found] = load_failure(loom).diagnostics
     assert "(thread, t.thread)" in found.message and "(project, weevr.yaml)" in found.message
+
+
+@pytest.mark.parametrize("name", ["delta.minReaderVersion", "delta.minwriterversion"])
+def test_a_protocol_version_is_rejected(tmp_path: Path, name: str) -> None:
+    loom = _project(tmp_path, {}, project={"properties": {name: 2}})
+    [found] = load_failure(loom).diagnostics
+    assert (found.code, found.file) == ("C404", str(tmp_path / "weevr.yaml"))
+    assert name in found.message and "itself" in found.message
+
+
+def test_an_empty_block_keeps_the_inherited_settings(tmp_path: Path) -> None:
+    inherited = {"deletion_vectors": False, "reconcile": True}
+    assert _loaded(tmp_path, {"storage": None}, project=inherited, weave=None) == inherited
+
+
+def test_the_nearest_spelling_of_a_delta_property_wins(tmp_path: Path) -> None:
+    outer = {"delta.logRetentionDuration": "interval 1 day", "Team": "a"}
+    own = {"delta.LOGRETENTIONDURATION": "interval 2 days", "team": "b"}
+    found = _loaded(tmp_path, {"storage": {"properties": own}}, project={"properties": outer})
+    # Only Delta's own names ignore case.
+    assert found["properties"] == {**own, "Team": "a"}
 
 
 def test_the_type_widening_property_is_allowed(tmp_path: Path) -> None:

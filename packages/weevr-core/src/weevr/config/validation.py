@@ -31,7 +31,7 @@ from weevr.diagnostics.removed_keys import removed_key_diagnostics
 from weevr.errors import ConfigSchemaError
 from weevr.model.params import ParamsConfig
 from weevr.model.project import Project
-from weevr.model.storage import STORAGE_PROPERTIES
+from weevr.model.storage import PROTOCOL_VERSIONS, STORAGE_PROPERTIES
 from weevr.model.telemetry import TelemetryConfig
 from weevr.model.warp import WarpConfig
 
@@ -614,7 +614,8 @@ def storage_diagnostics(
     """Check a thread's effective ``target.storage`` for settings that clash.
 
     Clustering excludes partitioning (``C402``), and a property with its own
-    setting has to use it (``C404``).
+    setting has to use it (``C404``). Neither can protocol versions be set:
+    they aren't properties Delta keeps.
 
     Args:
         thread_config: The resolved, cascaded thread config dict.
@@ -637,8 +638,8 @@ def storage_diagnostics(
     found: list[Diagnostic] = []
     if storage.get("cluster_by") and target.get("partition_by"):
         message = (
-            f"target.storage.cluster_by{where('cluster_by')} and target.partition_by"
-            f"{where('cluster_by')} can't be combined; Delta clusters or partitions a table"
+            f"target.storage.cluster_by{where('cluster_by')} and target.partition_by "
+            f"can't be combined; Delta clusters or partitions a table"
         )
         found += [
             diagnostic("C402", message, resolved_path=path)
@@ -646,7 +647,19 @@ def storage_diagnostics(
         ]
     settings = {name.lower(): setting for setting, name in STORAGE_PROPERTIES.items()}
     properties = storage.get("properties")
+    versions = {name.lower() for name in PROTOCOL_VERSIONS}
     for name in properties if isinstance(properties, dict) else ():
+        if str(name).lower() in versions:
+            found.append(
+                diagnostic(
+                    "C404",
+                    f"target.storage.properties can't hold '{name}'{where(f'properties.{name}')}: "
+                    f"Delta sets a table's protocol version itself, from the features it uses; "
+                    f"remove it",
+                    resolved_path=json_pointer(("target", "storage", "properties", name)),
+                )
+            )
+            continue
         setting = settings.get(str(name).lower())
         if setting is None:
             continue

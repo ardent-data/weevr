@@ -13,6 +13,7 @@ from weevr.config.param_provenance import ParamTier, RegistryDeclaration
 from weevr.diagnostics import diagnostic
 from weevr.diagnostics.positions import json_pointer
 from weevr.errors import InheritanceError
+from weevr.model.storage import property_key
 from weevr.model.target import Target
 
 logger = logging.getLogger(__name__)
@@ -306,6 +307,8 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
             fail("target.audit_columns", "a mapping", columns, ("target", "audit_columns"))
         for key in _TARGET_POLICY_BLOCKS:
             block = target.get(key)
+            if key == "storage" and block is None:
+                continue
             if key in target and not isinstance(block, dict):
                 fail(f"target.{key}", "a mapping", block, ("target", key))
         properties = (target.get("storage") or {}).get("properties")
@@ -472,10 +475,12 @@ _TARGET_POLICY_BLOCKS = ("drift", "storage")
 def _merge_settings(key: str, outer: Any, block: Any) -> Any:
     """One tier's ``target`` block over the enclosing tiers' block of the same name.
 
-    ``storage.properties`` merges by property too, and a null in ``storage``
-    counts as not set. A block or ``properties`` of another type is left for
+    ``storage.properties`` merges by property too, and a null ``storage``, or
+    one in it, counts as not set. A block or ``properties`` of another type is left for
     the model to reject.
     """
+    if key == "storage" and block is None:
+        return outer
     if not isinstance(block, dict):
         return block
     if key == "storage":
@@ -485,7 +490,9 @@ def _merge_settings(key: str, outer: Any, block: Any) -> Any:
     merged = {**outer, **block}
     ours, theirs = block.get("properties"), outer.get("properties")
     if key == "storage" and isinstance(ours, dict) and isinstance(theirs, dict):
-        merged["properties"] = {**theirs, **ours}
+        nearer = {property_key(name) for name in ours}
+        kept = {k: v for k, v in theirs.items() if property_key(k) not in nearer}
+        merged["properties"] = {**kept, **ours}
     return merged
 
 

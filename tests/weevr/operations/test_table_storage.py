@@ -16,6 +16,7 @@ from weevr.context import Context
 from weevr.delta import table_ref
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
+from weevr.engine.runner import failed_thread_node
 from weevr.errors import ExecutionError
 from weevr.model.target import Target
 from weevr.model.thread import Thread
@@ -28,6 +29,7 @@ from weevr.operations.table_storage import (
 )
 from weevr.operations.target_handle import CommitStamp, TableState, TargetHandle
 from weevr.operations.writers import write_target
+from weevr.telemetry.collector import SpanCollector
 
 SCHEMA = "id long, name string, day string"
 MERGE = {"mode": "merge", "match_keys": ["id"]}
@@ -233,6 +235,14 @@ class TestRejectedSettings:
             self._create(spark, tmp_path / "t", {"properties": properties})
         assert "appendOnly" not in str(info.value)
 
+    def test_a_value_delta_only_quotes_names_its_property(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        properties = {"delta.columnMapping.mode": "bogus", "delta.appendOnly": "false"}
+        with pytest.raises(ExecutionError, match="delta.columnMapping.mode = 'bogus'") as info:
+            self._create(spark, tmp_path / "t", {"properties": properties})
+        assert "appendOnly" not in str(info.value)
+
     def test_a_clustering_column_the_output_lacks_stops_before_the_write(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:
@@ -350,6 +360,38 @@ class TestCheck:
         spark.sql(statement)
         assert check_storage(spark, table, self._layout({"auto_compact": True})) == []
 
+    @pytest.mark.parametrize(
+        "properties",
+        [
+            {"delta.feature.deletionVectors": "supported"},
+            {"delta.columnMapping.mode": "name"},
+        ],
+        ids=["feature", "column-mapping"],
+    )
+    def test_what_delta_keeps_in_the_protocol_settles(
+        self, spark: SparkSession, tmp_path: Path, properties: dict[str, str]
+    ) -> None:
+        layout = self._layout({"properties": properties})
+        frame = spark.range(1)
+        new, old = str(tmp_path / "new"), str(tmp_path / "old")
+        create_table(spark, frame, new, layout)
+        assert check_storage(spark, new, layout, reconcile=True) == []
+        create_table(spark, frame, old)
+        changed = check_storage(spark, old, layout, reconcile=True)
+        assert [d.code for d in changed] == ["S203"]
+        assert check_storage(spark, old, layout, reconcile=True) == []
+
+    def test_a_column_with_a_dot_can_be_clustered(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        path = str(tmp_path / "dot")
+        mapping = {"properties": {"delta.columnMapping.mode": "name"}}
+        frame = spark.createDataFrame([(1, (2,))], "`a.b` long, s struct<c: int>")
+        create_table(spark, frame, path, self._layout(mapping))
+        layout = self._layout({"cluster_by": ["a.b", "s.c"]})
+        assert [d.code for d in check_storage(spark, path, layout, reconcile=True)] == ["S203"]
+        assert check_storage(spark, path, layout) == []
+
     def test_clustering_order_counts(self, spark: SparkSession, table: str) -> None:
         [found] = check_storage(spark, table, self._layout({"cluster_by": ["name", "id"]}))
         assert found.expected == ("[name, id]", "[id, name]")
@@ -399,8 +441,45 @@ def test_a_rejected_change_stops_the_thread_before_the_write(
     made = Made(spark, tmp_path, "standard", str(tmp_path / "target"))
     made.run((1, "a", "d1"))
     bad = {"delta.logRetentionDuration": "soon"}
-    made.target = {"storage": {"reconcile": True, "properties": bad}}
+    made.target = {"storage": {"reconcile": True, "auto_compact": True, "properties": bad}}
+    collector = SpanCollector("0" * 32)
     with pytest.raises(ExecutionError, match="logRetentionDuration"):
+        execute_thread(spark, made.thread(), collector=collector)
+    assert made.names() == {"a"}
+    # The change before the rejected one was made, so it is reported.
+    node = failed_thread_node(collector, None, [])
+    assert node is not None
+    [changed] = [d for d in node.diagnostics if d.code == "S203"]
+    assert "auto_compact" in changed.message
+
+
+@pytest.mark.spark
+@pytest.mark.parametrize(
+    "layout", [{"partition_by": ["day"]}, {"storage": {"cluster_by": ["day"]}}]
+)
+def test_a_warp_without_the_layouts_columns_is_named(
+    spark: SparkSession, tmp_path: Path, layout: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"{__name__}.WARP", WARP[:2])
+    made = Made(spark, tmp_path, "warp-init", str(tmp_path / "target"), layout)
+    with pytest.raises(ExecutionError, match="add them to the warp"):
+        made.run((1, "a", "d1"))
+    assert not (tmp_path / "target").exists()
+
+
+@pytest.mark.spark
+@pytest.mark.parametrize("route", ["type-1", "scd2"])
+def test_a_dimension_never_replaces_a_table_its_probe_missed(
+    spark: SparkSession, tmp_path: Path, location: str, route: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = Made(spark, tmp_path, route, location)
+    made.run((1, "a", "d1"))
+
+    def fail(spark: SparkSession, path: str) -> bool:
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr("weevr.delta.probe_delta_table_exists", fail)
+    with pytest.raises(ExecutionError):
         made.run((2, "b", "d1"))
     assert made.names() == {"a"}
 
@@ -468,6 +547,16 @@ class TestOverwriteKeepsClustering:
             assert (version, clustering) == (step, ["id"])
             assert json.loads(stamp)["run_id"] == "r"
             assert spark.sql(f"SELECT * FROM {table_ref(location)}").count() == len(rows)
+
+    @pytest.mark.parametrize("sent", ["id long", "name string"], ids=["other", "clustered"])
+    def test_with_a_column_the_batch_lacks(
+        self, spark: SparkSession, tmp_path: Path, location: str, sent: str
+    ) -> None:
+        made = Made(spark, tmp_path, "overwrite", location, {"storage": {"cluster_by": ["id"]}})
+        made.run((1, "a"), schema="id long, name string")
+        assert made.run((2,) if sent.startswith("id") else ("b",), schema=sent) == 1
+        assert made.detail()["clusteringColumns"] == ["id"]
+        assert made.history()[-1]["operation"] != "CLUSTER BY"
 
     def test_an_empty_batch_on_an_empty_table_counts_zero(
         self, spark: SparkSession, location: str

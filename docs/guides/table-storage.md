@@ -21,14 +21,14 @@ writes nor checks it.
 ## Settings
 
 | Setting | Delta table property | What it does |
-|---------|----------------------|--------------|
-| `cluster_by` | none (liquid clustering) | Columns to cluster the table by, in order |
-| `deletion_vectors` | `delta.enableDeletionVectors` | Marks deleted rows instead of rewriting their files |
-| `optimize_write` | `delta.autoOptimize.optimizeWrite` | Writes fewer, larger files |
-| `auto_compact` | `delta.autoOptimize.autoCompact` | Compacts small files after a write |
-| `v_order` | `delta.parquet.vorder.enabled` | Writes files in V-Order |
-| `properties` | the names you give | Any other table property |
-| `reconcile` | none | Alters an existing table to match; `false` unless set |
+|---------|----------------------|--------------| | `cluster_by` | none (liquid
+clustering) | Columns to cluster the table by, in order | | `deletion_vectors` |
+`delta.enableDeletionVectors` | Marks deleted rows instead of rewriting their files | |
+`optimize_write` | `delta.autoOptimize.optimizeWrite` | Writes fewer, larger files | |
+`auto_compact` | `delta.autoOptimize.autoCompact` | Compacts small files after a write | |
+`v_order` | `delta.parquet.vorder.enabled` | Writes files in V-Order | | `properties` |
+the names you give | Any other table property | | `reconcile` | none | Alters an existing
+table to match; `false` unless set |
 
 - **One spelling per setting.** A property that has its own setting isn't allowed in
   `properties` ([`C404`](../reference/diagnostics.md#c404)): use `deletion_vectors`, not
@@ -36,7 +36,10 @@ writes nor checks it.
 - **Cluster or partition, not both.** `cluster_by` with `partition_by` fails the load
   ([`C402`](../reference/diagnostics.md#c402)).
 - **Column names.** For a field inside a struct, give its path, such as
-  `address.region`.
+  `address.region`. Delta clusters by four columns at most, and only by columns it keeps
+  statistics for: by default, the table's first 32.
+- **Protocol versions.** Don't set `delta.minReaderVersion` or `delta.minWriterVersion`
+  (`C404`). Delta raises them itself for the features a table uses.
 - **V-Order.** A Spark session or resource profile that turns V-Order on wins over
   `v_order: false`.
 
@@ -57,7 +60,7 @@ defaults:
 ```
 
 A thread that adds `cluster_by` keeps `deletion_vectors: false`. A null counts as not
-set, so it doesn't hide an inherited value. `cluster_by` names one table's columns, so it
+set, so it doesn't hide an inherited value, and neither does an empty `storage:`. `cluster_by` names one table's columns, so it
 can't be set in `defaults`. A plan shows the settings in force and the file each one came
 from.
 
@@ -69,7 +72,9 @@ them too.
 
 The first commit holds the rows and the `delta.*` properties. Clustering, and properties
 outside `delta.*`, follow in commits of their own. If one of those fails, the thread fails
-but the rows are there, and the next run reports the setting as missing.
+but the rows are there, and the next run reports the setting as missing. An append without
+a watermark adds the same rows again when you rerun it, so fix the setting and delete the
+table or its rows first.
 
 ## Existing tables
 
@@ -86,7 +91,9 @@ change ([`S203`](../reference/diagnostics.md#s203)):
   it is.
 - If Delta rejects a change, the thread stops before the write.
 - A partitioned table can't be clustered in place. Create it again instead.
-- A clustering column has to exist in the table first.
+- A clustering column has to exist in the table first. Changes are made before the write, so
+  a column that `drift.columns: add` would add in the same run isn't there yet. Let one run
+  add it, then declare it in `cluster_by`.
 
 !!! warning "Shared tables"
     `reconcile` is inherited like the other settings. One line in `weevr.yaml` lets weevr

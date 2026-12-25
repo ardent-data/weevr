@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 
 from pyspark.sql import DataFrame, SparkSession
 
-from weevr.delta import is_table_alias, quote_identifier, table_ref
+from weevr.delta import is_table_alias, quote_identifier, read_delta, table_ref
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors.exceptions import ExecutionError, failure_reason
-from weevr.model.storage import STORAGE_PROPERTIES, StorageConfig
+from weevr.model.storage import STORAGE_PROPERTIES, StorageConfig, property_key
 from weevr.model.target import Target
 from weevr.model.thread import Thread
 from weevr.operations.target_handle import CommitStamp, TableState, TargetHandle
@@ -61,6 +61,13 @@ class TableLayout:
         for name, value in (self.storage.properties or {}).items():
             found[name] = (value, f"storage.properties.{name}")
         return found
+
+    def missing_columns(self, columns: Collection[str]) -> list[str]:
+        """The partitioning and clustering columns that aren't among ``columns``."""
+        known = {name.lower() for name in columns}
+        paths = [_column_path(name, columns) for name in self.cluster_by()]
+        needed = [*self.partition_by, *(path[0] for path in paths)]
+        return [name for name in dict.fromkeys(needed) if name.lower() not in known]
 
     def described(self, setting: str) -> str:
         """A setting with where it was declared: ``storage.v_order (weave, w.weave)``."""
@@ -173,12 +180,25 @@ class StorageMismatch:
     change: str
 
 
-def storage_mismatches(layout: TableLayout, state: TableState) -> list[StorageMismatch]:
-    """The declared settings a table doesn't have. What isn't declared is never compared."""
+def storage_mismatches(
+    layout: TableLayout, state: TableState, columns: Collection[str] = ()
+) -> list[StorageMismatch]:
+    """The declared settings a table doesn't have. What isn't declared is never compared.
+
+    Args:
+        layout: What the target declares.
+        state: What the table has.
+        columns: The table's columns, to tell a column with a dot in its name
+            from a struct field's path.
+    """
     found: list[StorageMismatch] = []
-    actual = {_property_key(name): value for name, value in state.properties.items()}
+    features = {f"delta.feature.{name}".lower() for name in state.features}
+    actual = {property_key(name): value for name, value in state.properties.items()}
     for name, (value, setting) in layout.properties().items():
-        has = actual.get(_property_key(name))
+        if name.lower() in features:
+            # Delta keeps a feature in the table's protocol, not among its properties.
+            continue
+        has = actual.get(property_key(name))
         same = has == value or (_is_delta(name) and (has or "").lower() == value.lower())
         if not same:
             change = f"SET TBLPROPERTIES ({_literal(name)} = {_literal(value)})"
@@ -186,9 +206,9 @@ def storage_mismatches(layout: TableLayout, state: TableState) -> list[StorageMi
             found.append(StorageMismatch(setting, f"'{value}'", shown, change))
     declared = layout.cluster_by()
     if declared and not _same_columns(declared, state.clustering):
-        columns = ", ".join(_quoted_path(name) for name in declared)
+        quoted = ", ".join(_quoted_path(name, columns) for name in declared)
         shown = f"[{', '.join(state.clustering)}]" if state.clustering else "not set"
-        change = f"CLUSTER BY ({columns})"
+        change = f"CLUSTER BY ({quoted})"
         found.append(
             StorageMismatch("storage.cluster_by", f"[{', '.join(declared)}]", shown, change)
         )
@@ -202,6 +222,7 @@ def check_storage(
     *,
     reconcile: bool = False,
     handle: TargetHandle | None = None,
+    found: list[Diagnostic] | None = None,
 ) -> list[Diagnostic]:
     """Compare an existing table with what its target declares, and alter it when asked.
 
@@ -212,6 +233,8 @@ def check_storage(
             is read.
         reconcile: Alter the table to match.
         handle: The table's handle, which keeps what is read for the write.
+        found: Where to put the diagnostics as they arise, so changes made
+            before a rejected one aren't lost.
 
     Returns:
         One diagnostic per difference: ``S202``, or ``S203`` for one that was
@@ -220,20 +243,23 @@ def check_storage(
     Raises:
         ExecutionError: If Delta rejects a change.
     """
+    found = [] if found is None else found
     if not layout.properties() and not layout.cluster_by():
-        return []
+        return found
     try:
         state = (handle or TargetHandle(spark, target_path)).state()
+        dotted = any("." in name for name in layout.cluster_by())
+        columns = read_delta(spark, target_path).columns if dotted else []
     except Exception as exc:
         logger.debug("Reading the settings of '%s' failed", target_path, exc_info=True)
         message = (
             f"the settings of '{target_path}' can't be read, so target.storage wasn't compared "
             f"with them: {failure_reason(exc)}"
         )
-        return [diagnostic("S204", message, expected=[type(exc).__name__])]
+        found.append(diagnostic("S204", message, expected=[type(exc).__name__]))
+        return found
 
-    found: list[Diagnostic] = []
-    for each in storage_mismatches(layout, state):
+    for each in storage_mismatches(layout, state, columns):
         what = f"{layout.described(each.setting)} is {each.declared}"
         if not reconcile:
             remedy = _remedy(each, state, target_path)
@@ -268,19 +294,20 @@ def _remedy(mismatch: StorageMismatch, state: TableState, target_path: str) -> s
     )
 
 
-def _property_key(name: str) -> str:
-    """A property's name for comparison: Delta reads its own without regard to case."""
-    return name.lower() if _is_delta(name) else name
-
-
 def _path_parts(name: str) -> list[str]:
     """The parts of a column path, with any backquotes around a part removed."""
     parts = re.findall(r"`(?:[^`]|``)*`|[^.`]+", name)
     return [p[1:-1].replace("``", "`") if p.startswith("`") else p for p in parts]
 
 
-def _quoted_path(name: str) -> str:
-    return ".".join(quote_identifier(part) for part in name.split("."))
+def _column_path(name: str, columns: Collection[str]) -> list[str]:
+    """A declared column as a path: one part if it is a column, else a struct field's path."""
+    whole = name.lower() in {column.lower() for column in columns}
+    return [name] if whole else name.split(".")
+
+
+def _quoted_path(name: str, columns: Collection[str]) -> str:
+    return ".".join(quote_identifier(part) for part in _column_path(name, columns))
 
 
 def _same_columns(declared: list[str], actual: tuple[str, ...]) -> bool:
@@ -309,21 +336,16 @@ def _first_line(exc: Exception) -> str:
 
 
 def _clustering_columns(df: DataFrame, layout: TableLayout) -> list[str]:
-    """The clustering columns, quoted; a name that isn't a column may be a struct field's path."""
-    columns = {name.lower() for name in df.columns}
-    quoted: list[str] = []
-    missing: list[str] = []
-    for name in layout.cluster_by():
-        head, *rest = [name] if name.lower() in columns else name.split(".")
-        if head.lower() not in columns:
-            missing.append(name)
-        quoted.append(".".join(quote_identifier(part) for part in (head, *rest)))
+    """The clustering columns, quoted for SQL."""
+    known = {name.lower() for name in df.columns}
+    declared = layout.cluster_by()
+    missing = [name for name in declared if _column_path(name, df.columns)[0].lower() not in known]
     if missing:
         raise ExecutionError(
             f"{layout.described('storage.cluster_by')} names columns the output lacks: "
             f"{', '.join(missing)}"
         )
-    return quoted
+    return [_quoted_path(name, df.columns) for name in declared]
 
 
 def _rejected_properties(layout: TableLayout, message: str, kind: str) -> str | None:
@@ -334,15 +356,28 @@ def _rejected_properties(layout: TableLayout, message: str, kind: str) -> str | 
     """
     declared = {n: pair for n, pair in layout.properties().items() if _is_delta(n)}
     named = {n: pair for n, pair in declared.items() if n.lower() in message.lower()}
-    if not named and kind == "IllegalArgumentException":
-        named = {n: pair for n, pair in declared.items() if pair[0] and pair[0] in message}
-        named = named or declared
+    illegal = kind == "IllegalArgumentException"
+    if not named:
+        # ``true`` or a number can be in a message that is about something else.
+        named = {
+            n: pair
+            for n, pair in declared.items()
+            if (illegal or not re.fullmatch(r"true|false|[\d.]*", pair[0], re.IGNORECASE))
+            and _mentions(message, pair[0])
+        }
+    if not named and illegal:
+        named = declared
     if not named:
         return None
     return ", ".join(
         f"{name} = '{value}' from {layout.described(setting)}"
         for name, (value, setting) in named.items()
     )
+
+
+def _mentions(message: str, value: str) -> bool:
+    """Whether a message holds a value as a word of its own."""
+    return bool(value) and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", message) is not None
 
 
 def _alter(spark: SparkSession, target_path: str, change: str, setting: str) -> None:

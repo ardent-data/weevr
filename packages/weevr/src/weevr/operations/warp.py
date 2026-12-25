@@ -11,7 +11,7 @@ from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
 from weevr.delta import probe_delta_table_exists
-from weevr.errors import WarpEnforcementError
+from weevr.errors import ExecutionError, WarpEnforcementError
 from weevr.model.warp import WarpColumn, WarpConfig
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp
@@ -225,6 +225,12 @@ def pre_initialize_table(
         return False
 
     schema = _build_spark_schema(effective_warp)
+    lacking = layout.missing_columns(schema.names) if layout is not None else []
+    if lacking:
+        raise ExecutionError(
+            f"warp_init creates '{target_path}' from its warp, which doesn't declare the "
+            f"partition_by or storage.cluster_by columns {', '.join(lacking)}; add them to the warp"
+        )
     empty_df = spark.createDataFrame([], schema)
     create_table(spark, empty_df, target_path, layout, stamp=stamp)
     logger.info("Pre-initialized Delta table at %s from warp", target_path)

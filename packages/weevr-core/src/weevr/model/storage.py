@@ -17,6 +17,14 @@ STORAGE_PROPERTIES = {
 }
 """The Delta table property each on/off setting writes."""
 
+PROTOCOL_VERSIONS = ("delta.minReaderVersion", "delta.minWriterVersion")
+"""Names Delta takes as properties but keeps as the table's protocol, raising them as needed."""
+
+
+def property_key(name: str) -> str:
+    """A table property's name for comparison: Delta reads its own without regard to case."""
+    return name.lower() if name.lower().startswith("delta.") else name
+
 
 class StorageConfig(FrozenBase):
     """Settings of the target's Delta table. One that isn't set is left to the platform."""
