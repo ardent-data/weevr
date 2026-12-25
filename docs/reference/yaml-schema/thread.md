@@ -931,6 +931,13 @@ Defines where the thread writes its output.
 | `drift.tables` | `"create" \| "abort"` | no | `"create"` | What happens when the target table doesn't exist: create it, or stop the thread with `E127`. |
 | `drift.columns` | `"discard" \| "add" \| "abort"` | no | `"discard"` | What happens to an output column the table doesn't have: leave it out with a warning, add it to the table, or stop. A table column the output lacks is written as null, or stops the thread under `"abort"`. |
 | `drift.data_type` | `"abort" \| "set_null" \| "quarantine" \| "discard_row"` | no | `"abort"` | What happens when the table column can't hold an output type without loss: stop, write the values that don't fit as null, save their rows to the quarantine table, or leave their rows out. The last two can't be combined with `on_no_match_source: "hard_delete"` or `"soft_delete"`. See [Schema Drift](../../guides/schema-drift.md). |
+| `storage.cluster_by` | `list[string]` | no | `null` | Columns to cluster the table by, in order. Not with `partition_by` (`C402`), and not in `defaults` (`C404`). See [Table Storage](../../guides/table-storage.md). |
+| `storage.deletion_vectors` | `bool` | no | `null` | Whether the table marks deleted rows instead of rewriting their files. |
+| `storage.optimize_write` | `bool` | no | `null` | Whether writes produce fewer, larger files. |
+| `storage.auto_compact` | `bool` | no | `null` | Whether small files are compacted after a write. |
+| `storage.v_order` | `bool` | no | `null` | Whether files are written in V-Order. |
+| `storage.properties` | `dict[string, string]` | no | `null` | Other Delta table properties, by name. One that has its own setting is rejected (`C404`). |
+| `storage.reconcile` | `bool` | no | `false` | Alter an existing table that doesn't match these settings, instead of reporting it (`S202`). |
 
 At least one of `alias`, `path`, `connection` + `table`, or `table` alone is required.
 

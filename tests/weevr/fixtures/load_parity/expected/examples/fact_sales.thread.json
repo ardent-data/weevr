@@ -253,7 +253,17 @@
       "path": null,
       "schema_override": null,
       "seed": null,
-      "storage": null,
+      "storage": {
+        "auto_compact": null,
+        "cluster_by": [
+          "customer_id"
+        ],
+        "deletion_vectors": null,
+        "optimize_write": null,
+        "properties": null,
+        "reconcile": false,
+        "v_order": null
+      },
       "table": null,
       "warp": null,
       "warp_init": false,

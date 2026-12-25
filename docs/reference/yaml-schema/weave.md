@@ -20,7 +20,7 @@ runtime settings.
 | `variables` | `dict[string, VariableSpec]` | no | `null` | Weave-scoped typed variables, settable by hook steps |
 | `pre_steps` | `list[HookStep]` | no | `null` | Hook steps executed before any thread runs |
 | `post_steps` | `list[HookStep]` | no | `null` | Hook steps executed after all threads complete |
-| `defaults` | `dict[string, any]` | no | `null` | Default values cascaded into every thread in this weave. `audit_columns` and `exports` use additive merge (see [Exports guide](../../guides/exports.md)). |
+| `defaults` | `dict[string, any]` | no | `null` | Default values cascaded into every thread in this weave. `audit_columns` and `exports` use additive merge (see [Exports guide](../../guides/exports.md)). `target.drift` and `target.storage` cascade setting by setting (see [Table Storage](../../guides/table-storage.md#setting-it-for-a-whole-project)). |
 | `params` | `dict[string, ParamSpec]` | no | `null` | Typed parameter declarations for this weave and every thread in it. A declaration here shadows the loom's declaration of the same name. See the [Params guide](../../guides/params.md). |
 | `strict_params` | `bool` | no | `null` | `true` makes `P120` and `P113` errors for references in this weave and everything below it; each reference follows the nearest setting, and unset inherits. `P121` is judged once per load: this setting makes it an error only when this weave is the config you load. See [Params guide: Strict params](../../guides/params.md#strict-params). |
 | `execution` | `ExecutionConfig` | no | `null` | Runtime settings: `max_parallel_threads`, `capture_samples`. Explicitly set fields override the loom's. See the [Execution Settings guide](../../guides/execution-settings.md). |

@@ -113,6 +113,7 @@ nav:
       - Thread Templates: guides/thread-templates.md
       - Warps: guides/warps.md
       - Schema Drift: guides/schema-drift.md
+      - Table Storage: guides/table-storage.md
   - FAQ: faq.md
   - Contributing: contributing.md
   - Release Notes:

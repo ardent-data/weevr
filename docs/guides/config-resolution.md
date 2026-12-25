@@ -148,7 +148,8 @@ provenance). Nothing is added to the config itself.
     level override the definition from the higher level. Exports
     with `enabled: false` are removed after merge.
 
-    Target policies — `on_warp_violation` and each setting of `drift`,
+    Target policies — `on_warp_violation` and each setting of `drift` and
+    `storage` (its `properties` by name),
     under `defaults.target` — cascade one by one from the project to loom
     to weave to the thread's target, and the most specific level wins.
 
@@ -241,6 +242,7 @@ templates, lookups, column sets, and `defaults:` cascade as written here.
 | `target.audit_columns` | Merge by column name, outermost tier first, then the thread's own; a nearer tier wins a name clash. The thread's `audit_template_inherit: false` also drops every outer tier's inline columns, and `audit_columns_exclude` removes matching columns from the result | `target.audit_columns` |
 | `target.audit_template` | Merge: each tier's references resolve to columns and apply outermost first, before that tier's own `audit_columns`; the thread's `audit_template_inherit: false` drops every tier's | `target.audit_columns` |
 | `target.on_warp_violation`, and each `target.drift` setting | Per-setting merge: the nearest tier that sets it wins; the thread's own `target` beats every tier | the same setting on `target` |
+| each `target.storage` setting | Per-setting merge, `properties` by name: the nearest tier that sets it wins; the thread's own `target` beats every tier. A null counts as not set. `cluster_by` isn't allowed here | the same setting on `target.storage` |
 | `exports` | Merge by export name: a nearer tier's export of the same name replaces the whole entry; one with `enabled: false` is removed | `exports` |
 | other `target.*` keys | Replace: a thread always has its own `target`, which replaces the tier's block, so only the keys above reach it | not inherited |
 

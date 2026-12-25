@@ -252,6 +252,21 @@ target table, before anything is written:
 
 Each setting cascades on its own through `defaults.target.drift`.
 
+`target.storage` declares settings of the Delta table. Unset means the
+platform default:
+
+- `cluster_by` — liquid clustering columns; not with `partition_by`, and
+  not in `defaults`
+- `deletion_vectors`, `optimize_write`, `auto_compact`, `v_order` — `true`
+  or `false`
+- `properties` — other Delta table properties by name, such as
+  `delta.enableChangeDataFeed: true`
+- `reconcile` — `true` alters an existing table to match; otherwise a
+  difference is only reported (`S202`)
+
+Settings cascade one by one through `defaults.target.storage`,
+`properties` by name. weevr never runs `OPTIMIZE`.
+
 ### Audit Templates and Exports
 
 `audit_templates:` defines named sets of audit columns at loom, weave, or

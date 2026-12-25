@@ -438,5 +438,6 @@ Versioned merges always read the target filtered to
 `is_current = true`: change detection and row closing operate on
 current rows only, so history depth never affects merge cost.
 
-Z-ordering on business key columns is recommended for
-dimensions with 100M+ entities.
+For dimensions with 100M+ entities, cluster the table by its business
+key with [`storage.cluster_by`](table-storage.md), and run `OPTIMIZE`
+on a schedule.

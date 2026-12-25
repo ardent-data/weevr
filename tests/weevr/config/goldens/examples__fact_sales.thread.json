@@ -103,7 +103,12 @@
       }
     ],
     "target": {
-      "alias": "curated.fact_sales"
+      "alias": "curated.fact_sales",
+      "storage": {
+        "cluster_by": [
+          "customer_id"
+        ]
+      }
     },
     "write": {}
   },
