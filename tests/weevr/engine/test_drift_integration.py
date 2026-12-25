@@ -838,6 +838,61 @@ class TestPreviousColumns:
         dimension.run(WIDE, (1, "b", "y"))
         assert self._previous(dimension) == {"a": None}
 
+    def test_a_column_made_static_keeps_its_previous_value(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        dimension = Route(spark, tmp_path, "type-1")
+        both = {"all": {"columns": ["name", "email"], "on_change": "overwrite"}}
+        self._track(dimension, change_detection=both)
+        dimension.run(WIDE, (1, "a", "x"))
+        dimension.run(WIDE, (1, "b", "x"))
+        fixed = {"columns": ["name"], "on_change": "static"}
+        groups = {"all": {"columns": ["email"], "on_change": "overwrite"}, "fixed": fixed}
+        self._track(dimension, change_detection=groups)
+        dimension.run(WIDE, (1, "c", "y"))
+        assert self._previous(dimension) == {"b": "a"}
+
+    def test_a_column_that_is_updated_has_a_previous_value_whatever_groups_say(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        # The static group's ``Name`` doesn't match ``name``, which is updated.
+        dimension = Route(spark, tmp_path, "type-1")
+        groups = {
+            "all": {"columns": ["email"], "on_change": "overwrite"},
+            "fixed": {"columns": ["Name"], "on_change": "static"},
+        }
+        self._track(dimension, change_detection=groups)
+        dimension.run(WIDE, (1, "a", "x"))
+        dimension.run(WIDE, (1, "b", "y"))
+        assert self._previous(dimension) == {"b": "a"}
+
+    @pytest.mark.parametrize(
+        ("old", "new", "first", "second"),
+        [
+            ("struct<a: int>", "struct<b: int, a: int>", (1,), (2, 1)),
+            (
+                "map<string, struct<a: int>>",
+                "map<string, struct<a: int, b: int>>",
+                {"k": (1,)},
+                {"k": (1, 2)},
+            ),
+        ],
+        ids=["struct", "struct-in-map"],
+    )
+    def test_a_tracked_struct_can_gain_a_field(
+        self, spark: SparkSession, tmp_path: Path, old: str, new: str, first: Any, second: Any
+    ) -> None:
+        dimension = Route(spark, tmp_path, "type-1")
+        self._track(dimension, previous_columns={"old_s": "s"})
+        add = {"columns": "add"}
+        dimension.run(f"id long, name string, s {old}", (1, "a", first), drift=add)
+        dimension.run(f"id long, name string, s {new}", (1, "b", second), drift=add)
+        [row] = dimension.rows()
+        stored, previous = row["s"], row["old_s"]
+        if isinstance(stored, dict):
+            stored, previous = stored["k"], previous["k"]
+        assert (stored["a"], stored["b"], previous["a"]) == (1, 2, 1)
+
     def test_a_tracked_map_changes_only_with_its_entries(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:
@@ -1099,6 +1154,54 @@ class TestMapColumns:
             route.run(columns, (1, "b", wrap(entries)))
             expected = spark.createDataFrame([(wrap(entries),)], f"m {kind}").collect()
             assert stored() == expected * 2
+
+
+class TestNewNestedFieldOnVersions:
+    """``columns: add`` adds a field to a struct that is updated in place on every version."""
+
+    OLD = "id long, name string, s {}"
+    ADD = {"columns": "add"}
+
+    @pytest.mark.parametrize(
+        ("old", "new", "wrap"),
+        [
+            ("struct<a: int>", "struct<a: int, b: int>", lambda s: s),
+            ("array<struct<a: int>>", "array<struct<a: int, b: int>>", lambda s: [s]),
+            (
+                "struct<m: map<string, struct<a: int>>>",
+                "struct<m: map<string, struct<a: int, b: int>>>",
+                lambda s: ({"k": s},),
+            ),
+            ("struct<a: int>", "struct<a: int, b: map<string, array<int>>>", lambda s: s),
+        ],
+        ids=["struct", "in-array", "in-map", "new-map"],
+    )
+    def test_every_version_gets_the_field(
+        self, spark: SparkSession, tmp_path: Path, old: str, new: str, wrap: Any
+    ) -> None:
+        route = Route(spark, tmp_path, "scd2")
+        before, after = self.OLD.format(old), self.OLD.format(new)
+        route.run(before, (1, "a", wrap((1,))), drift=self.ADD)
+        route.run(before, (1, "b", wrap((1,))), drift=self.ADD)
+        value = {"k": [2]} if "array<int>" in new else 2
+        # A field that is null everywhere is no change; one with a value is.
+        route.run(after, (1, "b", wrap((1, None))), drift=self.ADD)
+        route.run(after, (1, "b", wrap((1, value))), drift=self.ADD)
+        expected = spark.createDataFrame([(wrap((1, value)),)], f"s {new}").collect()
+        found = [row["s"] for row in route.rows()]
+        assert found == [expected[0]["s"]] * 2
+
+    def test_one_field_can_go_while_another_arrives(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "scd2")
+        before = self.OLD.format("struct<a: int, b: int>")
+        route.run(before, (1, "a", (1, 1)), drift=self.ADD)
+        route.run(before, (1, "b", (1, 1)), drift=self.ADD)
+        route.run(self.OLD.format("struct<a: int, c: int>"), (1, "b", (1, 3)), drift=self.ADD)
+        found = {row["name"]: row["s"].asDict() for row in route.rows()}
+        # The struct is only partly known, so the closed version keeps its own.
+        assert found == {"a": {"a": 1, "b": 1, "c": None}, "b": {"a": 1, "b": None, "c": 3}}
 
 
 class TestReporting:

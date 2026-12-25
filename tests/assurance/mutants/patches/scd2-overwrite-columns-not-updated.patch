@@ -1,13 +1,17 @@
 diff --git a/packages/weevr/src/weevr/operations/dimension.py b/packages/weevr/src/weevr/operations/dimension.py
-index 8ed6506d..8e3cb451 100644
 --- a/packages/weevr/src/weevr/operations/dimension.py
 +++ b/packages/weevr/src/weevr/operations/dimension.py
-@@ -602,8 +602,6 @@ def _execute_versioned_merge(
+@@ -719,13 +719,6 @@
  
          # Any other matched row (current or closed) whose overwrite columns
          # differ → update them in place, without touching validity.
 -        if overwrite_changed_sql:
--            merger = merger.whenMatchedUpdate(condition=overwrite_changed_sql, set=overwrite_set)
+-            changed = overwrite_changed_sql
+-            if len(sent_set) < len(overwrite_set):
+-                current_changed = f"{current_sql} AND ({changed})"
+-                merger = merger.whenMatchedUpdate(condition=current_changed, set=overwrite_set)
+-            if sent_set:
+-                merger = merger.whenMatchedUpdate(condition=changed, set=sent_set)
  
          # Not matched → insert (includes new entities AND new version rows).
          # IMPORTANT: use source_df.columns (not merged_source.columns) to
