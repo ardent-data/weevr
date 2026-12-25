@@ -11,7 +11,13 @@ from pyspark.sql.types import BooleanType, StructField, StructType
 from pyspark.sql.window import Window, WindowSpec
 
 from weevr.config.paths import resolve_fuse_path
-from weevr.delta import delta_table_exists, is_table_alias, read_delta, resolve_delta_table
+from weevr.delta import (
+    delta_table_exists,
+    is_table_alias,
+    quote_identifier,
+    read_delta,
+    resolve_delta_table,
+)
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.seed import SeedConfig
@@ -24,18 +30,10 @@ from weevr.operations.batch_keys import (
 )
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.seeding import execute_seeds
+from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 
 logger = logging.getLogger(__name__)
-
-
-def quote_identifier(name: str) -> str:
-    """Backtick-escape a SQL identifier to prevent injection.
-
-    Escapes any existing backticks by doubling them, then wraps the name
-    in backticks so it is treated as a single identifier token.
-    """
-    return f"`{name.replace('`', '``')}`"
 
 
 def apply_target_mapping(
@@ -208,6 +206,7 @@ def write_target(
     handle: TargetHandle | None = None,
     stamp: CommitStamp | None = None,
     keys_checked: bool = False,
+    layout: TableLayout | None = None,
 ) -> int | None:
     """Write a DataFrame to a Delta table.
 
@@ -228,6 +227,7 @@ def write_target(
             own-commit attribution. True MERGE commits are not stamped
             (per-write userMetadata is not honored there).
         keys_checked: The caller already ran the merge key checks on ``df``.
+        layout: What a new table is created with; ``target``'s own by default.
 
     Returns:
         Number of rows written (input rows for merge), or ``None`` when a
@@ -268,19 +268,33 @@ def write_target(
         row_count: int | None = df.count() if mode == "merge" and target_exists else -1
         pre_version = handle.current_version() if row_count == -1 and target_exists else None
 
-        if mode == "overwrite" or not target_exists:
-            # First write (any mode) and overwrite: write as overwrite to create/replace table.
-            # For merge with soft_delete, add the column so the schema includes it from the start.
-            if (
-                not target_exists
-                and mode == "merge"
-                and write_config
-                and write_config.soft_delete_column
-            ):
-                df = df.withColumn(
-                    write_config.soft_delete_column,
-                    F.lit(write_config.soft_delete_active_value).cast("boolean"),
-                )
+        if (
+            not target_exists
+            and mode == "merge"
+            and write_config
+            and write_config.soft_delete_column
+        ):
+            # Add the soft-delete column so the new table's schema has it from the start.
+            df = df.withColumn(
+                write_config.soft_delete_column,
+                F.lit(write_config.soft_delete_active_value).cast("boolean"),
+            )
+
+        first_metrics: dict[str, str] | None = None
+        if not target_exists:
+            # First write, whatever the mode.
+            first_metrics = create_table(
+                spark,
+                df,
+                target_path,
+                layout or TableLayout.of(target),
+                stamp=stamp,
+                replace=True,
+                add_columns=evolve,
+                metrics_from=handle,
+            )
+
+        elif mode == "overwrite":
             writer = df.write.format("delta").mode("overwrite")
             if evolve:
                 writer = writer.option("mergeSchema", "true")
@@ -317,7 +331,11 @@ def write_target(
             # Single-pass write: the commit's own numOutputRows — found by
             # its stamp when one was written, version-guarded otherwise.
             # Absent-with-warning on any miss.
-            metrics = handle.commit_metrics_after(pre_version, stamp=stamp)
+            metrics = (
+                handle.commit_metrics_after(pre_version, stamp=stamp)
+                if target_exists
+                else first_metrics
+            )
             if metrics is not None and "numOutputRows" in metrics:
                 row_count = int(metrics["numOutputRows"])
             else:
@@ -629,6 +647,8 @@ def seed_cdc_target(
     write_config: WriteConfig,
     cdc_config: CdcConfig,
     handle: TargetHandle,
+    layout: TableLayout | None = None,
+    stamp: CommitStamp | None = None,
 ) -> bool:
     """Run a CDC target's seeds, shaping them like a first CDC write.
 
@@ -640,6 +660,8 @@ def seed_cdc_target(
         write_config: Write configuration, for the soft-delete column.
         cdc_config: CDC configuration (preset or explicit mapping).
         handle: Pre-resolved target handle.
+        layout: What a new table is created with.
+        stamp: Lineage stamp for the commit that creates it.
 
     Returns:
         Whether the seeds created the target, so this run's merge is its
@@ -662,6 +684,8 @@ def seed_cdc_target(
         target_path,
         StructType(fields),
         handle=handle,
+        layout=layout,
+        stamp=stamp,
     )
     handle.refresh()
     return was_absent and result.triggered
@@ -680,6 +704,8 @@ def execute_cdc_merge(
     seeded_first_write: bool = False,
     keys_checked: bool = False,
     settle: Callable[[DataFrame, Column | None], DataFrame] | None = None,
+    layout: TableLayout | None = None,
+    stamp: CommitStamp | None = None,
 ) -> dict[str, int]:
     """Execute a CDC merge operation, routing rows by operation type.
 
@@ -724,6 +750,8 @@ def execute_cdc_merge(
             rows are deletes, and returns the rows to apply with the target's
             types. It runs after the reduction so a rejected latest change
             leaves the key as it is, instead of an older one winning.
+        layout: What a new table is created with.
+        stamp: Lineage stamp for the commit that creates it; merges aren't stamped.
 
     Returns:
         Dict with counts: ``{"inserts": N, "updates": N, "deletes": N}`` —
@@ -847,11 +875,7 @@ def execute_cdc_merge(
                     write_config.soft_delete_column,
                     F.lit(write_config.soft_delete_active_value).cast("boolean"),
                 )
-            cdc_writer = first_write_df.write.format("delta").mode("overwrite")
-            if is_table_alias(target_path):
-                cdc_writer.saveAsTable(target_path)
-            else:
-                cdc_writer.save(target_path)
+            create_table(spark, first_write_df, target_path, layout, stamp=stamp, replace=True)
             handle.mark_exists()
             # Every non-delete row was written; nothing existed to update or delete.
             written = sum(n for op, n in op_counts.items() if op != delete_val)

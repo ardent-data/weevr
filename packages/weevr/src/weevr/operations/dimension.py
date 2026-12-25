@@ -17,7 +17,7 @@ from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import ArrayType, DataType, MapType, StructType
 
-from weevr.delta import is_table_alias, read_delta, resolve_delta_table
+from weevr.delta import quote_identifier, read_delta, resolve_delta_table, table_ref
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.dimension import DimensionConfig
@@ -25,8 +25,8 @@ from weevr.model.write import WriteConfig
 from weevr.operations.batch_keys import require_merge_keys
 from weevr.operations.hashing import resolve_unassigned_columns
 from weevr.operations.null_safe import same_sql
+from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
-from weevr.operations.writers import quote_identifier
 
 logger = logging.getLogger(__name__)
 
@@ -292,6 +292,7 @@ def execute_dimension_merge(
     evolve: bool = False,
     keys_checked: bool = False,
     missing_columns: Collection[str] = (),
+    layout: TableLayout | None = None,
 ) -> DimensionMergeResult:
     """Execute the staged dimension merge against a Delta target.
 
@@ -329,6 +330,7 @@ def execute_dimension_merge(
             part: ``source_df`` has null or the warp's default there. A
             versioned merge writes that value to rows that stay current and to
             new versions, never to a closed version or the one this merge closes.
+        layout: What a new table is created with.
 
     Returns:
         DimensionMergeResult with row-level metrics.
@@ -356,15 +358,12 @@ def execute_dimension_merge(
     if not handle.exists():
         # First write — insert all rows directly; the count comes from the
         # write's own commit metrics (stamped, else version-guarded), not
-        # a pre-count. Deliberately no .mode() here: Spark's default
-        # ErrorIfExists is what keeps a failed existence probe from
-        # silently overwriting a target that does exist — if a mode is
-        # ever added, an exists_uncertain() guard must come with it.
-        writer = source_df.write.format("delta")
-        if stamp is not None:
-            writer = writer.option("userMetadata", stamp.to_json())
-        writer.save(target_path)
-        metrics = handle.commit_metrics_after(None, stamp=stamp)
+        # a pre-count. Deliberately without ``replace``: refusing an existing
+        # table is what keeps a failed existence probe from silently
+        # overwriting a target that does exist.
+        metrics = create_table(
+            spark, source_df, target_path, layout, stamp=stamp, metrics_from=handle
+        )
         if metrics is not None and "numOutputRows" in metrics:
             result.rows_inserted = int(metrics["numOutputRows"])
         else:
@@ -436,12 +435,8 @@ def _ensure_soft_delete_column(
 
 def _add_table_columns(spark: SparkSession, target_path: str, columns: dict[str, str]) -> None:
     """Add columns to an existing target; ``columns`` maps names to SQL types."""
-    if is_table_alias(target_path):
-        table_ref = target_path
-    else:
-        table_ref = f"delta.{quote_identifier(target_path)}"
     added = ", ".join(f"{quote_identifier(name)} {kind}" for name, kind in columns.items())
-    spark.sql(f"ALTER TABLE {table_ref} ADD COLUMNS ({added})")
+    spark.sql(f"ALTER TABLE {table_ref(target_path)} ADD COLUMNS ({added})")
 
 
 def add_previous_columns(
@@ -630,7 +625,7 @@ def _execute_versioned_merge(
                 if group.on_change == "version":
                     version_hash_cols.append(col_name)
 
-        target_all = spark.read.format("delta").load(target_path)
+        target_all = read_delta(spark, target_path)
         closing_df, reappearing_df = _split_new_versions(
             source_df, target_all, builder, version_hash_cols
         )

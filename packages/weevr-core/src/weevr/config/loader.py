@@ -544,13 +544,15 @@ def _assemble_document(
             thread, node = by_name.get(name), node_by_name.get(name)
             if thread is None or node is None:
                 continue  # skipped by a collecting load after it failed
+            provenance = Provenance.of(node.provenance, node.declarations)
+            _bind_setting_sources(thread, provenance)
             docs[name] = ResolvedDocument(
                 model=thread,
                 kind="thread",
                 name=name,
                 entry=EntryMeta.from_entry(entry),
                 source_ref=node.source_path or enclosing,
-                provenance=Provenance.of(node.provenance, node.declarations),
+                provenance=provenance,
             )
         return docs
 
@@ -577,6 +579,9 @@ def _assemble_document(
                 provenance=Provenance.of(node.provenance, node.declarations),
             )
 
+    provenance = Provenance.of(resolved.provenance, resolved.declarations)
+    if isinstance(model, Thread):
+        _bind_setting_sources(model, provenance)
     return ResolvedDocument(
         model=model,
         kind=_KINDS[type(model)],
@@ -588,8 +593,13 @@ def _assemble_document(
         project_scope=resolved.project_scope,
         project_connections=resolved.project_connections,
         project_telemetry=resolved.project_telemetry,
-        provenance=Provenance.of(resolved.provenance, resolved.declarations),
+        provenance=provenance,
     ).with_scopes()
+
+
+def _bind_setting_sources(thread: Thread, provenance: Provenance) -> None:
+    """Tell a thread where its cascading ``target`` settings were declared."""
+    thread.bind_setting_sources({name: at.label for name, at in provenance.policies.items()})
 
 
 def _auto_warp_read_only(thread: Thread, thread_dir: ConfigSource) -> ConfigError:

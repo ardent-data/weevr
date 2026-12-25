@@ -5,6 +5,7 @@ from pyspark.sql import SparkSession
 from pyspark.sql.types import LongType, StringType, StructField, StructType
 
 from spark_helpers import create_delta_table
+from weevr.delta import quote_identifier
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.target import ColumnMapping, Target
 from weevr.model.types import SparkExpr
@@ -12,7 +13,6 @@ from weevr.model.write import WriteConfig
 from weevr.operations.writers import (
     _cdc_merge_counts,
     apply_target_mapping,
-    quote_identifier,
     write_target,
 )
 

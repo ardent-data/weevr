@@ -1,0 +1,269 @@
+"""Every path that creates a target table applies what the target declares."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pyspark.sql import Row, SparkSession
+
+from documents import thread_body, write_named, write_project
+from weevr.config import load_config
+from weevr.delta import table_ref
+from weevr.engine.executor import execute_thread
+from weevr.errors import ExecutionError
+from weevr.model.target import Target
+from weevr.model.thread import Thread
+from weevr.model.warp import WarpBinding, WarpConfig
+from weevr.operations.table_storage import TableLayout, create_table
+
+SCHEMA = "id long, name string, day string"
+MERGE = {"mode": "merge", "match_keys": ["id"]}
+TYPE_1 = {"business_key": ["id"], "surrogate_key": {"name": "sk", "columns": ["id"]}}
+SCD2 = {
+    **TYPE_1,
+    "track_history": True,
+    "change_detection": {"names": {"columns": ["name"], "on_change": "version"}},
+}
+CDC = {
+    "mode": "cdc",
+    "cdc": {"operation_column": "op", "insert_value": "I", "update_value": "U"},
+    "watermark_column": "seq",
+    "watermark_type": "long",
+}
+SEED = {"on": "first_write", "rows": [{"id": 0, "name": "seed", "day": "d"}]}
+WARP = [
+    {"name": "id", "type": "bigint"},
+    {"name": "name", "type": "string"},
+    {"name": "day", "type": "string"},
+]
+ROUTES: dict[str, dict[str, Any]] = {
+    "standard": {"write": {"mode": "append"}},
+    "cdc": {"write": MERGE, "load": CDC},
+    "type-1": {"target": {"dimension": TYPE_1}},
+    "scd2": {"target": {"dimension": SCD2}},
+    "seed": {"write": MERGE, "target": {"seed": SEED}},
+    "warp-init": {"write": MERGE, "target": {"warp_init": True}},
+}
+SETTINGS = {
+    "deletion_vectors": False,
+    "optimize_write": True,
+    "properties": {"delta.logRetentionDuration": "interval 60 days", "team.owner": "it's `us`"},
+}
+PROPERTIES = {
+    "delta.enableDeletionVectors": "false",
+    "delta.autoOptimize.optimizeWrite": "true",
+    "delta.logRetentionDuration": "interval 60 days",
+    "team.owner": "it's `us`",
+}
+
+
+@dataclass
+class Made:
+    """One route over its own source, and its target by path or by alias."""
+
+    spark: SparkSession
+    root: Path
+    route: str
+    target_at: str
+    target: dict[str, Any] = field(default_factory=dict)
+    runs: int = 0
+
+    def thread(self) -> Thread:
+        blocks = ROUTES[self.route]
+        key = "path" if "/" in self.target_at else "alias"
+        thread = Thread.model_validate(
+            {
+                "name": "t",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": str(self.root / "source")}},
+                **{k: v for k, v in blocks.items() if k != "target"},
+                "target": {key: self.target_at, **blocks.get("target", {}), **self.target},
+            }
+        )
+        if self.route == "warp-init":
+            warp = WarpConfig.model_validate({"config_version": "2.0", "columns": WARP})
+            root = str(self.root)
+            thread.bind_warp(WarpBinding(warp=warp, warp_file=None, thread_dir=root, writable=True))
+        return thread
+
+    def run(self, *rows: tuple, schema: str = SCHEMA) -> int | None:
+        self.runs += 1
+        if self.route == "cdc":
+            schema += ", op string, seq long"
+            rows = tuple((*row, "U", self.runs) for row in rows)
+        frame = self.spark.createDataFrame(list(rows), schema)
+        writer = frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
+        writer.save(str(self.root / "source"))
+        return execute_thread(self.spark, self.thread()).rows_written
+
+    def detail(self) -> Row:
+        return self.spark.sql(f"DESCRIBE DETAIL {table_ref(self.target_at)}").collect()[0]
+
+    def history(self) -> list[Row]:
+        rows = self.spark.sql(f"DESCRIBE HISTORY {table_ref(self.target_at)}").collect()
+        return sorted(rows, key=lambda row: row["version"])
+
+    def names(self) -> set[str]:
+        frame = self.spark.sql(f"SELECT name FROM {table_ref(self.target_at)}")
+        return {row["name"] for row in frame.collect()}
+
+
+@pytest.fixture(params=["path", "alias"])
+def location(request: pytest.FixtureRequest, spark: SparkSession, tmp_path: Path) -> str:
+    if request.param == "path":
+        return str(tmp_path / "target")
+    spark.sql(f"CREATE DATABASE made LOCATION '{tmp_path / 'made.db'}'")
+    request.addfinalizer(lambda: spark.sql("DROP DATABASE IF EXISTS made CASCADE"))
+    return "made.target"
+
+
+@pytest.fixture(params=list(ROUTES))
+def made(
+    request: pytest.FixtureRequest, spark: SparkSession, tmp_path: Path, location: str
+) -> Made:
+    return Made(spark, tmp_path, request.param, location)
+
+
+@pytest.mark.spark
+class TestEveryRoute:
+    def test_a_clustered_table_has_all_it_declares(
+        self, made: Made, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        made.target = {"storage": {**SETTINGS, "cluster_by": ["Name", "id"]}}
+        written = made.run((1, "a", "d1"), (2, "b", "d1"))
+        assert written == 2
+        detail = made.detail()
+        assert detail["properties"].items() >= PROPERTIES.items()
+        assert [c.lower() for c in detail["clusteringColumns"]] == ["name", "id"]
+        # A run that changes a row reads and writes the same table.
+        made.run((1, "a2", "d1"))
+        assert {"a2", "b"} <= made.names()
+        assert not (tmp_path / "made.target").exists()
+
+    def test_a_partitioned_table_is_partitioned(self, made: Made) -> None:
+        made.target = {"partition_by": ["day"]}
+        made.run((1, "a", "d1"))
+        assert made.detail()["partitionColumns"] == ["day"]
+        made.run((1, "a2", "d1"))
+        assert "a2" in made.names()
+
+    def test_without_storage_nothing_is_set(self, made: Made) -> None:
+        made.run((1, "a", "d1"))
+        detail = made.detail()
+        # A CDC target also keeps its watermark in its properties.
+        added = {name for name in detail["properties"] if not name.startswith("weevr.watermark.")}
+        assert added == set() and detail["clusteringColumns"] == []
+        assert "CLUSTER BY" not in {row["operation"] for row in made.history()}
+
+    def test_the_first_commit_holds_the_table_and_the_stamp(self, made: Made) -> None:
+        made.target = {"storage": {"deletion_vectors": False, "cluster_by": ["id"]}}
+        made.run((1, "a", "d1"))
+        first, second = made.history()[:2]
+        assert second["operation"] == "CLUSTER BY"
+        # Delta records no stamp on a table that is created by name and must not exist yet.
+        unstamped = "/" not in made.target_at and made.route not in ("standard", "cdc")
+        if not unstamped:
+            assert json.loads(first["userMetadata"])["thread"] == "t"
+
+
+@pytest.mark.spark
+def test_a_seeded_table_records_the_watermark_only_with_the_data(
+    spark: SparkSession, tmp_path: Path
+) -> None:
+    made = Made(spark, tmp_path, "standard", str(tmp_path / "target"), {"seed": SEED})
+    frame = spark.createDataFrame([(1, "a", "d", 5)], f"{SCHEMA}, seq long")
+    frame.write.format("delta").save(str(tmp_path / "source"))
+    body = made.thread().model_dump(exclude_unset=True, by_alias=True)
+    load = {
+        "mode": "incremental_watermark",
+        "watermark_column": "seq",
+        "watermark_type": "long",
+    }
+    execute_thread(spark, Thread.model_validate({**body, "load": load}))
+    stamps = [json.loads(row["userMetadata"]) for row in made.history() if row["userMetadata"]]
+    assert ["hwm" in stamp for stamp in stamps] == [False, True]
+
+
+@pytest.mark.spark
+class TestRejectedSettings:
+    def _create(self, spark: SparkSession, path: Path, storage: dict[str, Any]) -> None:
+        target = Target.model_validate({"path": str(path), "storage": storage})
+        sources = {"storage.properties.delta.nope": "weave, w.weave"}
+        frame = spark.createDataFrame([(1, "a")], "id long, name string")
+        create_table(spark, frame, str(path), TableLayout.of(target, sources))
+
+    def test_an_unknown_property_names_itself_and_its_file(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        storage = {"deletion_vectors": False, "properties": {"delta.nope": "1"}}
+        with pytest.raises(ExecutionError) as exc_info:
+            self._create(spark, tmp_path / "t", storage)
+        message = str(exc_info.value)
+        assert "delta.nope = '1' from target.storage.properties.delta.nope" in message
+        assert "(weave, w.weave)" in message
+        assert "enableDeletionVectors" not in message
+        assert not (tmp_path / "t").exists()
+
+    def test_a_wrong_value_names_its_property(self, spark: SparkSession, tmp_path: Path) -> None:
+        # Delta's own message has only the value.
+        properties = {"delta.logRetentionDuration": "soon", "delta.appendOnly": "false"}
+        with pytest.raises(ExecutionError, match="delta.logRetentionDuration = 'soon'") as info:
+            self._create(spark, tmp_path / "t", {"properties": properties})
+        assert "appendOnly" not in str(info.value)
+
+    def test_a_clustering_column_the_output_lacks_stops_before_the_write(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        with pytest.raises(ExecutionError, match="lacks: region"):
+            self._create(spark, tmp_path / "t", {"cluster_by": ["id", "region"]})
+        assert not (tmp_path / "t").exists()
+
+    def test_a_failed_second_step_keeps_the_rows(self, spark: SparkSession, tmp_path: Path) -> None:
+        # Delta clusters by four columns at most, and says so only after the write.
+        frame = spark.createDataFrame([(1,) * 5], "a int, b int, c int, d int, e int")
+        storage = {"cluster_by": list("abcde")}
+        path = str(tmp_path / "t")
+        layout = TableLayout.of(Target.model_validate({"path": path, "storage": storage}))
+        with pytest.raises(ExecutionError, match="was created with its rows"):
+            create_table(spark, frame, path, layout)
+        assert spark.read.format("delta").load(path).count() == 1
+
+    def test_an_existing_table_is_never_replaced(self, spark: SparkSession, location: str) -> None:
+        frame = spark.createDataFrame([(1, "a")], "id long, name string")
+        create_table(spark, frame, location)
+        with pytest.raises(Exception, match="(?i)exist"):
+            create_table(spark, frame.limit(0), location)
+        assert spark.sql(f"SELECT * FROM {table_ref(location)}").count() == 1
+
+    def test_names_are_quoted(self, spark: SparkSession, tmp_path: Path) -> None:
+        path = str(tmp_path / "it`s")
+        frame = spark.createDataFrame([(1, (2,))], "`a``b` long, s struct<`c-d`: int>")
+        storage = {"cluster_by": ["a`b", "s.c-d"], "properties": {"it's": "a\\b'c"}}
+        layout = TableLayout.of(Target.model_validate({"path": path, "storage": storage}))
+        create_table(spark, frame, path, layout)
+        detail = spark.sql(f"DESCRIBE DETAIL {table_ref(path)}").collect()[0]
+        assert detail["properties"] == {"it's": "a\\b'c"}
+        assert len(detail["clusteringColumns"]) == 2
+
+
+def test_each_setting_has_its_property() -> None:
+    storage = {"v_order": False, "auto_compact": True, "properties": {"delta.x": "1"}}
+    layout = TableLayout.of(Target.model_validate({"alias": "a.b", "storage": storage}))
+    assert layout.properties() == {
+        "delta.parquet.vorder.enabled": ("false", "storage.v_order"),
+        "delta.autoOptimize.autoCompact": ("true", "storage.auto_compact"),
+        "delta.x": ("1", "storage.properties.delta.x"),
+    }
+
+
+def test_a_loaded_thread_knows_where_its_settings_come_from(tmp_path: Path) -> None:
+    write_project(tmp_path, defaults={"target": {"storage": {"v_order": True}}})
+    thread = load_config(write_named(tmp_path, "t.thread", thread_body("out.a")))
+    assert isinstance(thread, Thread)
+    layout = TableLayout.of_thread(thread)
+    assert layout.described("storage.v_order") == "target.storage.v_order (project, weevr.yaml)"

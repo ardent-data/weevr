@@ -14,7 +14,8 @@ from weevr.errors.exceptions import ExecutionError
 from weevr.model.dimension import DimensionConfig, SystemMemberConfig
 from weevr.model.seed import SeedConfig
 from weevr.operations.pipeline.type_defaults import resolve_type_defaults
-from weevr.operations.target_handle import TargetHandle
+from weevr.operations.table_storage import TableLayout, create_table
+from weevr.operations.target_handle import CommitStamp, TargetHandle
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,8 @@ def execute_seeds(
     table_path: str,
     target_schema: StructType,
     handle: TargetHandle | None = None,
+    layout: TableLayout | None = None,
+    stamp: CommitStamp | None = None,
 ) -> SeedResult:
     """Check the seed trigger and insert rows when the condition is satisfied.
 
@@ -152,6 +155,8 @@ def execute_seeds(
 
         handle: Pre-resolved target handle; when absent the function
             self-resolves existence (operations stay independently usable).
+        layout: What a new table is created with.
+        stamp: Lineage stamp for the commit that creates it.
 
     Returns:
         :class:`SeedResult` describing the outcome.
@@ -170,13 +175,12 @@ def execute_seeds(
     rows_inserted = len(seed_config.rows)
 
     table_exists = handle.exists() if handle is not None else delta_table_exists(spark, table_path)
-    writer = seed_df.write.format("delta")
-    if table_exists:
-        writer = writer.mode("append")
-    if is_table_alias(table_path):
-        writer.saveAsTable(table_path)
+    if not table_exists:
+        create_table(spark, seed_df, table_path, layout, stamp=stamp)
+    elif is_table_alias(table_path):
+        seed_df.write.format("delta").mode("append").saveAsTable(table_path)
     else:
-        writer.save(table_path)
+        seed_df.write.format("delta").mode("append").save(table_path)
 
     return SeedResult(
         triggered=True,

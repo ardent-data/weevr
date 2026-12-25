@@ -1,6 +1,7 @@
 """Thread domain model."""
 
 import logging
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import Field, PrivateAttr, field_validator, model_validator
@@ -71,6 +72,24 @@ class Thread(FrozenBase):
 
     # Set by the config loader; never part of the serialized config.
     _warp_binding: WarpBinding | None = PrivateAttr(default=None)
+    _setting_sources: Mapping[str, str] = PrivateAttr(default_factory=dict)
+
+    @property
+    def setting_sources(self) -> Mapping[str, str]:
+        """Where each cascading ``target`` setting was declared, for messages.
+
+        By setting (``storage.v_order``), its tier and file (``weave,
+        w.weave``). Empty for a thread built without the loader.
+        """
+        return self._setting_sources
+
+    def bind_setting_sources(self, sources: Mapping[str, str]) -> None:
+        """Attach where the loader found each ``target`` setting.
+
+        Args:
+            sources: The label of each setting's declaration.
+        """
+        self._setting_sources = dict(sources)
 
     @property
     def warp_binding(self) -> WarpBinding | None:

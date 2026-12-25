@@ -17,9 +17,9 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
+from weevr.delta import quote_identifier
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import SchemaDriftError
-from weevr.operations.writers import quote_identifier
 
 _NESTED = (T.StructType, T.ArrayType, T.MapType)
 _FITS = "__fits_{}__"
