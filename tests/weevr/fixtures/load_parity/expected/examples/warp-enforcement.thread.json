@@ -75,6 +75,7 @@
       "path": null,
       "schema_override": null,
       "seed": null,
+      "storage": null,
       "table": null,
       "warp": "dim_customer",
       "warp_init": false,

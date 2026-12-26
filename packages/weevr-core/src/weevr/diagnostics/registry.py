@@ -634,6 +634,23 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "run-store-foreign-project",
         "The project's own Run Store schema already holds another project's execution history.",
     ),
+    _platform_warning(
+        "S202",
+        "storage-mismatch",
+        "An existing table doesn't have a setting `target.storage` declares; the message gives "
+        "the statement that changes it.",
+    ),
+    _platform_info(
+        "S203",
+        "storage-reconciled",
+        "An existing table was altered to match a `target.storage` setting (`reconcile: true`).",
+    ),
+    _platform_warning(
+        "S204",
+        "storage-state-unreadable",
+        "An existing table's settings couldn't be read, so `target.storage` wasn't compared "
+        "with them.",
+    ),
     # E1xx — execution
     _platform(
         "E101",

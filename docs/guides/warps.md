@@ -244,7 +244,10 @@ target:
   warp_init: true
 ```
 
-Pre-initialization is a no-op if the table already exists.
+The table gets the target's `partition_by` and
+[storage settings](table-storage.md), and the warp has to declare the
+columns they name. Pre-initialization is a no-op if
+the table already exists.
 
 For dimension targets, SCD columns (effective date, current flag,
 etc.) are engine-managed and not known at pre-init time. Declare

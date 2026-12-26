@@ -1390,6 +1390,36 @@
       "removed_in": null,
       "summary": "The project's own Run Store schema already holds another project's execution history.",
       "docs_anchor": "s201"
+    },
+    {
+      "code": "S202",
+      "name": "storage-mismatch",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An existing table doesn't have a setting `target.storage` declares; the message gives the statement that changes it.",
+      "docs_anchor": "s202"
+    },
+    {
+      "code": "S203",
+      "name": "storage-reconciled",
+      "category": "platform",
+      "severity": "info",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An existing table was altered to match a `target.storage` setting (`reconcile: true`).",
+      "docs_anchor": "s203"
+    },
+    {
+      "code": "S204",
+      "name": "storage-state-unreadable",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An existing table's settings couldn't be read, so `target.storage` wasn't compared with them.",
+      "docs_anchor": "s204"
     }
   ],
   "retired": [],

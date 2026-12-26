@@ -73,6 +73,14 @@ POLICIES = st.fixed_dictionaries(
         "drift": st.sampled_from(
             [{"tables": "abort"}, {"columns": "add"}, {"tables": "create", "columns": "abort"}]
         ),
+        "storage": st.sampled_from(
+            [
+                {"deletion_vectors": False},
+                {"deletion_vectors": None, "v_order": True},
+                {"properties": {"a": "1"}, "v_order": False},
+                {"properties": {"a": "2", "b": "3"}},
+            ]
+        ),
     },
 )
 EXPORTS = st.lists(
@@ -179,7 +187,7 @@ def _note_cases(chain: list[CascadeTier], thread: dict[str, Any]) -> None:
     if any(
         key in (block.get("target") or {})
         for block in blocks
-        for key in ("drift", "on_warp_violation")
+        for key in ("drift", "storage", "on_warp_violation")
     ):
         hit("policy_inherited")
     if thread["target"].get("audit_template_inherit") is False and any(

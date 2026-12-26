@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from weevr.engine.formatting import format_duration as _format_duration
 from weevr.engine.formatting import format_project as _format_project
+from weevr.model.storage import declared_storage, setting_text
 
 if TYPE_CHECKING:
     from weevr.config.connection_binding_types import ConnectionBinding
@@ -348,6 +349,8 @@ class RunResult:
         lines.append(f"  {label}: {detail}")
         if (drift := self._explain_drift(thread_name, thread)) is not None:
             lines.append(f"    {drift}")
+        if (storage := self._explain_storage(thread_name, thread)) is not None:
+            lines.append(f"    {storage}")
         # Show exports if configured
         exports = getattr(thread, "exports", None)
         if exports:
@@ -379,13 +382,23 @@ class RunResult:
         drift = getattr(getattr(thread, "target", None), "drift", None)
         if drift is None:
             return None
+        return self._explain_settings(name, "drift", drift.model_dump())
+
+    def _explain_storage(self, name: str, thread: Thread) -> str | None:
+        """The table settings the thread declares or inherits, each with where from."""
+        storage = getattr(getattr(thread, "target", None), "storage", None)
+        settings = {} if storage is None else declared_storage(storage)
+        return self._explain_settings(name, "storage", settings) if settings else None
+
+    def _explain_settings(self, name: str, block: str, settings: Mapping[str, Any]) -> str:
+        """One line for a ``target`` block: each setting, its value and its source."""
         sources = self.setting_sources.get(name, {})
-        settings = [
-            f"{kind}={option} ({source.label if source is not None else 'default'})"
-            for kind, option in drift.model_dump().items()
-            for source in [sources.get(f"drift.{kind}")]
+        parts = [
+            f"{setting}={setting_text(value)} ({source.label if source else 'default'})"
+            for setting, value in settings.items()
+            for source in [sources.get(f"{block}.{setting}")]
         ]
-        return f"drift: {', '.join(settings)}"
+        return f"{block}: {', '.join(parts)}"
 
     def explain(self) -> str:
         """Return a detailed text breakdown of the execution plan.

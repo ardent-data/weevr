@@ -13,6 +13,7 @@ from weevr.config.param_provenance import ParamTier, RegistryDeclaration
 from weevr.diagnostics import diagnostic
 from weevr.diagnostics.positions import json_pointer
 from weevr.errors import InheritanceError
+from weevr.model.storage import property_key
 from weevr.model.target import Target
 
 logger = logging.getLogger(__name__)
@@ -152,9 +153,15 @@ def _policy_declarations(
     }
     for block in _TARGET_POLICY_BLOCKS:
         settings = target.get(block)
-        for name in settings if isinstance(settings, Mapping) else ():
-            pointer = json_pointer((*at, *path, block, name))
-            found[f"{block}.{name}"] = RegistryDeclaration(tier, file, pointer)
+        for name, value in settings.items() if isinstance(settings, Mapping) else ():
+            if block == "storage" and value is None:
+                continue
+            nested = value if (block, name) == ("storage", "properties") else None
+            for inner in [(name, each) for each in nested] if nested else [(name,)]:
+                pointer = json_pointer((*at, *path, block, *inner))
+                found[".".join((block, *map(str, inner)))] = RegistryDeclaration(
+                    tier, file, pointer
+                )
     return found
 
 
@@ -302,8 +309,14 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
             fail("target.audit_columns", "a mapping", columns, ("target", "audit_columns"))
         for key in _TARGET_POLICY_BLOCKS:
             block = target.get(key)
+            if key == "storage" and block is None:
+                continue
             if key in target and not isinstance(block, dict):
                 fail(f"target.{key}", "a mapping", block, ("target", key))
+        properties = (target.get("storage") or {}).get("properties")
+        if properties is not None and not isinstance(properties, dict):
+            at = ("target", "storage", "properties")
+            fail("target.storage.properties", "a mapping", properties, at)
     if "exports" in defaults:
         exports = defaults["exports"]
         if not isinstance(exports, list):
@@ -457,8 +470,32 @@ def _cascade_audit(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) 
 _TARGET_POLICY_KEYS = ("on_warp_violation",)
 """``target`` settings that cascade whole."""
 
-_TARGET_POLICY_BLOCKS = ("drift",)
+_TARGET_POLICY_BLOCKS = ("drift", "storage")
 """``target`` blocks that cascade setting by setting."""
+
+
+def _merge_settings(key: str, outer: Any, block: Any) -> Any:
+    """One tier's ``target`` block over the enclosing tiers' block of the same name.
+
+    ``storage.properties`` merges by property too, and a null ``storage``, or
+    one in it, counts as not set. A block or ``properties`` of another type is left for
+    the model to reject.
+    """
+    if key == "storage" and block is None:
+        return outer
+    if not isinstance(block, dict):
+        return block
+    if key == "storage":
+        block = {name: value for name, value in block.items() if value is not None}
+    if not isinstance(outer, dict):
+        return block
+    merged = {**outer, **block}
+    ours, theirs = block.get("properties"), outer.get("properties")
+    if key == "storage" and isinstance(ours, dict) and isinstance(theirs, dict):
+        nearer = {property_key(str(name)) for name in ours}
+        kept = {k: v for k, v in theirs.items() if property_key(str(k)) not in nearer}
+        merged["properties"] = {**kept, **ours}
+    return merged
 
 
 def _cascade_target_policies(
@@ -466,9 +503,9 @@ def _cascade_target_policies(
 ) -> None:
     """Cascade target-boundary policies from each tier's ``defaults.target`` into the thread.
 
-    Handles ``on_warp_violation`` and each setting of the ``drift`` block: the
-    nearest tier that sets one wins, and the thread's own target beats every
-    tier.
+    Handles ``on_warp_violation`` and each setting of the ``drift`` and
+    ``storage`` blocks: the nearest tier that sets one wins, and the thread's
+    own target beats every tier.
 
     Args:
         defaults: The enclosing tiers' ``defaults:`` blocks, outermost first.
@@ -484,11 +521,7 @@ def _cascade_target_policies(
                 effective[key] = target[key]
         for key in _TARGET_POLICY_BLOCKS:
             if key in target:
-                block, outer = target[key], effective.get(key)
-                # A thread's block of another type is left for the model to reject.
-                if isinstance(block, dict) and isinstance(outer, dict):
-                    block = {**outer, **block}
-                effective[key] = block
+                effective[key] = _merge_settings(key, effective.get(key), target[key])
 
     if not effective:
         return

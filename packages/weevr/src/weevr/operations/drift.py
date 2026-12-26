@@ -10,6 +10,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import StructField, StructType
 
+from weevr.delta import quote_identifier
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import SchemaDriftError
 from weevr.model.drift import DriftConfig, DriftOutcome
@@ -22,7 +23,6 @@ from weevr.operations.type_fit import (
     type_mismatches,
 )
 from weevr.operations.value_fit import Retype, castable
-from weevr.operations.writers import quote_identifier
 
 logger = logging.getLogger(__name__)
 

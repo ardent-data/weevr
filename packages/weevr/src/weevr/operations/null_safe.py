@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pyspark.sql.types import ArrayType, DataType, MapType, StructField, StructType
 
-from weevr.operations.writers import quote_identifier
+from weevr.delta import quote_identifier
 
 
 def same_sql(column: str, source: StructType, target: StructType) -> str:

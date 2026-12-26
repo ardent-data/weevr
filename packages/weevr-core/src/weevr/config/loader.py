@@ -41,6 +41,7 @@ from weevr.config.hydration import (
     hydrate_model,
 )
 from weevr.config.inheritance import (
+    POLICIES_BLOCK,
     CascadeTier,
     apply_tiers,
     check_defaults_shape,
@@ -67,10 +68,12 @@ from weevr.config.validation import (
     execution_scope_diagnostics,
     in_thread,
     incremental_thread_diagnostics,
+    inherited_clustering_diagnostics,
     merge_setting_diagnostics,
     partition_diagnostics,
     rejected_row_diagnostics,
     render_diagnostics,
+    storage_diagnostics,
     telemetry_scope_diagnostics,
     trace_composition_diagnostics,
 )
@@ -296,7 +299,7 @@ def resolve_config(
     )
     data, tiers = _apply_cascade(config_type, data, children, project_tier, str(location))
     if config_type in COMPONENT_TYPES:
-        check_merge_settings(config_type, data, children, tiers, location)
+        check_target_settings(config_type, data, children, tiers, declarations, location)
 
     if config_type == "thread":
         reject_foreach_in_with(data)
@@ -541,13 +544,15 @@ def _assemble_document(
             thread, node = by_name.get(name), node_by_name.get(name)
             if thread is None or node is None:
                 continue  # skipped by a collecting load after it failed
+            provenance = Provenance.of(node.provenance, node.declarations)
+            _bind_setting_sources(thread, provenance)
             docs[name] = ResolvedDocument(
                 model=thread,
                 kind="thread",
                 name=name,
                 entry=EntryMeta.from_entry(entry),
                 source_ref=node.source_path or enclosing,
-                provenance=Provenance.of(node.provenance, node.declarations),
+                provenance=provenance,
             )
         return docs
 
@@ -574,6 +579,9 @@ def _assemble_document(
                 provenance=Provenance.of(node.provenance, node.declarations),
             )
 
+    provenance = Provenance.of(resolved.provenance, resolved.declarations)
+    if isinstance(model, Thread):
+        _bind_setting_sources(model, provenance)
     return ResolvedDocument(
         model=model,
         kind=_KINDS[type(model)],
@@ -585,8 +593,13 @@ def _assemble_document(
         project_scope=resolved.project_scope,
         project_connections=resolved.project_connections,
         project_telemetry=resolved.project_telemetry,
-        provenance=Provenance.of(resolved.provenance, resolved.declarations),
+        provenance=provenance,
     ).with_scopes()
+
+
+def _bind_setting_sources(thread: Thread, provenance: Provenance) -> None:
+    """Tell a thread where its cascading ``target`` settings were declared."""
+    thread.bind_setting_sources({name: at.label for name, at in provenance.policies.items()})
 
 
 def _auto_warp_read_only(thread: Thread, thread_dir: ConfigSource) -> ConfigError:
@@ -1063,23 +1076,25 @@ def check_dimension_overrides(
             )
 
 
-def check_merge_settings(
+def check_target_settings(
     config_type: str,
     resolved: dict[str, Any],
     children: list[ResolvedChild],
     tiers: tuple[CascadeTier, ...],
+    declarations: Mapping[str, Mapping[str, RegistryDeclaration]],
     location: ConfigSource,
 ) -> None:
-    """Reject merge settings that would be ignored or lose stored rows, after the cascade.
+    """Reject ``write`` and ``target`` settings that clash, after the cascade.
 
-    Covers merge-only ``write`` settings on a thread that doesn't merge, and rejecting
-    rows on a merge that deletes unmatched ones.
+    Covers merge-only ``write`` settings on a thread that doesn't merge, rejecting
+    rows on a merge that deletes unmatched ones, and ``storage`` settings.
 
     Args:
         config_type: The loaded config's kind.
         resolved: Its cascaded dict.
         children: Its cascaded children.
         tiers: The tiers a standalone thread was cascaded under.
+        declarations: Where a standalone thread's settings were declared.
         location: The loaded config.
 
     Raises:
@@ -1090,12 +1105,21 @@ def check_merge_settings(
         nodes = [thread for weave in children for thread in weave.children]
     else:
         nodes = children if config_type == "weave" else []
-    owners = [(child_name(node), node.tiers) for node in nodes]
+    owners = [(child_name(node), node.tiers, node.declarations) for node in nodes]
     if config_type == "thread":
-        owners = [(resolved.get("name") or location.stem, tiers)]
+        owners = [(resolved.get("name") or location.stem, tiers, declarations)]
+    every_tier = [tier for _, inherited, _ in owners for tier in inherited]
+    clustering = inherited_clustering_diagnostics(every_tier)
+    if clustering:
+        file = clustering[0].file or str(location)
+        raise_or_record(fill_lines(clustering, file), file=file)
     threads = _thread_dicts(config_type, resolved, children, str(location))
-    for (thread, thread_file, at), (name, inherited) in zip(threads, owners, strict=True):
-        problems = merge_setting_diagnostics(thread) + rejected_row_diagnostics(thread)
+    for (thread, thread_file, at), (name, inherited, declared) in zip(threads, owners, strict=True):
+        problems = [
+            *merge_setting_diagnostics(thread),
+            *rejected_row_diagnostics(thread),
+            *storage_diagnostics(thread, declared.get(POLICIES_BLOCK)),
+        ]
         found = in_thread(problems, name, file=thread_file)
         placed = place_all(found, thread_file, thread, at)
         raise_or_record(attribute_to_defaults(placed, inherited, thread), file=thread_file)

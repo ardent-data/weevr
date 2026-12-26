@@ -4330,6 +4330,104 @@
         "title": "StdoutSinkDeclaration",
         "type": "object"
       },
+      "StorageConfig": {
+        "additionalProperties": false,
+        "description": "Settings of the target's Delta table. One that isn't set is left to the platform.",
+        "properties": {
+          "cluster_by": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Columns to cluster the table by (liquid clustering), in order. Set on the thread's own target; excludes partition_by.",
+            "title": "Cluster By"
+          },
+          "deletion_vectors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether the table marks deleted rows instead of rewriting their files.",
+            "title": "Deletion Vectors"
+          },
+          "optimize_write": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether writes shuffle rows into fewer, larger files.",
+            "title": "Optimize Write"
+          },
+          "auto_compact": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether small files are compacted after a write.",
+            "title": "Auto Compact"
+          },
+          "v_order": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether files are written in V-Order. A session setting of true wins.",
+            "title": "V Order"
+          },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Other Delta table properties, by name. A property that has its own setting in this block is not allowed here.",
+            "title": "Properties"
+          },
+          "reconcile": {
+            "default": false,
+            "description": "Whether an existing table that doesn't match these settings is altered to match. When false, the difference is reported and the table is left alone.",
+            "title": "Reconcile",
+            "type": "boolean"
+          }
+        },
+        "title": "StorageConfig",
+        "type": "object"
+      },
       "StringOpsParams": {
         "description": "Parameters for the string_ops step.\n\nApplies a Spark SQL expression template across selected columns.\nUse ``{col}`` as the column placeholder in the expression.",
         "properties": {
@@ -4843,6 +4941,18 @@
               "data_type": "abort"
             },
             "description": "What happens when the output no longer matches the target table, set for each kind of drift."
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StorageConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Settings of the target's Delta table, such as clustering and properties."
           }
         },
         "title": "Target",

@@ -59,6 +59,19 @@ def inherit(
     if drift:
         target["drift"] = drift
 
+    # "each target.storage setting: Per-setting merge, properties by name: the nearest tier
+    # that sets it wins; a null is not set."
+    storage: Config = {}
+    properties: Config = {}
+    for owner in (*tier_targets, own_target):
+        settings = {k: v for k, v in (owner.get("storage") or {}).items() if v is not None}
+        properties.update(settings.pop("properties", {}))
+        storage.update(settings)
+    if properties:
+        storage["properties"] = properties
+    if storage:
+        target["storage"] = storage
+
     # "target.audit_columns: Merge by column name, outermost tier first, then the thread's
     # own; a nearer tier wins a name clash. The thread's audit_template_inherit: false also
     # drops every outer tier's inline columns, and audit_columns_exclude removes matching

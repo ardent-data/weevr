@@ -31,6 +31,8 @@ stay on Runtime 1.3 use weevr 1.x; see
   items on both runtimes can share them. A protocol upgrade can't be undone,
   though: such a table stays out of reach of older Delta readers. Tables that
   Runtime 1.3 created keep their protocol when Runtime 2.0 writes to them.
+  To create a table without deletion vectors, set
+  [`storage.deletion_vectors: false`](table-storage.md#who-can-read-the-table).
 - **Incremental state.** Watermark and CDC state carries over between the
   runtimes in both directions, so incremental threads continue where they
   stopped after a move.

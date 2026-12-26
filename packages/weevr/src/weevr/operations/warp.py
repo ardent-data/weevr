@@ -10,8 +10,11 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
-from weevr.errors import WarpEnforcementError
+from weevr.delta import probe_delta_table_exists
+from weevr.errors import ExecutionError, WarpEnforcementError
 from weevr.model.warp import WarpColumn, WarpConfig
+from weevr.operations.table_storage import TableLayout, create_table
+from weevr.operations.target_handle import CommitStamp
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
@@ -199,6 +202,8 @@ def pre_initialize_table(
     spark: SparkSession,
     target_path: str,
     effective_warp: EffectiveWarp,
+    layout: TableLayout | None = None,
+    stamp: CommitStamp | None = None,
 ) -> bool:
     """Create an empty Delta table from the effective warp schema.
 
@@ -206,27 +211,28 @@ def pre_initialize_table(
 
     Args:
         spark: Active SparkSession.
-        target_path: Path where the Delta table should be created.
+        target_path: Path or alias of the Delta table to create.
         effective_warp: Effective warp with all column declarations.
+        layout: What the table is created with.
+        stamp: Lineage stamp for the commit that creates it.
 
     Returns:
         True if a table was created, False if it already existed.
     """
-    try:
-        spark.read.format("delta").load(target_path)
+    # A probe that fails (auth, network, permissions) propagates: it is no answer.
+    if probe_delta_table_exists(spark, target_path):
         logger.debug("Table already exists at %s, skipping pre-init", target_path)
         return False
-    except Exception as exc:
-        # Only proceed if the table genuinely doesn't exist.
-        # AnalysisException indicates missing table; other errors
-        # (auth, network, permissions) should propagate.
-        exc_name = type(exc).__name__
-        if "AnalysisException" not in exc_name:
-            raise
 
     schema = _build_spark_schema(effective_warp)
+    lacking = layout.missing_columns(schema.names) if layout is not None else []
+    if lacking:
+        raise ExecutionError(
+            f"warp_init creates '{target_path}' from its warp, which doesn't declare the "
+            f"partition_by or storage.cluster_by columns {', '.join(lacking)}; add them to the warp"
+        )
     empty_df = spark.createDataFrame([], schema)
-    empty_df.write.format("delta").mode("overwrite").save(target_path)
+    create_table(spark, empty_df, target_path, layout, stamp=stamp)
     logger.info("Pre-initialized Delta table at %s from warp", target_path)
     return True
 

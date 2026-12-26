@@ -1,8 +1,7 @@
 diff --git a/packages/weevr/src/weevr/engine/executor.py b/packages/weevr/src/weevr/engine/executor.py
-index 01aa080b..c4c01589 100644
 --- a/packages/weevr/src/weevr/engine/executor.py
 +++ b/packages/weevr/src/weevr/engine/executor.py
-@@ -501,6 +501,16 @@ def execute_thread(
+@@ -558,6 +558,16 @@
                      thread, weave_name, loom_name, run_timestamp, run_id
                  )
  
@@ -17,12 +16,14 @@ index 01aa080b..c4c01589 100644
 +            )
 +
              # Step 11/12/13 — write to Delta
-             write_mode = thread.write.mode if thread.write else "overwrite"
  
-@@ -602,17 +612,6 @@ def execute_thread(
+             commit_stamp = replace(
+@@ -661,17 +671,6 @@
+                     collector=collector,
+                     parent_span_id=thread_span_id,
                  )
-             )
- 
+-            )
+-
 -            # Step 14 — persist watermark state
 -            watermark_persisted = _persist_watermark(
 -                spark,
@@ -32,8 +33,6 @@ index 01aa080b..c4c01589 100644
 -                new_hwm,
 -                collector=collector,
 -                parent_span_id=thread_span_id,
--            )
--
+             )
+ 
              # Step 15 — run post-write assertions
-             assertion_results: list[Any] = []
-             if thread.assertions:

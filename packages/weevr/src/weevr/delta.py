@@ -11,6 +11,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def quote_identifier(name: str) -> str:
+    """Backtick-escape a SQL identifier to prevent injection.
+
+    Escapes any existing backticks by doubling them, then wraps the name
+    in backticks so it is treated as a single identifier token.
+    """
+    return f"`{name.replace('`', '``')}`"
+
+
 def is_table_alias(path: str) -> bool:
     """Return True if *path* looks like a table alias (e.g. ``schema.table``).
 
@@ -33,6 +42,11 @@ def read_delta(spark: SparkSession, path: str) -> DataFrame:
     if is_table_alias(path):
         return spark.read.format("delta").table(path)
     return spark.read.format("delta").load(path)
+
+
+def table_ref(path: str) -> str:
+    """How SQL names a Delta table given by alias or by file path."""
+    return path if is_table_alias(path) else f"delta.{quote_identifier(path)}"
 
 
 def probe_delta_table_exists(spark: SparkSession, path: str) -> bool:

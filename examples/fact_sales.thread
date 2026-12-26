@@ -85,6 +85,10 @@ steps:
 
 target:
   alias: curated.fact_sales
+  # Cluster the table by the columns that queries filter on
+  storage:
+    cluster_by:
+      - customer_id
 
 write:
   mode: overwrite

@@ -189,7 +189,8 @@ class Provenance:
             ``defaults:`` is not a cascade tier and is not recorded.
         sinks: Likewise, each telemetry sink (``telemetry.sinks``) in this
             config's effective ``telemetry``.
-        policies: By setting (``on_warp_violation``, ``drift.columns``), the
+        policies: By setting (``on_warp_violation``, ``drift.columns``,
+            ``storage.properties.<name>``), the
             nearest tier that sets a ``target`` setting cascading on its own,
             a thread's own ``target`` included. One no tier sets is absent.
     """

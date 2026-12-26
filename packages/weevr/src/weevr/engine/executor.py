@@ -95,6 +95,7 @@ from weevr.operations.readers import (
     read_source_incremental,
 )
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
+from weevr.operations.table_storage import TableLayout, check_storage
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
 from weevr.operations.value_fit import loadable_rows, null_unfit_values, reject_unfit_rows
@@ -452,7 +453,7 @@ def execute_thread(
         # --- Core execution pipeline ---
         try:
             # Resolve target path early (needed for watermark store resolution)
-            target_path = _resolve_target_path(thread, registry, spark)
+            target_path = resolve_target_path(thread, registry, spark)
 
             # One existence/identity resolution per thread. Refreshed after
             # every engine-internal commit (warp pre-init, seeds) so
@@ -466,7 +467,18 @@ def execute_thread(
             ):
                 raise missing_table_error(target_path)
 
-            resolved_warp = _resolve_warp(spark, thread, target_path, target_handle)
+            write_mode = thread.write.mode if thread.write else "overwrite"
+            # Lineage stamp for the engine's own commits — carries the same run
+            # identity as audit columns and exports, so table history joins to
+            # telemetry via run_id.
+            stamp = CommitStamp(
+                run_id=run_id,
+                thread=thread.name,
+                loom=loom_name or None,
+                weave=weave_name or None,
+                mode=write_mode,
+            )
+            resolved_warp = _resolve_warp(spark, thread, target_path, target_handle, stamp)
             watermark_store, prior_state = _load_watermark_state(
                 spark, thread, load_mode, target_path, target_handle
             )
@@ -547,17 +559,9 @@ def execute_thread(
                 )
 
             # Step 11/12/13 — write to Delta
-            write_mode = thread.write.mode if thread.write else "overwrite"
 
-            # Lineage stamp for the counted write's commit — carries the
-            # same run identity as audit columns and exports, so table
-            # history joins to telemetry via run_id.
-            commit_stamp = CommitStamp(
-                run_id=run_id,
-                thread=thread.name,
-                loom=loom_name or None,
-                weave=weave_name or None,
-                mode=write_mode,
+            commit_stamp = replace(
+                stamp,
                 # An incremental append records its new HWM atomically with the
                 # data, so a failed state save is recoverable from the commit
                 hwm=new_hwm
@@ -577,6 +581,7 @@ def execute_thread(
                 cleanup=cleanup,
                 collector=collector,
                 span_id=thread_span_id,
+                layout=TableLayout.of_thread(thread),
             )
             # The route and its writer are decided together, so the span's route
             # attribute always names the branch taken.
@@ -608,6 +613,25 @@ def execute_thread(
 
                 def write_route() -> _WriteOutcome:
                     return _write_standard(spark, thread, shaped.df, write_ctx)
+
+            storage = thread.target.storage
+            if storage is not None and target_handle.exists():
+                changes: list[Diagnostic] = []
+                try:
+                    check_storage(
+                        spark,
+                        target_path,
+                        write_ctx.layout,
+                        reconcile=storage.reconcile,
+                        handle=target_handle,
+                        found=changes,
+                    )
+                finally:
+                    # Also what was changed before Delta rejected a change.
+                    _keep_for_failure(thread, write_ctx, changes)
+                write_ctx.diagnostics.extend(
+                    _for_thread(thread, thread.qualified_key or thread.name, changes)
+                )
 
             with action_span(
                 collector,
@@ -930,6 +954,12 @@ class _WriteContext:
     rows_quarantined: int = 0
     # Columns the output lacked, which hold the warp's default or null.
     warp_filled: list[str] = field(default_factory=list)
+    # What a table this thread creates is created with.
+    layout: TableLayout = field(default_factory=TableLayout)
+
+    def seed_stamp(self) -> CommitStamp:
+        """The stamp for seed rows: without the watermark, which only the data write reaches."""
+        return replace(self.commit_stamp, hwm=None)
 
 
 @dataclass
@@ -1038,7 +1068,7 @@ def _prepare_thread_resources(
     return resources
 
 
-def _resolve_target_path(thread: Thread, registry: ConnectionRegistry, spark: SparkSession) -> str:
+def resolve_target_path(thread: Thread, registry: ConnectionRegistry, spark: SparkSession) -> str:
     """Resolve the Target's write location from alias, path, or connection.
 
     A ``/lakehouse/<mount>/...`` path resolves to the session's mounted
@@ -1076,7 +1106,11 @@ def _resolve_target_path(thread: Thread, registry: ConnectionRegistry, spark: Sp
 
 
 def _resolve_warp(
-    spark: SparkSession, thread: Thread, target_path: str, target_handle: TargetHandle
+    spark: SparkSession,
+    thread: Thread,
+    target_path: str,
+    target_handle: TargetHandle,
+    stamp: CommitStamp,
 ) -> WarpConfig | None:
     """Resolve the Thread's Warp and pre-initialize the target when asked.
 
@@ -1108,7 +1142,9 @@ def _resolve_warp(
 
         engine_col_names = list((thread.target.audit_columns or {}).keys())
         effective_warp = build_effective_warp(resolved_warp.columns, [], engine_col_names)
-        pre_initialize_table(spark, target_path, effective_warp)
+        pre_initialize_table(
+            spark, target_path, effective_warp, layout=TableLayout.of_thread(thread), stamp=stamp
+        )
         target_handle.refresh()
 
     return resolved_warp
@@ -1711,7 +1747,13 @@ def _write_dimension(
                 rows=all_seed_rows,
             )
             execute_seeds(
-                spark, combined_seed, ctx.target_path, df.schema, handle=ctx.target_handle
+                spark,
+                combined_seed,
+                ctx.target_path,
+                df.schema,
+                handle=ctx.target_handle,
+                layout=ctx.layout,
+                stamp=ctx.seed_stamp(),
             )
             ctx.target_handle.refresh()
 
@@ -1727,6 +1769,7 @@ def _write_dimension(
         evolve=thread.target.drift.columns == "add",
         keys_checked=keys_checked,
         missing_columns=[*_unsent_columns(df.columns, drift_report), *ctx.warp_filled],
+        layout=ctx.layout,
     )
     # Input-rows semantic. Quarantine-free merges need no new
     # action: transforms after the eager rows_after_transforms
@@ -1808,6 +1851,8 @@ def _write_cdc(
         cdc_write,
         cdc,
         ctx.target_handle,
+        layout=ctx.layout,
+        stamp=ctx.seed_stamp(),
     )
     cdc_counts = execute_cdc_merge(
         spark,
@@ -1821,6 +1866,8 @@ def _write_cdc(
         seeded_first_write=seeded_first_write,
         keys_checked=seed_config is not None,
         settle=settle,
+        layout=ctx.layout,
+        stamp=ctx.commit_stamp,
     )
     return _WriteOutcome(
         df=output,
@@ -1860,7 +1907,15 @@ def _write_standard(
             # Ahead of the seeds, so a rejected batch leaves no seed rows behind.
             require_merge_keys(df, thread.write.match_keys, "match key")
             keys_checked = True
-        execute_seeds(spark, seed_config, ctx.target_path, df.schema, handle=ctx.target_handle)
+        execute_seeds(
+            spark,
+            seed_config,
+            ctx.target_path,
+            df.schema,
+            handle=ctx.target_handle,
+            layout=ctx.layout,
+            stamp=ctx.seed_stamp(),
+        )
         ctx.target_handle.refresh()
 
     rows_written = write_target(
@@ -1872,6 +1927,7 @@ def _write_standard(
         handle=ctx.target_handle,
         stamp=ctx.commit_stamp,
         keys_checked=keys_checked,
+        layout=ctx.layout,
     )
     return _WriteOutcome(
         df=df,

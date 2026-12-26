@@ -332,6 +332,13 @@ Write destination with column mapping and partitioning.
 | `drift.tables` | `"create" \| "abort"` | `"create"` | What happens when the target table doesn't exist. See [Schema Drift](../guides/schema-drift.md) |
 | `drift.columns` | `"discard" \| "add" \| "abort"` | `"discard"` | What happens to a new output column |
 | `drift.data_type` | `"abort" \| "set_null" \| "quarantine" \| "discard_row"` | `"abort"` | What happens to a type the target column can't hold without loss |
+| `storage.cluster_by` | `list[str]` | `None` | Columns for liquid clustering. Excludes `partition_by`. See [Table Storage](../guides/table-storage.md) |
+| `storage.deletion_vectors` | `bool` | `None` | Mark deleted rows instead of rewriting their files |
+| `storage.optimize_write` | `bool` | `None` | Write fewer, larger files |
+| `storage.auto_compact` | `bool` | `None` | Compact small files after a write |
+| `storage.v_order` | `bool` | `None` | Write files in V-Order |
+| `storage.properties` | `dict[str, str]` | `None` | Other Delta table properties |
+| `storage.reconcile` | `bool` | `false` | Alter an existing table to match |
 | `dimension` | `DimensionConfig` | `None` | SCD Type 2 behavior. Mutually exclusive with `fact`. See [thread schema: target.dimension](yaml-schema/thread.md#targetdimension-dimensionconfig). |
 | `fact` | `FactConfig` | `None` | Fact table FK validation. Mutually exclusive with `dimension`. See [thread schema: target.fact](yaml-schema/thread.md#targetfact-factconfig). |
 | `seed` | `SeedConfig` | `None` | Static seed rows inserted on initial load. See [thread schema: target.seed](yaml-schema/thread.md#targetseed-seedconfig). |
