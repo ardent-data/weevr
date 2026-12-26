@@ -10,13 +10,14 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
     ArrayType,
+    ByteType,
     DataType,
-    DecimalType,
-    DoubleType,
+    IntegerType,
+    LongType,
     MapType,
+    ShortType,
     StructField,
     StructType,
-    TimestampNTZType,
 )
 
 from weevr.delta import quote_identifier
@@ -168,18 +169,11 @@ class Widening:
         """The change, for messages: ``v from int to bigint``."""
         return f"{self.name} from {self.old.simpleString()} to {self.new.simpleString()}"
 
-    def changes_text(self, encoding: str) -> bool:
-        """Whether a value reads differently as text after the change, as a key hashes it.
-
-        A double is written ``1.0`` where an integer was ``1``, and a timestamp
-        has a time. A decimal's added places show too, except in a column of
-        its own under the ``canonical`` encoding, which drops trailing zeros.
-        """
-        if not isinstance(self.new, DecimalType):
-            return isinstance(self.new, DoubleType | TimestampNTZType)
-        scale = self.old.scale if isinstance(self.old, DecimalType) else 0
-        plain = encoding == "canonical" and len(self.path) == 1
-        return self.new.scale != scale and not plain
+    @property
+    def grows_a_whole_number(self) -> bool:
+        """Whether an integer becomes a larger integer: the one change no text shows."""
+        integers = (ByteType, ShortType, IntegerType, LongType)
+        return isinstance(self.old, integers) and isinstance(self.new, integers)
 
 
 def plan_widening(
@@ -200,20 +194,48 @@ def plan_widening(
 
     Returns:
         The changes, in the table's column order. A column that can't be
-        widened isn't in them.
+        widened isn't in them (:func:`stuck_columns`).
     """
+    plan: list[Widening] = []
+    for field, incoming in _compared(df, table, engine_columns, followers):
+        for path, kind in widenings(incoming, field.dataType, (field.name,)) or ():
+            plan.append(Widening(field.name, path, _type_at(field.dataType, path[1:]), kind))
+    return plan
+
+
+def stuck_columns(
+    df: DataFrame,
+    table: StructType,
+    engine_columns: Collection[str] = (),
+    followers: Mapping[str, str] | None = None,
+) -> list[Widening]:
+    """The columns that need a type Delta can't change them to, with the type they need.
+
+    The arguments are those of :func:`plan_widening`.
+    """
+    return [
+        Widening(field.name, (field.name,), field.dataType, incoming)
+        for field, incoming in _compared(df, table, engine_columns, followers)
+        if widenings(incoming, field.dataType, (field.name,)) is None
+    ]
+
+
+def _compared(
+    df: DataFrame,
+    table: StructType,
+    engine_columns: Collection[str],
+    followers: Mapping[str, str] | None,
+) -> list[tuple[StructField, DataType]]:
+    """Each table column that widening looks at, with the type it has to hold."""
     arriving = {f.name.lower(): f.dataType for f in df.schema}
     payload = folded(f.name for f in _payload(table, engine_columns))
     follows = {name.lower(): source.lower() for name, source in (followers or {}).items()}
-    plan: list[Widening] = []
+    found: list[tuple[StructField, DataType]] = []
     for field in table:
-        name = field.name.lower()
-        source = follows.get(name, name)
-        if source not in payload or source not in arriving:
-            continue
-        for path, kind in widenings(arriving[source], field.dataType, (field.name,)) or ():
-            plan.append(Widening(field.name, path, _type_at(field.dataType, path[1:]), kind))
-    return plan
+        source = follows.get(field.name.lower(), field.name.lower())
+        if source in payload and source in arriving:
+            found.append((field, arriving[source]))
+    return found
 
 
 def widened_names(
@@ -237,14 +259,21 @@ def silently_widened(
     return plan_widening(df, table, others)
 
 
-def generated_type_error(changes: Sequence[Widening], report: DriftReport) -> SchemaDriftError:
+def generated_type_error(
+    changes: Sequence[Widening], report: DriftReport, setting: str
+) -> SchemaDriftError:
     """The ``E127`` error for generated columns whose type grew without ``widen``."""
     message = (
         f"a generated column has a type the target can't hold without loss: "
         f"{'; '.join(c.described for c in changes)}. Cast its expression to the target's type, or "
         f"set drift.data_type: widen"
     )
-    problem = diagnostic("E127", message, expected=[c.name for c in changes])
+    columns = [c.name for c in changes]
+    problem = diagnostic("E127", message, expected=columns)
+    report.outcomes.append(
+        DriftOutcome(kind="data_type", setting=setting, action="abort", columns=columns)
+    )
+    report.diagnostics.insert(0, problem)
     return SchemaDriftError(message, drift_report=report, diagnostics=[problem])
 
 

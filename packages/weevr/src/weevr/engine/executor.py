@@ -15,7 +15,7 @@ from typing import Any
 from pyspark import StorageLevel
 from pyspark.sql import Observation, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import StructType, TimestampNTZType
+from pyspark.sql.types import FloatType, StructType, TimestampNTZType
 
 from weevr.config.audit_templates import AuditContext
 from weevr.config.connection_registry import ConnectionRegistry
@@ -48,6 +48,7 @@ from weevr.errors.exceptions import (
 )
 from weevr.model.column_set import ColumnSet
 from weevr.model.drift import DriftOutcome
+from weevr.model.keys import GeneratedKey
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.lookup import Lookup
 from weevr.model.seed import SeedConfig
@@ -75,6 +76,7 @@ from weevr.operations.drift import (
     record_widening,
     retyped_columns,
     silently_widened,
+    stuck_columns,
     widening_failed,
 )
 from weevr.operations.exports import resolve_exports, write_export
@@ -2737,7 +2739,7 @@ def _apply_warp_and_drift(
         and (grown := silently_widened(df, table, all_engine))
         and ctx.target_handle.can_widen()
     ):
-        raise generated_type_error(grown, drift_report)
+        raise generated_type_error(grown, drift_report, thread.target.drift.data_type)
     skip = [*all_engine, *drift_report.type_mismatches]
     return conform_types(df, table, skip), warp_findings, drift_report
 
@@ -2753,7 +2755,8 @@ def _widen_columns(
 ) -> StructType:
     """Change the table's columns that are too narrow for the output, before the write.
 
-    A ``previous_columns`` output widens with the column it tracks. The changes
+    A ``previous_columns`` output widens with the column it tracks, and so does a
+    key that copies its column's value. The changes
     are commits of their own. The batch's keys are checked first, so a batch the
     merge would refuse changes nothing; a write that fails later leaves the
     table widened.
@@ -2763,25 +2766,39 @@ def _widen_columns(
 
     Raises:
         SchemaDriftError: ``E127`` when the table doesn't allow it: type
-            widening is off, the change would alter a generated key, or Delta
+            widening is off, the change could alter a generated key, or Delta
             rejects it.
         ExecutionError: When a key column of a merge is null or repeated.
     """
     dimension = thread.target.dimension
     followers = dimension.previous_columns if dimension is not None else None
-    plan = plan_widening(df, table, engine_col_names, followers)
+    # A copied key holds its column's own value, so it widens like any other column.
+    copied = folded(key.output_column for key in _generated_keys(thread) if _copies_value(key))
+    others = [name for name in engine_col_names if name.lower() not in copied]
+    stuck = stuck_columns(df, table, others, followers)
+    if stuck:
+        raise widening_failed(stuck, report, "Delta can't change the column to such a type")
+    plan = plan_widening(df, table, others, followers)
     if not plan:
         return table
     if not ctx.target_handle.can_widen():
         reason = "type widening is off on the table; turn it on, or set storage.reconcile: true"
         raise widening_failed(plan, report, reason)
-    rekeyed = _widenings_that_change_keys(thread, plan)
+    rekeyed = _widenings_that_change_keys(thread, plan, table)
     if rekeyed:
         reason = (
-            "a generated key is made from it, and its text would change, so stored rows would no "
-            "longer match; cast it to the target's type in the thread"
+            "a generated key is made from it, and stored rows might no longer match; only a whole "
+            "number can grow there, so cast it to the target's type in the thread"
         )
         raise widening_failed(rekeyed, report, reason)
+    matched = _matched_columns(thread)
+    unequal = [c for c in plan if c.column.lower() in matched and isinstance(c.old, FloatType)]
+    if unequal:
+        reason = (
+            "rows are matched on it, and a double isn't equal to the float it was stored as (0.1); "
+            "cast it to the target's type in the thread"
+        )
+        raise widening_failed(unequal, report, reason)
     timed = [c for c in plan if isinstance(c.new, TimestampNTZType)]
     if timed and not ctx.target_handle.has_feature("timestampNtz"):
         raise widening_failed(timed, report, "the table doesn't have the timestampNtz feature")
@@ -2799,38 +2816,56 @@ def _widen_columns(
     return existing_target_schema(spark, ctx.target_path, ctx.target_handle) or table
 
 
-def _widenings_that_change_keys(thread: Thread, plan: Sequence[Widening]) -> list[Widening]:
-    """The changes to columns that a generated key is made from and that alter its value.
-
-    A key reads the output before ``target.columns`` maps it, so a mapped
-    column counts when its expression names one of the key's inputs.
-    """
-    dimension, keys = thread.target.dimension, thread.keys
-    if dimension is not None:
-        encoding = dimension.hash_encoding
-        generated = [dimension.surrogate_key, *(dimension.additional_keys or {}).values()]
-    elif keys is not None:
-        encoding = keys.hash_encoding
-        generated = [
-            *([keys.surrogate_key] if keys.surrogate_key is not None else []),
-            *(keys.additional_keys or {}).values(),
-        ]
-    else:
+def _generated_keys(thread: Thread) -> list[GeneratedKey]:
+    """The thread's surrogate and additional keys, from its dimension or its ``keys`` block."""
+    block = thread.target.dimension or thread.keys
+    if block is None:
         return []
-    inputs = {
-        name.lower()
-        for key in generated
-        # ``copy`` passes the value on, unless it is asked for as text.
-        if key.algorithm not in ("none", "copy")
-        or (key.algorithm == "copy" and key.output == "string")
-        for name in key.input_columns
-    }
-    mapped: set[str] = set()
-    for name, mapping in (thread.target.columns or {}).items():
+    surrogate = [block.surrogate_key] if block.surrogate_key is not None else []
+    return [*surrogate, *(block.additional_keys or {}).values()]
+
+
+def _copies_value(key: GeneratedKey) -> bool:
+    """Whether a key is its column's own value, in the column's own type."""
+    return key.algorithm == "copy" and key.output != "string"
+
+
+def _widenings_that_change_keys(
+    thread: Thread, plan: Sequence[Widening], table: StructType
+) -> list[Widening]:
+    """The changes that could alter a key made from a column's text: a hash, or joined text.
+
+    Only an integer that becomes a larger integer is sure to read the same. A
+    key reads the output before ``target.columns`` maps it, so when the target
+    doesn't have a key's input itself, a column mapped from it counts.
+    """
+    keys = _generated_keys(thread)
+    copied = {k.output_column.lower(): k.input_columns[0] for k in keys if _copies_value(k)}
+    inputs: set[str] = set()
+    for key in keys:
+        if key.algorithm == "none" or _copies_value(key):
+            continue
+        for name in key.input_columns:
+            while name.lower() in copied:
+                name = copied.pop(name.lower())
+            inputs.add(name.lower())
+    mapped = thread.target.columns or {}
+    replaced = {name.lower() for name, mapping in mapped.items() if mapping.expr is not None}
+    unseen = {name for name in inputs if name not in folded(table.names) or name in replaced}
+    for name, mapping in mapped.items():
         used = str(mapping.expr) if mapping.expr is not None else ""
-        if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", used, re.IGNORECASE) for c in inputs):
-            mapped.add(name.lower())
-    return [c for c in plan if c.column.lower() in inputs | mapped and c.changes_text(encoding)]
+        if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", used, re.IGNORECASE) for c in unseen):
+            inputs.add(name.lower())
+    return [c for c in plan if c.column.lower() in inputs and not c.grows_a_whole_number]
+
+
+def _matched_columns(thread: Thread) -> set[str]:
+    """The columns a merge finds the stored row by."""
+    if thread.target.dimension is not None:
+        return folded(thread.target.dimension.business_key)
+    write = thread.write
+    merges = write is not None and write.mode == "merge"
+    return folded(write.match_keys or ()) if write is not None and merges else set()
 
 
 def _require_batch_keys(thread: Thread, df: Any) -> None:

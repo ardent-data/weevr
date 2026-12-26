@@ -144,10 +144,17 @@ Fields inside structs, arrays and maps widen in the same way.
 - **Readers.** Type widening is a Delta table feature. A reader that doesn't support it,
   such as an older Delta version, can't read the table.
 - **`previous_columns`** outputs widen with the column they track.
-- **Generated keys.** Some changes alter the text a key is made from: `5` becomes `5.0` as a
-  `double`. If a column feeds a surrogate or additional key and its text would change, the
-  thread stops with `E127` instead, because stored rows would no longer match. Cast the
-  column to the table's type in the thread.
+- **Generated keys.** A surrogate or additional key made from a column's text, by hashing or
+  joining, may not match its stored rows once the type changes: `5` becomes `5.0` as a
+  `double`. For a column that feeds such a key, only an integer that grows to a larger
+  integer is widened. Any other change stops the thread with `E127`. Cast the column to the
+  table's type in the thread. A key that copies its column's value (`algorithm: copy`)
+  widens with the column.
+- **Match keys.** A `float` column that rows are matched on isn't widened, because its stored
+  values don't equal the same numbers as a `double`. The thread stops with `E127`.
+- **Generated columns without `widen`.** On a table with type widening on, `columns: add`
+  would let Delta widen a generated column, such as an audit column whose expression
+  changed. weevr stops the thread with `E127` instead.
 - **Change detection.** The same changes make every row of a dimension look changed once:
   a number that becomes a `double`, and a `date` that becomes a `timestamp_ntz`. With
   `hash_encoding: legacy`, so does a `decimal` that gets more decimal places. To undo it,
