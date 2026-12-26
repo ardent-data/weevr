@@ -266,6 +266,9 @@ away. Two strategies keep it:
           algorithm: none
     ```
 
+    Because the column is your data, the target's [`drift`](schema-drift.md) settings apply
+    to it as they do to any other column.
+
 `copy` is not a rename. For a pre-existing key with a poor name, rename it in
 a pipeline step and declare it with `none`, as above.
 

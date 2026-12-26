@@ -250,6 +250,28 @@ class TestWidening:
         [row] = route.rows()
         assert (row["v"], row["old_v"]) == (5, BIG)
 
+    @pytest.mark.parametrize("grows", [False, True], ids=["other-grows", "tracked-grows"])
+    def test_a_previous_value_of_another_type_stops_only_its_own_column(
+        self, spark: SparkSession, tmp_path: Path, grows: bool
+    ) -> None:
+        route = Route(spark, tmp_path, "type-1")
+        block = ROUTES["type-1"]["target"]["dimension"]
+        route.run(
+            "id long, name string, v int, w int, old_v string", (1, "a", 1, 1, "0"), drift=WIDEN
+        )
+        route.target = {"dimension": {**block, "previous_columns": {"old_v": "v"}}}
+        columns = "id long, name string, v {}, w {}".format(
+            *(("long", "int") if grows else ("int", "long"))
+        )
+        if grows:
+            with pytest.raises(SchemaDriftError, match="old_v from string to bigint"):
+                route.run(columns, (1, "b", BIG, 1), drift=WIDEN)
+            assert _types(route)["v"] == "int"
+        else:
+            route.run(columns, (1, "b", 2, BIG), drift=WIDEN)
+            [row] = route.rows()
+            assert (row["v"], row["old_v"], row["w"]) == (2, "1", BIG)
+
     def test_an_integer_grows_to_a_decimal_that_holds_both(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:
@@ -522,6 +544,109 @@ class TestGeneratedKeys:
         else:
             route.run("id int, name string, code int, rate double", (1, "b", 1, 2.5), drift=WIDEN)
             assert _values(route) == {"b": 2.5}
+
+    HIDDEN: dict[str, tuple[dict[str, Any], dict[str, Any], str]] = {
+        # The hash is over a copied key whose own column isn't kept.
+        "copied": (
+            {
+                "surrogate_key": {"algorithm": "copy"},
+                "additional_keys": {"hk": {"name": "hk", "columns": ["sk"]}},
+            },
+            {"columns": {"id": {"discard": True}}},
+            "sk",
+        ),
+        # The hash is over a column a step derives and the target doesn't keep.
+        "derived": (
+            {"surrogate_key": {"columns": ["nk"]}},
+            {"columns": {"nk": {"discard": True}}},
+            "id",
+        ),
+    }
+
+    @pytest.mark.parametrize("new", ["long", "double"])
+    @pytest.mark.parametrize("case", list(HIDDEN))
+    def test_an_input_the_table_does_not_hold(
+        self, keyed: Any, monkeypatch: pytest.MonkeyPatch, case: str, new: str
+    ) -> None:
+        keys, target, kept = self.HIDDEN[case]
+        route = keyed(**keys)
+        hashed = "hk" if case == "copied" else "sk"
+        steps = [{"derive": {"columns": {"nk": "id"}}}]
+        blocks = {**ROUTES["keyed"], "write": {"mode": "merge", "match_keys": [hashed]}}
+        monkeypatch.setitem(
+            ROUTES, "keyed", {**blocks, "steps": steps} if case == "derived" else blocks
+        )
+        route.target = target
+        route.run("id int, name string", (1, "a"), drift=WIDEN)
+        before, [stored] = _types(route), route.rows()
+        batch = (1 if new == "long" else 1.0, "b")
+        if new == "long":
+            route.run(f"id {new}, name string", batch, drift=WIDEN)
+            [row] = route.rows()
+            assert (row["name"], row[hashed], row[kept]) == ("b", stored[hashed], 1)
+            assert _types(route)[kept] == "bigint"
+        else:
+            with pytest.raises(SchemaDriftError, match="generated key"):
+                route.run(f"id {new}, name string", batch, drift=WIDEN)
+            assert (_types(route), route.rows()) == (before, [stored])
+
+    def test_an_input_the_output_stopped_sending_counts_as_not_held(
+        self, keyed: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        route = keyed(surrogate_key={"columns": ["nk"]})
+        monkeypatch.setitem(
+            ROUTES, "keyed", {**ROUTES["keyed"], "steps": [{"derive": {"columns": {"nk": "id"}}}]}
+        )
+        route.run("id int, name string", (1, "a"), drift=WIDEN)
+        route.target = {"columns": {"nk": {"discard": True}}}
+        with pytest.raises(SchemaDriftError, match="generated key"):
+            route.run("id double, name string", (1.0, "b"), drift=WIDEN)
+        assert _types(route)["id"] == "int"
+
+    def test_a_copied_key_already_of_another_type_stops_only_its_own_column(
+        self, keyed: Any
+    ) -> None:
+        text = {"algorithm": "copy", "output": "string"}
+        keyed(surrogate_key=text).run("id int, name string, v int", (1, "a", 1), drift=WIDEN)
+        route = keyed(surrogate_key={"algorithm": "copy"})
+        route.run("id int, name string, v long", (1, "b", BIG), drift=WIDEN)
+        [row] = route.rows()
+        assert (row["sk"], row["name"], row["v"]) == ("1", "b", BIG)
+
+
+@pytest.mark.spark
+class TestExistingKey:
+    """A surrogate key with ``algorithm: none`` is the data's own column."""
+
+    @pytest.fixture(params=["type-1", "scd2"])
+    def existing(self, request: Any, spark: SparkSession, tmp_path: Path) -> Route:
+        route = Route(spark, tmp_path, request.param)
+        block = ROUTES[request.param]["target"]["dimension"]
+        surrogate = {"name": "sk", "algorithm": "none"}
+        route.target = {"dimension": {**block, "surrogate_key": surrogate}}
+        route.run("id int, name string, sk int", (1, "a", 1), drift=WIDEN)
+        return route
+
+    def test_it_widens(self, existing: Route) -> None:
+        existing.run("id int, name string, sk double", (2, "b", 1.5), drift=WIDEN)
+        assert sorted((row["id"], row["sk"]) for row in existing.rows()) == [(1, 1.0), (2, 1.5)]
+
+    def test_a_value_that_does_not_fit_stops_the_thread(self, existing: Route) -> None:
+        with pytest.raises(SchemaDriftError, match="sk is double, the target has int"):
+            existing.run("id int, name string, sk double", (2, "b", 1.5))
+        assert [row["sk"] for row in existing.rows()] == [1]
+
+    def test_a_narrower_type_still_loads(self, existing: Route) -> None:
+        existing.run("id int, name string, sk smallint", (2, "b", 2))
+        assert sorted(row["sk"] for row in existing.rows()) == [1, 2]
+
+    def test_a_key_hashed_from_it_is_protected(self, existing: Route) -> None:
+        block = existing.target["dimension"]
+        extra = {"hk": {"name": "hk", "columns": ["sk"]}}
+        existing.target = {"dimension": {**block, "additional_keys": extra}}
+        with pytest.raises(SchemaDriftError, match="generated key"):
+            existing.run("id int, name string, sk double", (2, "b", 1.5), drift=WIDEN)
+        assert _types(existing)["sk"] == "int"
 
 
 @pytest.mark.spark

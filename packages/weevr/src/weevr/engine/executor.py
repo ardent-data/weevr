@@ -2537,11 +2537,14 @@ def _discarded_columns(
 
 
 def _generated_columns(thread: Thread) -> list[str]:
-    """Columns the thread's keys and dimension settings generate."""
+    """Columns the thread's keys and dimension settings generate.
+
+    A key with ``algorithm: none`` isn't one: it is the data's own column.
+    """
     dimension, keys = thread.target.dimension, thread.keys
     generated: list[str] = []
     if dimension is not None:
-        generated += dimension.key_strategies()
+        generated += [name for name, how in dimension.key_strategies().items() if how != "none"]
         generated += dimension.change_hash_columns()
         generated += dimension.previous_columns or {}
         if dimension.track_history:
@@ -2771,24 +2774,39 @@ def _widen_columns(
         ExecutionError: When a key column of a merge is null or repeated.
     """
     dimension = thread.target.dimension
-    followers = dimension.previous_columns if dimension is not None else None
+    followers = (dimension.previous_columns if dimension is not None else None) or {}
     # A copied key holds its column's own value, so it widens like any other column.
-    copied = folded(key.output_column for key in _generated_keys(thread) if _copies_value(key))
+    copied = _copied_keys(thread)
     others = [name for name in engine_col_names if name.lower() not in copied]
-    stuck = stuck_columns(df, table, others, followers)
+    plan = plan_widening(df, table, others, followers)
+    # A column that follows another may have a type of its own already. That is only in the
+    # way when the column it follows changes.
+    follows = {**copied, **{name.lower(): column.lower() for name, column in followers.items()}}
+    widened = folded(change.column for change in plan)
+    stuck = [
+        change
+        for change in stuck_columns(df, table, others, followers)
+        if follows.get(change.column.lower()) in widened or change.column.lower() not in follows
+    ]
     if stuck:
         raise widening_failed(stuck, report, "Delta can't change the column to such a type")
-    plan = plan_widening(df, table, others, followers)
     if not plan:
         return table
     if not ctx.target_handle.can_widen():
         reason = "type widening is off on the table; turn it on, or set storage.reconcile: true"
         raise widening_failed(plan, report, reason)
-    rekeyed = _widenings_that_change_keys(thread, plan, table)
+    absent = folded(report.missing_columns)
+    held = {name for name in folded(table.names) if name not in absent}
+    rekeyed, hidden = _widenings_that_change_keys(thread, plan, held)
     if rekeyed:
+        made = "a generated key is made from it"
+        if hidden:
+            made = (
+                f"a generated key is made from {', '.join(hidden)}, which the target doesn't keep"
+            )
         reason = (
-            "a generated key is made from it, and stored rows might no longer match; only a whole "
-            "number can grow there, so cast it to the target's type in the thread"
+            f"{made}, and stored rows might no longer match; only a whole number can grow there, "
+            f"so cast it to the target's type in the thread"
         )
         raise widening_failed(rekeyed, report, reason)
     matched = _matched_columns(thread)
@@ -2830,33 +2848,59 @@ def _copies_value(key: GeneratedKey) -> bool:
     return key.algorithm == "copy" and key.output != "string"
 
 
+def _copied_keys(thread: Thread) -> dict[str, str]:
+    """Each key that is its column's own value, with that column; names folded."""
+    return {
+        key.output_column.lower(): key.input_columns[0].lower()
+        for key in _generated_keys(thread)
+        if _copies_value(key)
+    }
+
+
 def _widenings_that_change_keys(
-    thread: Thread, plan: Sequence[Widening], table: StructType
-) -> list[Widening]:
+    thread: Thread, plan: Sequence[Widening], held: set[str]
+) -> tuple[list[Widening], list[str]]:
     """The changes that could alter a key made from a column's text: a hash, or joined text.
 
     Only an integer that becomes a larger integer is sure to read the same. A
     key reads the output before ``target.columns`` maps it, so when the target
-    doesn't have a key's input itself, a column mapped from it counts.
+    doesn't have a key's input itself, a column mapped from it counts. When
+    nothing in the target shows the input's type, any change could be the
+    input's.
+
+    Args:
+        thread: Thread configuration.
+        plan: The changes the output needs.
+        held: The table's columns that the output sends, folded.
+
+    Returns:
+        The changes, and the key inputs the target doesn't show. The changes
+        are to any column when there are such inputs.
     """
-    keys = _generated_keys(thread)
-    copied = {k.output_column.lower(): k.input_columns[0] for k in keys if _copies_value(k)}
+    keys, copied = _generated_keys(thread), _copied_keys(thread)
+    mapped = thread.target.columns or {}
+    used = {name.lower(): str(m.expr) for name, m in mapped.items() if m.expr is not None}
     inputs: set[str] = set()
+    hidden: list[str] = []
     for key in keys:
         if key.algorithm == "none" or _copies_value(key):
             continue
-        for name in key.input_columns:
-            while name.lower() in copied:
-                name = copied.pop(name.lower())
-            inputs.add(name.lower())
-    mapped = thread.target.columns or {}
-    replaced = {name.lower() for name, mapping in mapped.items() if mapping.expr is not None}
-    unseen = {name for name in inputs if name not in folded(table.names) or name in replaced}
-    for name, mapping in mapped.items():
-        used = str(mapping.expr) if mapping.expr is not None else ""
-        if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", used, re.IGNORECASE) for c in unseen):
-            inputs.add(name.lower())
-    return [c for c in plan if c.column.lower() in inputs and not c.grows_a_whole_number]
+        for column in key.input_columns:
+            # The input, and what it was copied from: one value under several names.
+            names = [column.lower()]
+            while (source := copied.get(names[-1])) is not None and source not in names:
+                names.append(source)
+            inputs.update(names)
+            unseen = [name for name in names if name not in held or name in used]
+            word = re.compile(rf"(?<!\w)({'|'.join(map(re.escape, unseen))})(?!\w)", re.IGNORECASE)
+            made = {name for name, expr in used.items() if unseen and word.search(expr)}
+            inputs |= made
+            if len(unseen) == len(names) and not made:
+                hidden.append(column)
+    changes = [c for c in plan if not c.grows_a_whole_number]
+    if not hidden:
+        changes = [c for c in changes if c.column.lower() in inputs]
+    return changes, list(dict.fromkeys(hidden))
 
 
 def _matched_columns(thread: Thread) -> set[str]:
