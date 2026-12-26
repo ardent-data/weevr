@@ -246,7 +246,8 @@ target table, before anything is written:
   A table column the output lacks is written as null, or stops the
   thread under `abort`
 - `data_type` (type the column can't hold without loss) — `abort`
-  (default), `set_null`, `quarantine`, or `discard_row`. The last two
+  (default), `widen` (change the column's type where Delta can),
+  `set_null`, `quarantine`, or `discard_row`. The last two
   can't be combined with `on_no_match_source: hard_delete` or
   `soft_delete`
 

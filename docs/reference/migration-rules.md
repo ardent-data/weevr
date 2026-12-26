@@ -575,7 +575,7 @@ Three things change even for a setting that is migrated exactly:
 - **Types.** An output type the target column can't hold without loss stops the
   thread in every write mode ([`E127`](diagnostics.md#e127)). A v1 merge cast the
   value and could lose part of it. Set `target.columns.<name>.type` or add a `cast`
-  step to cast on purpose, or choose another `drift.data_type`.
+  step to cast on purpose, or choose another `drift.data_type`, such as `widen`.
 - **Missing columns.** A table column the output lacks is written as null by merges
   too, on the rows they update. A v1 merge failed, or kept the stored value under
   `adaptive`. Use `drift.columns: abort` to stop instead.

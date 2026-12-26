@@ -26,7 +26,8 @@
     "target": {
       "alias": "gold.fact_orders",
       "drift": {
-        "columns": "add"
+        "columns": "add",
+        "data_type": "widen"
       },
       "warp_mode": "auto"
     }

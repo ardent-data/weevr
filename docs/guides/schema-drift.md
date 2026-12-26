@@ -11,7 +11,7 @@ target:
   drift:
     tables: create       # create | abort
     columns: discard     # discard | add | abort
-    data_type: abort     # abort | set_null | quarantine | discard_row
+    data_type: abort     # abort | widen | set_null | quarantine | discard_row
 ```
 
 The values shown are the defaults, so a target needs a `drift` block only to
@@ -27,6 +27,7 @@ change one.
 | | `add` | A new column is added to the table (`E133`) |
 | | `abort` | The thread stops with `E127` before the write |
 | `data_type` | `abort` | The thread stops with `E127` before the write |
+| | `widen` | The table's column changes to a type that holds both (`E133`) |
 | | `set_null` | Values that don't fit are written as null, with a count (`E130`) |
 | | `quarantine` | Rows with values that don't fit are saved to the quarantine table, and the rest load (`E131`) |
 | | `discard_row` | Rows with values that don't fit are left out, with a count (`E132`) |
@@ -116,6 +117,38 @@ target:
 
 A CDC thread doesn't apply `target.columns`; use a `cast` step there.
 
+### Widening
+
+With `data_type: widen`, the table's column changes to a type that holds its stored
+values and the incoming ones. weevr changes the column before the write, and the stored
+rows keep their values. Where Delta can't make the change, the thread stops with `E127`,
+as under `abort`.
+
+| Table column | Can widen to |
+|--------------|--------------|
+| `tinyint`, `smallint`, `int` | A larger integer, `double`, or a `decimal` with at least 10 whole digits |
+| `bigint` | A `decimal` with at least 20 whole digits |
+| `float` | `double` |
+| `decimal` | A `decimal` with at least as many whole digits and decimal places |
+| `date` | `timestamp_ntz`, if the table has the `timestampNtz` feature |
+
+The new type can be wider than the incoming one. An `int` column that receives a
+`decimal(5,2)` becomes a `decimal(12,2)`, because `decimal(5,2)` can't hold every `int`.
+Fields inside structs, arrays and maps widen in the same way.
+
+- **New tables** are created with type widening on (`delta.enableTypeWidening`).
+- **Existing tables** may have it off. Each run then warns
+  ([`S205`](../reference/diagnostics.md#s205)), and a wider type stops the thread. Turn it on
+  with the statement in the warning, or with
+  [`storage.reconcile: true`](table-storage.md#existing-tables).
+- **Readers.** Type widening is a Delta table feature. A reader that doesn't support it,
+  such as an older Delta version, can't read the table.
+- **`previous_columns`** outputs widen with the column they track.
+- **Change detection.** An integer that becomes a `double` is rendered differently in a
+  hash (`5` and `5.0`), so every row of a dimension looks changed once.
+- **Generated warps.** With `warp_mode: auto`, the column's new type is written to the warp
+  with `widened: true`.
+
 ## Rows that are set aside
 
 `quarantine` writes to `{target}_quarantine`, the table that
@@ -186,6 +219,7 @@ the settings in force and the file each one came from.
 | `columns: discard` | The new column's values | Set `add` and reload from the source |
 | `columns: add` | Nothing | Restore the table to the version before the run |
 | a missing column | Stored values on updated rows | Restore the table to the version before the run |
+| `data_type: widen` | Nothing. The table keeps the type widening feature | Restore the table to the version before the run to get the old type back |
 | `set_null` | Values that don't fit | Fix the type and reload from the source. A dimension sees no change in those rows, so restore its table to the version before the run first |
 | `quarantine` | Nothing until the next run replaces the table | Read the quarantine table |
 | `discard_row` | The rejected rows | Fix the type, reset the watermark, and reload |

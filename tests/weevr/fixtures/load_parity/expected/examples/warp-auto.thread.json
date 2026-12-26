@@ -64,7 +64,7 @@
       "dimension": null,
       "drift": {
         "columns": "add",
-        "data_type": "abort",
+        "data_type": "widen",
         "tables": "create"
       },
       "fact": null,

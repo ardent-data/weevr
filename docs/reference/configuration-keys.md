@@ -331,7 +331,7 @@ Write destination with column mapping and partitioning.
 | `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | `"warn"` | What happens when the output breaks its warp |
 | `drift.tables` | `"create" \| "abort"` | `"create"` | What happens when the target table doesn't exist. See [Schema Drift](../guides/schema-drift.md) |
 | `drift.columns` | `"discard" \| "add" \| "abort"` | `"discard"` | What happens to a new output column |
-| `drift.data_type` | `"abort" \| "set_null" \| "quarantine" \| "discard_row"` | `"abort"` | What happens to a type the target column can't hold without loss |
+| `drift.data_type` | `"abort" \| "widen" \| "set_null" \| "quarantine" \| "discard_row"` | `"abort"` | What happens to a type the target column can't hold without loss |
 | `storage.cluster_by` | `list[str]` | `None` | Columns for liquid clustering. Excludes `partition_by`. See [Table Storage](../guides/table-storage.md) |
 | `storage.deletion_vectors` | `bool` | `None` | Mark deleted rows instead of rewriting their files |
 | `storage.optimize_write` | `bool` | `None` | Write fewer, larger files |

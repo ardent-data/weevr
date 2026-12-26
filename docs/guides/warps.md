@@ -55,6 +55,7 @@ keys:
 | `default` | No | `null` | Default value for warp-only append |
 | `description` | No | — | Human-readable column description |
 | `discovered` | No | `false` | Set on columns added by `drift.columns: add` |
+| `widened` | No | `false` | Set on columns whose type `drift.data_type: widen` changed |
 
 ### Top-level fields
 
@@ -230,7 +231,10 @@ target:
 ```
 
 When combined with `drift.columns: add`, new pipeline columns
-are marked with `discovered: true` in the generated warp.
+are marked with `discovered: true` in the generated warp. With
+`drift.data_type: widen`, a column that grew is marked with
+`widened: true`. Markers, defaults and descriptions already in the
+warp are kept.
 
 ## Pre-initialization
 

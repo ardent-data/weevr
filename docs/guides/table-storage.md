@@ -100,6 +100,13 @@ change ([`S203`](../reference/diagnostics.md#s203)):
     alter every target in the project that declares storage settings. Set
     `reconcile: false` on a target whose table other tools manage.
 
+### Type widening
+
+`drift.data_type: widen` declares type widening for the table, as if
+`delta.enableTypeWidening: true` were in `properties`. It is on in new tables, and an existing
+table without it gets a warning of its own ([`S205`](../reference/diagnostics.md#s205)), or is
+altered with `reconcile: true`. See [Widening](schema-drift.md#widening).
+
 ### Overwrites
 
 A full overwrite keeps the clustering the table has, whatever the target declares. To
