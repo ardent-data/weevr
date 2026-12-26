@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -28,8 +29,10 @@ from pyspark.sql.types import (
 from documents import thread_body, write_named, write_project
 from resolving import load_failure
 from weevr.engine.executor import execute_thread
-from weevr.errors import SchemaDriftError
+from weevr.errors import ExecutionError, SchemaDriftError
+from weevr.operations.table_storage import widen_column
 from weevr.operations.type_fit import can_widen, widenings
+from weevr.operations.warp import _column_of
 from weevr.telemetry.collector import SpanCollector
 
 from .test_drift_integration import ROUTES, Route, codes
@@ -56,6 +59,7 @@ TYPES: list[DataType] = [
     DecimalType(22, 2),
     DateType(),
     TimestampType(),
+    TimestampNTZType(),
     StringType(),
 ]
 
@@ -89,7 +93,8 @@ def test_the_supported_pairs_are_what_delta_accepts(
         table = f"delta.`{tmp_path / str(at)}`"
         spark.sql(
             f"CREATE TABLE {table} (v {stored.simpleString()}) USING delta "
-            "TBLPROPERTIES ('delta.enableTypeWidening'='true')"
+            "TBLPROPERTIES ('delta.enableTypeWidening'='true', "
+            "'delta.feature.timestampNtz'='supported')"
         )
         if can_widen(stored, wider):
             expected.add(wider.simpleString())
@@ -269,7 +274,7 @@ class TestWidening:
             route.run(LONG, (2, "b", BIG), drift=WIDEN)
         assert _types(route)["v"] == "int"
 
-    def test_a_change_delta_rejects_reports_what_was_widened(
+    def test_a_date_without_the_feature_changes_nothing(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:
         route = Route(spark, tmp_path, "append")
@@ -278,9 +283,73 @@ class TestWidening:
         route.run(f"{INT}, d date", (1, "a", 1, None), drift=WIDEN)
         with pytest.raises(SchemaDriftError) as exc_info:
             route.run(f"{LONG}, d timestamp_ntz", (2, "b", BIG, None), drift=WIDEN)
-        assert [d.code for d in exc_info.value.diagnostics] == ["E127", "E133"]
+        assert [d.code for d in exc_info.value.diagnostics] == ["E127"]
         assert "d from date to timestamp_ntz" in str(exc_info.value)
-        assert _types(route)["v"] == "bigint" and "b" not in _values(route)
+        assert _types(route)["v"] == "int"
+
+    def test_a_refused_change_reports_each_problem_once(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from weevr.engine.runner import failed_thread_node
+
+        route = Route(spark, tmp_path, "append")
+        route.run(f"{INT}, w int", (1, "a", 1, 1), drift=WIDEN)
+        frame = spark.createDataFrame([(2, "b", BIG, BIG, "x")], f"{LONG}, w long, extra string")
+        frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
+            str(tmp_path / "source")
+        )
+
+        def second_fails(session: SparkSession, target: str, path: tuple[str, ...], kind: str):
+            if path == ("w",):
+                raise RuntimeError("no more changes")
+            widen_column(session, target, path, kind)
+
+        monkeypatch.setattr("weevr.engine.executor.widen_column", second_fails)
+        collector = SpanCollector("0" * 32)
+        with pytest.raises(SchemaDriftError, match="no more changes") as exc_info:
+            execute_thread(spark, route.thread(WIDEN), collector=collector)
+        node = failed_thread_node(collector, None, list(exc_info.value.diagnostics))
+        assert node is not None
+        assert sorted(d.code for d in node.diagnostics) == ["E127", "E128", "E133"]
+        assert (_types(route)["v"], _types(route)["w"]) == ("bigint", "int")
+
+    def test_a_new_struct_field_is_named_as_such(self, spark: SparkSession, tmp_path: Path) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run("id long, name string, v struct<a: int>", (1, "a", (1,)), drift=WIDEN)
+        with pytest.raises(SchemaDriftError, match="drift.columns: add adds it") as exc_info:
+            route.run(
+                "id long, name string, v struct<a: int, b: int>", (1, "a", (1, 2)), drift=WIDEN
+            )
+        assert "can't widen" not in str(exc_info.value)
+
+    @pytest.mark.parametrize("name", ["merge", "cdc", "type-1", "scd2"])
+    def test_a_batch_with_bad_keys_leaves_the_table_as_it_is(
+        self, spark: SparkSession, tmp_path: Path, name: str
+    ) -> None:
+        route = Route(spark, tmp_path, name)
+        route.run(INT, (1, "a", 1), drift=WIDEN)
+        with pytest.raises(ExecutionError) as exc_info:
+            route.run(LONG, (None, "b", BIG), drift=WIDEN)
+        assert "E102" in [d.code for d in exc_info.value.diagnostics]
+        assert _types(route)["v"] == "int"
+
+    @pytest.mark.parametrize(
+        ("option", "code"), [(None, "E127"), ("widen", None)], ids=["abort", "widen"]
+    )
+    def test_a_generated_column_does_not_widen_on_its_own(
+        self, spark: SparkSession, tmp_path: Path, option: str | None, code: str | None
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.target = {"storage": ON, "audit_columns": {"_batch": "cast(1 as int)"}}
+        route.run(INT, (1, "a", 1))
+        route.target = {"storage": ON, "audit_columns": {"_batch": "cast(1 as bigint)"}}
+        drift = {"columns": "add", **({"data_type": option} if option else {})}
+        if code is None:
+            route.run(INT, (2, "b", 2), drift=drift)
+            return
+        with pytest.raises(SchemaDriftError, match="_batch from int to bigint"):
+            route.run(INT, (2, "b", 2), drift=drift)
+        assert _types(route)["_batch"] == "int"
 
     def test_a_write_that_fails_later_still_reports_it(
         self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -303,6 +372,75 @@ class TestWidening:
             execute_thread(spark, route.thread(WIDEN), collector=collector)
         node = failed_thread_node(collector, None, [])
         assert node is not None and [d.code for d in node.diagnostics] == ["E133"]
+
+
+@pytest.mark.spark
+class TestGeneratedKeys:
+    """A key hashed from a widened column has to find the rows it made before."""
+
+    @pytest.fixture()
+    def keyed(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[..., Route]:
+        def make(**keys: Any) -> Route:
+            sk = {"name": "sk", "columns": ["id"], **keys.pop("surrogate_key", {})}
+            write = {"mode": "merge", "match_keys": ["sk"]}
+            blocks = {"write": write, "keys": {"surrogate_key": sk, **keys}}
+            monkeypatch.setitem(ROUTES, "keyed", blocks)
+            return Route(spark, tmp_path, "keyed")
+
+        return make
+
+    @pytest.mark.parametrize(
+        ("old", "new", "first", "second", "encoding", "stops"),
+        [
+            ("int", "long", 1, 1, "canonical", False),
+            ("int", "double", 1, 1.0, "canonical", True),
+            ("float", "double", 0.5, 0.5, "canonical", True),
+            ("int", "decimal(5,2)", 1, Decimal("1.00"), "canonical", False),
+            ("int", "decimal(5,2)", 1, Decimal("1.00"), "legacy", True),
+            ("int", "decimal(12,0)", 1, Decimal("1"), "legacy", False),
+            ("decimal(5,1)", "decimal(5,2)", Decimal("1.5"), Decimal("1.50"), "canonical", False),
+            ("decimal(5,1)", "decimal(5,2)", Decimal("1.5"), Decimal("1.50"), "legacy", True),
+        ],
+    )
+    def test_a_key_still_matches_or_the_thread_stops(
+        self, keyed: Any, old: str, new: str, first: Any, second: Any, encoding: str, stops: bool
+    ) -> None:
+        route = keyed(hash_encoding=encoding)
+        route.run(f"id {old}, name string", (first, "a"), drift=WIDEN)
+        stored = _types(route)["id"]
+        if stops:
+            with pytest.raises(SchemaDriftError, match="generated key"):
+                route.run(f"id {new}, name string", (second, "b"), drift=WIDEN)
+            assert _types(route)["id"] == stored
+        else:
+            route.run(f"id {new}, name string", (second, "b"), drift=WIDEN)
+        assert [row["name"] for row in route.rows()] == ["a" if stops else "b"]
+
+    def test_a_copied_key_and_a_column_no_key_uses_still_widen(self, keyed: Any) -> None:
+        route = keyed(surrogate_key={"algorithm": "copy"})
+        columns = "id {0}, name string, v {0}"
+        route.run(columns.format("int"), (1, "a", 1), drift=WIDEN)
+        # ``sk`` is generated, so its own type follows the copied value.
+        route.run(columns.format("double"), (1.0, "b", 1.5), drift=WIDEN)
+        assert [(row["name"], row["v"]) for row in route.rows()] == [("b", 1.5)]
+
+    @pytest.mark.parametrize("name", ["type-1", "scd2"])
+    def test_a_dimensions_key_is_protected_too(
+        self, spark: SparkSession, tmp_path: Path, name: str
+    ) -> None:
+        route = Route(spark, tmp_path, name)
+        route.run("id int, name string", (1, "a"), drift=WIDEN)
+        with pytest.raises(SchemaDriftError, match="generated key"):
+            route.run("id double, name string", (1.0, "b"), drift=WIDEN)
+
+    def test_a_mapped_column_counts_by_its_expression(self, keyed: Any) -> None:
+        route = keyed(surrogate_key={"columns": ["code"]})
+        route.target = {"columns": {"id": {"expr": "code"}}}
+        route.run("code int, id int, name string", (1, 1, "a"), drift=WIDEN)
+        with pytest.raises(SchemaDriftError, match="generated key"):
+            route.run("code double, id int, name string", (1.0, 1, "b"), drift=WIDEN)
 
 
 @pytest.mark.spark
@@ -344,6 +482,20 @@ class TestGeneratedWarp:
         assert found["x"]["discovered"] is True and "widened" not in found["x"]
         assert found["id"]["description"] == "The key" and "widened" not in found["id"]
         assert found["name"]["discovered"] is True and found["w"]["widened"] is True
+
+    def test_a_first_warp_marks_the_column_too(self, spark: SparkSession, tmp_path: Path) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run(INT, (1, "a", 1), drift=WIDEN)
+        route.target = {"warp_mode": "auto"}
+        route.run(LONG, (2, "b", BIG), drift=WIDEN)
+        found = self._warp(tmp_path)
+        assert [name for name, col in found.items() if col.get("widened")] == ["v"]
+
+    def test_only_the_column_that_grew_is_marked(self) -> None:
+        columns = [{"name": "a"}, {"name": "a.b"}, {"name": "c"}]
+        assert _column_of("a.b", columns) == {"name": "a.b"}
+        assert _column_of("a.x", columns) == {"name": "a"}
+        assert _column_of("z", columns) is None
 
     def test_no_warp_is_written_unless_asked(self, spark: SparkSession, tmp_path: Path) -> None:
         route = self._route(spark, tmp_path, "append")

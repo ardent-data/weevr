@@ -261,6 +261,14 @@ class TargetHandle:
         """Read the table's state again next time, after a commit that changed it."""
         self._state = None
 
+    def has_feature(self, name: str) -> bool:
+        """Whether the existing table has a Delta table feature; False if that can't be read."""
+        try:
+            return name in self.state().features
+        except Exception:
+            logger.warning("The settings of '%s' can't be read", self.path, exc_info=True)
+            return False
+
     def can_widen(self) -> bool:
         """Whether the existing table lets its columns change to a wider type."""
         try:

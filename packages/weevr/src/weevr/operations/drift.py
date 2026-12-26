@@ -8,7 +8,16 @@ from dataclasses import dataclass
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
-from pyspark.sql.types import ArrayType, DataType, MapType, StructField, StructType
+from pyspark.sql.types import (
+    ArrayType,
+    DataType,
+    DecimalType,
+    DoubleType,
+    MapType,
+    StructField,
+    StructType,
+    TimestampNTZType,
+)
 
 from weevr.delta import quote_identifier
 from weevr.diagnostics import Diagnostic, diagnostic
@@ -146,13 +155,31 @@ class Widening:
 
     column: str
     path: tuple[str, ...]
-    old: str
-    new: str
+    old: DataType
+    new: DataType
 
     @property
     def name(self) -> str:
         """The path with dots, for messages."""
         return ".".join(self.path)
+
+    @property
+    def described(self) -> str:
+        """The change, for messages: ``v from int to bigint``."""
+        return f"{self.name} from {self.old.simpleString()} to {self.new.simpleString()}"
+
+    def changes_text(self, encoding: str) -> bool:
+        """Whether a value reads differently as text after the change, as a key hashes it.
+
+        A double is written ``1.0`` where an integer was ``1``, and a timestamp
+        has a time. A decimal's added places show too, except in a column of
+        its own under the ``canonical`` encoding, which drops trailing zeros.
+        """
+        if not isinstance(self.new, DecimalType):
+            return isinstance(self.new, DoubleType | TimestampNTZType)
+        scale = self.old.scale if isinstance(self.old, DecimalType) else 0
+        plain = encoding == "canonical" and len(self.path) == 1
+        return self.new.scale != scale and not plain
 
 
 def plan_widening(
@@ -185,8 +212,7 @@ def plan_widening(
         if source not in payload or source not in arriving:
             continue
         for path, kind in widenings(arriving[source], field.dataType, (field.name,)) or ():
-            old = _type_at(field.dataType, path[1:]).simpleString()
-            plan.append(Widening(field.name, path, old, kind.simpleString()))
+            plan.append(Widening(field.name, path, _type_at(field.dataType, path[1:]), kind))
     return plan
 
 
@@ -196,6 +222,30 @@ def widened_names(
     """The output's columns that :func:`plan_widening` makes fit, by the output's names."""
     planned = folded(change.column for change in plan_widening(df, table, engine_columns))
     return {name for name in df.columns if name.lower() in planned}
+
+
+def silently_widened(
+    df: DataFrame, table: StructType, engine_columns: Collection[str]
+) -> list[Widening]:
+    """Generated columns a write that adds columns would widen on its own.
+
+    Delta widens whatever it can during schema evolution once the table allows
+    it, and the type check leaves generated columns out.
+    """
+    generated = folded(engine_columns)
+    others = [f.name for f in table if f.name.lower() not in generated]
+    return plan_widening(df, table, others)
+
+
+def generated_type_error(changes: Sequence[Widening], report: DriftReport) -> SchemaDriftError:
+    """The ``E127`` error for generated columns whose type grew without ``widen``."""
+    message = (
+        f"a generated column has a type the target can't hold without loss: "
+        f"{'; '.join(c.described for c in changes)}. Cast its expression to the target's type, or "
+        f"set drift.data_type: widen"
+    )
+    problem = diagnostic("E127", message, expected=[c.name for c in changes])
+    return SchemaDriftError(message, drift_report=report, diagnostics=[problem])
 
 
 def _type_at(kind: DataType, path: tuple[str, ...]) -> DataType:
@@ -211,10 +261,17 @@ def _type_at(kind: DataType, path: tuple[str, ...]) -> DataType:
 
 
 def widening_failed(
-    changes: Sequence[Widening], report: DriftReport, reason: str
+    changes: Sequence[Widening],
+    report: DriftReport,
+    reason: str,
+    done: Sequence[Diagnostic] = (),
 ) -> SchemaDriftError:
-    """The ``E127`` error for a table whose columns can't be widened after all."""
-    listed = "; ".join(f"{c.name} from {c.old} to {c.new}" for c in changes)
+    """The ``E127`` error for a table whose columns can't be widened after all.
+
+    The error carries what the widening itself led to: the ``E127``, and
+    ``done`` for changes already made. Drift found before it is in the report.
+    """
+    listed = "; ".join(c.described for c in changes)
     columns = [c.name for c in changes]
     message = (
         f"the output has types the target can't hold without loss, and the target can't be "
@@ -223,8 +280,9 @@ def widening_failed(
     report.outcomes.append(
         DriftOutcome(kind="data_type", setting="widen", action="abort", columns=columns)
     )
-    report.diagnostics.insert(0, diagnostic("E127", message, expected=columns))
-    return SchemaDriftError(message, drift_report=report, diagnostics=report.diagnostics)
+    problem = diagnostic("E127", message, expected=columns)
+    report.diagnostics.insert(0, problem)
+    return SchemaDriftError(message, drift_report=report, diagnostics=[problem, *done])
 
 
 def record_widening(changes: Sequence[Widening], report: DriftReport) -> Diagnostic:
@@ -235,7 +293,7 @@ def record_widening(changes: Sequence[Widening], report: DriftReport) -> Diagnos
     report.outcomes.append(
         DriftOutcome(kind="data_type", setting="widen", action="widen", columns=columns)
     )
-    listed = ", ".join(f"{c.name} from {c.old} to {c.new}" for c in changes)
+    listed = ", ".join(c.described for c in changes)
     problem = diagnostic("E133", f"widened {listed} in the target", expected=columns)
     report.diagnostics.append(problem)
     logger.info("%s", problem.message)
@@ -425,13 +483,15 @@ def _types_aborted(
     parts = [
         f"{m.path} is {m.incoming}, the target has {m.stored}"
         if m.stored is not None
-        else f"{m.path} ({m.incoming}) is not in the target's struct"
+        else f"{m.path} ({m.incoming}) is not in the target's struct (drift.columns: add adds it)"
         for m in mismatches
     ]
     why = {
         "abort": "",
         "widen": ", and Delta can't widen the target's to hold them",
     }.get(drift.data_type, ", and their values can't be tested one by one")
+    if drift.data_type == "widen" and all(m.stored is None for m in mismatches):
+        why = ""
     message = (
         f"the output has types the target can't hold without loss: {'; '.join(parts)}{why} "
         f"(drift.data_type: {drift.data_type}). To cast on purpose, set "

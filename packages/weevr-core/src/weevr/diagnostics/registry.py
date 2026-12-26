@@ -752,8 +752,8 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform(
         "E127",
         "drift-aborted",
-        "The output doesn't match the target table and `target.drift` says to stop; nothing "
-        "was written.",
+        "The output doesn't match the target table and `target.drift` says to stop; no rows "
+        "were written.",
     ),
     _platform_warning(
         "E128",

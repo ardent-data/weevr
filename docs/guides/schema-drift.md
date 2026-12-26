@@ -144,8 +144,16 @@ Fields inside structs, arrays and maps widen in the same way.
 - **Readers.** Type widening is a Delta table feature. A reader that doesn't support it,
   such as an older Delta version, can't read the table.
 - **`previous_columns`** outputs widen with the column they track.
-- **Change detection.** An integer that becomes a `double` is rendered differently in a
-  hash (`5` and `5.0`), so every row of a dimension looks changed once.
+- **Generated keys.** Some changes alter the text a key is made from: `5` becomes `5.0` as a
+  `double`. If a column feeds a surrogate or additional key and its text would change, the
+  thread stops with `E127` instead, because stored rows would no longer match. Cast the
+  column to the table's type in the thread.
+- **Change detection.** The same changes make every row of a dimension look changed once:
+  a number that becomes a `double`, and a `date` that becomes a `timestamp_ntz`. With
+  `hash_encoding: legacy`, so does a `decimal` that gets more decimal places. To undo it,
+  restore the table to the version before the run.
+- **Failed runs.** The table is widened before the write. If the write then fails, the
+  columns stay widened (`E133`), and the next run continues from there.
 - **Generated warps.** With `warp_mode: auto`, the column's new type is written to the warp
   with `widened: true`.
 

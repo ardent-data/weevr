@@ -998,7 +998,7 @@
       "severity": "error",
       "stability": "stable",
       "removed_in": null,
-      "summary": "The output doesn't match the target table and `target.drift` says to stop; nothing was written.",
+      "summary": "The output doesn't match the target table and `target.drift` says to stop; no rows were written.",
       "docs_anchor": "e127"
     },
     {

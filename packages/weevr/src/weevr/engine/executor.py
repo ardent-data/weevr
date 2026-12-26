@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -15,7 +15,7 @@ from typing import Any
 from pyspark import StorageLevel
 from pyspark.sql import Observation, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import StructType
+from pyspark.sql.types import StructType, TimestampNTZType
 
 from weevr.config.audit_templates import AuditContext
 from weevr.config.connection_registry import ConnectionRegistry
@@ -67,12 +67,14 @@ from weevr.operations.drift import (
     Widening,
     conform_types,
     folded,
+    generated_type_error,
     handle_drift,
     missing_table_error,
     new_columns,
     plan_widening,
     record_widening,
     retyped_columns,
+    silently_widened,
     widening_failed,
 )
 from weevr.operations.exports import resolve_exports, write_export
@@ -2729,6 +2731,13 @@ def _apply_warp_and_drift(
         )
     if table is not None and thread.target.drift.data_type == "widen":
         table = _widen_columns(spark, thread, df, table, drift_report, ctx, all_engine)
+    elif (
+        table is not None
+        and thread.target.drift.columns == "add"
+        and (grown := silently_widened(df, table, all_engine))
+        and ctx.target_handle.can_widen()
+    ):
+        raise generated_type_error(grown, drift_report)
     skip = [*all_engine, *drift_report.type_mismatches]
     return conform_types(df, table, skip), warp_findings, drift_report
 
@@ -2745,15 +2754,18 @@ def _widen_columns(
     """Change the table's columns that are too narrow for the output, before the write.
 
     A ``previous_columns`` output widens with the column it tracks. The changes
-    are commits of their own, made when nothing else in the output stops the
-    thread.
+    are commits of their own. The batch's keys are checked first, so a batch the
+    merge would refuse changes nothing; a write that fails later leaves the
+    table widened.
 
     Returns:
         The table's schema after the changes.
 
     Raises:
         SchemaDriftError: ``E127`` when the table doesn't allow it: type
-            widening is off, or Delta rejects a change.
+            widening is off, the change would alter a generated key, or Delta
+            rejects it.
+        ExecutionError: When a key column of a merge is null or repeated.
     """
     dimension = thread.target.dimension
     followers = dimension.previous_columns if dimension is not None else None
@@ -2763,17 +2775,73 @@ def _widen_columns(
     if not ctx.target_handle.can_widen():
         reason = "type widening is off on the table; turn it on, or set storage.reconcile: true"
         raise widening_failed(plan, report, reason)
+    rekeyed = _widenings_that_change_keys(thread, plan)
+    if rekeyed:
+        reason = (
+            "a generated key is made from it, and its text would change, so stored rows would no "
+            "longer match; cast it to the target's type in the thread"
+        )
+        raise widening_failed(rekeyed, report, reason)
+    timed = [c for c in plan if isinstance(c.new, TimestampNTZType)]
+    if timed and not ctx.target_handle.has_feature("timestampNtz"):
+        raise widening_failed(timed, report, "the table doesn't have the timestampNtz feature")
+    _require_batch_keys(thread, df)
     done: list[Widening] = []
     try:
         for change in plan:
-            widen_column(spark, ctx.target_path, change.path, change.new)
+            widen_column(spark, ctx.target_path, change.path, change.new.simpleString())
             done.append(change)
     except Exception as exc:
-        if done:
-            record_widening(done, report)
-        raise widening_failed(plan[len(done) :], report, failure_reason(exc)) from exc
+        made = [record_widening(done, report)] if done else []
+        failed = widening_failed(plan[len(done) :], report, failure_reason(exc), made)
+        raise failed from exc
     _keep_for_failure(thread, ctx, [record_widening(done, report)])
     return existing_target_schema(spark, ctx.target_path, ctx.target_handle) or table
+
+
+def _widenings_that_change_keys(thread: Thread, plan: Sequence[Widening]) -> list[Widening]:
+    """The changes to columns that a generated key is made from and that alter its value.
+
+    A key reads the output before ``target.columns`` maps it, so a mapped
+    column counts when its expression names one of the key's inputs.
+    """
+    dimension, keys = thread.target.dimension, thread.keys
+    if dimension is not None:
+        encoding = dimension.hash_encoding
+        generated = [dimension.surrogate_key, *(dimension.additional_keys or {}).values()]
+    elif keys is not None:
+        encoding = keys.hash_encoding
+        generated = [
+            *([keys.surrogate_key] if keys.surrogate_key is not None else []),
+            *(keys.additional_keys or {}).values(),
+        ]
+    else:
+        return []
+    inputs = {
+        name.lower()
+        for key in generated
+        # ``copy`` passes the value on, unless it is asked for as text.
+        if key.algorithm not in ("none", "copy")
+        or (key.algorithm == "copy" and key.output == "string")
+        for name in key.input_columns
+    }
+    mapped: set[str] = set()
+    for name, mapping in (thread.target.columns or {}).items():
+        used = str(mapping.expr) if mapping.expr is not None else ""
+        if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", used, re.IGNORECASE) for c in inputs):
+            mapped.add(name.lower())
+    return [c for c in plan if c.column.lower() in inputs | mapped and c.changes_text(encoding)]
+
+
+def _require_batch_keys(thread: Thread, df: Any) -> None:
+    """Run the write route's own key checks on the batch, before the table is changed for it."""
+    dimension, write, load = thread.target.dimension, thread.write, thread.load
+    if dimension is not None:
+        require_merge_keys(df, list(dimension.business_key), "business key")
+    elif load is not None and load.mode == "cdc" and load.cdc is not None:
+        require_cdc_keys(df, _validate_cdc_write_config(thread), load.cdc, load)
+    elif write is not None and write.mode == "merge" and write.match_keys:
+        require_merge_keys(df, write.match_keys, "match key")
 
 
 def _build_thread_variable_context(thread: Thread) -> VariableContext:

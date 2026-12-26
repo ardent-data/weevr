@@ -301,17 +301,17 @@ def auto_generate_warp(
     try:
         columns = _columns_from_schema(df.schema)
 
+        widened = drift_report.widened_columns if drift_report is not None else []
+        for path in widened:
+            if (grown := _column_of(path, columns)) is not None:
+                grown["widened"] = True
         if warp is not None:
             _keep_curation(columns, warp)
             existing_names = {col.name.lower() for col in warp.columns}
-            widened = drift_report.widened_columns if drift_report is not None else []
             for col_data in columns:
                 name = col_data["name"].lower()
                 if mark_new and drift_report is not None and name not in existing_names:
                     col_data["discovered"] = True
-                changed = any(f"{path}.".lower().startswith(f"{name}.") for path in widened)
-                if changed and name in existing_names:
-                    col_data["widened"] = True
 
         output_path = Path(output_dir) / f"{target_name}.warp"
         _write_warp_yaml(output_path, columns)
@@ -320,6 +320,12 @@ def auto_generate_warp(
     except Exception:
         logger.warning("Failed to auto-generate warp for %s", target_name, exc_info=True)
         return False
+
+
+def _column_of(path: str, columns: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The column a dotted path is in: the longest name it starts with, as names can have dots."""
+    within = [c for c in columns if f"{path}.".lower().startswith(f"{c['name']}.".lower())]
+    return max(within, key=lambda c: len(c["name"]), default=None)
 
 
 def _keep_curation(columns: list[dict[str, Any]], warp: WarpConfig) -> None:
