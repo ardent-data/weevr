@@ -35,6 +35,11 @@ def build_session(tmp_path_factory: pytest.TempPathFactory) -> SparkSession:
     Under pytest-xdist each worker gets its own session, so each also gets
     its own warehouse directory to keep default-catalog tables apart.
 
+    The session lasts for the whole run and every test makes tables of its own.
+    Delta caches each table's state for an hour, which filled the heap, so the
+    cache holds only a few. Spark keeps few past queries for the same reason; its
+    job history stays, as the ``job_counter`` fixture reads it.
+
     ANSI mode is off, as on both Fabric runtimes. Spark 3.5 already
     defaults to off; Spark 4 defaults to on. Tests that need ANSI on set
     it themselves.
@@ -57,6 +62,8 @@ def build_session(tmp_path_factory: pytest.TempPathFactory) -> SparkSession:
         .config("spark.sql.session.timeZone", "UTC")
         .config("spark.sql.ansi.enabled", "false")
         .config("spark.driver.memory", "3g")
+        .config("spark.databricks.delta.delta.log.cacheSize", "5")
+        .config("spark.sql.ui.retainedExecutions", "1")
         .config("spark.ui.enabled", "false")
         .config("spark.ui.showConsoleProgress", "false")
         .config("spark.driver.bindAddress", "127.0.0.1")
