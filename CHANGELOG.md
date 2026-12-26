@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.0.0-alpha.5](https://github.com/ardent-data/weevr/compare/weevr-v2.0.0-alpha.4...weevr-v2.0.0-alpha.5) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** reject unknown target keys and fix dimension merges ([#384](https://github.com/ardent-data/weevr/issues/384))
+* **model:** replace schema_drift with drift settings per kind ([#383](https://github.com/ardent-data/weevr/issues/383))
+* **engine:** reject null merge keys and unused merge settings ([#382](https://github.com/ardent-data/weevr/issues/382))
+* **model:** use one vocabulary for config options and keys ([#381](https://github.com/ardent-data/weevr/issues/381))
+* **model:** type quality gates per check and add severity ([#379](https://github.com/ardent-data/weevr/issues/379))
+* **model:** add key strategies and a collision-free hash encoding ([#377](https://github.com/ardent-data/weevr/issues/377))
+
+### Features
+
+* **config:** reject unknown target keys and fix dimension merges ([#384](https://github.com/ardent-data/weevr/issues/384)) ([504d0e1](https://github.com/ardent-data/weevr/commit/504d0e1885ed20a8fdc90c09a24680f90a61194e))
+* **engine:** reject null merge keys and unused merge settings ([#382](https://github.com/ardent-data/weevr/issues/382)) ([fd5aa4d](https://github.com/ardent-data/weevr/commit/fd5aa4def1ab5b04c3c8269b22636c3631cb19a4))
+* **engine:** widen column types when drift allows it ([#386](https://github.com/ardent-data/weevr/issues/386)) ([fd85b55](https://github.com/ardent-data/weevr/commit/fd85b55b906509f921976c149c54db92eeaf8973))
+* **model:** add key strategies and a collision-free hash encoding ([#377](https://github.com/ardent-data/weevr/issues/377)) ([04e6a8f](https://github.com/ardent-data/weevr/commit/04e6a8fb0925d88e636c45f9d23d6e7cba133bc8))
+* **model:** declare table storage settings on targets ([#385](https://github.com/ardent-data/weevr/issues/385)) ([0e50aa2](https://github.com/ardent-data/weevr/commit/0e50aa2bd42a3f54e0ab9dcbc1f87ffea630afb9))
+* **model:** replace schema_drift with drift settings per kind ([#383](https://github.com/ardent-data/weevr/issues/383)) ([58731eb](https://github.com/ardent-data/weevr/commit/58731eb5be89aa53088f3adef22bcf645d19d1b8))
+* **model:** type quality gates per check and add severity ([#379](https://github.com/ardent-data/weevr/issues/379)) ([d6306f6](https://github.com/ardent-data/weevr/commit/d6306f6f2ddba4033427e1a322762a7caa0428cc))
+* **model:** use one vocabulary for config options and keys ([#381](https://github.com/ardent-data/weevr/issues/381)) ([8b1e420](https://github.com/ardent-data/weevr/commit/8b1e42082ad33a413704e26f1cd2a8573808c6df))
+* **telemetry:** keep every check result in the run store ([#380](https://github.com/ardent-data/weevr/issues/380)) ([7b8fd98](https://github.com/ardent-data/weevr/commit/7b8fd987bbf904d971698b69d3a5eb1fc5aac099))
+
 ## [2.0.0-alpha.4](https://github.com/ardent-data/weevr/compare/weevr-v2.0.0-alpha.3...weevr-v2.0.0-alpha.4) (2026-12-21)
 
 
