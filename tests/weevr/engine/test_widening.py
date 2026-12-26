@@ -567,6 +567,17 @@ class TestGeneratedKeys:
             {"columns": {"nk": {"discard": True}, "flag": {"expr": "nk is not null"}}},
             "id",
         ),
+        # Neither does a cast to another type under another name.
+        "retyped": (
+            {"surrogate_key": {"columns": ["nk"]}},
+            {
+                "columns": {
+                    "nk": {"discard": True},
+                    "nks": {"expr": "nk", "type": "string"},
+                }
+            },
+            "id",
+        ),
         # A bare name, in backticks, does: the column holds the value itself.
         "renamed": (
             {"surrogate_key": {"columns": ["nk"]}},
@@ -621,7 +632,9 @@ class TestGeneratedKeys:
         types = {"id": "int", "name": "string", "v": "int", "sk": "string"}
         route.warp = [{"name": name, "type": kind} for name, kind in types.items()]
         route.run(INT.replace("long", "int"), (1, "a", 1), drift=WIDEN)
-        with pytest.raises(SchemaDriftError, match="made from id, which the target doesn't keep"):
+        with pytest.raises(
+            SchemaDriftError, match="made from id, which no column of the target holds"
+        ):
             route.run("id double, name string, v double", (1.0, "b", 1.5), drift=WIDEN)
         assert _types(route)["v"] == "int"
 
@@ -633,9 +646,31 @@ class TestGeneratedKeys:
         route.run("id int, name string, v double, code string", (1, "b", 1.5, "c"), drift=drift)
         assert _values(route) == {"b": 1.5} and "code" in _types(route)
 
-    def test_a_copied_key_that_alone_holds_the_value_must_fit(self, keyed: Any) -> None:
-        route = keyed(surrogate_key={"algorithm": "copy"})
+    def test_a_copy_of_an_input_shows_its_type(self, keyed: Any) -> None:
+        extra = {"hk": {"name": "hk", "columns": ["id"]}}
+        route = keyed(surrogate_key={"algorithm": "copy"}, additional_keys=extra)
         route.target = {"columns": {"id": {"discard": True}}}
+        route.run("id int, name string, v int", (1, "a", 1), drift=WIDEN)
+        route.run("id int, name string, v double", (1, "b", 1.5), drift=WIDEN)
+        assert _values(route) == {"b": 1.5}
+        with pytest.raises(SchemaDriftError, match="sk from int to double"):
+            route.run("id double, name string, v double", (1.0, "c", 1.5), drift=WIDEN)
+
+    def test_an_input_the_mapping_changes_stops_any_column(self, keyed: Any) -> None:
+        route = keyed(surrogate_key={"columns": ["name"]})
+        route.target = {"columns": {"name": {"expr": "trim(name)"}}}
+        route.run("id int, name string, v int", (1, "a", 1), drift=WIDEN)
+        with pytest.raises(SchemaDriftError, match="name, which no column of the target holds"):
+            route.run("id int, name string, v double", (1, "a", 1.5), drift=WIDEN)
+
+    @pytest.mark.parametrize(
+        "extra", [{}, {"ids": {"expr": "id", "type": "string"}}], ids=["alone", "retyped"]
+    )
+    def test_a_copied_key_that_alone_holds_the_value_must_fit(
+        self, keyed: Any, extra: dict[str, Any]
+    ) -> None:
+        route = keyed(surrogate_key={"algorithm": "copy"})
+        route.target = {"columns": {"id": {"discard": True}, **extra}}
         route.run("id long, name string", (1, "a"), drift=WIDEN)
         with pytest.raises(SchemaDriftError, match="sk from bigint to double"):
             route.run("id double, name string", (1.5, "b"), drift=WIDEN)

@@ -150,7 +150,10 @@ Fields inside structs, arrays and maps widen in the same way.
   `double`. For a column that feeds such a key, only an integer that grows to a larger
   integer is widened. Any other change stops the thread with `E127`. Cast the column to the
   table's type in the thread. If no table column holds the value such a key is made from,
-  weevr can't see that value's type change, so the rule applies to every column. A key that
+  weevr can't see that value's type change, so the rule applies to every column. That is the
+  case when the column is discarded, and when `target.columns` changes it, as `trim(name)`
+  does. For a new table, make such a change in a step instead; on an existing one that would
+  change the keys. A key that
   copies its column's value (`algorithm: copy`) widens with the column, and an existing key
   (`algorithm: none`) widens like any other column.
 - **Match keys.** A `float` column that rows are matched on isn't widened, because its stored

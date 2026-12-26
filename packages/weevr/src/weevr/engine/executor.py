@@ -2803,11 +2803,12 @@ def _widen_columns(
         made = "a generated key is made from it"
         if hidden:
             made = (
-                f"a generated key is made from {', '.join(hidden)}, which the target doesn't keep"
+                f"a generated key is made from {', '.join(hidden)}, which no column of the target "
+                f"holds as it is"
             )
         reason = (
             f"{made}, and stored rows might no longer match; only a whole number can grow there, "
-            f"so cast it to the target's type in the thread"
+            f"so cast the column to the target's type in the thread"
         )
         raise widening_failed(rekeyed, report, reason)
     matched = _matched_columns(thread)
@@ -2864,16 +2865,21 @@ def _carried_columns(
     """The output's columns whose own value reaches the table, with the columns that get it.
 
     Named as the output has them before ``target.columns`` maps it, folded. A
-    column is left out when it is discarded, or only used in an expression; so
-    is a table column the output doesn't send, which is null or a warp default.
+    column is left out when it is discarded, only used in an expression, or cast
+    under another name; so is a table column the output doesn't send, which is
+    null or a warp default.
     """
     unsent = folded([*report.missing_columns, *ctx.warp_filled])
     added = report.extra_columns if thread.target.drift.columns == "add" else []
-    mapped = {name.lower(): m.expr for name, m in (thread.target.columns or {}).items()}
+    mapped = {name.lower(): m for name, m in (thread.target.columns or {}).items()}
     carried: dict[str, set[str]] = {}
     for name in folded([*table.names, *added]) - unsent:
-        expr = mapped.get(name)
-        source = name if expr is None else str(expr).strip().strip("`").lower()
+        mapping = mapped.get(name)
+        source = name
+        if mapping is not None and mapping.expr is not None:
+            source = str(mapping.expr).strip().strip("`").lower()
+            if mapping.type is not None and source != name:
+                continue
         carried.setdefault(source, set()).add(name)
     return carried
 
@@ -2902,11 +2908,11 @@ def _widenings_that_change_keys(
     inputs: set[str] = set()
     hidden: list[str] = []
     for column in dict.fromkeys(column for key in made for column in key.input_columns):
-        # The input, and what it was copied from: one value under several names.
-        names = [column.lower()]
-        while (source := copied.get(names[-1])) is not None and source not in names:
-            names.append(source)
-        if names[-1] in outputs:
+        # The input, what it was copied from, and its copies: one value under several names.
+        names = {column.lower()}
+        while more := {n for pair in copied.items() if names & set(pair) for n in pair} - names:
+            names |= more
+        if names & outputs:
             continue  # Another made key, whose own inputs are looked at.
         shown = set().union(*(carried.get(name, set()) for name in names))
         inputs |= shown
