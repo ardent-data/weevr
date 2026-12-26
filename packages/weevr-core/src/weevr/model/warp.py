@@ -45,6 +45,13 @@ class WarpColumn(FrozenBase):
             "Remove this flag to signal intentional curation."
         ),
     )
+    widened: bool = Field(
+        default=False,
+        description=(
+            "Marker for columns whose type 'drift.data_type: widen' changed. "
+            "Remove this flag to signal intentional curation."
+        ),
+    )
 
 
 class WarpKeys(FrozenBase):
@@ -186,6 +193,8 @@ class DriftReport:
         missing_columns: Table columns the output lacks.
         type_mismatches: Columns (nested fields by path) whose type the
             table's can't hold.
+        widened_columns: Columns (nested fields by path) whose table type was
+            changed to one that holds the output's.
         baseline_source: What new columns were compared with: ``table``, or
             ``warp`` when there was no table yet.
         outcomes: One entry per kind of drift found and what it led to.
@@ -195,6 +204,7 @@ class DriftReport:
     extra_columns: list[str] = field(default_factory=list)
     missing_columns: list[str] = field(default_factory=list)
     type_mismatches: list[str] = field(default_factory=list)
+    widened_columns: list[str] = field(default_factory=list)
     baseline_source: str = ""
     outcomes: list[DriftOutcome] = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
@@ -207,4 +217,9 @@ class DriftReport:
     @property
     def has_drift(self) -> bool:
         """Return whether any drift was detected."""
-        return bool(self.extra_columns or self.missing_columns or self.type_mismatches)
+        return bool(
+            self.extra_columns
+            or self.missing_columns
+            or self.type_mismatches
+            or self.widened_columns
+        )

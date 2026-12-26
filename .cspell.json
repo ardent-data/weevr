@@ -111,6 +111,8 @@
     "warp",
     "warps",
     "vorder",
+    "smallint",
+    "tinyint",
     "watermark",
     "watermarks",
     "weave",

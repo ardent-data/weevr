@@ -31,7 +31,12 @@ from weevr.diagnostics.removed_keys import removed_key_diagnostics
 from weevr.errors import ConfigSchemaError
 from weevr.model.params import ParamsConfig
 from weevr.model.project import Project
-from weevr.model.storage import PROTOCOL_VERSIONS, STORAGE_PROPERTIES, property_key
+from weevr.model.storage import (
+    PROTOCOL_VERSIONS,
+    STORAGE_PROPERTIES,
+    WIDENING_PROPERTY,
+    property_key,
+)
 from weevr.model.telemetry import TelemetryConfig
 from weevr.model.warp import WarpConfig
 
@@ -607,13 +612,19 @@ def rejected_row_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
     ]
 
 
+def _is_true(value: Any) -> bool:
+    """Whether a table property's value, as written or as text, is true."""
+    return str(value).lower() == "true"
+
+
 def storage_diagnostics(
     thread_config: dict[str, Any],
     declared: Mapping[str, RegistryDeclaration] | None = None,
 ) -> list[Diagnostic]:
     """Check a thread's effective ``target.storage`` for settings that clash.
 
-    Clustering excludes partitioning (``C402``), and a property with its own
+    Clustering excludes partitioning, and ``drift.data_type: widen`` needs
+    type widening on (``C402``). Also, a property with its own
     setting has to use it (``C404``). Neither can protocol versions be set:
     they aren't properties Delta keeps.
 
@@ -636,6 +647,27 @@ def storage_diagnostics(
         return "" if source is None else f" ({source.label})"
 
     found: list[Diagnostic] = []
+    properties = storage.get("properties")
+    drift = target.get("drift")
+    if (
+        isinstance(properties, dict)
+        and isinstance(drift, dict)
+        and drift.get("data_type") == "widen"
+    ):
+        for name, value in properties.items():
+            if property_key(str(name)) != WIDENING_PROPERTY.lower() or _is_true(value):
+                continue
+            source = declared.get("drift.data_type")
+            label = "" if source is None else f" ({source.label})"
+            found.append(
+                diagnostic(
+                    "C402",
+                    f"target.drift.data_type: widen{label} needs type widening, which "
+                    f"target.storage.properties turns off"
+                    f"{where(f'properties.{name}')}; remove '{name}'",
+                    resolved_path=json_pointer(("target", "storage", "properties", name)),
+                )
+            )
     if storage.get("cluster_by") and target.get("partition_by"):
         message = (
             f"target.storage.cluster_by{where('cluster_by')} and target.partition_by "
@@ -646,7 +678,6 @@ def storage_diagnostics(
             for path in ("/target/storage/cluster_by", "/target/partition_by")
         ]
     settings = {name.lower(): setting for setting, name in STORAGE_PROPERTIES.items()}
-    properties = storage.get("properties")
     versions = {name.lower() for name in PROTOCOL_VERSIONS}
     seen: dict[str, str] = {}
     for name in properties if isinstance(properties, dict) else ():

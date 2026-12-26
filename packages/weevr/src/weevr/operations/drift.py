@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
-from pyspark.sql.types import StructField, StructType
+from pyspark.sql.types import (
+    ArrayType,
+    ByteType,
+    DataType,
+    IntegerType,
+    LongType,
+    MapType,
+    ShortType,
+    StructField,
+    StructType,
+)
 
 from weevr.delta import quote_identifier
 from weevr.diagnostics import Diagnostic, diagnostic
@@ -21,6 +31,7 @@ from weevr.operations.type_fit import (
     missing_fields,
     same_type,
     type_mismatches,
+    widenings,
 )
 from weevr.operations.value_fit import Retype, castable
 
@@ -93,7 +104,9 @@ def handle_drift(
     A column whose type the table's can't hold stops the thread under
     ``data_type: abort``, or when its values can't be tested one by one (a
     nested column); otherwise it is listed in the report for the caller to
-    settle. :func:`conform_types` casts the ones that fit.
+    settle. Under ``widen`` it stops when the table's type can't be changed to
+    hold it, else the caller widens it (:func:`plan_widening`).
+    :func:`conform_types` casts the ones that fit.
 
     Args:
         df: The output, mapped to the target's columns.
@@ -113,12 +126,207 @@ def handle_drift(
         mismatches = _type_mismatches(df, baseline.table, drift, engine_columns)
         report.type_mismatches = [m.path for m in mismatches]
         unsettled = mismatches
-        if drift.data_type != "abort":
+        if drift.data_type == "widen":
+            fixed = widened_names(df, baseline.table, engine_columns)
+            held = [f for f in df.schema if f.name in fixed]
+            settled = {
+                m.path
+                for m in _mismatches_of(held, baseline.table, drift, engine_columns)
+                if m.stored is not None
+            }
+            unsettled = [m for m in mismatches if m.path not in settled]
+        elif drift.data_type != "abort":
             testable = {c.name for c in castable(df, retyped_columns(df, baseline.table, report))}
             unsettled = [m for m in mismatches if m.path not in testable]
         if unsettled:
             raise _types_aborted(unsettled, report, drift)
     return df, report
+
+
+@dataclass(frozen=True)
+class Widening:
+    """One column's change to a wider type.
+
+    Attributes:
+        column: The table column, or the previous-value column, it is in.
+        path: The part that changes, as SQL names it.
+        old: Its type now.
+        new: The type that holds the output's values as well.
+    """
+
+    column: str
+    path: tuple[str, ...]
+    old: DataType
+    new: DataType
+
+    @property
+    def name(self) -> str:
+        """The path with dots, for messages."""
+        return ".".join(self.path)
+
+    @property
+    def described(self) -> str:
+        """The change, for messages: ``v from int to bigint``."""
+        return f"{self.name} from {self.old.simpleString()} to {self.new.simpleString()}"
+
+    @property
+    def grows_a_whole_number(self) -> bool:
+        """Whether an integer becomes a larger integer: the one change no text shows."""
+        integers = (ByteType, ShortType, IntegerType, LongType)
+        return isinstance(self.old, integers) and isinstance(self.new, integers)
+
+
+def plan_widening(
+    df: DataFrame,
+    table: StructType,
+    engine_columns: Collection[str] = (),
+    followers: Mapping[str, str] | None = None,
+) -> list[Widening]:
+    """The type changes that let the table hold the output.
+
+    Args:
+        df: The output.
+        table: The existing table's schema.
+        engine_columns: Columns weevr generates, which are never widened for
+            the output's sake.
+        followers: Columns that hold another column's values, by name, with
+            the column they follow (``previous_columns``). They widen with it.
+
+    Returns:
+        The changes, in the table's column order. A column that can't be
+        widened isn't in them (:func:`stuck_columns`).
+    """
+    plan: list[Widening] = []
+    for field, incoming in _compared(df, table, engine_columns, followers):
+        for path, kind in widenings(incoming, field.dataType, (field.name,)) or ():
+            plan.append(Widening(field.name, path, _type_at(field.dataType, path[1:]), kind))
+    return plan
+
+
+def stuck_columns(
+    df: DataFrame,
+    table: StructType,
+    engine_columns: Collection[str] = (),
+    followers: Mapping[str, str] | None = None,
+) -> list[Widening]:
+    """The columns that need a type Delta can't change them to, with the type they need.
+
+    The arguments are those of :func:`plan_widening`.
+    """
+    return [
+        Widening(field.name, (field.name,), field.dataType, incoming)
+        for field, incoming in _compared(df, table, engine_columns, followers)
+        if widenings(incoming, field.dataType, (field.name,)) is None
+    ]
+
+
+def _compared(
+    df: DataFrame,
+    table: StructType,
+    engine_columns: Collection[str],
+    followers: Mapping[str, str] | None,
+) -> list[tuple[StructField, DataType]]:
+    """Each table column that widening looks at, with the type it has to hold."""
+    arriving = {f.name.lower(): f.dataType for f in df.schema}
+    payload = folded(f.name for f in _payload(table, engine_columns))
+    follows = {name.lower(): source.lower() for name, source in (followers or {}).items()}
+    found: list[tuple[StructField, DataType]] = []
+    for field in table:
+        source = follows.get(field.name.lower(), field.name.lower())
+        if source in payload and source in arriving:
+            found.append((field, arriving[source]))
+    return found
+
+
+def widened_names(
+    df: DataFrame, table: StructType, engine_columns: Collection[str] = ()
+) -> set[str]:
+    """The output's columns that :func:`plan_widening` makes fit, by the output's names."""
+    planned = folded(change.column for change in plan_widening(df, table, engine_columns))
+    return {name for name in df.columns if name.lower() in planned}
+
+
+def silently_widened(
+    df: DataFrame, table: StructType, engine_columns: Collection[str]
+) -> list[Widening]:
+    """Generated columns a write that adds columns would widen on its own.
+
+    Delta widens whatever it can during schema evolution once the table allows
+    it, and the type check leaves generated columns out.
+    """
+    generated = folded(engine_columns)
+    others = [f.name for f in table if f.name.lower() not in generated]
+    return plan_widening(df, table, others)
+
+
+def generated_type_error(
+    changes: Sequence[Widening], report: DriftReport, setting: str
+) -> SchemaDriftError:
+    """The ``E127`` error for generated columns whose type grew without ``widen``."""
+    message = (
+        f"a generated column has a type the target can't hold without loss: "
+        f"{'; '.join(c.described for c in changes)}. Cast its expression to the target's type, or "
+        f"set drift.data_type: widen"
+    )
+    columns = [c.name for c in changes]
+    problem = diagnostic("E127", message, expected=columns)
+    report.outcomes.append(
+        DriftOutcome(kind="data_type", setting=setting, action="abort", columns=columns)
+    )
+    report.diagnostics.insert(0, problem)
+    return SchemaDriftError(message, drift_report=report, diagnostics=[problem])
+
+
+def _type_at(kind: DataType, path: tuple[str, ...]) -> DataType:
+    """The type at a path inside a column's type."""
+    for part in path:
+        if isinstance(kind, StructType):
+            kind = kind[part].dataType
+        elif isinstance(kind, ArrayType):
+            kind = kind.elementType
+        elif isinstance(kind, MapType):
+            kind = kind.keyType if part == "key" else kind.valueType
+    return kind
+
+
+def widening_failed(
+    changes: Sequence[Widening],
+    report: DriftReport,
+    reason: str,
+    done: Sequence[Diagnostic] = (),
+) -> SchemaDriftError:
+    """The ``E127`` error for a table whose columns can't be widened after all.
+
+    The error carries what the widening itself led to: the ``E127``, and
+    ``done`` for changes already made. Drift found before it is in the report.
+    """
+    listed = "; ".join(c.described for c in changes)
+    columns = [c.name for c in changes]
+    message = (
+        f"the output has types the target can't hold without loss, and the target can't be "
+        f"widened ({listed}): {reason} (drift.data_type: widen)"
+    )
+    report.outcomes.append(
+        DriftOutcome(kind="data_type", setting="widen", action="abort", columns=columns)
+    )
+    problem = diagnostic("E127", message, expected=columns)
+    report.diagnostics.insert(0, problem)
+    return SchemaDriftError(message, drift_report=report, diagnostics=[problem, *done])
+
+
+def record_widening(changes: Sequence[Widening], report: DriftReport) -> Diagnostic:
+    """Note in the report that the table's columns were widened, and return the ``E133``."""
+    columns = [c.name for c in changes]
+    report.type_mismatches = []
+    report.widened_columns = columns
+    report.outcomes.append(
+        DriftOutcome(kind="data_type", setting="widen", action="widen", columns=columns)
+    )
+    listed = ", ".join(c.described for c in changes)
+    problem = diagnostic("E133", f"widened {listed} in the target", expected=columns)
+    report.diagnostics.append(problem)
+    logger.info("%s", problem.message)
+    return problem
 
 
 def retyped_columns(df: DataFrame, table: StructType, report: DriftReport) -> list[Retype]:
@@ -192,11 +400,20 @@ def _type_mismatches(
     df: DataFrame, table: StructType, drift: DriftConfig, engine_columns: Collection[str]
 ) -> list[TypeMismatch]:
     """Where the output's types don't fit the table's, generated columns aside."""
+    return _mismatches_of(df.schema.fields, table, drift, engine_columns)
+
+
+def _mismatches_of(
+    fields: Sequence[StructField],
+    table: StructType,
+    drift: DriftConfig,
+    engine_columns: Collection[str],
+) -> list[TypeMismatch]:
     stored = {f.name.lower(): f.dataType for f in _payload(table, engine_columns)}
     new_fields = drift.columns == "add"
     return [
         mismatch
-        for f in df.schema
+        for f in fields
         if f.name.lower() in stored
         for mismatch in type_mismatches(
             f.dataType, stored[f.name.lower()], f.name, new_fields=new_fields
@@ -295,10 +512,15 @@ def _types_aborted(
     parts = [
         f"{m.path} is {m.incoming}, the target has {m.stored}"
         if m.stored is not None
-        else f"{m.path} ({m.incoming}) is not in the target's struct"
+        else f"{m.path} ({m.incoming}) is not in the target's struct (drift.columns: add adds it)"
         for m in mismatches
     ]
-    why = "" if drift.data_type == "abort" else ", and their values can't be tested one by one"
+    why = {
+        "abort": "",
+        "widen": ", and Delta can't widen the target's to hold them",
+    }.get(drift.data_type, ", and their values can't be tested one by one")
+    if drift.data_type == "widen" and all(m.stored is None for m in mismatches):
+        why = ""
     message = (
         f"the output has types the target can't hold without loss: {'; '.join(parts)}{why} "
         f"(drift.data_type: {drift.data_type}). To cast on purpose, set "

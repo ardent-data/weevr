@@ -284,7 +284,8 @@ def auto_generate_warp(
 
     Generates a warp with auto_generated: true. When new columns are added
     to the target and a warp already exists, they are marked with
-    discovered: true.
+    discovered: true, and a column the run widened with widened: true. The
+    markers, defaults and descriptions the warp has are kept.
 
     Args:
         df: DataFrame whose schema to capture.
@@ -300,10 +301,16 @@ def auto_generate_warp(
     try:
         columns = _columns_from_schema(df.schema)
 
-        if mark_new and warp is not None and drift_report is not None:
+        widened = drift_report.widened_columns if drift_report is not None else []
+        for path in widened:
+            if (grown := _column_of(path, columns)) is not None:
+                grown["widened"] = True
+        if warp is not None:
+            _keep_curation(columns, warp)
             existing_names = {col.name.lower() for col in warp.columns}
             for col_data in columns:
-                if col_data["name"].lower() not in existing_names:
+                name = col_data["name"].lower()
+                if mark_new and drift_report is not None and name not in existing_names:
                     col_data["discovered"] = True
 
         output_path = Path(output_dir) / f"{target_name}.warp"
@@ -313,6 +320,27 @@ def auto_generate_warp(
     except Exception:
         logger.warning("Failed to auto-generate warp for %s", target_name, exc_info=True)
         return False
+
+
+def _column_of(path: str, columns: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The column a dotted path is in: the longest name it starts with, as names can have dots."""
+    within = [c for c in columns if f"{path}.".lower().startswith(f"{c['name']}.".lower())]
+    return max(within, key=lambda c: len(c["name"]), default=None)
+
+
+def _keep_curation(columns: list[dict[str, Any]], warp: WarpConfig) -> None:
+    """Carry over what a warp says about its columns besides their name, type and nullability."""
+    known = {col.name.lower(): col for col in warp.columns}
+    for col_data in columns:
+        existing = known.get(col_data["name"].lower())
+        if existing is None:
+            continue
+        for key in ("default", "description"):
+            if getattr(existing, key) is not None:
+                col_data[key] = getattr(existing, key)
+        for marker in ("discovered", "widened"):
+            if getattr(existing, marker):
+                col_data[marker] = True
 
 
 def _columns_from_schema(schema: T.StructType) -> list[dict[str, Any]]:

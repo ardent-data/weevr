@@ -42,6 +42,12 @@
           "description": "Marker for columns added by 'drift.columns: add'. Remove this flag to signal intentional curation.",
           "title": "Discovered",
           "type": "boolean"
+        },
+        "widened": {
+          "default": false,
+          "description": "Marker for columns whose type 'drift.data_type: widen' changed. Remove this flag to signal intentional curation.",
+          "title": "Widened",
+          "type": "boolean"
         }
       },
       "required": [

@@ -998,7 +998,7 @@
       "severity": "error",
       "stability": "stable",
       "removed_in": null,
-      "summary": "The output doesn't match the target table and `target.drift` says to stop; nothing was written.",
+      "summary": "The output doesn't match the target table and `target.drift` says to stop; no rows were written.",
       "docs_anchor": "e127"
     },
     {
@@ -1058,7 +1058,7 @@
       "severity": "info",
       "stability": "stable",
       "removed_in": null,
-      "summary": "The target table's columns were changed to match the output.",
+      "summary": "The target table's columns were changed to match the output: added, or widened.",
       "docs_anchor": "e133"
     },
     {
@@ -1420,6 +1420,16 @@
       "removed_in": null,
       "summary": "An existing table's settings couldn't be read, so `target.storage` wasn't compared with them.",
       "docs_anchor": "s204"
+    },
+    {
+      "code": "S205",
+      "name": "widening-unavailable",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "`drift.data_type: widen` is set, but type widening is off on the existing table, so a wider type stops the thread.",
+      "docs_anchor": "s205"
     }
   ],
   "retired": [],

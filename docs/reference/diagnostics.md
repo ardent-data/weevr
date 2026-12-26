@@ -659,7 +659,7 @@ A map step with `on_unmapped: warn` met values its mapping doesn't list; they we
 
 `drift-aborted` · error · stable
 
-The output doesn't match the target table and `target.drift` says to stop; nothing was written.
+The output doesn't match the target table and `target.drift` says to stop; no rows were written.
 
 ### E128
 
@@ -695,7 +695,7 @@ Rows with values that don't fit their target column's type were left out of the 
 
 `drift-table-changed` · info · stable
 
-The target table's columns were changed to match the output.
+The target table's columns were changed to match the output: added, or widened.
 
 ## P1xx — Variables and parameters
 
@@ -938,6 +938,13 @@ An existing table was altered to match a `target.storage` setting (`reconcile: t
 `storage-state-unreadable` · warning · stable
 
 An existing table's settings couldn't be read, so `target.storage` wasn't compared with them.
+
+### S205
+
+`widening-unavailable` · warning · stable
+
+`drift.data_type: widen` is set, but type widening is off on the existing table, so a wider type
+stops the thread.
 
 ## Removed and renamed keys
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -15,7 +15,7 @@ from typing import Any
 from pyspark import StorageLevel
 from pyspark.sql import Observation, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import StructType
+from pyspark.sql.types import FloatType, StructType, TimestampNTZType
 
 from weevr.config.audit_templates import AuditContext
 from weevr.config.connection_registry import ConnectionRegistry
@@ -48,6 +48,7 @@ from weevr.errors.exceptions import (
 )
 from weevr.model.column_set import ColumnSet
 from weevr.model.drift import DriftOutcome
+from weevr.model.keys import GeneratedKey
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.lookup import Lookup
 from weevr.model.seed import SeedConfig
@@ -64,12 +65,19 @@ from weevr.operations.dimension import (
 )
 from weevr.operations.drift import (
     DriftBaseline,
+    Widening,
     conform_types,
     folded,
+    generated_type_error,
     handle_drift,
     missing_table_error,
     new_columns,
+    plan_widening,
+    record_widening,
     retyped_columns,
+    silently_widened,
+    stuck_columns,
+    widening_failed,
 )
 from weevr.operations.exports import resolve_exports, write_export
 from weevr.operations.fact import (
@@ -95,7 +103,7 @@ from weevr.operations.readers import (
     read_source_incremental,
 )
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
-from weevr.operations.table_storage import TableLayout, check_storage
+from weevr.operations.table_storage import TableLayout, check_storage, widen_column
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
 from weevr.operations.value_fit import loadable_rows, null_unfit_values, reject_unfit_rows
@@ -615,14 +623,14 @@ def execute_thread(
                     return _write_standard(spark, thread, shaped.df, write_ctx)
 
             storage = thread.target.storage
-            if storage is not None and target_handle.exists():
+            if write_ctx.layout.declares_settings() and target_handle.exists():
                 changes: list[Diagnostic] = []
                 try:
                     check_storage(
                         spark,
                         target_path,
                         write_ctx.layout,
-                        reconcile=storage.reconcile,
+                        reconcile=storage is not None and storage.reconcile,
                         handle=target_handle,
                         found=changes,
                     )
@@ -1819,7 +1827,7 @@ def _write_cdc(
     engine_col_names = audit_columns_applied + _writer_managed_columns(thread, None)
     table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
     df, warp_findings, drift_report = _apply_warp_and_drift(
-        df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
+        spark, df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
     )
 
     cdc_write = _validate_cdc_write_config(thread)
@@ -2168,6 +2176,7 @@ def _drift_report_dict(drift_report: DriftReport | None) -> dict[str, Any] | Non
         "extra_columns": drift_report.extra_columns,
         "missing_columns": drift_report.missing_columns,
         "type_mismatches": drift_report.type_mismatches,
+        "widened_columns": drift_report.widened_columns,
         "baseline_source": drift_report.baseline_source,
         "outcomes": [outcome.model_dump() for outcome in drift_report.outcomes],
     }
@@ -2528,11 +2537,14 @@ def _discarded_columns(
 
 
 def _generated_columns(thread: Thread) -> list[str]:
-    """Columns the thread's keys and dimension settings generate."""
+    """Columns the thread's keys and dimension settings generate.
+
+    A key with ``algorithm: none`` isn't one: it is the data's own column.
+    """
     dimension, keys = thread.target.dimension, thread.keys
     generated: list[str] = []
     if dimension is not None:
-        generated += dimension.key_strategies()
+        generated += [name for name, how in dimension.key_strategies().items() if how != "none"]
         generated += dimension.change_hash_columns()
         generated += dimension.previous_columns or {}
         if dimension.track_history:
@@ -2589,6 +2601,7 @@ def _shape_for_target(
 
     # Warp enforcement, drift detection, warp-only append
     df, warp_findings, drift_report = _apply_warp_and_drift(
+        spark,
         df,
         resolved_warp,
         thread,
@@ -2654,6 +2667,7 @@ def _auto_warp_destination(thread: Thread, target_path: str | None) -> tuple[str
 
 
 def _apply_warp_and_drift(
+    spark: SparkSession,
     df: Any,
     resolved_warp: WarpConfig | None,
     thread: Thread,
@@ -2669,6 +2683,7 @@ def _apply_warp_and_drift(
     produced it.
 
     Args:
+        spark: Active SparkSession.
         df: Working DataFrame.
         resolved_warp: Resolved WarpConfig, or None.
         thread: Thread configuration.
@@ -2719,8 +2734,214 @@ def _apply_warp_and_drift(
             engine_columns=all_engine,
             warp_only_columns=[c.name for c in warp_only],
         )
+    if table is not None and thread.target.drift.data_type == "widen":
+        table = _widen_columns(spark, thread, df, table, drift_report, ctx, all_engine)
+    elif (
+        table is not None
+        and thread.target.drift.columns == "add"
+        and (grown := silently_widened(df, table, all_engine))
+        and ctx.target_handle.can_widen()
+    ):
+        raise generated_type_error(grown, drift_report, thread.target.drift.data_type)
     skip = [*all_engine, *drift_report.type_mismatches]
     return conform_types(df, table, skip), warp_findings, drift_report
+
+
+def _widen_columns(
+    spark: SparkSession,
+    thread: Thread,
+    df: Any,
+    table: StructType,
+    report: DriftReport,
+    ctx: _WriteContext,
+    engine_col_names: list[str],
+) -> StructType:
+    """Change the table's columns that are too narrow for the output, before the write.
+
+    A ``previous_columns`` output widens with the column it tracks, and so does a
+    key that copies its column's value. The changes
+    are commits of their own. The batch's keys are checked first, so a batch the
+    merge would refuse changes nothing; a write that fails later leaves the
+    table widened.
+
+    Returns:
+        The table's schema after the changes.
+
+    Raises:
+        SchemaDriftError: ``E127`` when the table doesn't allow it: type
+            widening is off, the change could alter a generated key, or Delta
+            rejects it.
+        ExecutionError: When a key column of a merge is null or repeated.
+    """
+    dimension = thread.target.dimension
+    followers = (dimension.previous_columns if dimension is not None else None) or {}
+    # A copied key holds its column's own value, so it widens like any other column.
+    copied = _copied_keys(thread)
+    others = [name for name in engine_col_names if name.lower() not in copied]
+    plan = plan_widening(df, table, others, followers)
+    carried = _carried_columns(thread, table, report, ctx)
+    # A column that repeats another's value may have a type of its own already. That is only
+    # in the way when the other column changes, or isn't there to hold the value.
+    repeats = {key: column for key, column in copied.items() if column in carried}
+    kept = folded(table.names)
+    repeats |= {n.lower(): c.lower() for n, c in followers.items() if c.lower() in kept}
+    widened = folded(change.column for change in plan)
+    stuck = [
+        change
+        for change in stuck_columns(df, table, others, followers)
+        if change.column.lower() not in repeats or repeats[change.column.lower()] in widened
+    ]
+    if stuck:
+        raise widening_failed(stuck, report, "Delta can't change the column to such a type")
+    if not plan:
+        return table
+    if not ctx.target_handle.can_widen():
+        reason = "type widening is off on the table; turn it on, or set storage.reconcile: true"
+        raise widening_failed(plan, report, reason)
+    rekeyed, hidden = _widenings_that_change_keys(thread, plan, carried)
+    if rekeyed:
+        made = "a generated key is made from it"
+        if hidden:
+            made = (
+                f"a generated key is made from {', '.join(hidden)}, which no column of the target "
+                f"holds as it is"
+            )
+        reason = (
+            f"{made}, and stored rows might no longer match; only a whole number can grow there, "
+            f"so cast the column to the target's type in the thread"
+        )
+        raise widening_failed(rekeyed, report, reason)
+    matched = _matched_columns(thread)
+    unequal = [c for c in plan if c.column.lower() in matched and isinstance(c.old, FloatType)]
+    if unequal:
+        reason = (
+            "rows are matched on it, and a double isn't equal to the float it was stored as (0.1); "
+            "cast it to the target's type in the thread"
+        )
+        raise widening_failed(unequal, report, reason)
+    timed = [c for c in plan if isinstance(c.new, TimestampNTZType)]
+    if timed and not ctx.target_handle.has_feature("timestampNtz"):
+        raise widening_failed(timed, report, "the table doesn't have the timestampNtz feature")
+    _require_batch_keys(thread, df)
+    done: list[Widening] = []
+    try:
+        for change in plan:
+            widen_column(spark, ctx.target_path, change.path, change.new.simpleString())
+            done.append(change)
+    except Exception as exc:
+        made = [record_widening(done, report)] if done else []
+        failed = widening_failed(plan[len(done) :], report, failure_reason(exc), made)
+        raise failed from exc
+    _keep_for_failure(thread, ctx, [record_widening(done, report)])
+    return existing_target_schema(spark, ctx.target_path, ctx.target_handle) or table
+
+
+def _generated_keys(thread: Thread) -> list[GeneratedKey]:
+    """The thread's surrogate and additional keys, from its dimension or its ``keys`` block."""
+    block = thread.target.dimension or thread.keys
+    if block is None:
+        return []
+    surrogate = [block.surrogate_key] if block.surrogate_key is not None else []
+    return [*surrogate, *(block.additional_keys or {}).values()]
+
+
+def _copies_value(key: GeneratedKey) -> bool:
+    """Whether a key is its column's own value, in the column's own type."""
+    return key.algorithm == "copy" and key.output != "string"
+
+
+def _copied_keys(thread: Thread) -> dict[str, str]:
+    """Each key that is its column's own value, with that column; names folded."""
+    return {
+        key.output_column.lower(): key.input_columns[0].lower()
+        for key in _generated_keys(thread)
+        if _copies_value(key)
+    }
+
+
+def _carried_columns(
+    thread: Thread, table: StructType, report: DriftReport, ctx: _WriteContext
+) -> dict[str, set[str]]:
+    """The output's columns whose own value reaches the table, with the columns that get it.
+
+    Named as the output has them before ``target.columns`` maps it, folded. A
+    column is left out when it is discarded, only used in an expression, or cast
+    under another name; so is a table column the output doesn't send, which is
+    null or a warp default.
+    """
+    unsent = folded([*report.missing_columns, *ctx.warp_filled])
+    added = report.extra_columns if thread.target.drift.columns == "add" else []
+    mapped = {name.lower(): m for name, m in (thread.target.columns or {}).items()}
+    carried: dict[str, set[str]] = {}
+    for name in folded([*table.names, *added]) - unsent:
+        mapping = mapped.get(name)
+        source = name
+        if mapping is not None and mapping.expr is not None:
+            source = str(mapping.expr).strip().strip("`").lower()
+            if mapping.type is not None and source != name:
+                continue
+        carried.setdefault(source, set()).add(name)
+    return carried
+
+
+def _widenings_that_change_keys(
+    thread: Thread, plan: Sequence[Widening], carried: dict[str, set[str]]
+) -> tuple[list[Widening], list[str]]:
+    """The changes that could alter a key made from a column's text: a hash, or joined text.
+
+    Only an integer that becomes a larger integer is sure to read the same. When
+    no column of the target carries a key's input, nothing shows the input's
+    type, and any change could be the input's.
+
+    Args:
+        thread: Thread configuration.
+        plan: The changes the output needs.
+        carried: What :func:`_carried_columns` returns.
+
+    Returns:
+        The changes, and the key inputs the target doesn't carry. The changes
+        are to any column when there are such inputs.
+    """
+    copied = _copied_keys(thread)
+    made = [k for k in _generated_keys(thread) if k.algorithm != "none" and not _copies_value(k)]
+    outputs = folded(key.output_column for key in made)
+    inputs: set[str] = set()
+    hidden: list[str] = []
+    for column in dict.fromkeys(column for key in made for column in key.input_columns):
+        # The input, what it was copied from, and its copies: one value under several names.
+        names = {column.lower()}
+        while more := {n for pair in copied.items() if names & set(pair) for n in pair} - names:
+            names |= more
+        if names & outputs:
+            continue  # Another made key, whose own inputs are looked at.
+        shown = set().union(*(carried.get(name, set()) for name in names))
+        inputs |= shown
+        if not shown:
+            hidden.append(column)
+    changes = [c for c in plan if not c.grows_a_whole_number]
+    if not hidden:
+        changes = [c for c in changes if c.column.lower() in inputs]
+    return changes, hidden
+
+
+def _matched_columns(thread: Thread) -> set[str]:
+    """The columns a merge finds the stored row by."""
+    if thread.target.dimension is not None:
+        return folded(thread.target.dimension.business_key)
+    write = thread.write
+    merges = write is not None and write.mode == "merge"
+    return folded(write.match_keys or ()) if write is not None and merges else set()
+
+
+def _require_batch_keys(thread: Thread, df: Any) -> None:
+    """Run the write route's own key checks on the batch, before the table is changed for it."""
+    dimension, write, load = thread.target.dimension, thread.write, thread.load
+    if dimension is not None:
+        require_merge_keys(df, list(dimension.business_key), "business key")
+    elif load is not None and load.mode == "cdc" and load.cdc is not None:
+        require_cdc_keys(df, _validate_cdc_write_config(thread), load.cdc, load)
+    elif write is not None and write.mode == "merge" and write.match_keys:
+        require_merge_keys(df, write.match_keys, "match key")
 
 
 def _build_thread_variable_context(thread: Thread) -> VariableContext:

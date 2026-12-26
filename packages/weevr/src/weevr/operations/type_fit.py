@@ -32,6 +32,30 @@ _EXACT_IN: dict[type[T.DataType], tuple[type[T.DataType], ...]] = {
 """For a stored type, the other types whose every value it holds exactly."""
 
 
+_WIDENS_TO: dict[type[T.DataType], tuple[type[T.DataType], ...]] = {
+    T.ByteType: (T.ShortType, T.IntegerType, T.LongType, T.DoubleType),
+    T.ShortType: (T.IntegerType, T.LongType, T.DoubleType),
+    T.IntegerType: (T.LongType, T.DoubleType),
+    T.FloatType: (T.DoubleType,),
+    T.DateType: (T.TimestampNTZType,),
+}
+"""The types Delta can change a stored column to, besides decimals; closest first.
+
+Only the last needs more than type widening: a table without the ``timestampNtz``
+feature refuses it.
+"""
+
+_WIDENS_TO_DECIMAL: dict[type[T.DataType], int] = {
+    T.ByteType: 10,
+    T.ShortType: 10,
+    T.IntegerType: 10,
+    T.LongType: 20,
+}
+"""The whole digits a decimal needs before Delta changes an integer column to it."""
+
+_MAX_PRECISION = 38
+
+
 @dataclass(frozen=True)
 class TypeMismatch:
     """An incoming type the stored one can't hold.
@@ -125,6 +149,87 @@ def missing_fields(incoming: T.DataType, stored: T.DataType, path: str) -> list[
             *missing_fields(incoming.valueType, stored.valueType, f"{path}{{value}}"),
         ]
     return []
+
+
+def can_widen(stored: T.DataType, wider: T.DataType) -> bool:
+    """Whether Delta changes a stored column of one simple type to another."""
+    if isinstance(wider, T.DecimalType):
+        whole = wider.precision - wider.scale
+        if isinstance(stored, T.DecimalType):
+            grows = whole >= stored.precision - stored.scale and wider.scale >= stored.scale
+            return grows and wider != stored
+        return whole >= _WIDENS_TO_DECIMAL.get(type(stored), _MAX_PRECISION + 1)
+    return type(wider) in _WIDENS_TO.get(type(stored), ())
+
+
+def widenings(
+    incoming: T.DataType, stored: T.DataType, at: tuple[str, ...]
+) -> list[tuple[tuple[str, ...], T.DataType]] | None:
+    """The changes that make a stored column hold an incoming type as well.
+
+    Args:
+        incoming: The output's type.
+        stored: The table's type.
+        at: The column's name, as the first part of a path.
+
+    Returns:
+        The path of each part to change, as SQL names it (``element``, ``key``
+        and ``value`` inside arrays and maps), with its new type. None when a
+        part has no type that holds both and that Delta can change it to.
+        Struct fields only one side has are left out: they are drift of another
+        kind.
+    """
+    pairs: list[tuple[T.DataType, T.DataType, str]]
+    if isinstance(incoming, T.StructType) and isinstance(stored, T.StructType):
+        arriving = {field.name.lower(): field.dataType for field in incoming}
+        pairs = [
+            (arriving[field.name.lower()], field.dataType, field.name)
+            for field in stored
+            if field.name.lower() in arriving
+        ]
+    elif isinstance(incoming, T.ArrayType) and isinstance(stored, T.ArrayType):
+        pairs = [(incoming.elementType, stored.elementType, "element")]
+    elif isinstance(incoming, T.MapType) and isinstance(stored, T.MapType):
+        pairs = [
+            (incoming.keyType, stored.keyType, "key"),
+            (incoming.valueType, stored.valueType, "value"),
+        ]
+    else:
+        if _atom_fits(incoming, stored):
+            return []
+        wider = _holds_both(incoming, stored)
+        return None if wider is None else [(at, wider)]
+    found: list[tuple[tuple[str, ...], T.DataType]] = []
+    for each_incoming, each_stored, name in pairs:
+        inner = widenings(each_incoming, each_stored, (*at, name))
+        if inner is None:
+            return None
+        found += inner
+    return found
+
+
+def _holds_both(incoming: T.DataType, stored: T.DataType) -> T.DataType | None:
+    """The closest type Delta can change ``stored`` to that holds every ``incoming`` value."""
+    for kind in _WIDENS_TO.get(type(stored), ()):
+        if _atom_fits(incoming, kind()):
+            return kind()
+    digits, scale = _decimal_shape(incoming)
+    has_digits, has_scale = _decimal_shape(stored)
+    if digits is None or has_digits is None:
+        return None
+    scale = max(scale, has_scale)
+    whole = max(digits, has_digits, _WIDENS_TO_DECIMAL.get(type(stored), 0))
+    if whole + scale > _MAX_PRECISION:
+        return None
+    wider = T.DecimalType(whole + scale, scale)
+    return wider if can_widen(stored, wider) else None
+
+
+def _decimal_shape(kind: T.DataType) -> tuple[int | None, int]:
+    """The whole digits and the scale a decimal needs to hold a type; no digits if none does."""
+    if isinstance(kind, T.DecimalType):
+        return kind.precision - kind.scale, kind.scale
+    return _INTEGER_DIGITS.get(type(kind)), 0
 
 
 def _atom_fits(incoming: T.DataType, stored: T.DataType) -> bool:

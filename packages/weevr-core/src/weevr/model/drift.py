@@ -30,11 +30,13 @@ class DriftConfig(FrozenBase):
             "doesn't list too. Otherwise a table column the output lacks is written as null."
         ),
     )
-    data_type: Literal["abort", "set_null", "quarantine", "discard_row"] = Field(
+    data_type: Literal["abort", "widen", "set_null", "quarantine", "discard_row"] = Field(
         default="abort",
         description=(
             "What happens to an output column whose type the target column can't hold without "
-            "loss. 'abort' stops the thread before the write. The others keep the values that "
+            "loss. 'abort' stops the thread before the write. 'widen' changes the target "
+            "column to a type that holds both, where Delta supports it, and stops otherwise; "
+            "it turns type widening on for new tables. The others keep the values that "
             "fit: 'set_null' writes the rest as null, 'quarantine' saves their rows to the "
             "quarantine table and loads the other rows, and 'discard_row' leaves their rows "
             "out. A type that fits, such as an int for a bigint column, is not drift."

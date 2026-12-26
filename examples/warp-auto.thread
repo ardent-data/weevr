@@ -1,5 +1,6 @@
-# Warp auto-generation — with `warp_mode: auto` and `drift.columns: add`,
-# the engine writes and evolves a .warp schema contract from the thread output.
+# Warp auto-generation — with `warp_mode: auto`, the engine writes and evolves a
+# .warp schema contract from the thread output. New columns are added to the table,
+# and a column whose type grows, such as int to bigint, is widened.
 
 kind: thread
 config_version: "2.0"
@@ -23,3 +24,4 @@ target:
   warp_mode: auto
   drift:
     columns: add
+    data_type: widen
