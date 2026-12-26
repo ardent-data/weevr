@@ -651,6 +651,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "An existing table's settings couldn't be read, so `target.storage` wasn't compared "
         "with them.",
     ),
+    _platform_warning(
+        "S205",
+        "widening-unavailable",
+        "`drift.data_type: widen` is set, but type widening is off on the existing table, so a "
+        "wider type stops the thread.",
+    ),
     # E1xx — execution
     _platform(
         "E101",
@@ -777,7 +783,7 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform_info(
         "E133",
         "drift-table-changed",
-        "The target table's columns were changed to match the output.",
+        "The target table's columns were changed to match the output: added, or widened.",
     ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(

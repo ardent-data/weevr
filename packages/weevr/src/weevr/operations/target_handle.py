@@ -22,6 +22,7 @@ from typing import Any
 from pyspark.sql import SparkSession
 
 from weevr import delta as _delta
+from weevr.model.storage import WIDENING_PROPERTY, property_key
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +260,18 @@ class TargetHandle:
     def forget_state(self) -> None:
         """Read the table's state again next time, after a commit that changed it."""
         self._state = None
+
+    def can_widen(self) -> bool:
+        """Whether the existing table lets its columns change to a wider type."""
+        try:
+            properties = self.state().properties
+        except Exception:
+            logger.warning("The settings of '%s' can't be read", self.path, exc_info=True)
+            return False
+        return any(
+            property_key(name) == WIDENING_PROPERTY.lower() and value.lower() == "true"
+            for name, value in properties.items()
+        )
 
     def is_clustered(self) -> bool:
         """Whether the existing table has clustering columns; False, with a warning, if unread."""

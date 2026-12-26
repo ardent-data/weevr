@@ -1,0 +1,366 @@
+"""``drift.data_type: widen``: a column grows to hold the output, in every write path."""
+
+from __future__ import annotations
+
+import re
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from pyspark.sql import SparkSession
+from pyspark.sql.types import (
+    ByteType,
+    DataType,
+    DateType,
+    DecimalType,
+    DoubleType,
+    FloatType,
+    IntegerType,
+    LongType,
+    ShortType,
+    StringType,
+    TimestampNTZType,
+    TimestampType,
+)
+
+from documents import thread_body, write_named, write_project
+from resolving import load_failure
+from weevr.engine.executor import execute_thread
+from weevr.errors import SchemaDriftError
+from weevr.operations.type_fit import can_widen, widenings
+from weevr.telemetry.collector import SpanCollector
+
+from .test_drift_integration import ROUTES, Route, codes
+
+WIDEN = {"data_type": "widen"}
+ON = {"properties": {"delta.enableTypeWidening": "true"}}
+INT, LONG = "id long, name string, v int", "id long, name string, v long"
+BIG = 2**40
+
+TYPES: list[DataType] = [
+    ByteType(),
+    ShortType(),
+    IntegerType(),
+    LongType(),
+    FloatType(),
+    DoubleType(),
+    DecimalType(3, 0),
+    DecimalType(5, 0),
+    DecimalType(10, 0),
+    DecimalType(12, 2),
+    DecimalType(13, 4),
+    DecimalType(19, 0),
+    DecimalType(20, 0),
+    DecimalType(22, 2),
+    DateType(),
+    TimestampType(),
+    StringType(),
+]
+
+
+@pytest.fixture(params=list(ROUTES))
+def route(request: pytest.FixtureRequest, spark: SparkSession, tmp_path: Path) -> Route:
+    return Route(spark, tmp_path, request.param)
+
+
+def _types(route: Route) -> dict[str, str]:
+    return dict(route.spark.read.format("delta").load(route.path).dtypes)
+
+
+def _values(route: Route) -> dict[str, Any]:
+    return {row["name"]: row["v"] for row in route.rows()}
+
+
+def _storage_codes(result: Any) -> list[str]:
+    return [d.code for d in result.telemetry.diagnostics if d.code.startswith("S2")]
+
+
+@pytest.mark.spark
+@pytest.mark.parametrize("stored", TYPES, ids=lambda kind: kind.simpleString())
+def test_the_supported_pairs_are_what_delta_accepts(
+    spark: SparkSession, tmp_path: Path, stored: DataType
+) -> None:
+    accepted, expected = set(), set()
+    for at, wider in enumerate(TYPES):
+        if wider == stored:
+            continue
+        table = f"delta.`{tmp_path / str(at)}`"
+        spark.sql(
+            f"CREATE TABLE {table} (v {stored.simpleString()}) USING delta "
+            "TBLPROPERTIES ('delta.enableTypeWidening'='true')"
+        )
+        if can_widen(stored, wider):
+            expected.add(wider.simpleString())
+        try:
+            spark.sql(f"ALTER TABLE {table} ALTER COLUMN v TYPE {wider.simpleString()}")
+        except Exception:  # noqa: S112
+            continue
+        accepted.add(wider.simpleString())
+    assert accepted == expected
+
+
+@pytest.mark.spark
+def test_a_date_widens_only_with_the_tables_feature(spark: SparkSession, tmp_path: Path) -> None:
+    assert can_widen(DateType(), TimestampNTZType())
+    change = "ALTER COLUMN v TYPE timestamp_ntz"
+    on = "'delta.enableTypeWidening'='true'"
+    plain, ntz = f"delta.`{tmp_path / 'a'}`", f"delta.`{tmp_path / 'b'}`"
+    spark.sql(f"CREATE TABLE {plain} (v date) USING delta TBLPROPERTIES ({on})")
+    with pytest.raises(Exception, match="(?i)ntz|not supported|feature"):
+        spark.sql(f"ALTER TABLE {plain} {change}")
+    feature = "'delta.feature.timestampNtz'='supported'"
+    spark.sql(f"CREATE TABLE {ntz} (v date) USING delta TBLPROPERTIES ({on}, {feature})")
+    spark.sql(f"ALTER TABLE {ntz} {change}")
+
+
+@pytest.mark.parametrize(
+    ("stored", "incoming", "wider"),
+    [
+        (IntegerType(), LongType(), "bigint"),
+        (ShortType(), FloatType(), "double"),
+        (FloatType(), IntegerType(), "double"),
+        (ByteType(), DecimalType(3, 1), "decimal(11,1)"),
+        (IntegerType(), DecimalType(5, 2), "decimal(12,2)"),
+        (LongType(), DecimalType(10, 2), "decimal(22,2)"),
+        (DecimalType(10, 2), DecimalType(8, 4), "decimal(12,4)"),
+        (DecimalType(10, 2), LongType(), "decimal(21,2)"),
+        (DateType(), TimestampNTZType(), "timestamp_ntz"),
+        (DecimalType(38, 0), DecimalType(10, 2), None),
+        (LongType(), DoubleType(), None),
+        (DecimalType(10, 2), DoubleType(), None),
+        (DateType(), TimestampType(), None),
+        (IntegerType(), StringType(), None),
+        (StringType(), IntegerType(), None),
+    ],
+)
+def test_the_new_type_holds_both(stored: DataType, incoming: DataType, wider: str | None) -> None:
+    plan = widenings(incoming, stored, ("v",))
+    assert (None if plan is None else plan[0][1].simpleString()) == wider
+    if plan is not None:
+        assert can_widen(stored, plan[0][1])
+        assert widenings(incoming, plan[0][1], ("v",)) == []
+
+
+@pytest.mark.spark
+class TestEveryRoute:
+    def test_a_new_table_widens_when_the_type_grows(self, route: Route) -> None:
+        assert codes(route.run(INT, (1, "a", 1), (3, "c", 3), drift=WIDEN)) == []
+        result = route.run(LONG, (1, "a2", BIG), (2, "b", BIG + 1), drift=WIDEN)
+        assert codes(result) == ["E133"] and _storage_codes(result) == []
+        assert _types(route)["v"] == "bigint"
+        found = _values(route)
+        assert (found["a2"], found["b"]) == (BIG, BIG + 1)
+        assert found.get("c", 3) == 3
+        assert result.telemetry is not None
+        [drift] = result.telemetry.drift
+        assert (drift.kind, drift.action, drift.columns) == ("data_type", "widen", ["v"])
+        # Once widened it fits, and so does the old type.
+        assert codes(route.run(INT, (4, "d", 4), drift=WIDEN)) == []
+        assert _values(route)["d"] == 4
+
+    def test_without_the_option_nothing_widens(self, route: Route) -> None:
+        route.target = {"storage": ON}
+        route.run(INT, (1, "a", 1))
+        for drift in (None, {"columns": "add"}):
+            with pytest.raises(SchemaDriftError):
+                route.run(LONG, (1, "a2", 1), drift=drift)
+        assert _types(route)["v"] == "int"
+
+    def test_a_type_delta_can_not_reach_stops_the_thread(self, route: Route) -> None:
+        route.run(LONG, (1, "a", 1), drift=WIDEN)
+        version = route.version()
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run("id long, name string, v double", (1, "a2", 1.5), drift=WIDEN)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E127"]
+        assert "can't widen" in str(exc_info.value)
+        assert route.version() == version
+
+    def test_an_existing_table_with_widening_off_says_so(self, route: Route) -> None:
+        route.run(INT, (1, "a", 1))
+        result = route.run(INT, (1, "a2", 2), drift=WIDEN)
+        assert _storage_codes(result) == ["S205"]
+        with pytest.raises(SchemaDriftError, match="type widening is off"):
+            route.run(LONG, (1, "a3", BIG), drift=WIDEN)
+        assert _types(route)["v"] == "int"
+
+    def test_reconcile_turns_it_on_and_widens(self, route: Route) -> None:
+        route.run(INT, (1, "a", 1))
+        route.target = {"storage": {"reconcile": True}}
+        result = route.run(LONG, (1, "a2", BIG), drift=WIDEN)
+        assert _storage_codes(result) == ["S203"] and codes(result) == ["E133"]
+        assert _values(route)["a2"] == BIG
+        assert _storage_codes(route.run(LONG, (1, "a3", 1), drift=WIDEN)) == []
+
+    def test_nested_parts_widen_by_name(self, route: Route) -> None:
+        old = "id long, name string, v struct<`a-b`: int, l: array<struct<n: int>>, k: string>"
+        new = "id long, name string, v struct<l: array<struct<n: long>>, k: string, `a-b`: long>"
+        route.run(old, (1, "a", (1, [(1,)], "x")), drift=WIDEN)
+        route.run(new, (1, "b", ([(BIG,)], "y", BIG)), drift=WIDEN)
+        value = _values(route)["b"]
+        assert (value["a-b"], value["l"][0]["n"], value["k"]) == (BIG, BIG, "y")
+
+    def test_it_works_beside_a_new_and_a_missing_column(self, route: Route) -> None:
+        route.run("id long, name string, v int, w int", (1, "a", 1, 1), drift=WIDEN)
+        both = {**WIDEN, "columns": "add"}
+        result = route.run(f"{LONG}, x int", (1, "a2", BIG, 7), drift=both)
+        assert sorted(codes(result)) == ["E129", "E133", "E133"]
+        [row] = [row for row in route.rows() if row["name"] == "a2"]
+        assert (row["v"], row["w"], row["x"]) == (BIG, None, 7)
+
+
+@pytest.mark.spark
+class TestWidening:
+    def test_an_overwrite_keeps_clustering(self, spark: SparkSession, tmp_path: Path) -> None:
+        route = Route(spark, tmp_path, "overwrite")
+        route.target = {"storage": {"cluster_by": ["id"]}}
+        route.run(INT, (1, "a", 1), drift=WIDEN)
+        route.run(LONG, (2, "b", BIG), drift=WIDEN)
+        detail = spark.sql(f"DESCRIBE DETAIL delta.`{route.path}`").collect()[0]
+        assert detail["clusteringColumns"] == ["id"]
+        assert (_types(route)["v"], _values(route)) == ("bigint", {"b": BIG})
+
+    def test_restoring_brings_back_the_old_type_and_rows(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "merge")
+        route.run(INT, (1, "a", 1), drift=WIDEN)
+        before = route.version()
+        route.run(LONG, (1, "b", BIG), drift=WIDEN)
+        spark.sql(f"RESTORE TABLE delta.`{route.path}` TO VERSION AS OF {before}")
+        assert (_types(route)["v"], _values(route)) == ("int", {"a": 1})
+        route.run(LONG, (1, "b", BIG), drift=WIDEN)
+        assert _values(route) == {"b": BIG}
+
+    def test_history_and_previous_values_widen_too(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "type-1")
+        block = ROUTES["type-1"]["target"]["dimension"]
+        route.target = {"dimension": {**block, "previous_columns": {"old_v": "v"}}}
+        route.run(INT, (1, "a", 1), drift=WIDEN)
+        route.run(LONG, (1, "b", BIG), drift=WIDEN)
+        route.run(LONG, (1, "c", 5), drift=WIDEN)
+        [row] = route.rows()
+        assert (row["v"], row["old_v"]) == (5, BIG)
+
+    def test_an_integer_grows_to_a_decimal_that_holds_both(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run(INT, (1, "a", 2_000_000_000), drift=WIDEN)
+        route.run("id long, name string, v decimal(5,2)", (2, "b", Decimal("1.25")), drift=WIDEN)
+        assert _types(route)["v"] == "decimal(12,2)"
+        assert _values(route) == {"a": Decimal("2000000000.00"), "b": Decimal("1.25")}
+
+    def test_a_warp_that_must_hold_stops_it_before_the_change(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run(INT, (1, "a", 1), drift=WIDEN)
+        route.warp = [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "string"},
+            {"name": "v", "type": "int"},
+        ]
+        route.target = {"on_warp_violation": "abort"}
+        with pytest.raises(Exception, match="[Ww]arp"):
+            route.run(LONG, (2, "b", BIG), drift=WIDEN)
+        assert _types(route)["v"] == "int"
+
+    def test_a_change_delta_rejects_reports_what_was_widened(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        # The source can hold the type; the target can't.
+        spark.sql(f"CREATE TABLE delta.`{tmp_path / 'source'}` (x timestamp_ntz) USING delta")
+        route.run(f"{INT}, d date", (1, "a", 1, None), drift=WIDEN)
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run(f"{LONG}, d timestamp_ntz", (2, "b", BIG, None), drift=WIDEN)
+        assert [d.code for d in exc_info.value.diagnostics] == ["E127", "E133"]
+        assert "d from date to timestamp_ntz" in str(exc_info.value)
+        assert _types(route)["v"] == "bigint" and "b" not in _values(route)
+
+    def test_a_write_that_fails_later_still_reports_it(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from weevr.engine.runner import failed_thread_node
+
+        route = Route(spark, tmp_path, "append")
+        route.run(INT, (1, "a", 1), drift=WIDEN)
+        frame = spark.createDataFrame([(2, "b", BIG)], LONG)
+        frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
+            str(tmp_path / "source")
+        )
+
+        def fail(*args: Any, **kwargs: Any) -> int:
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr("weevr.engine.executor.write_target", fail)
+        collector = SpanCollector("0" * 32)
+        with pytest.raises(Exception, match="disk full"):
+            execute_thread(spark, route.thread(WIDEN), collector=collector)
+        node = failed_thread_node(collector, None, [])
+        assert node is not None and [d.code for d in node.diagnostics] == ["E133"]
+
+
+@pytest.mark.spark
+class TestGeneratedWarp:
+    def _warp(self, root: Path) -> dict[str, dict[str, Any]]:
+        [path] = root.glob("*.warp")
+        return {col["name"]: col for col in yaml.safe_load(path.read_text())["columns"]}
+
+    def _route(self, spark: SparkSession, root: Path, name: str, **target: Any) -> Route:
+        route = Route(spark, root, name)
+        route.target = target
+        route.run("id long, name string, v int, w string", (1, "a", 1, "w"), drift=WIDEN)
+        route.warp = [
+            {"name": "id", "type": "bigint", "description": "The key"},
+            {"name": "name", "type": "string", "discovered": True},
+            {"name": "v", "type": "int", "default": 0},
+            {"name": "w", "type": "string", "widened": True},
+        ]
+        return route
+
+    @pytest.mark.parametrize("name", ["append", "merge", "cdc", "scd2"])
+    def test_the_widened_column_is_marked_and_the_rest_kept(
+        self, spark: SparkSession, tmp_path: Path, name: str
+    ) -> None:
+        route = self._route(spark, tmp_path, name, warp_mode="auto")
+        for stale in tmp_path.glob("*.warp"):
+            stale.unlink()
+        drift = {**WIDEN, "columns": "add"}
+        route.run(
+            "id long, name string, v long, w string, x int", (1, "b", BIG, "w", 1), drift=drift
+        )
+        found = self._warp(tmp_path)
+        assert (found["v"]["type"], found["v"]["widened"], found["v"]["default"]) == (
+            "bigint",
+            True,
+            0,
+        )
+        assert "discovered" not in found["v"]
+        assert found["x"]["discovered"] is True and "widened" not in found["x"]
+        assert found["id"]["description"] == "The key" and "widened" not in found["id"]
+        assert found["name"]["discovered"] is True and found["w"]["widened"] is True
+
+    def test_no_warp_is_written_unless_asked(self, spark: SparkSession, tmp_path: Path) -> None:
+        route = self._route(spark, tmp_path, "append")
+        result = route.run(
+            "id long, name string, v long, w string", (2, "b", BIG, "w"), drift=WIDEN
+        )
+        assert not list(tmp_path.glob("*.warp"))
+        # The warp now disagrees with the output, which is on_warp_violation's concern.
+        assert result.warp_findings is not None
+        assert re.search("v", str(result.warp_findings))
+
+
+def test_turning_widening_off_beside_it_fails_the_load(tmp_path: Path) -> None:
+    write_project(tmp_path, defaults={"target": {"drift": WIDEN}})
+    body = thread_body("out.a")
+    body["target"]["storage"] = {"properties": {"delta.enableTypeWidening": False}}
+    path = write_named(tmp_path, "t.thread", body)
+    [found] = load_failure(path).diagnostics
+    assert (found.code, found.file) == ("C402", str(path))
+    assert "(project, weevr.yaml)" in found.message and "(thread, t.thread)" in found.message

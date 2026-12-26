@@ -1638,7 +1638,7 @@ class Context:
         found: list[Diagnostic] = []
         for name, thread in threads.items():
             layout = TableLayout.of_thread(thread)
-            if not layout.properties() and not layout.cluster_by():
+            if not layout.declares_settings():
                 continue
             try:
                 path = resolve_target_path(thread, self._thread_registry(thread), self._spark)

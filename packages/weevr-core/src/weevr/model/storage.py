@@ -17,6 +17,9 @@ STORAGE_PROPERTIES = {
 }
 """The Delta table property each on/off setting writes."""
 
+WIDENING_PROPERTY = "delta.enableTypeWidening"
+"""Lets a table's columns change to a wider type; ``drift.data_type: widen`` declares it."""
+
 PROTOCOL_VERSIONS = ("delta.minReaderVersion", "delta.minWriterVersion")
 """Names Delta takes as properties but keeps as the table's protocol, raising them as needed."""
 

@@ -12,12 +12,20 @@ from pyspark.sql import DataFrame, SparkSession
 from weevr.delta import is_table_alias, quote_identifier, read_delta, table_ref
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors.exceptions import ExecutionError, failure_reason
-from weevr.model.storage import STORAGE_PROPERTIES, StorageConfig, property_key
+from weevr.model.storage import (
+    STORAGE_PROPERTIES,
+    WIDENING_PROPERTY,
+    StorageConfig,
+    property_key,
+)
 from weevr.model.target import Target
 from weevr.model.thread import Thread
 from weevr.operations.target_handle import CommitStamp, TableState, TargetHandle
 
 logger = logging.getLogger(__name__)
+
+WIDEN_SETTING = "drift.data_type"
+"""The setting that declares type widening on the table."""
 
 
 @dataclass(frozen=True)
@@ -27,23 +35,34 @@ class TableLayout:
     Attributes:
         partition_by: The columns the table is partitioned by.
         storage: The effective ``target.storage`` block; ``None`` without one.
+        widen: Whether ``drift.data_type: widen`` asks for type widening.
         sources: By setting (``storage.v_order``), where it was declared, for
             messages; empty for a thread built in code.
     """
 
     partition_by: tuple[str, ...] = ()
     storage: StorageConfig | None = None
+    widen: bool = False
     sources: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def of(cls, target: Target, sources: Mapping[str, str] | None = None) -> TableLayout:
         """The layout a target declares."""
-        return cls(tuple(target.partition_by or ()), target.storage, dict(sources or {}))
+        return cls(
+            tuple(target.partition_by or ()),
+            target.storage,
+            target.drift.data_type == "widen",
+            dict(sources or {}),
+        )
 
     @classmethod
     def of_thread(cls, thread: Thread) -> TableLayout:
         """The layout a thread's target declares, with where each setting comes from."""
         return cls.of(thread.target, thread.setting_sources)
+
+    def declares_settings(self) -> bool:
+        """Whether there is anything to compare an existing table with."""
+        return bool(self.properties() or self.cluster_by())
 
     def cluster_by(self) -> list[str]:
         """The clustering columns; empty when none are declared."""
@@ -51,15 +70,18 @@ class TableLayout:
 
     def properties(self) -> dict[str, tuple[str, str]]:
         """The declared table properties, each with its value and its setting's name."""
-        if self.storage is None:
-            return {}
         found: dict[str, tuple[str, str]] = {}
+        if self.widen:
+            found[WIDENING_PROPERTY] = ("true", WIDEN_SETTING)
+        if self.storage is None:
+            return found
         for setting, name in STORAGE_PROPERTIES.items():
             value = getattr(self.storage, setting)
             if value is not None:
                 found[name] = (str(value).lower(), f"storage.{setting}")
         for name, value in (self.storage.properties or {}).items():
-            found[name] = (value, f"storage.properties.{name}")
+            if not (self.widen and property_key(name) == WIDENING_PROPERTY.lower()):
+                found[name] = (value, f"storage.properties.{name}")
         return found
 
     def missing_columns(self, columns: Collection[str]) -> list[str]:
@@ -237,14 +259,15 @@ def check_storage(
             before a rejected one aren't lost.
 
     Returns:
-        One diagnostic per difference: ``S202``, or ``S203`` for one that was
-        altered. ``S204`` alone when the table's settings can't be read.
+        One diagnostic per difference: ``S202`` (``S205`` for type widening),
+        or ``S203`` for one that was altered. ``S204`` alone when the table's
+        settings can't be read.
 
     Raises:
         ExecutionError: If Delta rejects a change.
     """
     found = [] if found is None else found
-    if not layout.properties() and not layout.cluster_by():
+    if not layout.declares_settings():
         return found
     try:
         state = (handle or TargetHandle(spark, target_path)).state()
@@ -262,6 +285,9 @@ def check_storage(
     for each in storage_mismatches(layout, state, columns):
         what = f"{layout.described(each.setting)} is {each.declared}"
         if not reconcile:
+            if each.setting == WIDEN_SETTING:
+                found.append(_widening_off(each, target_path, layout))
+                continue
             remedy = _remedy(each, state, target_path)
             message = f"{what}, but '{target_path}' has {each.actual}; {remedy}"
             found.append(diagnostic("S202", message, expected=[each.declared, each.actual]))
@@ -279,6 +305,22 @@ def check_storage(
         message = f"'{target_path}' was altered: {what}, was {each.actual}"
         found.append(diagnostic("S203", message, expected=[each.declared, each.actual]))
     return found
+
+
+def _widening_off(mismatch: StorageMismatch, target_path: str, layout: TableLayout) -> Diagnostic:
+    """``S205``: the table doesn't let its columns change type."""
+    return diagnostic(
+        "S205",
+        f"{layout.described(WIDEN_SETTING)} is widen, but type widening is off on "
+        f"'{target_path}', so a wider type stops the thread; to turn it on, run ALTER TABLE "
+        f"{table_ref(target_path)} {mismatch.change}, or set storage.reconcile: true",
+    )
+
+
+def widen_column(spark: SparkSession, target_path: str, path: tuple[str, ...], kind: str) -> None:
+    """Change a column, or a part of one, of an existing table to a wider type."""
+    column = ".".join(quote_identifier(part) for part in path)
+    spark.sql(f"ALTER TABLE {table_ref(target_path)} ALTER COLUMN {column} TYPE {kind}")
 
 
 def _remedy(mismatch: StorageMismatch, state: TableState, target_path: str) -> str:

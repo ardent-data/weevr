@@ -64,12 +64,16 @@ from weevr.operations.dimension import (
 )
 from weevr.operations.drift import (
     DriftBaseline,
+    Widening,
     conform_types,
     folded,
     handle_drift,
     missing_table_error,
     new_columns,
+    plan_widening,
+    record_widening,
     retyped_columns,
+    widening_failed,
 )
 from weevr.operations.exports import resolve_exports, write_export
 from weevr.operations.fact import (
@@ -95,7 +99,7 @@ from weevr.operations.readers import (
     read_source_incremental,
 )
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
-from weevr.operations.table_storage import TableLayout, check_storage
+from weevr.operations.table_storage import TableLayout, check_storage, widen_column
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
 from weevr.operations.value_fit import loadable_rows, null_unfit_values, reject_unfit_rows
@@ -615,14 +619,14 @@ def execute_thread(
                     return _write_standard(spark, thread, shaped.df, write_ctx)
 
             storage = thread.target.storage
-            if storage is not None and target_handle.exists():
+            if write_ctx.layout.declares_settings() and target_handle.exists():
                 changes: list[Diagnostic] = []
                 try:
                     check_storage(
                         spark,
                         target_path,
                         write_ctx.layout,
-                        reconcile=storage.reconcile,
+                        reconcile=storage is not None and storage.reconcile,
                         handle=target_handle,
                         found=changes,
                     )
@@ -1819,7 +1823,7 @@ def _write_cdc(
     engine_col_names = audit_columns_applied + _writer_managed_columns(thread, None)
     table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
     df, warp_findings, drift_report = _apply_warp_and_drift(
-        df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
+        spark, df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
     )
 
     cdc_write = _validate_cdc_write_config(thread)
@@ -2168,6 +2172,7 @@ def _drift_report_dict(drift_report: DriftReport | None) -> dict[str, Any] | Non
         "extra_columns": drift_report.extra_columns,
         "missing_columns": drift_report.missing_columns,
         "type_mismatches": drift_report.type_mismatches,
+        "widened_columns": drift_report.widened_columns,
         "baseline_source": drift_report.baseline_source,
         "outcomes": [outcome.model_dump() for outcome in drift_report.outcomes],
     }
@@ -2589,6 +2594,7 @@ def _shape_for_target(
 
     # Warp enforcement, drift detection, warp-only append
     df, warp_findings, drift_report = _apply_warp_and_drift(
+        spark,
         df,
         resolved_warp,
         thread,
@@ -2654,6 +2660,7 @@ def _auto_warp_destination(thread: Thread, target_path: str | None) -> tuple[str
 
 
 def _apply_warp_and_drift(
+    spark: SparkSession,
     df: Any,
     resolved_warp: WarpConfig | None,
     thread: Thread,
@@ -2669,6 +2676,7 @@ def _apply_warp_and_drift(
     produced it.
 
     Args:
+        spark: Active SparkSession.
         df: Working DataFrame.
         resolved_warp: Resolved WarpConfig, or None.
         thread: Thread configuration.
@@ -2719,8 +2727,53 @@ def _apply_warp_and_drift(
             engine_columns=all_engine,
             warp_only_columns=[c.name for c in warp_only],
         )
+    if table is not None and thread.target.drift.data_type == "widen":
+        table = _widen_columns(spark, thread, df, table, drift_report, ctx, all_engine)
     skip = [*all_engine, *drift_report.type_mismatches]
     return conform_types(df, table, skip), warp_findings, drift_report
+
+
+def _widen_columns(
+    spark: SparkSession,
+    thread: Thread,
+    df: Any,
+    table: StructType,
+    report: DriftReport,
+    ctx: _WriteContext,
+    engine_col_names: list[str],
+) -> StructType:
+    """Change the table's columns that are too narrow for the output, before the write.
+
+    A ``previous_columns`` output widens with the column it tracks. The changes
+    are commits of their own, made when nothing else in the output stops the
+    thread.
+
+    Returns:
+        The table's schema after the changes.
+
+    Raises:
+        SchemaDriftError: ``E127`` when the table doesn't allow it: type
+            widening is off, or Delta rejects a change.
+    """
+    dimension = thread.target.dimension
+    followers = dimension.previous_columns if dimension is not None else None
+    plan = plan_widening(df, table, engine_col_names, followers)
+    if not plan:
+        return table
+    if not ctx.target_handle.can_widen():
+        reason = "type widening is off on the table; turn it on, or set storage.reconcile: true"
+        raise widening_failed(plan, report, reason)
+    done: list[Widening] = []
+    try:
+        for change in plan:
+            widen_column(spark, ctx.target_path, change.path, change.new)
+            done.append(change)
+    except Exception as exc:
+        if done:
+            record_widening(done, report)
+        raise widening_failed(plan[len(done) :], report, failure_reason(exc)) from exc
+    _keep_for_failure(thread, ctx, [record_widening(done, report)])
+    return existing_target_schema(spark, ctx.target_path, ctx.target_handle) or table
 
 
 def _build_thread_variable_context(thread: Thread) -> VariableContext:
