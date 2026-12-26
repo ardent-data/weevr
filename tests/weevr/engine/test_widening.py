@@ -561,6 +561,18 @@ class TestGeneratedKeys:
             {"columns": {"nk": {"discard": True}}},
             "id",
         ),
+        # An expression that uses the column says nothing about its type.
+        "mentioned": (
+            {"surrogate_key": {"columns": ["nk"]}},
+            {"columns": {"nk": {"discard": True}, "flag": {"expr": "nk is not null"}}},
+            "id",
+        ),
+        # A bare name, in backticks, does: the column holds the value itself.
+        "renamed": (
+            {"surrogate_key": {"columns": ["nk"]}},
+            {"columns": {"nk": {"discard": True}, "id": {"expr": "`NK`"}}},
+            "id",
+        ),
     }
 
     @pytest.mark.parametrize("new", ["long", "double"])
@@ -574,7 +586,7 @@ class TestGeneratedKeys:
         steps = [{"derive": {"columns": {"nk": "id"}}}]
         blocks = {**ROUTES["keyed"], "write": {"mode": "merge", "match_keys": [hashed]}}
         monkeypatch.setitem(
-            ROUTES, "keyed", {**blocks, "steps": steps} if case == "derived" else blocks
+            ROUTES, "keyed", blocks if case == "copied" else {**blocks, "steps": steps}
         )
         route.target = target
         route.run("id int, name string", (1, "a"), drift=WIDEN)
@@ -602,6 +614,32 @@ class TestGeneratedKeys:
         with pytest.raises(SchemaDriftError, match="generated key"):
             route.run("id double, name string", (1.0, "b"), drift=WIDEN)
         assert _types(route)["id"] == "int"
+
+    def test_a_warp_default_does_not_show_an_inputs_type(self, keyed: Any) -> None:
+        route = keyed()
+        route.target = {"columns": {"id": {"discard": True}}}
+        types = {"id": "int", "name": "string", "v": "int", "sk": "string"}
+        route.warp = [{"name": name, "type": kind} for name, kind in types.items()]
+        route.run(INT.replace("long", "int"), (1, "a", 1), drift=WIDEN)
+        with pytest.raises(SchemaDriftError, match="made from id, which the target doesn't keep"):
+            route.run("id double, name string, v double", (1.0, "b", 1.5), drift=WIDEN)
+        assert _types(route)["v"] == "int"
+
+    def test_an_input_this_run_adds_is_kept(self, keyed: Any) -> None:
+        keyed().run("id int, name string, v int", (1, "a", 1), drift=WIDEN)
+        extra = {"hk": {"name": "hk", "columns": ["code"]}, "h2": {"name": "h2", "columns": ["hk"]}}
+        route = keyed(additional_keys=extra)
+        drift = {**WIDEN, "columns": "add"}
+        route.run("id int, name string, v double, code string", (1, "b", 1.5, "c"), drift=drift)
+        assert _values(route) == {"b": 1.5} and "code" in _types(route)
+
+    def test_a_copied_key_that_alone_holds_the_value_must_fit(self, keyed: Any) -> None:
+        route = keyed(surrogate_key={"algorithm": "copy"})
+        route.target = {"columns": {"id": {"discard": True}}}
+        route.run("id long, name string", (1, "a"), drift=WIDEN)
+        with pytest.raises(SchemaDriftError, match="sk from bigint to double"):
+            route.run("id double, name string", (1.5, "b"), drift=WIDEN)
+        assert [(row["sk"], row["name"]) for row in route.rows()] == [(1, "a")]
 
     def test_a_copied_key_already_of_another_type_stops_only_its_own_column(
         self, keyed: Any
