@@ -297,8 +297,9 @@ write -> finalize
 11. Apply target column mapping
 12. Inject audit columns (bypasses mapping mode; applied for all write modes)
 13. Write to the Delta target (standard write, dimension merge, or CDC merge
-    routing). Before the write, warp enforcement and drift detection run;
-    configured seed rows (`seed:` rows and, for dimensions with
+    routing). Before the write, warp enforcement and drift detection run,
+    and rows that `drift.data_type: quarantine` rejects are written to the
+    Run Store; configured seed rows (`seed:` rows and, for dimensions with
     `seed_system_members`, the system member rows) are written before the
     data. For fact targets, the sentinel advisory then runs against the
     written table in a single pass (warnings only — never blocking)

@@ -512,7 +512,8 @@ Base exception for runtime execution failures. Carries optional context:
 3. For merge mode, ensure `write.match_keys` is declared
 4. Test expressions in Spark SQL directly to isolate syntax issues
 5. For `E134`, set `run_store.connection` in `weevr.yaml` or pass `Context(run_store=...)`; for
-   `E135`, check that the run can write to the folder in the message
+   `E135`, check that the run can write to the folder in the message and to the Run Store's
+   `quarantine` table
 
 **Example:**
 

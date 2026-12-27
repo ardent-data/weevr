@@ -114,7 +114,8 @@ Each time a thread rejects rows, two things are written before the target is:
 1. **A Parquet folder** under `Files/weevr_<name>/quarantine/`, with the rejected rows.
    A row is there once, with the columns and types it had after the thread's steps,
    plus `__reasons`: a list with the `name` and `detail` of each rule it failed. For a
-   rule, `detail` is its expression.
+   rule, `detail` is its expression. A column of your own named `__reasons` stops a
+   thread that has rows to quarantine ([`E127`](../reference/diagnostics.md#e127)).
 2. **A line in the `quarantine` table** that says what was rejected and where it is:
 
 | Column | Description |
@@ -127,7 +128,7 @@ Each time a thread rejects rows, two things are written before the target is:
 | `target` | The table the rows were meant for |
 | `kind` | `rule`, or `type` for a [type that doesn't fit](../guides/schema-drift.md#rows-that-are-set-aside) |
 | `rows` | Rows rejected, each counted once |
-| `reasons` | Per rule: its name, how many rows failed it, and its severity (JSON) |
+| `reasons` | Per rule, or per column for `type`: its name, how many rows it rejected and, for a rule, its severity (JSON) |
 | `row_schema` | The columns and types in the folder (JSON) |
 | `path` | The folder |
 | `quarantined_at` | When (UTC) |
@@ -135,8 +136,9 @@ Each time a thread rejects rows, two things are written before the target is:
 A run that rejects nothing writes neither.
 
 If the rows or their line can't be written, the thread fails with
-[`E135`](../reference/diagnostics.md#e135) and its target gets none of the batch. A
-thread that has rows to quarantine and no Run Store, such as one in a project held in
+[`E135`](../reference/diagnostics.md#e135) and its target gets none of the batch. When
+only the line fails, the folder stays without one: the error names it, so that you can
+delete it. A thread that has rows to quarantine and no Run Store, such as one in a project held in
 memory, fails with [`E134`](../reference/diagnostics.md#e134). So does
 `execute_thread` called without a `quarantine_store`. To run without a Run Store, use
 `on_failure: warn` or `abort`.
@@ -150,7 +152,7 @@ A thread that fails later, after its rows were quarantined, keeps its folder and
 
 !!! warning "Aborting rules stop early"
     If any `on_failure: abort` rule has failing rows, the thread stops
-    immediately. No data is written to the target or the Run Store. Use
+    immediately. No row is loaded, and none is quarantined. Use
     `abort` for invariants that indicate corrupted or fundamentally invalid
     source data.
 
@@ -196,6 +198,11 @@ steps:
       columns:
         email: "coalesce(email, 'unknown@example.com')"
 
+validations:
+  - name: email_not_null
+    expr: "email IS NOT NULL"
+    on_failure: quarantine
+
 target:
   path: Tables/dim_customers
 
@@ -208,8 +215,8 @@ ctx = Context(spark, "my-project.weevr", params={"folder": path})
 ctx.run("fixes/reload_customers.thread")
 ```
 
-Keep the validation rules on this thread too, so that rows that are still wrong are
-quarantined again. weevr doesn't record which folders were loaded again: loading one
+Keep the original thread's validation rules on this one, as above, so that rows that are
+still wrong are quarantined again. weevr doesn't record which folders were loaded again: loading one
 twice with `mode: append` adds its rows twice. Use `mode: merge` when the target has a key.
 
 Read one folder at a time. Rows rejected in different runs, or for different reasons,
@@ -221,7 +228,10 @@ weevr never deletes quarantined rows. Remove the folders first, then their lines
 clean-up that stops halfway still shows what is left:
 
 ```python
-old = "quarantined_at < current_timestamp() - INTERVAL 90 DAYS"
+from datetime import UTC, datetime, timedelta
+
+cutoff = datetime.now(UTC) - timedelta(days=90)
+old = f"quarantined_at < TIMESTAMP '{cutoff:%Y-%m-%d %H:%M:%S}+00:00'"
 
 for line in spark.table("weevr_sales.quarantine").where(old).collect():
     notebookutils.fs.rm(line["path"], True)
