@@ -470,6 +470,10 @@ class TestRowsThatDoNotFit:
         finally:
             spark.conf.set("spark.sql.ansi.enabled", before or "true")
 
+    @pytest.mark.guarantee(
+        "validation.error-rows-quarantined",
+        control="a run's type rejects replace its rule rejects",
+    )
     def test_a_run_that_rejects_rows_both_ways_keeps_both(
         self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

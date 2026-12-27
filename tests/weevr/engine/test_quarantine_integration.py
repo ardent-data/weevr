@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,10 @@ def _ids(rows: list[Row]) -> list[int]:
 
 
 class TestKeptAcrossRuns:
+    @pytest.mark.guarantee(
+        "validation.error-rows-quarantined",
+        control="a later run replaces the rows an earlier one kept",
+    )
     def test_two_runs_leave_two_sets(self, spark: SparkSession, tmp_path: Path) -> None:
         root = write_project(tmp_path / "p.weevr")
         write_document(root / "orders.thread", _body(tmp_path / "src", tmp_path / "tgt"))
@@ -296,3 +301,39 @@ class TestTheTargetIsLeftAlone:
         (found,) = [d for d in result.diagnostics if d.code == "E134"]
         assert "nowhere" in found.message
         assert _ids(spark.read.format("delta").load(str(tmp_path / "tgt")).collect()) == [2]
+
+
+def test_rejected_rows_load_again_from_their_folder(spark: SparkSession, tmp_path: Path) -> None:
+    """The documented recipe: a thread takes the folder as a parquet source."""
+    root = write_project(tmp_path / "p.weevr")
+    columns = "id int, v int, at timestamp"
+    at = dt.datetime(2026, 1, 2, 10, 30, 0, 123456)
+    _rows(spark, tmp_path / "src", (1, -1, at), (2, 2, at), columns=columns)
+    write_document(root / "orders.thread", _body(tmp_path / "src", tmp_path / "tgt"))
+    write_document(
+        root / "reload.thread",
+        {
+            "config_version": "2.0",
+            "params": {"folder": {"name": "folder", "type": "string", "required": True}},
+            "sources": {"rejected": {"type": "parquet", "path": "${param.folder}"}},
+            "steps": [
+                {"drop": {"columns": ["__reasons"]}},
+                {"derive": {"columns": {"v": "abs(v)"}}},
+            ],
+            "validations": [POSITIVE],
+            "target": {"path": str(tmp_path / "tgt")},
+            "write": {"mode": "append"},
+        },
+    )
+    context = Context(spark, str(root))
+    assert context.run("orders.thread").status == "success"
+    store = context.run_store
+    assert store is not None
+    (line,) = quarantine_lines(spark, store)
+
+    again = Context(spark, str(root), params={"folder": line["path"]})
+    result = again.run("reload.thread")
+    assert result.status == "success", result.diagnostics
+    loaded = spark.read.format("delta").load(str(tmp_path / "tgt")).orderBy("id").collect()
+    assert [tuple(row) for row in loaded] == [(1, 1, at), (2, 2, at)]
+    assert len(quarantine_lines(spark, store)) == 1
