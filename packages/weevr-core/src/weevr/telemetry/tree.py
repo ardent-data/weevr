@@ -306,8 +306,9 @@ class ThreadNode(_Node):
             successful write's count could not be attributed (unknown).
         rows_quarantined: Source rows kept in the Run Store because a rule
             rejected them or a value didn't fit its column's type, each
-            counted once: the sum of ``rows`` over the thread's lines in the
-            ``quarantine`` table.
+            counted once: the sum of ``rows`` over the lines this run of the
+            thread added to the ``quarantine`` table. 0 for a thread that
+            failed, though lines it added before that stay.
         rows_after_transforms: Row count after transforms, before validation.
         load_mode: Load mode used (full, incremental_watermark, etc.).
         watermark_column: Watermark column name, if applicable.

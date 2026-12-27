@@ -666,8 +666,9 @@ every v1 field to its new home.
 - **span** -- The thread's execution span
 - **rows_read**, **rows_written**, **rows_quarantined** -- Row counts.
   `rows_quarantined` counts source rows sent to quarantine, once each.
-  It equals the sum of `rows` over the thread's lines in the Run Store's
+  It equals the sum of `rows` over the lines the thread added in this run to the Run Store's
   [`quarantine` table](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior).
+  A thread that fails reports 0, though lines it added before that stay.
   On single-pass write paths, `rows_read` and `rows_written` are
   computed as byproducts of the write itself (query observations and
   Delta commit metrics) rather than by separate Spark jobs;

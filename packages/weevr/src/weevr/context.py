@@ -432,12 +432,7 @@ class Context:
         A store that is missing or can't be resolved fails only a thread that
         has rows to keep, so it is handed over instead of raised.
         """
-        root = self._project_root
-        missing = (
-            f"the project's root '{root.uri}' implies no Run Store"
-            if isinstance(root, UriSource)
-            else "the project is held in memory, so it has no Run Store"
-        )
+        missing = self._why_no_run_store()
         try:
             location = self.run_store
         except Exception as exc:
@@ -445,6 +440,13 @@ class Context:
         return QuarantineStore(
             location, correlation_id, missing=missing if location is None else None
         )
+
+    def _why_no_run_store(self) -> str:
+        """Why :attr:`run_store` is ``None``, for a message."""
+        root = self._project_root
+        if isinstance(root, UriSource):
+            return f"the project's root '{root.uri}' implies no Run Store"
+        return "the project is held in memory, so it has no Run Store"
 
     def _run_store_connections(self) -> dict[str, OneLakeConnection] | None:
         """The connections ``run_store.connection`` is looked up in, nearest first by name.
@@ -1078,7 +1080,7 @@ class Context:
         needs_store = [name for name, d in found.items() if _writes_to_run_store(d)]
         if not needs_store:
             return found, None, []
-        reason = "the project has no Run Store (it is held in memory)"
+        reason = self._why_no_run_store()
         try:
             store = self.run_store
         except Exception as exc:

@@ -22,6 +22,7 @@ from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
 from weevr.errors import ExecutionError, SchemaDriftError
 from weevr.model.project import RunStore
+from weevr.model.telemetry import RunStoreSinkDeclaration
 from weevr.model.thread import Thread
 from weevr.operations import quarantine
 
@@ -375,6 +376,9 @@ def test_the_reason_for_no_run_store_names_the_project_s_root(
     found = context._quarantine_store("job-7")
     assert found.location is None and found.correlation_id == "job-7"
     assert found.missing is not None and said in found.missing
+    sink = {"kept": RunStoreSinkDeclaration(type="run_store")}
+    _, _, (skipped,) = context._run_store_sinks(sink, "execute")
+    assert skipped.code == "E122" and said in skipped.message
 
 
 def test_rejected_rows_load_again_from_their_folder(spark: SparkSession, tmp_path: Path) -> None:
