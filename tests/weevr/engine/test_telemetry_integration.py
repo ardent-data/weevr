@@ -5,9 +5,12 @@ loom → weave → thread with validation rules, assertions, quarantine writes,
 and telemetry collection.
 """
 
+from pathlib import Path
+
 import pytest
 from pyspark.sql import SparkSession
 
+from quarantine_store import local_store, quarantined
 from spark_helpers import create_delta_table
 from weevr.engine.executor import execute_thread
 from weevr.engine.planner import build_plan
@@ -112,7 +115,8 @@ class TestWeaveExecutionIntegration:
         )
 
         collector = SpanCollector(generate_trace_id())
-        result = execute_weave(spark, plan, threads, collector=collector)
+        store = local_store(Path(tgt).parent)
+        result = execute_weave(spark, plan, threads, collector=collector, quarantine_store=store)
 
         assert result.status == "success"
         assert result.telemetry is not None
@@ -127,9 +131,7 @@ class TestWeaveExecutionIntegration:
         assert len(t_tel.validation_results) == 1
         assert len(t_tel.assertion_results) == 1
 
-        # Quarantine table should exist
-        q_df = spark.read.format("delta").load(f"{tgt}_quarantine")
-        assert q_df.count() == 1
+        assert quarantined(spark, store).count() == 1
 
     def test_weave_row_count_reconciliation(self, spark: SparkSession, tmp_delta_path) -> None:
         """rows_read == rows_written + rows_quarantined for quarantine rules."""
@@ -163,7 +165,8 @@ class TestWeaveExecutionIntegration:
         )
 
         collector = SpanCollector(generate_trace_id())
-        result = execute_weave(spark, plan, threads, collector=collector)
+        store = local_store(Path(tgt).parent)
+        result = execute_weave(spark, plan, threads, collector=collector, quarantine_store=store)
 
         assert result.telemetry is not None
         t_tel = result.telemetry.threads["recon_thread"]
@@ -236,7 +239,8 @@ class TestLoomExecutionIntegration:
         }
         threads = {"scoring": {"scored_thread": thread}}
 
-        result = execute_loom(spark, loom, weaves, threads)
+        store = local_store(Path(tgt).parent)
+        result = execute_loom(spark, loom, weaves, threads, quarantine_store=store)
 
         assert result.status == "success"
         assert result.telemetry is not None
@@ -251,9 +255,7 @@ class TestLoomExecutionIntegration:
         assert len(t_tel.assertion_results) == 1
         assert t_tel.assertion_results[0].status == "passed"
 
-        # Quarantine table written
-        q_df = spark.read.format("delta").load(f"{tgt}_quarantine")
-        assert q_df.count() == 1
+        assert quarantined(spark, store).count() == 1
 
         # Target table written with clean rows
         tgt_df = spark.read.format("delta").load(tgt)

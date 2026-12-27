@@ -1062,6 +1062,26 @@
       "docs_anchor": "e133"
     },
     {
+      "code": "E134",
+      "name": "quarantine-without-run-store",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The thread has rows to quarantine and no Run Store to keep them in; none of its rows were written.",
+      "docs_anchor": "e134"
+    },
+    {
+      "code": "E135",
+      "name": "quarantine-write-failed",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Quarantined rows, or their line in the Run Store's `quarantine` table, couldn't be written; none of the thread's rows were written to the target.",
+      "docs_anchor": "e135"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

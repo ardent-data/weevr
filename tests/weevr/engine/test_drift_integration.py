@@ -14,12 +14,14 @@ from typing import Any
 import pytest
 from pyspark.sql import Row, SparkSession
 
+from quarantine_store import local_store, quarantined
 from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
 from weevr.errors import ExecutionError, SchemaDriftError
 from weevr.model.thread import Thread
 from weevr.model.warp import WarpBinding, WarpConfig
+from weevr.operations.quarantine import QuarantineStore
 
 pytestmark = pytest.mark.spark
 
@@ -65,6 +67,10 @@ class Route:
     def path(self) -> str:
         return str(self.root / "target")
 
+    @property
+    def store(self) -> QuarantineStore:
+        return local_store(self.root)
+
     def thread(self, drift: dict[str, str] | None) -> Thread:
         blocks = ROUTES[self.name]
         target = {"path": self.path, **blocks.get("target", {}), **self.target}
@@ -94,7 +100,7 @@ class Route:
         frame = self.spark.createDataFrame(list(rows), columns)
         writer = frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
         writer.save(str(self.root / "source"))
-        return execute_thread(self.spark, self.thread(drift))
+        return execute_thread(self.spark, self.thread(drift), quarantine_store=self.store)
 
     def rows(self) -> list[Row]:
         return self.spark.read.format("delta").load(self.path).collect()
@@ -455,29 +461,19 @@ class TestRowsThatDoNotFit:
         finally:
             spark.conf.set("spark.sql.ansi.enabled", before or "true")
 
-    def test_quarantine_tables_of_both_kinds_replace_each_other(
+    def test_a_run_that_rejects_rows_both_ways_keeps_both(
         self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         rule = {"name": "positive", "expr": "id > 0", "on_failure": "quarantine"}
         monkeypatch.setitem(ROUTES, "append", {"write": {"mode": "append"}, "validations": [rule]})
         route = Route(spark, tmp_path, "append")
         route.run(DATED, (1, "a", DAY))
-
-        def saved() -> set[str]:
-            return set(spark.read.format("delta").load(f"{route.path}_quarantine").columns)
-
-        quarantine = {"data_type": "quarantine"}
-        route.run(DATED, (-1, "bad", DAY), drift=quarantine)
-        assert "__rule_name" in saved()
-        route.run(TIMED, (2, "timed", MORNING), drift=quarantine)
-        assert "__rejected_column" in saved()
-        route.run(DATED, (-1, "bad", DAY), drift=quarantine)
-        assert "__rule_name" in saved()
-        # Known limitation until quarantined rows are kept across writes: when one run
-        # rejects rows both ways, only those of the later write remain.
-        result = route.run(TIMED, (-1, "bad", MIDNIGHT), (3, "timed", MORNING), drift=quarantine)
+        rows = ((-1, "bad", MIDNIGHT), (3, "timed", MORNING))
+        result = route.run(TIMED, *rows, drift={"data_type": "quarantine"})
         assert result.telemetry is not None and result.telemetry.rows_quarantined == 2
-        assert "__rejected_column" in saved() and "__rule_name" not in saved()
+        assert [row["name"] for row in quarantined(spark, route.store, "rule").collect()] == ["bad"]
+        timed = spark.read.format("delta").load(f"{route.path}_quarantine")
+        assert [row["name"] for row in timed.collect()] == ["timed"]
 
     def test_a_failed_quarantine_write_leaves_the_target_alone(
         self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

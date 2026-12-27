@@ -157,7 +157,7 @@ class TestWrites:
             if table in out["fail"]:
                 raise RuntimeError(f"{table} failed")
 
-        monkeypatch.setattr("weevr.telemetry.sinks.run_store._append_rows", _append)
+        monkeypatch.setattr("weevr.telemetry.sinks.run_store.append_rows", _append)
         return out
 
     @staticmethod

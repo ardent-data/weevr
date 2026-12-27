@@ -25,6 +25,7 @@ from unittest.mock import patch
 import pytest
 
 from documents import write_document, write_project
+from quarantine_store import local_store
 from spark_helpers import create_delta_table
 from telemetry_attributes import attribute_problems
 from telemetry_goldens import GOLDENS, span_structure
@@ -171,7 +172,14 @@ def collectors(spark: Any, tmp_path_factory: pytest.TempPathFactory) -> dict[str
 
     thread = _thread_a(path, "t", spark)
     out["thread"] = SpanCollector(generate_trace_id())
-    res = execute_thread(spark, thread, collector=out["thread"], resolved_params=PARAMS)
+    store = local_store(Path(path("store")))
+    res = execute_thread(
+        spark,
+        thread,
+        collector=out["thread"],
+        resolved_params=PARAMS,
+        quarantine_store=store,
+    )
     assert res.status == "success"
 
     weave, threads = _weave(path, "w", spark)
@@ -186,6 +194,7 @@ def collectors(spark: Any, tmp_path_factory: pytest.TempPathFactory) -> dict[str
         pre_steps=weave.pre_steps,
         post_steps=weave.post_steps,
         lookups=dict(weave.lookups or {}),
+        quarantine_store=store,
     )
     assert w_res.status == "success", w_res
 
@@ -200,7 +209,12 @@ def collectors(spark: Any, tmp_path_factory: pytest.TempPathFactory) -> dict[str
 
     with patch("weevr.engine.runner.SpanCollector", _RecordingCollector):
         l_res = execute_loom(
-            spark, loom, {"l_weave": l_weave}, {"l_weave": l_threads}, params=PARAMS
+            spark,
+            loom,
+            {"l_weave": l_weave},
+            {"l_weave": l_threads},
+            params=PARAMS,
+            quarantine_store=store,
         )
     assert l_res.status == "success", l_res
     out["loom"] = created[0]

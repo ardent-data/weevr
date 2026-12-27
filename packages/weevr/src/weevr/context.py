@@ -78,6 +78,7 @@ from weevr.model.source import Source
 from weevr.model.telemetry import SinkDeclaration, TelemetryConfig, resolve_effective_telemetry
 from weevr.model.thread import Thread
 from weevr.model.weave import ConditionSpec, Weave
+from weevr.operations.quarantine import QuarantineStore
 from weevr.operations.table_storage import TableLayout, check_storage
 from weevr.result import (
     ExecutionMode,
@@ -423,6 +424,21 @@ class Context:
                 return True
             self._store_schemas[base] = found
         return self._store_schemas[base]
+
+    def _quarantine_store(self, correlation_id: str | None) -> QuarantineStore:
+        """Where a run keeps rejected rows, or why it can't.
+
+        A store that is missing or can't be resolved fails only a thread that
+        has rows to keep, so it is handed over instead of raised.
+        """
+        missing = "the project has no Run Store (it is held in memory)"
+        try:
+            location = self.run_store
+        except Exception as exc:
+            location, missing = None, f"its Run Store can't be resolved ({failure_reason(exc)})"
+        return QuarantineStore(
+            location, correlation_id, missing=missing if location is None else None
+        )
 
     def _run_store_connections(self) -> dict[str, OneLakeConnection] | None:
         """The connections ``run_store.connection`` is looked up in, nearest first by name.
@@ -1265,6 +1281,7 @@ class Context:
         trace_id = dispatch.trace_id if dispatch is not None else None
         run_attributes = self._run_attributes(correlation_id, environment.start())
         observation = RunObservation(step_rows=self._counts_step_rows(loaded))
+        quarantine_store = self._quarantine_store(correlation_id)
         if loaded.config_type == "thread":
             model = loaded.model
             if not isinstance(model, Thread):
@@ -1295,6 +1312,7 @@ class Context:
                     scope=loaded.document.effective,
                     unresolved_column_sets=project_column_sets,
                     observation=observation,
+                    quarantine_store=quarantine_store,
                 )
             except (ExecutionError, DataValidationError) as exc:
                 # The failed thread is the tree: its node holds the error.
@@ -1394,6 +1412,7 @@ class Context:
                 effective_lookups=scope.lookups,
                 thread_scopes=_thread_scopes(loaded),
                 observation=observation,
+                quarantine_store=quarantine_store,
             )
             if engine_result.status not in ("success", "failure", "partial"):
                 raise ExecutionError(f"Unexpected weave execution status: '{engine_result.status}'")
@@ -1449,6 +1468,7 @@ class Context:
             run_attributes=run_attributes,
             registry=self._registry(loaded.document.effective.connections),
             observation=observation,
+            quarantine_store=quarantine_store,
             dispatch=dispatch,
         )
         result = self._execute_result(

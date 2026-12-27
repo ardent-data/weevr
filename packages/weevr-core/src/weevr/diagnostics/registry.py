@@ -785,6 +785,19 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "drift-table-changed",
         "The target table's columns were changed to match the output: added, or widened.",
     ),
+    # E134–E135 — rejected rows on their way to the Run Store
+    _platform(
+        "E134",
+        "quarantine-without-run-store",
+        "The thread has rows to quarantine and no Run Store to keep them in; none of its rows "
+        "were written.",
+    ),
+    _platform(
+        "E135",
+        "quarantine-write-failed",
+        "Quarantined rows, or their line in the Run Store's `quarantine` table, couldn't be "
+        "written; none of the thread's rows were written to the target.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

@@ -3,10 +3,10 @@ diff --git a/packages/weevr/src/weevr/operations/validation.py b/packages/weevr/
 +++ b/packages/weevr/src/weevr/operations/validation.py
 @@ -193,7 +193,7 @@
  
-     # Step 5: Split clean/quarantine on quarantine rules
+     # Step 5: Split clean/quarantine on quarantine rules; a rejected row keeps its reasons
      original_cols = df.columns
 -    all_kept = reduce(lambda a, b: a & b, [F.col(c) for _, c, _ in quarantine_rules])
 +    all_kept = reduce(lambda a, b: a | b, [F.col(c) for _, c, _ in quarantine_rules])
      clean_df = tagged.filter(all_kept).select(*original_cols)
-     quarantine_base = tagged.filter(~all_kept)
- 
+     reasons = reasons_column(
+         [(~F.col(c), rule.name, F.lit(str(rule.expr))) for _, c, rule in quarantine_rules]

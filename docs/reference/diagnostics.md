@@ -697,6 +697,19 @@ Rows with values that don't fit their target column's type were left out of the 
 
 The target table's columns were changed to match the output: added, or widened.
 
+### E134
+
+`quarantine-without-run-store` · error · stable
+
+The thread has rows to quarantine and no Run Store to keep them in; none of its rows were written.
+
+### E135
+
+`quarantine-write-failed` · error · stable
+
+Quarantined rows, or their line in the Run Store's `quarantine` table, couldn't be written; none of
+the thread's rows were written to the target.
+
 ## P1xx — Variables and parameters
 
 ### P101

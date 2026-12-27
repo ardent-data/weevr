@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from functools import reduce
 
 from pyspark.sql import Column, DataFrame
@@ -12,6 +11,7 @@ from pyspark.sql import functions as F
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import DataValidationError, failure_reason
 from weevr.model.validation import ValidationRule
+from weevr.operations.quarantine import reasons_column
 from weevr.telemetry.results import ValidationResult
 
 logger = logging.getLogger(__name__)
@@ -22,8 +22,9 @@ class ValidationOutcome:
 
     Attributes:
         clean_df: Rows that passed every quarantine rule.
-        quarantine_df: Rows that failed at least one quarantine rule,
-            exploded by failed rule with metadata columns. None when no
+        quarantine_df: Rows that failed at least one quarantine rule, once
+            each, with their own columns and ``__reasons``: the name and
+            expression of every quarantine rule the row failed. None when no
             quarantine rules exist or when an aborting rule failed.
         validation_results: Per-rule pass/fail counts.
         must_abort: True if any row failed an ``on_failure: abort`` rule.
@@ -31,8 +32,7 @@ class ValidationOutcome:
             that Spark could not evaluate, naming the rule and the reason.
             The rule was not applied.
         rows_quarantined: Source rows that failed at least one quarantine
-            rule. A row failing several rules counts once, while
-            ``quarantine_df`` holds one row per failed rule. 0 when results
+            rule. A row failing several rules counts once. 0 when results
             were not computed.
     """
 
@@ -73,7 +73,7 @@ def validate_dataframe(
     Rules are evaluated as boolean Spark SQL expressions. Each row is tagged
     with pass/fail per rule, then routed by its rule's action:
     - warn: reported only, rows stay in clean_df
-    - quarantine: rows moved to quarantine_df (one row per failed rule)
+    - quarantine: rows moved to quarantine_df, once each, with their reasons
     - abort: must_abort=True, no split performed (caller should abort)
 
     A rule whose expression Spark cannot analyse (an unknown column or
@@ -191,26 +191,14 @@ def validate_dataframe(
             rows_quarantined=rows_quarantined,
         )
 
-    # Step 5: Split clean/quarantine on quarantine rules
+    # Step 5: Split clean/quarantine on quarantine rules; a rejected row keeps its reasons
     original_cols = df.columns
     all_kept = reduce(lambda a, b: a & b, [F.col(c) for _, c, _ in quarantine_rules])
     clean_df = tagged.filter(all_kept).select(*original_cols)
-    quarantine_base = tagged.filter(~all_kept)
-
-    # Step 6: Explode quarantine rows — one row per failed quarantine rule
-    ts = datetime.now(UTC).isoformat()
-    parts: list[DataFrame] = []
-    for _, col_name, rule in quarantine_rules:
-        part = quarantine_base.filter(~F.col(col_name)).select(
-            *original_cols,
-            F.lit(rule.name).alias("__rule_name"),
-            F.lit(str(rule.expr)).alias("__rule_expression"),
-            F.lit(rule.effective_severity()).alias("__severity"),
-            F.lit(ts).alias("__quarantine_ts"),
-        )
-        parts.append(part)
-
-    quarantine_df = reduce(DataFrame.unionAll, parts) if parts else None
+    reasons = reasons_column(
+        [(~F.col(c), rule.name, F.lit(str(rule.expr))) for _, c, rule in quarantine_rules]
+    )
+    quarantine_df = tagged.filter(~all_kept).select(*original_cols, reasons)
 
     return ValidationOutcome(
         clean_df=clean_df,
