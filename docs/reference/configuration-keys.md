@@ -112,7 +112,7 @@ same thing everywhere:
 | `ignore` | Carry on without reporting it |
 | `keep` | Leave the value or column as it is |
 | `set_null` | Replace the value with null |
-| `quarantine` | Set the row aside and load the rest |
+| `quarantine` | Keep the row in the Run Store and load the rest |
 | `discard` | Leave a column out of what is loaded into the target |
 | `discard_row` | Leave a row out of what is loaded into the target |
 | `add` | Add a column to the target table |

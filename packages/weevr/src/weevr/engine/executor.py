@@ -94,7 +94,11 @@ from weevr.operations.pipeline._observations import (
     timeout_diagnostic,
 )
 from weevr.operations.pipeline.value_mapping import unmapped_value_warnings
-from weevr.operations.quarantine import write_quarantine
+from weevr.operations.quarantine import (
+    QuarantineStore,
+    Rejects,
+    save_rejects,
+)
 from weevr.operations.readers import (
     apply_source_dedup,
     compute_generic_cdc_hwm,
@@ -106,7 +110,12 @@ from weevr.operations.seeding import build_system_member_rows, execute_seeds
 from weevr.operations.table_storage import TableLayout, check_storage, widen_column
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
-from weevr.operations.value_fit import loadable_rows, null_unfit_values, reject_unfit_rows
+from weevr.operations.value_fit import (
+    loadable_rows,
+    null_unfit_values,
+    quarantined,
+    reject_unfit_rows,
+)
 from weevr.operations.warp import (
     append_warp_only_columns,
     auto_generate_warp,
@@ -134,6 +143,7 @@ from weevr.telemetry.context import (
     set_attribution,
 )
 from weevr.telemetry.payloads import HookResult
+from weevr.telemetry.quarantine import QuarantineReason
 from weevr.telemetry.results import ExportResult, ValidationResult
 from weevr.telemetry.span import (
     ExecutionSpan,
@@ -240,6 +250,7 @@ def execute_thread(
     scope: ScopeRegistries | None = None,
     observation: RunObservation | None = None,
     attribution: Attribution | None = None,
+    quarantine_store: QuarantineStore | None = None,
 ) -> ThreadResult:
     """Execute a single thread from sources through transforms to a Delta target.
 
@@ -345,6 +356,10 @@ def execute_thread(
         attribution: The enclosing weave's attribution, handed over by a
             weave that runs the thread on a pool worker (workers do not
             inherit it). ``None`` uses the calling thread's.
+        quarantine_store: Where rejected rows are kept: the project's Run
+            Store (:class:`~weevr.operations.quarantine.QuarantineStore`).
+            Without one, a thread that rejects rows fails with ``E134``; one
+            that rejects none doesn't need it.
 
     Returns:
         :class:`ThreadResult` with status, row count, write mode, target path,
@@ -552,6 +567,8 @@ def execute_thread(
                 cleanup,
                 capture_samples,
                 run_timestamp,
+                run_id=run_id,
+                quarantine_store=quarantine_store,
                 target_handle=target_handle,
                 resolved_warp=resolved_warp,
                 collector=collector,
@@ -589,6 +606,7 @@ def execute_thread(
                 cleanup=cleanup,
                 collector=collector,
                 span_id=thread_span_id,
+                quarantine_store=quarantine_store,
                 layout=TableLayout.of_thread(thread),
             )
             # The route and its writer are decided together, so the span's route
@@ -962,6 +980,8 @@ class _WriteContext:
     rows_quarantined: int = 0
     # Columns the output lacked, which hold the warp's default or null.
     warp_filled: list[str] = field(default_factory=list)
+    # Where rejected rows are kept.
+    quarantine_store: QuarantineStore | None = None
     # What a table this thread creates is created with.
     layout: TableLayout = field(default_factory=TableLayout)
 
@@ -1545,6 +1565,8 @@ def _validate_and_key(
     capture_samples: bool,
     run_timestamp: str,
     *,
+    run_id: str,
+    quarantine_store: QuarantineStore | None,
     target_handle: TargetHandle,
     resolved_warp: WarpConfig | None,
     collector: SpanCollector | None = None,
@@ -1557,7 +1579,8 @@ def _validate_and_key(
 
     Raises:
         DataValidationError: If a rule with ``on_failure: abort`` fails (before any write).
-        ExecutionError: If a fact target's schema is invalid.
+        ExecutionError: If rejected rows can't be kept (``E134``, ``E135``), or a
+            fact target's schema is invalid.
     """
     validation_results: list[Any] = []
     rows_quarantined = 0
@@ -1591,20 +1614,39 @@ def _validate_and_key(
                     f"A validation rule with on_failure: abort failed in thread '{thread.name}'",
                 )
 
-            # Write quarantine rows if present. The union computes once:
-            # persist, count from cache, write only when rows exist (an
-            # all-clean run leaves the prior quarantine table untouched),
-            # sample from cache. Released in finally.
-            if outcome.quarantine_df is not None:
-                quarantine_df = outcome.quarantine_df.persist(StorageLevel.MEMORY_AND_DISK)
-                cleanup.quarantine_frame = quarantine_df
-                write_quarantine(spark, quarantine_df, target_path)
-                # Source rows, counted once each; the table holds one row per
-                # failed rule.
-                rows_quarantined = outcome.rows_quarantined
+            # Rejected rows are saved before anything of the batch is written.
+            # The counts come from the rules' own aggregation.
+            rows_quarantined = outcome.rows_quarantined
+            if outcome.quarantine_df is not None and rows_quarantined:
+                rejected = outcome.quarantine_df
+                if capture_samples:
+                    # The sample reads the rows again; released in finally.
+                    rejected = rejected.persist(StorageLevel.MEMORY_AND_DISK)
+                    cleanup.quarantine_frame = rejected
+                save_rejects(
+                    spark,
+                    quarantine_store,
+                    Rejects(
+                        frame=rejected,
+                        kind="rule",
+                        rows=rows_quarantined,
+                        reasons=[
+                            QuarantineReason(
+                                name=result.rule_name,
+                                rows=result.rows_failed,
+                                severity=result.severity,
+                            )
+                            for result in validation_results
+                            if result.on_failure == "quarantine" and result.rows_failed
+                        ],
+                    ),
+                    thread=thread.name,
+                    target=target_path,
+                    audit_run_id=run_id,
+                )
                 if capture_samples:
                     try:
-                        quarantine_sample = quarantine_df.limit(10).toPandas().to_dict("records")
+                        quarantine_sample = rejected.limit(10).toPandas().to_dict("records")
                     except Exception as exc:
                         capture_problems.append(_capture_failed(thread, "quarantine sample", exc))
 
@@ -2445,8 +2487,8 @@ def _settle_values(
 ) -> Any:
     """Apply ``drift.data_type`` to the columns whose type doesn't fit.
 
-    Rejected rows are saved before the target is written, so a failed
-    quarantine write stops the thread first.
+    Rejected rows are saved before the target is written, so rows that can't
+    be kept stop the thread first, and are reported only once they are saved.
 
     Returns:
         The rows to load, with the target's types.
@@ -2473,15 +2515,29 @@ def _settle_values(
             rows=fitted.rows_unfit,
         )
     )
-    drift_report.diagnostics += fitted.diagnostics
-    _keep_for_failure(thread, ctx, fitted.diagnostics)
-    for problem in fitted.diagnostics:
-        logger.warning("Thread '%s': %s", thread.name, problem.message)
     ctx.rows_rejected = fitted.rows_rejected
+    found = list(fitted.diagnostics)
     if fitted.rejected is not None:
-        # A CDC window carries a mark of the engine's own.
-        write_quarantine(spark, fitted.rejected.drop(CDC_REPLACE_COL), ctx.target_path)
+        folder = save_rejects(
+            spark,
+            ctx.quarantine_store,
+            Rejects(
+                # A CDC window carries a mark of the engine's own.
+                frame=fitted.rejected.drop(CDC_REPLACE_COL),
+                kind="type",
+                rows=fitted.rows_rejected,
+                reasons=[QuarantineReason(name=name, rows=n) for name, n in fitted.unfit.items()],
+            ),
+            thread=thread.name,
+            target=ctx.target_path,
+            audit_run_id=ctx.commit_stamp.run_id,
+        )
         ctx.rows_quarantined = fitted.rows_rejected
+        found.append(quarantined(fitted, folder))
+    drift_report.diagnostics += found
+    _keep_for_failure(thread, ctx, found)
+    for problem in found:
+        logger.warning("Thread '%s': %s", thread.name, problem.message)
     return fitted.df
 
 

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pyspark.sql import SparkSession
 
+from quarantine_store import local_store, quarantine_folders, quarantined
 from spark_helpers import create_delta_table
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.engine.executor import execute_thread
@@ -315,7 +316,8 @@ class TestExecuteThreadValidation:
             ValidationRule(expr=SparkExpr("amount > 0"), on_failure="quarantine", name="positive")
         ]
         thread = _make_thread("val_thread", src, tgt, validations=rules)
-        result = execute_thread(spark, thread)
+        store = local_store(Path(tgt).parent)
+        result = execute_thread(spark, thread, quarantine_store=store)
 
         assert result.status == "success"
         assert result.rows_written == 1  # Only clean row written
@@ -324,9 +326,7 @@ class TestExecuteThreadValidation:
         assert len(result.telemetry.validation_results) == 1
         assert result.telemetry.validation_results[0].rows_failed == 1
 
-        # Verify quarantine table exists
-        q_df = spark.read.format("delta").load(f"{tgt}_quarantine")
-        assert q_df.count() >= 1
+        assert [row["id"] for row in quarantined(spark, store).collect()] == [2]
 
     def test_fatal_validation_raises(self, spark: SparkSession, tmp_delta_path) -> None:
         src = tmp_delta_path("fatal_src")
@@ -359,7 +359,6 @@ class TestExecuteThreadValidation:
             execute_thread(spark, thread)
         assert "renamed_col" in str(exc.value)
         assert not (Path(tgt) / "_delta_log").exists()
-        assert not Path(f"{tgt}_quarantine").exists()
 
     def test_unevaluable_warn_rule_runs_and_warns(
         self, spark: SparkSession, tmp_delta_path
@@ -373,7 +372,7 @@ class TestExecuteThreadValidation:
             ValidationRule(expr=SparkExpr("amount_usd > 0"), on_failure="warn", name="renamed_col"),
         ]
         thread = _make_thread("unevaluable_warn_thread", src, tgt, validations=rules)
-        result = execute_thread(spark, thread)
+        result = execute_thread(spark, thread, quarantine_store=local_store(Path(tgt).parent))
 
         assert result.status == "success"
         assert result.rows_written == 1
@@ -400,7 +399,8 @@ class TestExecuteThreadValidation:
             ValidationRule(expr=SparkExpr("id = 2"), on_failure="quarantine", name="only_two"),
         ]
         thread = _make_thread("multi_rule_thread", src, tgt, validations=rules)
-        result = execute_thread(spark, thread)
+        store = local_store(Path(tgt).parent)
+        result = execute_thread(spark, thread, quarantine_store=store)
 
         assert result.telemetry is not None
         assert result.rows_written == 1
@@ -408,8 +408,7 @@ class TestExecuteThreadValidation:
         assert result.telemetry.rows_read == (
             result.rows_written + result.telemetry.rows_quarantined
         )
-        q_df = spark.read.format("delta").load(f"{tgt}_quarantine")
-        assert q_df.count() == 4  # one row per failed rule
+        assert quarantined(spark, store).count() == 2  # a row that fails both rules is kept once
 
 
 class TestExecuteThreadAssertions:
@@ -2117,7 +2116,9 @@ class TestCaptureSamplesGate:
             }
         )
 
-        result = execute_thread(spark, thread, capture_samples=True)
+        result = execute_thread(
+            spark, thread, capture_samples=True, quarantine_store=local_store(Path(tgt).parent)
+        )
 
         assert result.status == "success"
         assert result.telemetry is not None
@@ -2333,7 +2334,7 @@ class TestPersistBoundaries:
         assert len(unpersist_spy) >= 1  # working-df persist released in finally
 
     def test_all_clean_run_leaves_quarantine_untouched(
-        self, spark: SparkSession, tmp_delta_path, unpersist_spy: list[int]
+        self, spark: SparkSession, tmp_delta_path
     ) -> None:
         src = tmp_delta_path("pb_q_src")
         tgt = tmp_delta_path("pb_q_tgt")
@@ -2350,23 +2351,21 @@ class TestPersistBoundaries:
             "write": {"mode": "overwrite"},
             "validations": [{"expr": "v >= 0", "on_failure": "quarantine", "name": "v_nonneg"}],
         }
-        result = execute_thread(spark, Thread.model_validate(cfg))
+        store = local_store(Path(tgt).parent)
+        result = execute_thread(spark, Thread.model_validate(cfg), quarantine_store=store)
         assert result.status == "success", result.error
         assert result.telemetry is not None and result.telemetry.rows_quarantined == 1
-        q = spark.read.format("delta").load(tgt + "_quarantine")
-        assert q.count() == 1
+        assert quarantined(spark, store).count() == 1
 
-        # All-clean second run against a clean source: prior quarantine
-        # rows remain untouched
+        # An all-clean second run adds nothing and leaves the first set alone
         src2 = tmp_delta_path("pb_q_src2")
         spark.createDataFrame([{"id": 3, "v": 7}]).write.format("delta").save(src2)
         cfg2 = dict(cfg)
         cfg2["sources"] = {"main": {"type": "delta", "alias": src2}}
-        unpersist_spy.clear()
-        result2 = execute_thread(spark, Thread.model_validate(cfg2))
+        result2 = execute_thread(spark, Thread.model_validate(cfg2), quarantine_store=store)
         assert result2.status == "success"
-        assert spark.read.format("delta").load(tgt + "_quarantine").count() == 1
-        assert len(unpersist_spy) >= 1  # quarantine persist released in finally
+        assert quarantined(spark, store).count() == 1
+        assert len(quarantine_folders(store)) == 1
 
 
 @pytest.mark.spark
@@ -2376,9 +2375,8 @@ class TestFindingsRegression:
     def test_dimension_rows_written_with_multi_rule_quarantine(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:
-        # One row fails TWO error rules → the quarantine table gets 2 rows,
-        # rows_quarantined counts the 1 source row, and rows_written must
-        # still count write-input rows (2)
+        # One row fails TWO error rules → rows_quarantined counts the
+        # 1 source row, and rows_written must still count write-input rows (2)
         src = tmp_delta_path("fr_dim_src")
         tgt = tmp_delta_path("fr_dim_tgt")
         spark.createDataFrame(
@@ -2408,10 +2406,11 @@ class TestFindingsRegression:
                 ],
             }
         )
+        store = local_store(Path(tgt).parent)
         # First run creates the table; second run exercises the merge path
-        result = execute_thread(spark, thread)
+        result = execute_thread(spark, thread, quarantine_store=store)
         assert result.status == "success", result.error
-        result2 = execute_thread(spark, thread)
+        result2 = execute_thread(spark, thread, quarantine_store=store)
         assert result2.status == "success", result2.error
 
         telem = result2.telemetry

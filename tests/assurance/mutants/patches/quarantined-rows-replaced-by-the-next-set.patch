@@ -1,0 +1,21 @@
+diff --git a/packages/weevr/src/weevr/operations/quarantine.py b/packages/weevr/src/weevr/operations/quarantine.py
+--- a/packages/weevr/src/weevr/operations/quarantine.py
++++ b/packages/weevr/src/weevr/operations/quarantine.py
+@@ -155,7 +155,7 @@
+     )
+     try:
+         check_lakehouse_mounted(folder)
+-        rejects.frame.write.mode("error").parquet(folder)
++        rejects.frame.write.mode("overwrite").parquet(folder)
+         _append_line(spark, resolve_fuse_path(location.tables[_TABLE].path, spark), line)
+     except Exception as exc:
+         message = (
+@@ -186,7 +186,7 @@
+     """A name no other set has: when, which thread, which kind, and a random part."""
+     at = at if at is not None else datetime.now(UTC)
+     safe = re.sub(r"[^A-Za-z0-9_-]", "_", thread)
+-    return f"{at:%Y%m%dT%H%M%S}Z_{safe}_{kind}_{uuid.uuid4().hex}"
++    return safe
+ 
+ 
+ def _append_line(spark: SparkSession, path: str, line: QuarantineRow) -> None:

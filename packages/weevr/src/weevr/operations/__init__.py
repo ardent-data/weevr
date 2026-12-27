@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     )
     from weevr.operations.hashing import compute_keys
     from weevr.operations.pipeline import run_pipeline
-    from weevr.operations.quarantine import write_quarantine
     from weevr.operations.readers import read_source, read_sources
     from weevr.operations.validation import ValidationOutcome, validate_dataframe
     from weevr.operations.writers import apply_target_mapping, write_target
@@ -31,7 +30,6 @@ __all__ = [
     "validate_dataframe",
     "ValidationOutcome",
     "write_export",
-    "write_quarantine",
     "write_target",
 ]
 
@@ -49,7 +47,6 @@ _LAZY_ATTRS: dict[str, str] = {
     "write_export": "weevr.operations.exports",
     "compute_keys": "weevr.operations.hashing",
     "run_pipeline": "weevr.operations.pipeline",
-    "write_quarantine": "weevr.operations.quarantine",
     "read_source": "weevr.operations.readers",
     "read_sources": "weevr.operations.readers",
     "ValidationOutcome": "weevr.operations.validation",

@@ -659,7 +659,8 @@ A map step with `on_unmapped: warn` met values its mapping doesn't list; they we
 
 `drift-aborted` · error · stable
 
-The output doesn't match the target table and `target.drift` says to stop; no rows were written.
+The output doesn't match the target table and `target.drift` says to stop, or rows to quarantine
+have a column of their own named `__reasons`; no rows were written.
 
 ### E128
 
@@ -696,6 +697,19 @@ Rows with values that don't fit their target column's type were left out of the 
 `drift-table-changed` · info · stable
 
 The target table's columns were changed to match the output: added, or widened.
+
+### E134
+
+`quarantine-without-run-store` · error · stable
+
+The thread has rows to quarantine and no Run Store to keep them in; none of its rows were written.
+
+### E135
+
+`quarantine-write-failed` · error · stable
+
+Quarantined rows, or their line in the Run Store's `quarantine` table, couldn't be written; none of
+the thread's rows were written to the target.
 
 ## P1xx — Variables and parameters
 

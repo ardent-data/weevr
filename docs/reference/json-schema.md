@@ -33,7 +33,9 @@ minor release. [`execution-history.json`][execution-history] describes
 one row of the Run Store's `execution_history` table: flat, every
 column nullable, and new columns only ever added.
 [`validation-results.json`][validation-results] describes one row of its
-`validation_results` table, one evaluated check, with the same rules.
+`validation_results` table, one evaluated check, and
+[`quarantine.json`][quarantine] one row of its `quarantine` table, one set
+of rejected rows, with the same rules.
 [`delta-sink.json`][delta-sink] describes one row of a `delta` telemetry
 sink's table, a record or a run's summary row, with the same rules.
 
@@ -69,6 +71,7 @@ replaced by the `truncation_marker` (`…[truncated N]`).
 [telemetry]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/telemetry.json
 [execution-history]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/execution-history.json
 [validation-results]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/validation-results.json
+[quarantine]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/quarantine.json
 [record]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/record.json
 [attributes]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/attributes.json
 [delta-sink]: https://github.com/ardent-data/weevr/blob/main/docs/schema/output/delta-sink.json

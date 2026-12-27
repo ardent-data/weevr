@@ -83,7 +83,8 @@ Both write execute runs only, and each file whole or not at all. Without
 a Run Store (a project held in memory), a declared `run_store` sink or a
 `file` sink without a `path` is skipped with one `E122` warning. A sink
 that can't write is reported as `E120` and the run's status stands.
-Retention of run files, history rows and check results is left to you.
+Retention of run files, history rows, check results and
+[quarantined rows](../how-to/add-validation-rules.md#clean-up) is left to you.
 The columns of the two tables are published as
 [`execution-history.json` and `validation-results.json`](../reference/json-schema.md);
 every row carries the project's `id`, and columns are only ever added. Validate
@@ -515,7 +516,7 @@ them (loom, weave or thread); each tree node keeps its spans in its
 | `column_set:resolve:<name>` | A column set is resolved | `weevr.column_set.name`, `weevr.column_set.source_type`, ... |
 | `cte:<name>` | A `with:` sub-pipeline is counted | `weevr.cte.from`, `weevr.cte.step_count`, `weevr.cte.row_count` |
 | `hook:<phase>:<type>[:<name>]` | A pre or post hook step | `weevr.hook.phase`, `weevr.hook.step_type`, `weevr.hook.step_index`, `weevr.hook.step_name` |
-| `validation` | Validation rules are evaluated and quarantine rows written | `weevr.validation.rule_count`, `weevr.rows.quarantined` |
+| `validation` | Validation rules are evaluated, and the rows they reject are kept in the Run Store | `weevr.validation.rule_count`, `weevr.rows.quarantined` |
 | `write` | The target write or merge (standard, dimension or CDC) | `weevr.write.mode`, `weevr.write.route`, `weevr.rows.written` |
 | `export:<name>` | An export is written | `weevr.export.name`, `weevr.export.type`, `weevr.export.status` |
 
@@ -664,13 +665,15 @@ every v1 field to its new home.
 
 - **span** -- The thread's execution span
 - **rows_read**, **rows_written**, **rows_quarantined** -- Row counts.
-  `rows_quarantined` counts source rows sent to quarantine, once each,
-  though the quarantine table holds one row per failed rule.
+  `rows_quarantined` counts source rows sent to quarantine, once each.
+  It equals the sum of `rows` over the lines the thread added in this run to the Run Store's
+  [`quarantine` table](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior).
+  A thread that fails reports 0, though lines it added before that stay.
   On single-pass write paths, `rows_read` and `rows_written` are
   computed as byproducts of the write itself (query observations and
-  Delta commit metrics) rather than by separate Spark jobs; a
-  quarantine count runs only when validation actually quarantined
-  rows, against the cached quarantine frame. Single-pass commits carry
+  Delta commit metrics) rather than by separate Spark jobs;
+  quarantined rows are counted with the rules' own results.
+  Single-pass commits carry
   a [lineage stamp](#commit-lineage-stamps), so the engine finds its
   own commit exactly even when concurrent writers interleave. In the
   rare case where attribution is truly impossible (the history read
@@ -1231,7 +1234,8 @@ When a thread fails, use this progression:
    the weave's `threads_skipped`.
 4. **Check validation results** -- If rows were quarantined, review the
    `validation_results` on the thread's telemetry to see which rules
-   failed and how many rows were affected. When a rule or a gate
+   failed and how many rows were affected, and find the rows themselves
+   through the Run Store's `quarantine` table. When a rule or a gate
    stopped the thread, look in the Run Store's
    [check history](#check-history). In a notebook, the result
    display and `result.summary()` also list each thread's pipeline

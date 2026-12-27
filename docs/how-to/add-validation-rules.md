@@ -18,7 +18,7 @@ the rows that fail:
 | `on_failure` | Behavior |
 |---|---|
 | `warn` | The failure is reported. Every row is loaded. |
-| `quarantine` (default) | Failing rows go to `{target}_quarantine`. Clean rows are loaded. |
+| `quarantine` (default) | Failing rows are kept in the project's [Run Store](../reference/project-layout.md#run-store). Clean rows are loaded. |
 | `abort` | Any failing row stops the thread. No data is written. |
 
 `severity` (`info`, `warn` or `error`) only labels the result in telemetry and
@@ -46,7 +46,7 @@ warn: "on_failure: warn" {
 }
 quarantine: "on_failure: quarantine" {
   style.fill: "#FFEBEE"
-  aside: Write failing rows to quarantine table
+  aside: Keep failing rows in the Run Store
   proceed: Clean rows proceed to target
 }
 abort: "on_failure: abort" {
@@ -105,29 +105,54 @@ with pass/fail for every rule, then routed by the rule's `on_failure` action.
 
 ## Step 2 -- Understand quarantine behavior
 
-When a rule with `on_failure: quarantine` fails, the offending rows are split from the
-main DataFrame and written to a quarantine Delta table at
-`{target_path}_quarantine`. The quarantine table includes metadata columns:
+Rows that fail a rule with `on_failure: quarantine` are left out of the target and
+kept in the project's [Run Store](../reference/project-layout.md#run-store). Every
+run's rows are kept: no run replaces another's.
+
+Each time a thread rejects rows, two things are written before the target is:
+
+1. **A Parquet folder** under `Files/weevr_<name>/quarantine/`, with the rejected rows.
+   A row is there once, with the columns and types it had after the thread's steps,
+   plus `__reasons`: a list with the `name` and `detail` of each rule it failed. For a
+   rule, `detail` is its expression. A column of your own named `__reasons` stops a
+   thread that has rows to quarantine ([`E127`](../reference/diagnostics.md#e127)).
+2. **A line in the `quarantine` table** that says what was rejected and where it is:
 
 | Column | Description |
 |---|---|
-| `__rule_name` | Name of the failed validation rule |
-| `__rule_expression` | The Spark SQL expression that was evaluated |
-| `__severity` | Severity the failure is reported with |
-| `__quarantine_ts` | Timestamp when the row was quarantined |
+| `run_id` | The run, as in `execution_history` |
+| `audit_run_id` | The run id in the thread's audit columns (`${run.id}`) |
+| `correlation_id` | The id passed to `Context.run`, if any |
+| `project_id`, `project_name` | The project |
+| `node_path`, `thread` | The thread, and its path in the run (`daily/sales/orders`) |
+| `target` | The table the rows were meant for |
+| `kind` | `rule`, or `type` for a [type that doesn't fit](../guides/schema-drift.md#rows-that-are-set-aside) |
+| `rows` | Rows rejected, each counted once |
+| `reasons` | Per rule, or per column for `type`: its name, how many rows it rejected and, for a rule, its severity (JSON) |
+| `row_schema` | The columns and types in the folder (JSON) |
+| `path` | The folder |
+| `quarantined_at` | When (UTC) |
 
-All original data columns are preserved alongside these metadata columns, making
-it straightforward to inspect and reprocess quarantined records.
+A run that rejects nothing writes neither.
 
-The table holds one row per failed rule, so a source row that fails two
-quarantine rules appears twice, once for each rule. Each run that quarantines rows
-replaces the table. Rows set aside for a
-[type that doesn't fit](../guides/schema-drift.md#rows-that-are-set-aside) go to the
-same table, with columns of their own.
+If the rows or their line can't be written, the thread fails with
+[`E135`](../reference/diagnostics.md#e135) and its target gets none of the batch. When
+only the line fails, the folder stays without one: the error names it, so that you can
+delete it. A thread that has rows to quarantine and no Run Store, such as one in a project held in
+memory, fails with [`E134`](../reference/diagnostics.md#e134). So does
+`execute_thread` called without a `quarantine_store`. To run without a Run Store, use
+`on_failure: warn` or `abort`.
+
+A thread that fails later, after its rows were quarantined, keeps its folder and line. Join
+`run_id` to `execution_history` to see which runs failed.
+
+!!! warning "Quarantined rows are business data"
+    The folders are files. Permissions set on tables, including column and row security,
+    don't cover them, so give `Files/` the same care as the source of the data.
 
 !!! warning "Aborting rules stop early"
     If any `on_failure: abort` rule has failing rows, the thread stops
-    immediately. No data is written to the target or quarantine table. Use
+    immediately. No row is loaded, and none is quarantined. Use
     `abort` for invariants that indicate corrupted or fundamentally invalid
     source data.
 
@@ -136,7 +161,85 @@ same table, with columns of their own.
     always shown with quarantined rows split out — the view you are
     previewing for. Execute mode still stops.
 
-## Step 3 -- Add post-execution assertions
+## Step 3 -- Look at quarantined rows and load them again
+
+Start from the table to find the folder. In a lakehouse with schemas:
+
+```sql
+SELECT quarantined_at, thread, kind, rows, reasons, path
+FROM weevr_sales.quarantine
+WHERE target LIKE '%dim_customers'
+ORDER BY quarantined_at DESC
+```
+
+A folder is a source like any other. A thread that takes its path as a param can fix
+the rows and load them:
+
+<!-- weevr-snippet: {path: fixes/reload_customers.thread, params: {folder: Files/rejected}} -->
+```yaml
+kind: thread
+config_version: "2.0"
+
+params:
+  folder:
+    name: folder
+    type: string
+    required: true
+
+sources:
+  rejected:
+    type: parquet
+    path: "${param.folder}"
+
+steps:
+  - drop:
+      columns: [__reasons]
+  - derive:
+      columns:
+        email: "coalesce(email, 'unknown@example.com')"
+
+validations:
+  - name: email_not_null
+    expr: "email IS NOT NULL"
+    on_failure: quarantine
+
+target:
+  path: Tables/dim_customers
+
+write:
+  mode: append
+```
+
+```python
+ctx = Context(spark, "my-project.weevr", params={"folder": path})
+ctx.run("fixes/reload_customers.thread")
+```
+
+Keep the original thread's validation rules on this one, as above, so that rows that are
+still wrong are quarantined again. weevr doesn't record which folders were loaded again: loading one
+twice with `mode: append` adds its rows twice. Use `mode: merge` when the target has a key.
+
+Read one folder at a time. Rows rejected in different runs, or for different reasons,
+can have different columns and types, and Spark can't always read those together.
+
+### Clean up
+
+weevr never deletes quarantined rows. Remove the folders first, then their lines, so that a
+clean-up that stops halfway still shows what is left:
+
+```python
+from datetime import UTC, datetime, timedelta
+
+cutoff = datetime.now(UTC) - timedelta(days=90)
+old = f"quarantined_at < TIMESTAMP '{cutoff:%Y-%m-%d %H:%M:%S}+00:00'"
+
+for line in spark.table("weevr_sales.quarantine").where(old).collect():
+    notebookutils.fs.rm(line["path"], True)
+
+spark.sql(f"DELETE FROM weevr_sales.quarantine WHERE {old}")
+```
+
+## Step 4 -- Add post-execution assertions
 
 Assertions validate outcomes after data is written. They only report: no
 assertion stops a thread, whatever its `severity`. To stop on a failed check, use a
@@ -174,7 +277,7 @@ Available assertion types:
   fields and the [Resolve guide](../guides/resolve.md#fk_sentinel_rate-assertion)
   for worked examples
 
-## Step 4 -- Verify results via telemetry
+## Step 5 -- Verify results via telemetry
 
 After execution, inspect the `RunResult` to see validation outcomes:
 
@@ -202,8 +305,7 @@ if result.telemetry:
 The telemetry object contains `rows_quarantined`: the number of source rows
 diverted to quarantine, each counted once however many rules it failed. With
 `rows_written` for the main target, `rows_read` equals `rows_written` plus
-`rows_quarantined` for a plain write. The quarantine table itself can hold
-more rows, one per failed rule.
+`rows_quarantined` for a plain write.
 
 ### Results over time
 

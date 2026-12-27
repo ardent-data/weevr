@@ -84,6 +84,7 @@ class _Runs:
 
 def _build_runs(spark: Any, tmp_delta_path: Any) -> _Runs:
     """Run a thread, a weave and a loom; return their RunResults and root collectors."""
+    from quarantine_store import local_store
     from spark_helpers import create_delta_table
     from weevr.engine.executor import execute_thread
     from weevr.engine.planner import build_plan
@@ -125,7 +126,8 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> _Runs:
     # thread-root
     t_thread = make_thread("t_thread")
     t_collector = SpanCollector(generate_trace_id())
-    t_res = execute_thread(spark, t_thread, collector=t_collector)
+    store = local_store(Path(tmp_delta_path("store")))
+    t_res = execute_thread(spark, t_thread, collector=t_collector, quarantine_store=store)
     collectors["thread"] = t_collector
     runs["thread"] = RunResult(
         status="success",
@@ -218,6 +220,7 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> _Runs:
         pre_steps=weave.pre_steps,
         post_steps=weave.post_steps,
         lookups=dict(weave.lookups or {}),
+        quarantine_store=store,
     )
     collectors["weave"] = w_collector
     runs["weave"] = RunResult(
@@ -242,7 +245,9 @@ def _build_runs(spark: Any, tmp_delta_path: Any) -> _Runs:
             created.append(self)
 
     with patch("weevr.engine.runner.SpanCollector", _RecordingCollector):
-        l_res = execute_loom(spark, loom, {"l_weave": l_weave}, {"l_weave": l_threads})
+        l_res = execute_loom(
+            spark, loom, {"l_weave": l_weave}, {"l_weave": l_threads}, quarantine_store=store
+        )
     collectors["loom"] = created[0]  # the loom's root collector is created first
     runs["loom"] = RunResult(
         status="success",

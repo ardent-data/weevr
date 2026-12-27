@@ -238,9 +238,11 @@ weevr never drops columns, so adding one never removes data already in the table
 
 `validation.error-rows-quarantined`
 
-A row that fails any validation rule with `on_failure: quarantine` is written to the
-quarantine table and left out of the target; rows that pass every such rule
-reach the target (see
+A row that fails any validation rule with `on_failure: quarantine` is left out of the
+target and kept in the project's Run Store, with the reasons it was rejected; rows that
+pass every such rule reach the target. No later run, and no other rejection of the
+same run, replaces rows already kept. When rejected rows can't be kept, the thread fails
+and the target gets none of the batch (see
 [Add validation rules](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior)).
 
 ### A param in a condition is one value {#condition-params-are-values}

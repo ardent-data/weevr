@@ -67,12 +67,10 @@ class TestValidateDataframeSingleRule:
         assert outcome.clean_df.count() == 2
         assert outcome.quarantine_df is not None
         assert outcome.quarantine_df.count() == 2
-        # Quarantine has metadata columns
-        q_cols = set(outcome.quarantine_df.columns)
-        assert "__rule_name" in q_cols
-        assert "__rule_expression" in q_cols
-        assert "__severity" in q_cols
-        assert "__quarantine_ts" in q_cols
+        # A quarantined row keeps its own columns and gets its reasons
+        assert outcome.quarantine_df.columns == [*sample_df.columns, "__reasons"]
+        reasons = [row["__reasons"] for row in outcome.quarantine_df.collect()]
+        assert reasons == [[("positive", "amount > 0")]] * 2
 
     def test_validation_result_counts(self, sample_df):
         rules = [
@@ -157,7 +155,7 @@ class TestValidateDataframeMixedSeverities:
 @pytest.mark.spark
 class TestValidateDataframeMultipleErrors:
     def test_row_fails_two_rules(self, spark: SparkSession):
-        """Row failing two error rules produces two quarantine rows."""
+        """A row failing two error rules is quarantined once, with both reasons."""
         df = spark.createDataFrame(
             [
                 {"id": 1, "a": 10, "b": 20},
@@ -171,10 +169,8 @@ class TestValidateDataframeMultipleErrors:
         outcome = validate_dataframe(df, rules)
         assert outcome.clean_df.count() == 1
         assert outcome.quarantine_df is not None
-        # Row 2 fails both rules → 2 quarantine rows
-        assert outcome.quarantine_df.count() == 2
-        rule_names = {row["__rule_name"] for row in outcome.quarantine_df.collect()}
-        assert rule_names == {"a_positive", "b_positive"}
+        (row,) = outcome.quarantine_df.collect()
+        assert [reason["name"] for reason in row["__reasons"]] == ["a_positive", "b_positive"]
 
     @pytest.mark.guarantee(
         "validation.error-rows-quarantined",
@@ -196,7 +192,10 @@ class TestValidateDataframeMultipleErrors:
         outcome = validate_dataframe(df, rules)
         assert [row["id"] for row in outcome.clean_df.collect()] == [1]
         assert outcome.quarantine_df is not None
-        quarantined = {(row["id"], row["__rule_name"]) for row in outcome.quarantine_df.collect()}
+        quarantined = {
+            (row["id"], *(reason["name"] for reason in row["__reasons"]))
+            for row in outcome.quarantine_df.collect()
+        }
         assert quarantined == {(2, "a_positive"), (3, "b_positive")}
 
 
@@ -275,7 +274,7 @@ class TestUnevaluableRules:
 
 @pytest.mark.spark
 class TestQuarantinedSourceRows:
-    """rows_quarantined counts source rows; the quarantine frame has one row per failed rule."""
+    """rows_quarantined counts source rows, and the quarantine frame holds each once."""
 
     def test_row_failing_two_rules_counts_once(self, spark: SparkSession):
         df = spark.createDataFrame([(1, None, -5), (2, "b", 3)], "id int, name string, amount int")
@@ -289,7 +288,7 @@ class TestQuarantinedSourceRows:
         assert outcome.rows_quarantined == 1
         assert outcome.clean_df.count() == 1
         assert outcome.quarantine_df is not None
-        assert outcome.quarantine_df.count() == 2
+        assert outcome.quarantine_df.count() == 1
 
     def test_all_clean_counts_zero(self, sample_df):
         rules = [ValidationRule(expr=SparkExpr("id > 0"), on_failure="quarantine", name="id_pos")]
@@ -426,7 +425,9 @@ class TestOnFailureDecidesTheOutcome:
         if loaded is not None:
             assert outcome.clean_df.count() == loaded
         rows = outcome.quarantine_df.collect() if outcome.quarantine_df is not None else []
-        assert [r["__severity"] for r in rows] == [severity or "error"] * quarantined
+        assert len(rows) == quarantined
+        (result,) = outcome.validation_results
+        assert result.severity == (severity or ("warn" if on_failure == "warn" else "error"))
 
         [result] = outcome.validation_results
         implied = "warn" if on_failure == "warn" else "error"

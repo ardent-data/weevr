@@ -247,7 +247,8 @@ target table, before anything is written:
   thread under `abort`
 - `data_type` (type the column can't hold without loss) — `abort`
   (default), `widen` (change the column's type where Delta can),
-  `set_null`, `quarantine`, or `discard_row`. The last two
+  `set_null`, `quarantine` (rows are kept in the Run Store), or
+  `discard_row`. The last two
   can't be combined with `on_no_match_source: hard_delete` or
   `soft_delete`
 

@@ -225,9 +225,11 @@ persistence is skipped).
 
 !!! note "Writers"
     The [`run_store` sink](../guides/observability.md#built-in-sinks) writes
-    the run files, the execution history and the validation results, whose
-    rows are published as [JSON Schemas](json-schema.md). The quarantine
-    table's name is reserved; nothing writes it yet.
+    the run files, the execution history and the validation results. A
+    thread that quarantines rows writes them and their line in the
+    quarantine table itself, before it writes its target, whatever sinks the
+    run has. The rows of all three tables are published as
+    [JSON Schemas](json-schema.md).
 
 ### Tables and files
 
@@ -235,7 +237,8 @@ persistence is skipped).
 |--------|------|
 | Execution history, one row per execute run | `execution_history` |
 | Validation results, one row per evaluated check | `validation_results` |
-| Quarantine | `quarantine` |
+| Quarantine, one row per set of rejected rows | `quarantine` |
+| Quarantined rows, one Parquet folder per set | `quarantine/<utc-ts>_<thread>_<kind>_<id>/` under `Files/` |
 | Run files | `runs/<utc-ts>_<run_id>/` under `Files/` |
 
 These table names are reserved. Every row carries the project's `id` as
@@ -253,7 +256,7 @@ It is chosen in this order:
 | Project under the default lakehouse's `Files/` | The default lakehouse (`/lakehouse/default`) |
 | Project at an `abfss://` OneLake path under an item's `Files/` | That item. |
 | Any other local folder or Git checkout | `<root>/.weevr/run_store`, written as Delta by path |
-| In-memory definition, or another remote location | None. Pass `Context(run_store=...)` with a `connection`, or persistence is skipped with a warning. |
+| In-memory definition, or another remote location | None. Pass `Context(run_store=...)` with a `connection`, or persistence is skipped with a warning and a thread that quarantines rows fails with [`E134`](diagnostics.md#e134). |
 
 `Context(run_store=RunStore(...))` replaces the `run_store` block of
 `weevr.yaml` as a whole.
@@ -269,12 +272,13 @@ doesn't declare the name, it fails with [`R201`](diagnostics.md#r201).
 |--------|-------------------------|----------|
 | Tables | `weevr_<name>.<table>` | `<schema>.<table>` (schema defaults to `weevr`) |
 | Run files | `Files/weevr_<name>/runs/` | `Files/<schema>/runs/<name>/` |
+| Quarantined rows | `Files/weevr_<name>/quarantine/` | `Files/<schema>/quarantine/<name>/` |
 
 - In `per_project`, `run_store.schema` replaces `weevr_<name>`.
 - A Fabric item's own OneLake can hold `per_project` tables directly under
-  `Tables/<table>` and run files under `Files/runs/` (under
-  `Tables/<schema>/` and `Files/<schema>/runs/` when `run_store.schema` is
-  set). A path alone doesn't say whether an item is a lakehouse, so this form
+  `Tables/<table>`, run files under `Files/runs/` and quarantined rows under
+  `Files/quarantine/` (under `Tables/<schema>/` and `Files/<schema>/` when
+  `run_store.schema` is set). A path alone doesn't say whether an item is a lakehouse, so this form
   applies only when the caller of `resolve_run_store` passes `fet_item=True`;
   `Context.run_store` uses the lakehouse layout above.
 - A lakehouse without schemas takes the prefix form: `weevr_<name>_<table>`

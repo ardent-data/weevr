@@ -29,7 +29,7 @@ change one.
 | `data_type` | `abort` | The thread stops with `E127` before the write |
 | | `widen` | The table's column changes to a type that holds both (`E133`) |
 | | `set_null` | Values that don't fit are written as null, with a count (`E130`) |
-| | `quarantine` | Rows with values that don't fit are saved to the quarantine table, and the rest load (`E131`) |
+| | `quarantine` | Rows with values that don't fit are kept in the Run Store, and the rest load (`E131`) |
 | | `discard_row` | Rows with values that don't fit are left out, with a count (`E132`) |
 
 Columns weevr generates are never drift: keys, hashes, audit and SCD columns,
@@ -172,24 +172,26 @@ Fields inside structs, arrays and maps widen in the same way.
 
 ## Rows that are set aside
 
-`quarantine` writes to `{target}_quarantine`, the table that
-[validation rules](../how-to/add-validation-rules.md) use. A row appears once for
-each value that doesn't fit, with that column null and these columns added:
+`quarantine` keeps the rows in the project's
+[Run Store](../reference/project-layout.md#run-store), as
+[validation rules](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior)
+do: a Parquet folder per set, and a line in the `quarantine` table, with `kind` set to
+`type`. When a run rejects rows both ways, both sets are kept, and `rows_quarantined`
+counts them all.
 
-| Column | Description |
-|--------|-------------|
-| `__rejected_column` | The column whose value doesn't fit |
-| `__rejected_value` | The value, as text |
-| `__rejected_type` | The type it arrived with |
-| `__target_type` | The table column's type |
-| `__quarantine_ts` | When the row was set aside |
+A row is kept once, with the target's columns, including generated keys and audit
+columns. Every value is in the type it arrived in, also the ones that don't fit.
+`__reasons` lists the columns that don't fit:
 
-The value is stored as text, so give the quarantine table the same access rules as
-the target.
+```text
+[{"name": "amount", "detail": "bigint doesn't fit int"}]
+```
 
-Each run that sets rows aside replaces the table. When one run rejects rows both
-through a validation rule and through `data_type`, only the rows rejected for
-their type remain. `rows_quarantined` counts them all.
+The rows are saved before the target is written. If they can't be, the thread fails
+([`E134`](../reference/diagnostics.md#e134) without a Run Store,
+[`E135`](../reference/diagnostics.md#e135) when a write fails) and loads nothing.
+`E131` names the folder. To load the rows again, see
+[Look at quarantined rows](../how-to/add-validation-rules.md#step-3-look-at-quarantined-rows-and-load-them-again).
 
 ### Rules to know
 
@@ -242,7 +244,7 @@ the settings in force and the file each one came from.
 | a missing column | Stored values on updated rows | Restore the table to the version before the run |
 | `data_type: widen` | Nothing. The table keeps the type widening feature | Restore the table to the version before the run to get the old type back |
 | `set_null` | Values that don't fit | Fix the type and reload from the source. A dimension sees no change in those rows, so restore its table to the version before the run first |
-| `quarantine` | Nothing until the next run replaces the table | Read the quarantine table |
+| `quarantine` | Nothing | [Load the rows again](../how-to/add-validation-rules.md#step-3-look-at-quarantined-rows-and-load-them-again) from their folder |
 | `discard_row` | The rejected rows | Fix the type, reset the watermark, and reload |
 
 ## Coming from 1.x

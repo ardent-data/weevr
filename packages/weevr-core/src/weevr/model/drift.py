@@ -37,8 +37,8 @@ class DriftConfig(FrozenBase):
             "loss. 'abort' stops the thread before the write. 'widen' changes the target "
             "column to a type that holds both, where Delta supports it, and stops otherwise; "
             "it turns type widening on for new tables. The others keep the values that "
-            "fit: 'set_null' writes the rest as null, 'quarantine' saves their rows to the "
-            "quarantine table and loads the other rows, and 'discard_row' leaves their rows "
+            "fit: 'set_null' writes the rest as null, 'quarantine' keeps their rows in the "
+            "Run Store and loads the other rows, and 'discard_row' leaves their rows "
             "out. A type that fits, such as an int for a bigint column, is not drift."
         ),
     )

@@ -100,3 +100,8 @@ mutants:
     guarantee: validation.error-rows-quarantined
     risk_class: data-integrity
     provenance: held-out-survivor
+  - id: quarantined-rows-replaced-by-the-next-set
+    patch: patches/quarantined-rows-replaced-by-the-next-set.patch
+    guarantee: validation.error-rows-quarantined
+    risk_class: data-integrity
+    provenance: concern-directed

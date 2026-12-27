@@ -22,15 +22,14 @@ from typing import TYPE_CHECKING
 
 from weevr.config.paths import resolve_fuse_path
 from weevr.delta import probe_delta_table_exists
-from weevr.model.base import FrozenBase
 from weevr.model.execution import LogLevel
 from weevr.telemetry.checks import CheckResult, ValidationResultRow
 from weevr.telemetry.history import ExecutionHistoryRow
 from weevr.telemetry.record import TelemetryRecord
 from weevr.telemetry.sink import RunContextInfo, sink_threshold
-from weevr.telemetry.sinks.file import FileSink, check_lakehouse_mounted
+from weevr.telemetry.sinks.file import FileSink
 from weevr.telemetry.sinks.remote_files import run_files_target
-from weevr.telemetry.sinks.rows import row_schema
+from weevr.telemetry.sinks.rows import append_rows, row_schema
 from weevr.telemetry.summary import RunArtifact, RunSummary
 from weevr.telemetry.tree import RunTelemetry
 
@@ -55,27 +54,6 @@ def history_schema() -> StructType:
 def _table_path(spark: SparkSession, store: RunStoreLocation, table: str) -> str:
     """A Run Store table's path, a ``/lakehouse/…`` one in its ``abfss://`` form."""
     return resolve_fuse_path(store.tables[table].path, spark)
-
-
-def _append_rows(spark: SparkSession, path: str, rows: Sequence[FrozenBase]) -> None:
-    """Append rows of one flat model to the Delta table at ``path``, creating it if absent.
-
-    The rows go in one commit and one file. New columns merge into an
-    existing table (``mergeSchema``).
-
-    Args:
-        spark: The Spark session.
-        path: The table's path.
-        rows: The rows, at least one.
-
-    Raises:
-        FileNotFoundError: ``path`` is under an unmounted ``/lakehouse/``
-            (the session names no lakehouse to rewrite it to).
-    """
-    check_lakehouse_mounted(path)
-    values = [tuple(row.model_dump().values()) for row in rows]
-    frame = spark.createDataFrame(values, row_schema(type(rows[0]))).coalesce(1)
-    frame.write.format("delta").mode("append").option("mergeSchema", "true").save(path)
 
 
 def foreign_project_ids(
@@ -199,7 +177,7 @@ class RunStoreSink:
             row = ExecutionHistoryRow.from_summary(
                 summary, project_id=project_id, run_id=run.run_id, run_files=folder
             )
-            _append_rows(self._spark, self._history, [row])
+            append_rows(self._spark, self._history, [row])
 
         def write_checks() -> None:
             rows = [
@@ -208,7 +186,7 @@ class RunStoreSink:
                 )
                 for check in checks
             ]
-            _append_rows(self._spark, self._results, rows)
+            append_rows(self._spark, self._results, rows)
 
         writes: list[Callable[[], None]] = [lambda: self._files.close(summary), write_history]
         if checks:

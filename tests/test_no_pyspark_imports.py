@@ -409,6 +409,14 @@ def test_telemetry_tree_without_engine_wheel() -> None:
 
 
 @pytest.mark.parametrize("blocker", [_block_pyspark, _block_engine_wheel])
+def test_quarantine_row_without_engine_wheel(blocker) -> None:
+    """The quarantine table's row model imports in a core-only install, without Spark."""
+    with blocker():
+        module = importlib.import_module("weevr.telemetry.quarantine")
+        assert {"QuarantineRow", "QuarantineReason"} <= set(dir(module))
+
+
+@pytest.mark.parametrize("blocker", [_block_pyspark, _block_engine_wheel])
 def test_run_summary_without_engine_wheel(blocker) -> None:
     """The run summary derives from a tree in a core-only install, without Spark."""
     with blocker():

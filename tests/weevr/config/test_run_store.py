@@ -230,6 +230,30 @@ def test_locations(
     assert store.layout == (run_store or {}).get("layout", "per_project")
 
 
+@pytest.mark.parametrize(
+    ("run_store", "kwargs", "expected"),
+    [
+        pytest.param(None, {}, "weevr_sales/quarantine", id="per-project"),
+        pytest.param({"schema": "ops"}, {}, "ops/quarantine", id="per-project-named-schema"),
+        pytest.param({"layout": "shared"}, {}, "weevr/quarantine/sales", id="shared"),
+        pytest.param(None, {"fet_item": True}, "quarantine", id="fabric-item"),
+        pytest.param(
+            {"layout": "shared"},
+            {"schema_enabled": False},
+            "weevr/quarantine/sales",
+            id="shared-non-schema",
+        ),
+    ],
+)
+def test_quarantined_rows_sit_beside_the_run_files(
+    run_store: dict[str, Any] | None, kwargs: dict[str, Any], expected: str
+) -> None:
+    store = resolve_run_store(_project(run_store), _remote(f"{LAKE}/Files/sales.weevr"), **kwargs)
+    assert store is not None
+    assert store.quarantine_files == f"{LAKE}/Files/{expected}"
+    assert not store.quarantine_files.startswith(f"{store.run_files}/")
+
+
 def test_every_table_is_named() -> None:
     store = resolve_run_store(_project(), _local("/work/sales"))
     assert store is not None

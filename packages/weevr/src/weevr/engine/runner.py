@@ -43,6 +43,7 @@ from weevr.model.variable import VariableSpec
 from weevr.model.weave import ConditionSpec, Weave
 from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.operations.pipeline._observations import ObservationReader
+from weevr.operations.quarantine import QuarantineStore
 from weevr.telemetry.collector import SpanCollector
 from weevr.telemetry.context import (
     Attribution,
@@ -198,6 +199,7 @@ def execute_weave(
     effective_lookups: Mapping[str, Lookup] | None = None,
     thread_scopes: Mapping[str, ScopeRegistries] | None = None,
     observation: RunObservation | None = None,
+    quarantine_store: QuarantineStore | None = None,
 ) -> WeaveResult:
     """Execute threads according to the execution plan.
 
@@ -277,6 +279,8 @@ def execute_weave(
             reader, shared by every thread so a timed-out read parks at most
             one worker per run. Without a reader, one is created for this
             weave and closed when the weave ends. Links are set per thread.
+        quarantine_store: Where every thread keeps the rows it rejects; without
+            one, a thread that rejects rows fails.
 
     Returns:
         :class:`~weevr.engine.result.WeaveResult` with aggregate status and
@@ -637,6 +641,7 @@ def execute_weave(
                                 scope=(thread_scopes or {}).get(name),
                                 observation=replace(thread_observation, links=tuple(thread_links)),
                                 attribution=weave_attribution,
+                                quarantine_store=quarantine_store,
                             )
                         ] = name
                     else:
@@ -667,6 +672,7 @@ def execute_weave(
                                 scope=(thread_scopes or {}).get(name),
                                 observation=thread_observation,
                                 attribution=weave_attribution,
+                                quarantine_store=quarantine_store,
                             )
                         ] = name
 
@@ -992,6 +998,7 @@ def execute_loom(
     registry: ConnectionRegistry | None = None,
     observation: RunObservation | None = None,
     dispatch: SinkDispatcher | None = None,
+    quarantine_store: QuarantineStore | None = None,
 ) -> LoomResult:
     """Execute weaves sequentially in declared order.
 
@@ -1030,6 +1037,8 @@ def execute_loom(
             when spans are off: node and action records still stream, and
             only the span tree is dropped (:func:`_scope_collector`).
             ``None`` streams no records.
+        quarantine_store: Where every thread keeps the rows it rejects; without
+            one, a thread that rejects rows fails.
 
     Returns:
         :class:`~weevr.engine.result.LoomResult` with aggregate status and
@@ -1260,6 +1269,7 @@ def execute_loom(
                 registry=weave_registry,
                 execution=effective_execution,
                 observation=replace(observation, reader=run_reader),
+                quarantine_store=quarantine_store,
             )
             if not weave_spans:
                 # Spans off: the weave's node is absent from the telemetry tree.

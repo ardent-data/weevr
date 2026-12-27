@@ -11,7 +11,7 @@ adoption path — from a single thread to a full deployment loom.
 | Demo | Config | What It Shows |
 |------|--------|---------------|
 | 1 | `stg_customers.thread` | Read CSV, filter, derive, select/cast, write to Delta |
-| 2 | `stg_customers_validated.thread` | Pre-write validations, quarantine routing, post-write assertions |
+| 2 | `stg_customers_validated.thread` | Pre-write validations, quarantined rows kept in the Run Store, post-write assertions |
 | 3a | `dim_product.thread` | Merge with soft delete, xxhash64 surrogate key |
 | 3b | `fact_transactions.thread` | Incremental watermark loading (zero-config persistence) |
 | 4 | `customer_pipeline.weave` | 5-thread DAG with narrow lookups, hooks, variables, quality gates |

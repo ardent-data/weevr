@@ -95,6 +95,7 @@
     "TBLPROPERTIES",
     "telem",
     "threadname",
+    "timedelta",
     "threadwise",
     "topo",
     "tsql",
