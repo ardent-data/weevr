@@ -1,0 +1,177 @@
+{
+  "additionalProperties": false,
+  "description": "One set of rejected rows, as a row of the Run Store's ``quarantine`` table.\n\nAttributes:\n    run_id: The run's id, as in its ``execution_history`` row, from the\n        thread's attribution. A thread run outside a run has none, and\n        its ``audit_run_id`` stands in.\n    audit_run_id: The run id the thread's audit columns carry, made for\n        each thread.\n    correlation_id: The id the caller passed to ``Context.run``, from the\n        run's telemetry; null for a thread run without a ``Context``.\n    project_id: The project's id; set on every row.\n    project_name: The project's name.\n    node_path: The thread's tree path, from its attribution.\n    thread: The thread's name.\n    target: The target the rows were meant for.\n    kind: ``rule`` (rejected by a validation rule) or ``type`` (a value\n        doesn't fit the target column's type).\n    rows: Source rows rejected, each counted once.\n    reasons: Each reason's name, row count and, for a rule, severity, as\n        JSON text.\n    row_schema: The stored columns and types, as Spark's JSON text.\n    path: The Parquet folder that holds the rows.\n    quarantined_at: When the rows were rejected (UTC).",
+  "properties": {
+    "run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Run Id"
+    },
+    "audit_run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Audit Run Id"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correlation Id"
+    },
+    "project_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project Id"
+    },
+    "project_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project Name"
+    },
+    "node_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Node Path"
+    },
+    "thread": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Thread"
+    },
+    "target": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target"
+    },
+    "kind": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Kind"
+    },
+    "rows": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rows"
+    },
+    "reasons": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reasons"
+    },
+    "row_schema": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Row Schema"
+    },
+    "path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Path"
+    },
+    "quarantined_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Quarantined At"
+    }
+  },
+  "title": "QuarantineRow",
+  "type": "object"
+}

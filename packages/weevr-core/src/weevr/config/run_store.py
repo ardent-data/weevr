@@ -43,6 +43,9 @@ Layout — the same relative names under every base:
   lakehouses by default, so ``schema_enabled`` defaults to ``True``; the
   engine's ``Context`` checks the store's lakehouse (a ``Tables/dbo`` folder
   means schemas) and passes ``False`` for one without.
+- Quarantined rows go beside the run files, with ``quarantine`` in place of
+  ``runs`` (``Files/weevr_<name>/quarantine``), so clearing old runs never
+  removes them; each set of rows gets a folder of its own there.
 - Each run writes its files under ``<run_files>/<utc-ts>_<run_id>/``; the
   writer adds that folder.
 - Every row a writer adds carries the project's ``id``, exposed as
@@ -113,6 +116,8 @@ class RunStoreLocation:
         tables: Each reserved table's location, by name (read-only).
         run_files: The folder run files go under; each run adds
             ``<utc-ts>_<run_id>/``.
+        quarantine_files: The folder quarantined rows go under, beside
+            ``run_files`` and never inside it.
     """
 
     base: str
@@ -123,6 +128,7 @@ class RunStoreLocation:
     project_name: str
     tables: Mapping[str, TableLocation]
     run_files: str
+    quarantine_files: str
 
 
 def resolve_run_store(
@@ -172,11 +178,11 @@ def resolve_run_store(
     name = project.name
     if settings.layout == "shared":
         schema: str | None = settings.schema_ or SHARED_SCHEMA
-        run_files = f"{base}/Files/{schema}/runs/{name}"
+        area, suffix = f"{base}/Files/{schema}", f"/{name}"
     else:
         default = None if fet_item else f"weevr_{name}"
         schema = settings.schema_ or default
-        run_files = f"{base}/Files/{schema}/runs" if schema else f"{base}/Files/runs"
+        area, suffix = f"{base}/Files/{schema}" if schema else f"{base}/Files", ""
 
     catalog = base == DEFAULT_LAKEHOUSE
     tables = {
@@ -191,7 +197,8 @@ def resolve_run_store(
         project_id=project.id,
         project_name=name,
         tables=MappingProxyType(tables),
-        run_files=run_files,
+        run_files=f"{area}/runs{suffix}",
+        quarantine_files=f"{area}/quarantine{suffix}",
     )
 
 

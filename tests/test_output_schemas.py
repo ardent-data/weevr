@@ -149,6 +149,7 @@ def _validate(instance: Any, schema: dict[str, Any]) -> list[str]:
         "telemetry.json",
         "execution-history.json",
         "validation-results.json",
+        "quarantine.json",
         "delta-sink.json",
     ],
 )
@@ -224,6 +225,7 @@ def test_check_fails_on_output_schema_drift(
         "telemetry",
         "execution-history",
         "validation-results",
+        "quarantine",
         "delta-sink",
         "record",
         "attributes",
