@@ -502,6 +502,8 @@ Base exception for runtime execution failures. Carries optional context:
 - Merge mode missing `write_config` or `match_keys`
 - Target has no `alias` or `path` configured
 - Unsupported source type
+- Rows to quarantine and no Run Store to keep them in (`E134`), or a Run Store that can't be
+  written (`E135`)
 
 **Resolution:**
 
@@ -509,6 +511,8 @@ Base exception for runtime execution failures. Carries optional context:
 2. Verify source tables/files exist and are accessible
 3. For merge mode, ensure `write.match_keys` is declared
 4. Test expressions in Spark SQL directly to isolate syntax issues
+5. For `E134`, set `run_store.connection` in `weevr.yaml` or pass `Context(run_store=...)`; for
+   `E135`, check that the run can write to the folder in the message
 
 **Example:**
 
@@ -787,7 +791,7 @@ validations:
   # Set bad rows aside instead of stopping
   - name: customer_id_required
     expr: "customer_id IS NOT NULL"
-    on_failure: quarantine  # bad rows go to quarantine table
+    on_failure: quarantine  # bad rows go to the Run Store
 ```
 
 **Related:** [Add Validation Rules](../../how-to/add-validation-rules.md)

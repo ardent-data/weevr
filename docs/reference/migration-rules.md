@@ -632,6 +632,24 @@ its file, and whether `mode` was missing: a missing `mode` means `overwrite`, wh
 replaces the target on every run, so the author may have meant `merge`. Dimension
 targets are exempt.
 
+### Quarantined rows
+
+No key changes, but rejected rows go somewhere else. v1 wrote them to
+`{target}_quarantine` and replaced that table on each run. v2 keeps every run's rows
+in the project's [Run Store](project-layout.md#run-store): a Parquet folder per set and a
+line in the `quarantine` table (see
+[Understand quarantine behavior](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior)).
+Report each thread that quarantines, and check three things:
+
+- **What reads the old tables.** v2 never writes, changes or drops a
+  `{target}_quarantine` table. It stays as v1 left it, so a report on it goes stale
+  without an error.
+- **What they read.** `__rule_name`, `__rule_expression` and `__severity` become the
+  `__reasons` list on the row and `reasons` in the table; `__quarantine_ts` becomes
+  `quarantined_at`. A row that fails two rules is kept once, not twice.
+- **That there is a Run Store.** A thread that has rows to quarantine and none to keep them in
+  fails with [`E134`](diagnostics.md#e134).
+
 ### Example
 
 A v1 thread with a root `type:` and its v2 result:

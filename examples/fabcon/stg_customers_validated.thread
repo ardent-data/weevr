@@ -1,7 +1,7 @@
 # Demo 2 — Validations & Quarantine
 #
 # Extends the basic customer thread with pre-write validations that
-# route failing rows to a quarantine table, and post-write assertions
+# keep failing rows in the project's Run Store, and post-write assertions
 # that verify the target meets quality expectations.
 #
 # Rows with null emails are quarantined (on_failure: quarantine).
@@ -44,7 +44,7 @@ steps:
         signup_date: "date"
 
 # Pre-write validation rules
-# Rows failing a 'quarantine' rule go to the quarantine table with metadata.
+# Rows failing a 'quarantine' rule are kept in the Run Store with the reasons they failed.
 # A row failing an 'abort' rule stops the thread before it writes.
 validations:
   - name: email_not_null

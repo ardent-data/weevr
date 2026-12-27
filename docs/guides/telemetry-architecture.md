@@ -240,6 +240,7 @@ Spark-bound runtime helpers ship in the **weevr** engine package.
 | `telemetry/provenance.py` | weevr-core | Copies load-time param and registry provenance (names and locations, never values) onto the tree |
 | `telemetry/results.py` | weevr-core | `ValidationResult`, `AssertionResult`, `AssertionStatus`, `ExportResult`, `ColumnSetResult` |
 | `telemetry/checks.py` | weevr-core | `CheckResult`, one evaluated check of any kind, and `ValidationResultRow`, its `validation_results` row |
+| `telemetry/quarantine.py` | weevr-core | `QuarantineRow`, one set of rejected rows as a `quarantine` row, and `QuarantineReason` |
 | `telemetry/record.py` | weevr-core | `TelemetryRecord` (the OTel `LogRecord` mirror), the event vocabulary `EventName` and its specs `EVENTS`, stability markers, `SeverityNumber` |
 | `telemetry/serialize.py` | weevr-core | `to_json_line` / `from_json_line`, the JSON-line form every text sink shares |
 | `telemetry/sink.py` | weevr-core | The `TelemetrySink`, `RunArtifactSink` and `CheckResultSink` protocols, `RunContextInfo`, the level-to-severity map |

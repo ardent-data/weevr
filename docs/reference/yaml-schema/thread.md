@@ -930,7 +930,7 @@ Defines where the thread writes its output.
 | `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | no | `"warn"` | What happens when the output breaks its warp. `"abort"` stops the thread; `"warn"` reports the findings; `"ignore"` skips the check. |
 | `drift.tables` | `"create" \| "abort"` | no | `"create"` | What happens when the target table doesn't exist: create it, or stop the thread with `E127`. |
 | `drift.columns` | `"discard" \| "add" \| "abort"` | no | `"discard"` | What happens to an output column the table doesn't have: leave it out with a warning, add it to the table, or stop. A table column the output lacks is written as null, or stops the thread under `"abort"`. |
-| `drift.data_type` | `"abort" \| "widen" \| "set_null" \| "quarantine" \| "discard_row"` | no | `"abort"` | What happens when the table column can't hold an output type without loss: stop, [widen the column](../../guides/schema-drift.md#widening), write the values that don't fit as null, save their rows to the quarantine table, or leave their rows out. The last two can't be combined with `on_no_match_source: "hard_delete"` or `"soft_delete"`. See [Schema Drift](../../guides/schema-drift.md). |
+| `drift.data_type` | `"abort" \| "widen" \| "set_null" \| "quarantine" \| "discard_row"` | no | `"abort"` | What happens when the table column can't hold an output type without loss: stop, [widen the column](../../guides/schema-drift.md#widening), write the values that don't fit as null, keep their rows in the Run Store, or leave their rows out. The last two can't be combined with `on_no_match_source: "hard_delete"` or `"soft_delete"`. See [Schema Drift](../../guides/schema-drift.md). |
 | `storage.cluster_by` | `list[string]` | no | `null` | Columns to cluster the table by, in order. Not with `partition_by` (`C402`), and not in `defaults` (`C404`). See [Table Storage](../../guides/table-storage.md). |
 | `storage.deletion_vectors` | `bool` | no | `null` | Whether the table marks deleted rows instead of rewriting their files. |
 | `storage.optimize_write` | `bool` | no | `null` | Whether writes produce fewer, larger files. |
@@ -1441,7 +1441,7 @@ expression against the DataFrame before it is written.
 |-----|------|----------|---------|-------------|
 | `name` | `string` | yes | -- | Human-readable rule name |
 | `expr` | `SparkExpr` | yes | -- | Spark SQL boolean expression |
-| `on_failure` | `string` | no | `"quarantine"` | What happens when rows fail: `"warn"` reports and loads every row, `"quarantine"` sets the failing rows aside, `"abort"` stops the thread before it writes |
+| `on_failure` | `string` | no | `"quarantine"` | What happens when rows fail: `"warn"` reports and loads every row, `"quarantine"` keeps the failing rows in the Run Store and loads the rest, `"abort"` stops the thread before it writes |
 | `severity` | `string` | no | follows `on_failure` | How a failure is reported: `"info"`, `"warn"` or `"error"`. Unset, it is `"warn"` for `on_failure: warn`, else `"error"` |
 
 ```yaml

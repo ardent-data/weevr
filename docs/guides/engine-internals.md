@@ -220,7 +220,7 @@ sources: Sources {
 transforms: Transforms {
   style.fill: "#FFF3E0"
   s4: "6. Run pipeline steps"
-  s5: "7. Validate rules\n(quarantine on failure)"
+  s5: "7. Validate rules\n(rejects to the Run Store)"
   s5b: "8. Naming normalization"
   s6: "9. Compute business keys\n+ change hashes"
   s4 -> s5 -> s5b -> s6
@@ -281,7 +281,9 @@ write -> finalize
    columns (SAP, mainframe, JSON) can be parsed declaratively.
 5. Set the primary (first) source as the working DataFrame
 6. Run pipeline steps against the working DataFrame
-7. Evaluate validation rules; quarantine or abort on failures
+7. Evaluate validation rules. Rows a rule quarantines are written to the Run
+   Store here, before the target; an aborting rule, or rows that can't be
+   kept, stop the thread
 8. Apply column and table naming normalization, including
    reserved word protection (if configured). Seven strategies
    are available: `quote`, `prefix`, `suffix`, `abort`,

@@ -32,7 +32,7 @@ validate -> map: clean rows
 map -> write: final columns
 write -> assert: post-write
 
-quarantine: Quarantine {
+quarantine: Quarantine (Run Store) {
   style.fill: "#FFEBEE"
   style.stroke-dash: 3
 }
