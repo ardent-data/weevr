@@ -98,7 +98,6 @@ from weevr.operations.quarantine import (
     QuarantineStore,
     Rejects,
     save_rejects,
-    write_quarantine,
 )
 from weevr.operations.readers import (
     apply_source_dedup,
@@ -111,7 +110,12 @@ from weevr.operations.seeding import build_system_member_rows, execute_seeds
 from weevr.operations.table_storage import TableLayout, check_storage, widen_column
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
-from weevr.operations.value_fit import loadable_rows, null_unfit_values, reject_unfit_rows
+from weevr.operations.value_fit import (
+    loadable_rows,
+    null_unfit_values,
+    quarantined,
+    reject_unfit_rows,
+)
 from weevr.operations.warp import (
     append_warp_only_columns,
     auto_generate_warp,
@@ -602,6 +606,7 @@ def execute_thread(
                 cleanup=cleanup,
                 collector=collector,
                 span_id=thread_span_id,
+                quarantine_store=quarantine_store,
                 layout=TableLayout.of_thread(thread),
             )
             # The route and its writer are decided together, so the span's route
@@ -975,6 +980,8 @@ class _WriteContext:
     rows_quarantined: int = 0
     # Columns the output lacked, which hold the warp's default or null.
     warp_filled: list[str] = field(default_factory=list)
+    # Where rejected rows are kept.
+    quarantine_store: QuarantineStore | None = None
     # What a table this thread creates is created with.
     layout: TableLayout = field(default_factory=TableLayout)
 
@@ -2480,8 +2487,8 @@ def _settle_values(
 ) -> Any:
     """Apply ``drift.data_type`` to the columns whose type doesn't fit.
 
-    Rejected rows are saved before the target is written, so a failed
-    quarantine write stops the thread first.
+    Rejected rows are saved before the target is written, so rows that can't
+    be kept stop the thread first, and are reported only once they are saved.
 
     Returns:
         The rows to load, with the target's types.
@@ -2508,15 +2515,29 @@ def _settle_values(
             rows=fitted.rows_unfit,
         )
     )
-    drift_report.diagnostics += fitted.diagnostics
-    _keep_for_failure(thread, ctx, fitted.diagnostics)
-    for problem in fitted.diagnostics:
-        logger.warning("Thread '%s': %s", thread.name, problem.message)
     ctx.rows_rejected = fitted.rows_rejected
+    found = list(fitted.diagnostics)
     if fitted.rejected is not None:
-        # A CDC window carries a mark of the engine's own.
-        write_quarantine(spark, fitted.rejected.drop(CDC_REPLACE_COL), ctx.target_path)
+        folder = save_rejects(
+            spark,
+            ctx.quarantine_store,
+            Rejects(
+                # A CDC window carries a mark of the engine's own.
+                frame=fitted.rejected.drop(CDC_REPLACE_COL),
+                kind="type",
+                rows=fitted.rows_rejected,
+                reasons=[QuarantineReason(name=name, rows=n) for name, n in fitted.unfit.items()],
+            ),
+            thread=thread.name,
+            target=ctx.target_path,
+            audit_run_id=ctx.commit_stamp.run_id,
+        )
         ctx.rows_quarantined = fitted.rows_rejected
+        found.append(quarantined(fitted, folder))
+    drift_report.diagnostics += found
+    _keep_for_failure(thread, ctx, found)
+    for problem in found:
+        logger.warning("Thread '%s': %s", thread.name, problem.message)
     return fitted.df
 
 

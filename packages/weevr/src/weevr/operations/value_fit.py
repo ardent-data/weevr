@@ -9,7 +9,6 @@ from __future__ import annotations
 import operator
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from functools import reduce
 
 from pyspark.errors import AnalysisException
@@ -19,19 +18,10 @@ from pyspark.sql import types as T
 
 from weevr.delta import quote_identifier
 from weevr.diagnostics import Diagnostic, diagnostic
-from weevr.errors import SchemaDriftError
+from weevr.operations.quarantine import reasons_column
 
 _NESTED = (T.StructType, T.ArrayType, T.MapType)
 _FITS = "__fits_{}__"
-
-QUARANTINE_COLUMNS = (
-    "__rejected_column",
-    "__rejected_value",
-    "__rejected_type",
-    "__target_type",
-    "__quarantine_ts",
-)
-"""The columns a rejected row gets in the quarantine table."""
 
 
 @dataclass(frozen=True)
@@ -41,6 +31,10 @@ class Retype:
     name: str
     incoming: T.DataType
     stored: T.DataType
+
+    def mismatch(self) -> str:
+        """Why a value was rejected, in words."""
+        return f"{self.incoming.simpleString()} doesn't fit {self.stored.simpleString()}"
 
     def cast(self) -> Column:
         """The value as the target's type, null when it doesn't cast."""
@@ -61,12 +55,15 @@ class FittedRows:
     Attributes:
         df: The rows to load.
         cached: A frame the caller must unpersist after the write.
-        rejected: The rows set aside, one per value that doesn't fit; None
-            when there are none, or the option doesn't set rows aside.
+        rejected: The rows set aside, once each, with the values they
+            arrived with and why each doesn't fit; None when there are none,
+            or the option doesn't set rows aside.
         rows_rejected: Rows left out of ``df``, each counted once.
         rows_unfit: Rows with a value that didn't fit, whatever was done.
-        diagnostics: ``E130``, ``E131`` or ``E132`` with the count, when any
-            value didn't fit.
+        unfit: Per column with values that don't fit, how many.
+        diagnostics: ``E130`` or ``E132`` with the count, when any value
+            didn't fit. Rows set aside are reported once they are saved
+            (:func:`quarantined`).
     """
 
     df: DataFrame
@@ -74,6 +71,7 @@ class FittedRows:
     rejected: DataFrame | None = None
     rows_rejected: int = 0
     rows_unfit: int = 0
+    unfit: Mapping[str, int] = field(default_factory=dict)
     diagnostics: list[Diagnostic] = field(default_factory=list)
 
 
@@ -143,53 +141,44 @@ def reject_unfit_rows(
             delete whose key became null would match nothing.
 
     Returns:
-        The rows that fit, and the others when ``keep``. A rejected row
-        appears once per value that doesn't fit, with that column null and
-        the value kept as text in ``__rejected_value``.
-
-    Raises:
-        SchemaDriftError: With ``E127``, when rows are kept and ``df`` has a
-            column named like the quarantine's own.
+        The rows that fit, and the others when ``keep``: once each, every
+        value in the type it arrived in, with a reason per value that doesn't
+        fit.
     """
-    if keep:
-        _refuse_reserved(df)
     flagged = _flags(columns, always_load, keys)
     tagged, counts, rows = _tagged(df, columns, flagged)
     names = [quote_identifier(name) for name in df.columns]
     flags = [F.col(_FITS.format(i)) for i in range(len(columns))]
     casts = {c.name: F.when(c.fits(), c.cast()) for c in columns}
     loaded = tagged.filter(reduce(operator.and_, flags)).withColumns(casts).select(*names)
-    result = FittedRows(loaded, tagged, rows_rejected=rows, rows_unfit=rows)
+    unfit = {name: n for name, n in counts.items() if n}
+    result = FittedRows(loaded, tagged, rows_rejected=rows, rows_unfit=rows, unfit=unfit)
     if not rows:
         return result
     if keep:
-        now = datetime.now(UTC).isoformat()
-        parts = [
-            tagged.filter(~flag)
-            .withColumns(
-                {
-                    "__rejected_column": F.lit(column.name),
-                    "__rejected_value": F.col(quote_identifier(column.name)).cast("string"),
-                    "__rejected_type": F.lit(column.incoming.simpleString()),
-                    "__target_type": F.lit(column.stored.simpleString()),
-                    "__quarantine_ts": F.lit(now),
-                }
-            )
-            .withColumns(casts)
-            .drop(*(_FITS.format(i) for i in range(len(columns))))
-            for flag, column in zip(flags, columns, strict=True)
+        reasons = [
+            (~flag, c.name, F.lit(c.mismatch())) for flag, c in zip(flags, columns, strict=True)
         ]
-        result.rejected = reduce(DataFrame.unionAll, parts)
-    code, done = ("E131", "were quarantined") if keep else ("E132", "were left out of the load")
-    noun = "row" if rows == 1 else "rows"
-    result.diagnostics.append(
-        diagnostic(
-            code,
-            f"{rows} {noun} with values that don't fit the target's type {done}: {_counts(counts)}",
-            expected=[name for name, n in counts.items() if n],
-        )
-    )
+        kept = tagged.filter(~reduce(operator.and_, flags))
+        result.rejected = kept.select(*names, reasons_column(reasons))
+        return result
+    result.diagnostics.append(_left_out("E132", "were left out of the load", rows, unfit))
     return result
+
+
+def quarantined(fitted: FittedRows, folder: str) -> Diagnostic:
+    """The ``E131`` for rows set aside, once ``folder`` holds them."""
+    return _left_out("E131", f"were quarantined in '{folder}'", fitted.rows_rejected, fitted.unfit)
+
+
+def _left_out(code: str, done: str, rows: int, unfit: Mapping[str, int]) -> Diagnostic:
+    """A warning that ``rows`` rows weren't loaded, naming the columns that caused it."""
+    noun = "row" if rows == 1 else "rows"
+    return diagnostic(
+        code,
+        f"{rows} {noun} with values that don't fit the target's type {done}: {_counts(unfit)}",
+        expected=list(unfit),
+    )
 
 
 def loadable_rows(
@@ -199,18 +188,6 @@ def loadable_rows(
     flags = _flags(columns, always_load, keys)
     casts = {c.name: F.when(c.fits(), c.cast()) for c in columns}
     return df.filter(reduce(operator.and_, flags)).withColumns(casts)
-
-
-def _refuse_reserved(df: DataFrame) -> None:
-    """Fail when the output has a column named like the quarantine table's own."""
-    taken = [name for name in df.columns if name.lower() in QUARANTINE_COLUMNS]
-    if not taken:
-        return
-    message = (
-        f"rows can't be quarantined for their type: the output has {', '.join(taken)}, which "
-        f"the quarantine table uses itself; rename the column"
-    )
-    raise SchemaDriftError(message, diagnostics=[diagnostic("E127", message, expected=taken)])
 
 
 def _flags(
