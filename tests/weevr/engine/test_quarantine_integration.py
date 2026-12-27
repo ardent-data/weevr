@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from pyspark.sql import Row, SparkSession
 
-from documents import write_document, write_project
+from documents import project_yaml, write_document, write_project
 from quarantine_store import local_store, quarantine_folders, quarantine_lines, quarantined
 from spark_helpers import dataframe_class
+from weevr.config.remote import RemoteSource
+from weevr.config.sources import InMemorySource
 from weevr.context import Context
 from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
@@ -187,6 +191,58 @@ class TestWhatIsKept:
         finally:
             spark.sql("DROP TABLE IF EXISTS default.quarantine_alias_target")
 
+    def test_a_connection_target_is_named_by_its_location(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        loaded: list[list[int]] = []
+
+        def written(_: Any, frame: Any, *__: Any, **___: Any) -> int:
+            loaded.append(_ids(frame.collect()))
+            return 1
+
+        monkeypatch.setattr("weevr.engine.executor.write_target", written)
+        store = local_store(tmp_path)
+        _rows(spark, tmp_path / "src", (1, -1), (2, 2))
+        lake = {"type": "onelake", "workspace": "ws-guid-1234", "lakehouse": "lh-guid-5678"}
+        body = {
+            **_body(tmp_path / "src", "unused"),
+            "name": "orders",
+            "connections": {"lake": lake},
+        }
+        body["target"] = {"connection": "lake", "table": "orders"}
+        execute_thread(spark, Thread.model_validate(body), quarantine_store=store)
+        (line,) = quarantine_lines(spark, store)
+        assert line["target"].startswith("abfss://ws-guid-1234@")
+        assert line["target"].endswith("/Tables/orders")
+        assert loaded == [[2]]
+
+    @pytest.mark.parametrize("fails", [False, True])
+    def test_rejects_cached_for_the_sample_are_released(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+    ) -> None:
+        released: list[list[str]] = []
+        frames = dataframe_class()
+        unpersist = frames.unpersist
+
+        def spy(frame: Any, blocking: bool = False) -> Any:
+            released.append(frame.columns)
+            return unpersist(frame, blocking)
+
+        def fail(*_: Any) -> None:
+            raise OSError("storage is full")
+
+        monkeypatch.setattr(frames, "unpersist", spy)
+        if fails:
+            monkeypatch.setattr("weevr.operations.quarantine.append_rows", fail)
+        _rows(spark, tmp_path / "src", (1, -1), (2, 2))
+        thread = _thread(tmp_path / "src", tmp_path / "tgt")
+        outcome = pytest.raises(ExecutionError) if fails else contextlib.nullcontext()
+        with outcome:
+            execute_thread(
+                spark, thread, quarantine_store=local_store(tmp_path), capture_samples=True
+            )
+        assert ["id", "v", "__reasons"] in released
+
     def test_the_sample_has_the_folder_s_columns(
         self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -301,6 +357,24 @@ class TestTheTargetIsLeftAlone:
         (found,) = [d for d in result.diagnostics if d.code == "E134"]
         assert "nowhere" in found.message
         assert _ids(spark.read.format("delta").load(str(tmp_path / "tgt")).collect()) == [2]
+
+
+@pytest.mark.parametrize(
+    ("root", "said"),
+    [
+        (InMemorySource({"weevr.yaml": project_yaml().encode()}), "held in memory"),
+        (RemoteSource("s3a://bucket/sales", MagicMock()), "'s3a://bucket/sales' implies no"),
+    ],
+    ids=["in-memory", "remote"],
+)
+def test_the_reason_for_no_run_store_names_the_project_s_root(
+    spark: SparkSession, root: Any, said: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    context = Context(spark, str(write_project(tmp_path / "p.weevr")))
+    monkeypatch.setattr(context, "_project_root", root)
+    found = context._quarantine_store("job-7")
+    assert found.location is None and found.correlation_id == "job-7"
+    assert found.missing is not None and said in found.missing
 
 
 def test_rejected_rows_load_again_from_their_folder(spark: SparkSession, tmp_path: Path) -> None:

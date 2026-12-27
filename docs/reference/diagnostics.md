@@ -659,7 +659,8 @@ A map step with `on_unmapped: warn` met values its mapping doesn't list; they we
 
 `drift-aborted` · error · stable
 
-The output doesn't match the target table and `target.drift` says to stop; no rows were written.
+The output doesn't match the target table and `target.drift` says to stop, or rows to quarantine
+have a column of their own named `__reasons`; no rows were written.
 
 ### E128
 

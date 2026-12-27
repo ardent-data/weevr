@@ -3,8 +3,9 @@
 A project's run outputs (execution history, validation results, quarantine
 and run files) live in its Run Store, separate from its definition. This
 module computes *where*: pure string and path building, no reads, no writes
-and no existence checks. Writers take the result and handle failures (an
-unwritable store is a warning at write time, not a load error).
+and no existence checks. Writers take the result and handle failures: an
+unwritable store is a warning at write time, not a load error, except for a
+thread with rows to quarantine, which fails rather than lose them (``E135``).
 
 Base — the folder that holds the store's ``Tables/`` and ``Files/`` areas,
 chosen in this order:

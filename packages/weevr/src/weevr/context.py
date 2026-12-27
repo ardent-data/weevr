@@ -30,7 +30,7 @@ from weevr.config.remote import RemoteSource
 from weevr.config.root import PROJECT_FILE, project_root_not_found, read_project
 from weevr.config.run_store import RunStoreLocation, resolve_run_store
 from weevr.config.scoping import resolve_project_connections
-from weevr.config.sources import ConfigSource, LocalSource
+from weevr.config.sources import ConfigSource, LocalSource, UriSource
 from weevr.config.validation import (
     in_thread,
     partition_diagnostics,
@@ -388,7 +388,8 @@ class Context:
         and Fabric context. A name neither declares raises
         :class:`~weevr.errors.ConfigLocationError` (``R201``). ``None`` means
         the root implies no store and no connection names one; persistence is
-        then skipped. Tables take the schema form unless the store's lakehouse
+        then skipped, and a thread with rows to quarantine fails (``E134``).
+        Tables take the schema form unless the store's lakehouse
         has no schemas, which this Context asks per store base until it gets
         an answer (:meth:`_store_has_schemas`); a lakehouse without schemas
         gets the prefix form.
@@ -431,7 +432,12 @@ class Context:
         A store that is missing or can't be resolved fails only a thread that
         has rows to keep, so it is handed over instead of raised.
         """
-        missing = "the project has no Run Store (it is held in memory)"
+        root = self._project_root
+        missing = (
+            f"the project's root '{root.uri}' implies no Run Store"
+            if isinstance(root, UriSource)
+            else "the project is held in memory, so it has no Run Store"
+        )
         try:
             location = self.run_store
         except Exception as exc:
