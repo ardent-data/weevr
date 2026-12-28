@@ -1578,6 +1578,28 @@ write:
         assert ctx.run(yaml_path).status == "success"
         assert spark.read.format("delta").load(tgt).collect()[0]["sk"] == shown
 
+    def test_preview_of_a_table_the_warp_will_create(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        tgt = str(tmp_path / "tgt")
+        spark.sql("SELECT 7 AS id").write.format("delta").save(str(tmp_path / "src"))
+        yaml_path = self._keyed_thread(tmp_path, tgt, "  warp: keyed\n  warp_init: true")
+        write_document(
+            yaml_path.with_name("keyed.warp"),
+            """\
+config_version: "2.0"
+columns:
+  - {name: id, type: double}
+  - {name: sk, type: string}
+""",
+        )
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        preview = ctx.run(yaml_path, mode="preview")
+        shown = (preview.preview_data or {})["keyed"].collect()[0]["sk"]
+        assert not Path(tgt).exists()
+        assert ctx.run(yaml_path).status == "success"
+        assert spark.read.format("delta").load(tgt).collect()[0]["sk"] == shown
+
     def test_preview_never_checks_the_stored_keys(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:

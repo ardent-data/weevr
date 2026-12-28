@@ -18,7 +18,7 @@ input; ``legacy`` keeps the 1.x encoding (values joined with ``|``, NULL as the 
 
 KeyStrategy = Literal[HashAlgorithm, "concat", "copy", "none"]
 """How a generated key's value is derived: a hash algorithm, ``concat`` (two or more
-columns joined with a separator), ``copy`` (one column's value, unchanged), or ``none``
+columns joined with a separator), ``copy`` (one column's value), or ``none``
 (a dimension surrogate key already in the data)."""
 
 
@@ -39,16 +39,17 @@ class GeneratedKey(FrozenBase):
             across Spark major versions — neither is recommended for
             high-cardinality keys. ``concat`` joins two or more columns' values
             with ``separator`` into a string; any NULL input makes the key NULL.
-            ``copy`` takes exactly one column and passes its value through
-            unchanged (the source column stays). ``none`` (dimension surrogate key
-            only) derives nothing: ``name`` points at a key column the data
-            already has, and ``columns`` is not allowed.
+            ``copy`` takes exactly one column and keeps its value, in the type
+            the target stores that column as (the source column stays).
+            ``none`` (dimension surrogate key only) derives nothing: ``name``
+            points at a key column the data already has, and ``columns`` is not allowed.
         columns: Input columns. Defaults to the declaring block's business key.
         separator: The text ``concat`` puts between values. Required for
             ``concat`` and not allowed with any other strategy.
         output: Controls the output type for integer-returning algorithms
-            (xxhash64, crc32, murmur3) and for ``copy``. ``native`` preserves
-            the value's type; ``string`` casts to StringType. Has no practical
+            (xxhash64, crc32, murmur3) and for ``copy``. ``native`` keeps the
+            algorithm's type, or for ``copy`` the type the target stores the
+            column as; ``string`` casts to StringType. Has no practical
             effect on sha*/md5 which already return hex strings.
     """
 
@@ -64,10 +65,10 @@ class GeneratedKey(FrozenBase):
         description=(
             "Derivation strategy: a hash algorithm; ``concat`` (two or more columns joined "
             "with ``separator``; any NULL input makes the key NULL); ``copy`` (exactly one "
-            "column, its value "
-            "passed through unchanged); or ``none`` (dimension surrogate key only: the key "
-            "column already exists in the data, and ``columns`` is not allowed). ``crc32`` "
-            "has a small 32-bit output space with higher collision risk. ``murmur3`` "
+            "column; its value, in the type the target stores that column as); or ``none`` "
+            "(dimension surrogate key only: the key column already exists in the data, "
+            "and ``columns`` is not allowed). ``crc32`` has a small 32-bit "
+            "output space with higher collision risk. ``murmur3`` "
             "(Spark's ``hash()``) may produce different results across Spark major versions."
         ),
     )
@@ -86,8 +87,8 @@ class GeneratedKey(FrozenBase):
         default="native",
         description=(
             "Controls the output type for integer-returning algorithms (xxhash64, crc32, "
-            "murmur3) and for ``copy``. ``native`` preserves the value's type; ``string`` "
-            "casts to StringType."
+            "murmur3) and for ``copy``. ``native`` keeps the algorithm's type, or for ``copy`` "
+            "the type the target stores the column as; ``string`` casts to StringType."
         ),
     )
 

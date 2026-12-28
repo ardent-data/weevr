@@ -56,7 +56,9 @@ class KeyInput:
         home: The target column that stores it.
         arriving: The type the column arrives in.
         declared: The ``type:`` that ``target.columns`` gives ``home``, if any.
-        mapped: The type after that cast; ``arriving`` without one.
+        cast: The type after that cast; ``arriving`` without one.
+        mapped: The type after that cast and the mapping's ``default:``, which can
+            widen it; ``arriving`` without either.
         stored: ``home``'s type in the existing table; None when the table
             doesn't have it yet.
         judged: Whether ``stored`` can't hold every value of ``mapped``, and
@@ -67,6 +69,7 @@ class KeyInput:
     home: str
     arriving: T.DataType
     declared: str | None
+    cast: T.DataType
     mapped: T.DataType
     stored: T.DataType | None
     judged: bool
@@ -81,9 +84,15 @@ class KeyInput:
         )
 
     def as_mapped(self) -> Column:
-        """The value ``target.columns`` gives the column, before the table's type."""
+        """The value ``target.columns`` gives the column, before the table's type.
+
+        A null stays null: the mapping's default changes the type a key is made
+        from, never the key.
+        """
         value = F.col(self.column)
-        return value if self.mapped == self.arriving else declared(value, self.declared)
+        if self.declared is None and self.mapped == self.arriving:
+            return value
+        return declared(value, self.declared).cast(self.mapped)
 
     def read(self) -> InputValue:
         """The value as the target stores it."""
@@ -149,14 +158,14 @@ def key_inputs(df: DataFrame, thread: Thread, baseline: DriftBaseline) -> dict[s
         home = _home(field.name.lower(), mappings, stored_names)
         if home is None:
             continue
-        cast_to = mappings[home].type if home in mappings else None
-        mapped = _declared_type(df, field, cast_to)
+        cast_to, cast, mapped = _mapped_type(df, field, mappings.get(home))
         stored = table.get(home)
         inputs[field.name] = KeyInput(
             column=field.name,
             home=home,
             arriving=field.dataType,
             declared=cast_to,
+            cast=cast,
             mapped=mapped,
             stored=stored,
             judged=by_value and stored is not None and _judged(df, field.name, mapped, stored),
@@ -212,17 +221,18 @@ def judged_copies(thread: Thread, inputs: KeyInputs) -> dict[str, KeyInput]:
 
 
 def with_key_inputs(columns: Collection[str], thread: Thread, inputs: KeyInputs) -> set[str]:
-    """``columns``, with the target columns that generated keys among them are made from."""
-    made_from = {key.output_column: key.input_columns for key in generated_keys(thread)}
+    """``columns``, folded, with the target columns generated keys among them are made from."""
+    made_from = {key.output_column.lower(): key.input_columns for key in generated_keys(thread)}
+    homes = {name.lower(): source.home for name, source in inputs.items()}
     found: set[str] = set()
     waiting = list(columns)
     while waiting:
-        name = waiting.pop()
+        name = waiting.pop().lower()
         if name in found:
             continue
         found.add(name)
-        if name in inputs:
-            found.add(inputs[name].home)
+        if name in homes:
+            found.add(homes[name])
         waiting += made_from.get(name, [])
     return found
 
@@ -316,15 +326,22 @@ def _home(
     return None
 
 
-def _declared_type(df: DataFrame, field: T.StructField, cast_to: str | None) -> T.DataType:
-    """The type a column has after its mapping's cast."""
-    if cast_to is None:
-        return field.dataType
+def _mapped_type(
+    df: DataFrame, field: T.StructField, mapping: ColumnMapping | None
+) -> tuple[str | None, T.DataType, T.DataType]:
+    """The mapping's ``type:``, the type it gives, and the type once nulls have their default."""
+    if mapping is None or (mapping.type is None and mapping.default is None):
+        return None, field.dataType, field.dataType
+    column = F.col(field.name)
     try:
-        return df.select(declared(F.col(field.name), cast_to).alias("x")).schema["x"].dataType
+        cast, mapped = df.select(
+            declared(column, mapping.type).alias("cast"),
+            declared(column, mapping.type, mapping.default).alias("mapped"),
+        ).schema
+        return mapping.type, cast.dataType, mapped.dataType
     except (AnalysisException, ParseException):
         # The mapping itself fails on it, with the message for that.
-        return field.dataType
+        return None, field.dataType, field.dataType
 
 
 def _judged(df: DataFrame, column: str, mapped: T.DataType, stored: T.DataType) -> bool:

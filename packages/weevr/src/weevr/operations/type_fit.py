@@ -7,6 +7,7 @@ batch's values are.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from pyspark.sql import Column
 from pyspark.sql import functions as F
@@ -299,9 +300,14 @@ def conformed(
     return column.try_cast(stored) if attempt else column.cast(stored)
 
 
-def declared(column: Column, cast_to: str | None) -> Column:
-    """A column cast to the ``type:`` its target mapping declares, if any."""
-    return column if cast_to is None else column.cast(cast_to)
+def declared(column: Column, cast_to: str | None, default: Any = None) -> Column:
+    """A column as its target mapping stores it: cast to its ``type:``, nulls as its ``default:``.
+
+    A default of a wider type changes the column's type: an integer column with the
+    default ``0.0`` is a double.
+    """
+    value = column if cast_to is None else column.cast(cast_to)
+    return value if default is None else F.coalesce(value, F.lit(default))
 
 
 def same_type(incoming: T.DataType, stored: T.DataType) -> bool:

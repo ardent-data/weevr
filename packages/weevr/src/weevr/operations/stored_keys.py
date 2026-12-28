@@ -43,10 +43,20 @@ class _Suspect:
 
     @property
     def lossy(self) -> bool:
-        """Whether a declared type drops detail, so the old key can't be made again."""
+        """Whether the stored value can't show what an old key was made from.
+
+        A declared type can drop detail, and text has many forms for one value of
+        another type: ``01`` and ``1`` are both the number 1.
+        """
         return any(
-            source.declared is not None
-            and type_mismatches(source.arriving, source.mapped, source.home)
+            (
+                source.declared is not None
+                and type_mismatches(source.arriving, source.cast, source.home)
+            )
+            or (
+                isinstance(source.arriving, T.StringType)
+                and not isinstance(source.stored, T.StringType)
+            )
             for source in self.inputs.values()
         )
 
@@ -67,7 +77,7 @@ def check_stored_keys(
 
     Raises:
         ExecutionError: ``E136`` when a stored key matches the arriving types and
-            not the table's, or when a declared type hides what the keys were
+            not the table's, or when the stored values can't show what the keys were
             made from and none matches the table's.
     """
     if _replaces_table(thread):
@@ -114,7 +124,7 @@ def _reads_alike(source: KeyInput, exact: bool) -> bool:
     Integers always do. The canonical text drops a decimal's trailing zeros, so
     there decimals do too, unless ``exact`` text is hashed.
     """
-    types = [source.arriving, source.mapped, source.stored]
+    types = [source.arriving, source.cast, source.mapped, source.stored]
     if all(kind is not None and same_type(source.arriving, kind) for kind in types):
         return True
     alike = (T.IntegralType,) if exact else (T.IntegralType, T.DecimalType)
@@ -152,9 +162,10 @@ def _telling_rows(thread: Thread, suspect: _Suspect, table: DataFrame) -> DataFr
     key = suspect.key
     stored = F.col(quote_identifier(key.output_column))
     rows = table.filter(stored.isNotNull())
-    if thread.target.dimension is not None:
-        surrogate = thread.target.dimension.surrogate_key.output_column
-        given = [str(member.sk) for member in system_members(thread.target.dimension)]
+    dimension = thread.target.dimension
+    surrogate = dimension.surrogate_key.output_column if dimension is not None else ""
+    if dimension is not None and surrogate.lower() in {name.lower() for name in table.columns}:
+        given = [str(member.sk) for member in system_members(dimension)]
         text = F.col(quote_identifier(surrogate)).cast("string")
         rows = rows.filter(~F.coalesce(text.isin(given), F.lit(False)))
     seeds = thread.target.seed.rows if thread.target.seed is not None else []
@@ -186,12 +197,33 @@ def _default(thread: Thread, source: KeyInput) -> Column | None:
 def _as_arrived(rows: DataFrame, name: str, source: KeyInput) -> Column:
     """A stored value in the type its source sends; null when it has no such value."""
     stored = rows.schema[name].dataType
+    if _changes_map_keys(stored, source.arriving):
+        # Two keys can become one, or null, which fails when the query runs.
+        return F.lit(None).cast(source.arriving)
     value = conformed(F.col(name), stored, source.arriving, attempt=True)
     try:
         rows.select(value)
     except AnalysisException:
         return F.lit(None).cast(source.arriving)
     return value
+
+
+def _changes_map_keys(stored: T.DataType, arriving: T.DataType) -> bool:
+    """Whether a map, at any depth, has keys of another type."""
+    if isinstance(stored, T.MapType) and isinstance(arriving, T.MapType):
+        return not same_type(stored.keyType, arriving.keyType) or _changes_map_keys(
+            stored.valueType, arriving.valueType
+        )
+    if isinstance(stored, T.ArrayType) and isinstance(arriving, T.ArrayType):
+        return _changes_map_keys(stored.elementType, arriving.elementType)
+    if isinstance(stored, T.StructType) and isinstance(arriving, T.StructType):
+        fields = {field.name.lower(): field.dataType for field in arriving}
+        return any(
+            _changes_map_keys(field.dataType, fields[field.name.lower()])
+            for field in stored
+            if field.name.lower() in fields
+        )
+    return False
 
 
 def _error(thread: Thread, suspect: _Suspect, *, neither: bool) -> ExecutionError:

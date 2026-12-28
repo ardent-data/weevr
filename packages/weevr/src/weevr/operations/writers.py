@@ -83,9 +83,7 @@ def apply_target_mapping(
 
             # Build a single column expression that chains expr → type → default.
             col_expr = F.expr(mapping.expr) if mapping.expr is not None else F.col(col_name)
-            col_expr = declared(col_expr, mapping.type)
-            if mapping.default is not None:
-                col_expr = F.coalesce(col_expr, F.lit(mapping.default))
+            col_expr = declared(col_expr, mapping.type, mapping.default)
 
             result = result.withColumn(col_name, col_expr)
 

@@ -1850,6 +1850,8 @@ class Context:
     def _preview_baseline(self, thread: Thread) -> DriftBaseline:
         """What a run would compare the output with; no table when it can't be read."""
         from weevr.config.paths import resolve_fuse_path
+        from weevr.config.warp import build_effective_warp
+        from weevr.operations.warp import warp_table_schema
         from weevr.operations.writers import existing_target_schema
 
         target = thread.target
@@ -1860,6 +1862,11 @@ class Context:
             if location is None and target.path:
                 location = resolve_fuse_path(target.path, self._spark)
             table = existing_target_schema(self._spark, location)
+            if table is None and warp is not None and target.warp_init:
+                # A run creates the table from the warp before it makes keys.
+                engine_columns = list(target.audit_columns or {})
+                effective = build_effective_warp(warp.columns, [], engine_columns)
+                table = warp_table_schema(effective)
         except Exception:
             logger.debug("Preview can't read the target of '%s'", thread.name, exc_info=True)
         return DriftBaseline(

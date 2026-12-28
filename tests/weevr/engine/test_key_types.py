@@ -185,11 +185,24 @@ class TestDeclaredTypes:
         assert names(route) == ["b"]
 
     def test_a_renamed_input_uses_its_columns_type(self, make) -> None:
-        columns = {"customer_id": {"expr": "id"}, "other": {"expr": "id"}, "id": {"discard": True}}
+        columns = {"customer_id": {"expr": "id"}, "id": {"discard": True}}
         route = merging(make, target={"columns": columns})
         route.run(NAMED.format("double"), (1.0, "a"))
         route.run(NAMED.format("int"), (1, "b"))
         assert names(route) == ["b"]
+
+    @pytest.mark.parametrize(
+        ("first", "second", "text"), [("double", "bigint", b"3:1.0"), ("bigint", "double", b"1:1")]
+    )
+    def test_the_first_of_two_renames_counts(self, make, first, second, text) -> None:
+        columns = {"one": {"expr": "id"}, "two": {"expr": "id"}, "id": {"discard": True}}
+        route = merging(make, target={"columns": columns})
+        route.spark.sql(
+            f"CREATE TABLE delta.`{route.path}` "
+            f"(one {first}, two {second}, name string, sk string) USING delta"
+        )
+        route.run(NAMED.format("int"), (1, "a"))
+        assert route.rows()[0]["sk"] == hashlib.sha256(text).hexdigest()
 
     def test_a_cast_under_another_name_does_not_count(self, make) -> None:
         columns = {"day": {"expr": "id", "type": "date"}, "id": {"discard": True}}
@@ -206,6 +219,15 @@ class TestDeclaredTypes:
             route.run(NAMED.format("int"), (None, "a"))
         assert plain.rows()[0]["sk"] == filled.rows()[0]["sk"]
         assert filled.rows()[0]["id"] == 7
+
+    @pytest.mark.parametrize("encoding", ["canonical", "legacy"])
+    def test_a_default_that_changes_the_type_counts_from_the_first_load(
+        self, make, encoding
+    ) -> None:
+        route = merging(make, target={"columns": {"id": {"default": 0.0}}}, hash_encoding=encoding)
+        for kind, value, name in [("int", 1, "a"), ("int", 1, "b"), ("double", 1.0, "c")]:
+            route.run(NAMED.format(kind), (value, name))
+            assert names(route) == [name]
 
     def test_explicit_mapping_counts_only_declared_columns(self, make) -> None:
         # The table has ``id`` as a double, and the mapping no longer sends it.
@@ -427,6 +449,13 @@ class TestChangesThatDoNotFit:
         code = "E131" if option == "quarantine" else "E132"
         assert code in [d.code for d in result.telemetry.diagnostics]
 
+    def test_a_match_key_named_in_another_case(self, make) -> None:
+        write = {"mode": "merge", "match_keys": ["SK"]}
+        route = make(write=write, load=DELETING, keys=key())
+        self._apply(route, "int", "abort", (1, "a", "I", 1))
+        result = self._apply(route, "double", "discard_row", (1.5, "", "D", 2))
+        assert "E132" in [d.code for d in result.telemetry.diagnostics]
+
     def test_an_unfit_delete_under_set_null_removes_nothing(self, make) -> None:
         route = make(write=MERGE_ON_KEY, load=DELETING, keys=key())
         self._apply(route, "int", "abort", (1, "a", "I", 1), (None, "null", "I", 1))
@@ -542,6 +571,37 @@ class TestStoredKeysOfAnotherType:
         found = stopped(route, NAMED.format(arriving), (again, "b"))
         assert "neither" in found.message
 
+    def test_a_declared_type_that_loses_detail_under_a_wider_default(self, make) -> None:
+        # The default makes the column a double again, after the cast has rounded the value.
+        route = merging(make)
+        route.run(DOUBLE, (1.234, "a"))
+        path = route.path
+        frame = route.spark.read.format("delta").load(path)
+        writer = frame.withColumn("id", F.lit(1.23)).write.format("delta")
+        writer.mode("overwrite").save(path)
+        route.target = {"columns": {"id": {"type": "decimal(10,2)", "default": 0.0}}}
+        found = stopped(route, DOUBLE, (1.234, "b"))
+        assert "neither" in found.message
+
+    @pytest.mark.parametrize("option", ["set_null", "quarantine", "discard_row"])
+    def test_text_the_stored_value_cannot_give_back(self, make, option) -> None:
+        route = merging(make)
+        rekeyed(route, NAMED.format("string"), ("01", "a"), stored="bigint")
+        found = stopped(route, NAMED.format("string"), ("1", "b"), drift={"data_type": option})
+        assert "neither" in found.message
+
+    @pytest.mark.parametrize(
+        "settings",
+        [{"hash_encoding": "legacy"}, {"algorithm": "copy", "output": "string"}],
+        ids=["legacy", "copy-as-text"],
+    )
+    def test_decimals_whose_exact_text_differs(self, make, settings) -> None:
+        route = merging(make, **settings)
+        rekeyed(
+            route, NAMED.format("decimal(10,2)"), (Decimal("1.50"), "a"), stored="decimal(12,3)"
+        )
+        stopped(route, NAMED.format("decimal(10,2)"), (Decimal("1.50"), "b"))
+
     def test_a_struct(self, make) -> None:
         route = merging(make)
         rekeyed(route, "id struct<a: int>, name string", ((1,), "a"), stored="struct<a: double>")
@@ -627,6 +687,30 @@ class TestTablesThatLoad:
         route.spark.sql(f"INSERT INTO delta.`{route.path}` VALUES (1.0, 'a')")
         route.run(INT, (1, "b"), drift={"columns": "add"})
         assert names(route) == ["a", "b"]
+
+    def test_a_dimension_without_its_surrogate_column_yet(self, make) -> None:
+        block = dimension(False, None)["dimension"]
+        block["additional_keys"] = {"other": {"columns": ["id"]}}
+        route = make(target={"dimension": block})
+        route.run(DIM_COLUMNS.format("double"), ("x", 1.0, 5))
+        frame = route.spark.read.format("delta").load(route.path).drop("sk")
+        writer = frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
+        writer.save(route.path)
+        route.run(DIM_COLUMNS.format("int"), ("y", 2, 6), drift={"columns": "add"})
+        assert len(route.rows()) == 2
+
+    def test_a_map_whose_keys_become_one(self, make) -> None:
+        route = make(write={"mode": "append"}, keys=key())
+        columns = "id map<{}, string>, name string"
+        route.run(columns.format("double"), ({1.2: "x", 1.4: "y"}, "a"))
+        route.run(columns.format("int"), ({1: "x"}, "b"))
+        assert names(route) == ["a", "b"]
+
+    def test_text_that_reads_the_same_as_the_stored_value(self, make) -> None:
+        route = merging(make)
+        rekeyed(route, NAMED.format("string"), ("1", "a"), stored="bigint")
+        route.run(NAMED.format("string"), ("1", "b"), drift={"data_type": "set_null"})
+        assert names(route) == ["b"]
 
     def test_change_hashes_are_not_checked(self, make) -> None:
         keys = {"change_detection": {"name": "changed", "columns": ["id"]}}
