@@ -235,15 +235,28 @@ def test_a_quarantine_rule_cannot_be_combined_with_deleting_unmatched_rows(
     assert all(d.line for d in found)
 
 
-def test_the_message_offers_both_ways_out(tmp_path: Path) -> None:
-    write_project(tmp_path)
-    thread = write_named(
-        tmp_path, "a.thread", thread_body("out.a", write=DELETING_MERGE, validations=[RULE])
-    )
-    for found in with_code(load_failure(thread).diagnostics, "C402"):
-        assert "'positive'" in found.message
-        assert "on_failure: abort" in found.message
-        assert "on_no_match_source: ignore" in found.message
+@pytest.mark.parametrize(
+    ("deleting", "outcome"),
+    [("hard_delete", "would be deleted"), ("soft_delete", "would be flagged as deleted")],
+)
+def test_the_message_says_what_would_happen_and_how_to_avoid_it(
+    deleting: str, outcome: str
+) -> None:
+    write = {**MERGE, "on_no_match_source": deleting}
+    found = rejected_row_diagnostics({"write": write, "validations": [RULE]})
+    assert len(found) == 2
+    for d in found:
+        assert "validation rule 'positive' can't quarantine" in d.message
+        assert outcome in d.message
+        assert "on_failure: abort" in d.message
+        assert "on_no_match_source: ignore" in d.message
+
+
+def test_the_write_setting_names_every_rule_even_one_without_a_name() -> None:
+    config = {"write": DELETING_MERGE, "validations": [RULE, {"expr": "v > 0"}]}
+    [_, unnamed, at_write] = rejected_row_diagnostics(config)
+    assert "validation rule #2 can't" in unnamed.message
+    assert "validation rules 'positive', #2 can't" in at_write.message
 
 
 def test_an_inherited_quarantine_rule_is_reported_where_it_was_declared(tmp_path: Path) -> None:

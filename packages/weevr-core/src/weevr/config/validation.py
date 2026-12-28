@@ -622,15 +622,16 @@ def _drift_reject_diagnostics(target: Any, deleting: str) -> list[Diagnostic]:
 def _quarantine_rule_diagnostics(rules: Any, deleting: str) -> list[Diagnostic]:
     """The conflict of quarantining rules with a merge that deletes unmatched rows.
 
-    A rule that leaves ``on_failure`` at its default is reported at the rule itself.
+    A rule that leaves ``on_failure`` at its default is reported at the rule itself,
+    and one without a name is called by its position.
     """
     if not isinstance(rules, list):
         return []
-    found = {
-        f"/validations/{index}" + ("/on_failure" if "on_failure" in rule else ""): rule.get("name")
-        for index, rule in enumerate(rules)
-        if isinstance(rule, dict) and rule.get("on_failure", "quarantine") == "quarantine"
-    }
+    found: dict[str, str] = {}
+    for index, rule in enumerate(rules):
+        if isinstance(rule, dict) and rule.get("on_failure", "quarantine") == "quarantine":
+            path = f"/validations/{index}" + ("/on_failure" if "on_failure" in rule else "")
+            found[path] = repr(rule["name"]) if rule.get("name") else f"#{index + 1}"
     if not found:
         return []
     outcome = "deleted" if deleting == "hard_delete" else "flagged as deleted"
@@ -642,10 +643,10 @@ def _quarantine_rule_diagnostics(rules: Any, deleting: str) -> list[Diagnostic]:
             f"row would be {outcome}. Use on_failure: abort, or on_no_match_source: ignore"
         )
 
-    every_rule = f"rules {', '.join(repr(name) for name in found.values())}"
+    every_rule = f"{'rules' if len(found) > 1 else 'rule'} {', '.join(found.values())}"
     return [
         *(
-            diagnostic("C402", message(f"rule {name!r}"), resolved_path=path)
+            diagnostic("C402", message(f"rule {name}"), resolved_path=path)
             for path, name in found.items()
         ),
         diagnostic("C402", message(every_rule), resolved_path="/write/on_no_match_source"),
