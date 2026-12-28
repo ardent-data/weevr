@@ -7100,7 +7100,7 @@ table is empty.</p>
 <td><code>string</code></td>
 <td>no</td>
 <td><code>"ignore"</code></td>
-<td>Merge behavior for missing source rows: <code>"delete"</code>, <code>"soft_delete"</code>, <code>"ignore"</code>. <code>"delete"</code> and <code>"soft_delete"</code> require <code>load.mode: full</code> (or no <code>load</code> block); other load modes fail at config load.</td>
+<td>Merge behavior for missing source rows: <code>"delete"</code>, <code>"soft_delete"</code>, <code>"ignore"</code>. <code>"delete"</code> and <code>"soft_delete"</code> require <code>load.mode: full</code> (or no <code>load</code> block); other load modes fail at config load. Both also act on the stored rows of <a href="../../../how-to/add-validation-rules/#step-2-understand-quarantine-behavior">quarantined rows</a>, which warns at config load.</td>
 </tr>
 <tr>
 <td><code>soft_delete_column</code></td>
