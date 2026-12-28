@@ -672,7 +672,9 @@ The thread aborts immediately — no data is written.
 1. Inspect the source data for the failing condition
 2. Check the validation rule expression for correctness
 3. Consider downgrading severity to `error` (quarantine) if the rule
-   should allow partial writes
+   should allow partial writes. On a merge that deletes unmatched rows, this
+   [also deletes or flags the stored rows](../../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior)
+   of the quarantined ones
 
 **Example:**
 

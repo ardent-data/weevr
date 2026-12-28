@@ -184,7 +184,7 @@ The `write:` block controls how data is written to the target:
   `on_no_match_source: delete` or `soft_delete`, a row quarantined by
   a `severity: error` validation counts as gone from the source, so
   its stored row is deleted or flagged; loading warns. Use
-  `severity: fatal` or `on_no_match_source: ignore` to keep it
+  `severity: fatal` or `on_no_match_source: ignore` to keep it.
 
 ## Incremental Load Modes
 
