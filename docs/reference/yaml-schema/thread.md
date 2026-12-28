@@ -1132,7 +1132,7 @@ Controls how data is written to the target.
 | `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. Each batch must hold each key once, or the run fails before the write. |
 | `on_match` | `string` | no | `"update"` | Merge behavior when a match is found: `"update"` or `"ignore"` |
 | `on_no_match_target` | `string` | no | `"insert"` | Merge behavior for new source rows: `"insert"` or `"ignore"` |
-| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"delete"`, `"soft_delete"`, `"ignore"`. `"delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. |
+| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"delete"`, `"soft_delete"`, `"ignore"`. `"delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. Both also act on the stored rows of [quarantined rows](../../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior), which warns at config load. |
 | `soft_delete_column` | `string` | no | `null` | Column to flag soft deletes. Required when `on_no_match_source` is `"soft_delete"`. |
 | `soft_delete_value` | `bool` | no | `true` | Value written to the soft delete column when a row is soft-deleted. |
 | `soft_delete_active_value` | `bool` | no | `null` | Value written to the soft delete column for active rows (matched updates and new inserts). When omitted, those rows receive `null`. |

@@ -120,6 +120,39 @@ def check_column_set_references(
         warnings.extend(f"WARN: thread '{name}': {message}" for message in advisories)
 
 
+def quarantine_delete_warnings(thread: Thread, name: str) -> list[str]:
+    """Warn when a merge would delete the stored version of a quarantined row.
+
+    A rule with ``severity: error`` takes its failing rows out of the batch, and
+    ``write.on_no_match_source`` then acts on their keys as if they had left the
+    source. Only a merge applies that setting, and a dimension target always merges.
+
+    Args:
+        thread: The hydrated thread, inherited settings included.
+        name: The thread's effective name.
+
+    Returns:
+        One ``"WARN:"`` prefixed message, or none.
+    """
+    write = thread.write
+    if write is None or write.on_no_match_source == "ignore":
+        return []
+    if write.mode != "merge" and thread.target.dimension is None:
+        return []
+    rules = [rule.name for rule in thread.validations or [] if rule.severity == "error"]
+    if not rules:
+        return []
+    action = write.on_no_match_source
+    outcome = "deleted" if action == "delete" else "flagged as deleted"
+    return [
+        f"WARN: thread '{name}': rows that fail validation "
+        f"({', '.join(repr(rule) for rule in rules)}) are quarantined, and "
+        f"write.on_no_match_source: {action} then treats them as gone from the source, so the "
+        f"row already stored for each is {outcome}. To keep stored rows, use severity: fatal "
+        f"on those rules, or on_no_match_source: ignore"
+    ]
+
+
 def hydrate_model(
     data: dict[str, Any], config_type: str, source: ConfigLocation | str
 ) -> Thread | Weave | Loom:
@@ -229,6 +262,8 @@ def hydrate_threads(
             ) from exc
         if bind is not None:
             bind(thread, thread_source)
+        if warnings is not None:
+            warnings.extend(quarantine_delete_warnings(thread, effective_name))
         result[effective_name] = thread
     return result
 

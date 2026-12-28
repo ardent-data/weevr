@@ -121,6 +121,15 @@ it straightforward to inspect and reprocess quarantined records.
 The table holds one row per failed rule, so a source row that fails two
 `error` rules appears twice, once for each rule.
 
+!!! warning "Quarantine and merges that delete"
+    A quarantined row isn't in the batch. A merge with
+    `on_no_match_source: delete` or `soft_delete` therefore treats its key as
+    gone from the source, and deletes the row already stored for that key, or
+    flags it as deleted. This applies to dimension targets too. Loading such a
+    thread logs a warning that names the rules. To keep stored rows, use
+    `severity: fatal` on those rules, so that a failure stops the thread before
+    it writes, or `on_no_match_source: ignore`.
+
 !!! warning "Fatal rules abort early"
     If any `fatal`-severity rule has failing rows, the entire thread aborts
     immediately. No data is written to the target or quarantine table. Use
