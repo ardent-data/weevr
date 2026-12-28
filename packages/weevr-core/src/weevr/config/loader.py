@@ -20,6 +20,7 @@ from weevr.config.hydration import (
     check_resolve_lookups,
     hydrate_children,
     hydrate_model,
+    quarantine_delete_warnings,
 )
 from weevr.config.inheritance import apply_inheritance
 from weevr.config.locations import (
@@ -243,7 +244,7 @@ def hydrate_resolved(resolved: ResolvedConfig) -> HydratedConfig:
     Raises:
         ModelValidationError: If the config or any child fails model validation.
     """
-    lookup_warnings: list[str] = []
+    thread_warnings: list[str] = []
     if resolved.config_type == "thread":
         # A standalone thread sees only its own lookups at run time
         check_resolve_lookups(
@@ -251,7 +252,7 @@ def hydrate_resolved(resolved: ResolvedConfig) -> HydratedConfig:
             set(),
             resolved.location,
             resolved.config_name,
-            lookup_warnings,
+            thread_warnings,
             standalone=True,
         )
         check_column_set_references(
@@ -259,20 +260,21 @@ def hydrate_resolved(resolved: ResolvedConfig) -> HydratedConfig:
             set(),
             resolved.location,
             resolved.config_name,
-            lookup_warnings,
+            thread_warnings,
             standalone=True,
         )
     model = hydrate_model(resolved.data, resolved.config_type, resolved.location)
     root = resolved.project_root
     if isinstance(model, Thread):
         bind_thread_warp(model, resolved.location, root)
+        thread_warnings.extend(quarantine_delete_warnings(model, resolved.config_name))
     weaves, threads = hydrate_children(
         resolved.config_type,
         resolved.data,
         resolved.location,
         resolved.config_name,
         prepare=lambda child_dict: resolve_source_paths(child_dict, root),
-        warnings=lookup_warnings,
+        warnings=thread_warnings,
         bind=lambda thread, source: bind_thread_warp(thread, location_like(source, root), root),
     )
 
@@ -287,7 +289,7 @@ def hydrate_resolved(resolved: ResolvedConfig) -> HydratedConfig:
             )
         )
 
-    warnings.extend(lookup_warnings)
+    warnings.extend(thread_warnings)
 
     return HydratedConfig(
         model=model,
