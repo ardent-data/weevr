@@ -247,6 +247,11 @@ the batch holds only the changes, and every other row would be deleted
 or flagged on each run. A thread that combines them fails when its config
 loads; set `load.mode: full`, or `on_no_match_source: ignore`.
 
+A row that a validation rule quarantines isn't in the batch either, so its
+stored row is deleted or flagged. A thread that combines the two warns when its
+config loads; see
+[Understand quarantine behavior](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior).
+
 Merge is idempotent by match key -- rerunning with the same data produces
 the same target state.
 

@@ -273,6 +273,10 @@ never re-stamped — an entity that disappears from the source keeps its full
 version history; only its current row is removed or flagged. Seeded system
 members are always excluded from both actions.
 
+A row that a validation rule quarantines counts as missing from the source, so
+its current row is deleted or flagged too. Loading such a thread warns; see
+[Understand quarantine behavior](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior).
+
 The engine manages the soft-delete column: it creates it on the first
 write (and adds it to a target written without it), sets
 `soft_delete_value` on rows that leave the source, and writes
