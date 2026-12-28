@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.21.6](https://github.com/ardent-data/weevr/compare/weevr-v1.21.5...weevr-v1.21.6) (2026-12-28)
+
+
+### Bug Fixes
+
+* **config:** warn when quarantined rows would be deleted by a merge ([#388](https://github.com/ardent-data/weevr/issues/388)) ([2ae966a](https://github.com/ardent-data/weevr/commit/2ae966aa6c7f12dcefbaf83fd0ea9fbdfce5899a))
+
 ## [1.21.5](https://github.com/ardent-data/weevr/compare/weevr-v1.21.4...weevr-v1.21.5) (2026-12-02)
 
 
