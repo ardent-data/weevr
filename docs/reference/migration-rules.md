@@ -586,6 +586,26 @@ A dimension whose source has a column its table doesn't gets **one extra round o
 versions or updates** on the first v2 run: v1 counted that column in automatic
 change detection, and v2 doesn't, so every row's hash changes once.
 
+### Types of key inputs
+
+v1 made keys and change-detection hashes from the type a value arrived in. v2 makes them from
+the type the target stores (see
+[The type a key is made from](../guides/dimension-modeling.md#the-type-a-key-is-made-from)).
+No rule changes a config for this. Report each thread that hashes, joins or copies as text a key
+input whose type differs from its target column's, including one with a `type:` in
+`target.columns`:
+
+- **Generated keys.** If the table's keys came from the source's type, the first v2 run stops
+  with [`E136`](diagnostics.md#e136) before it writes to the target. Keep the stored keys, or
+  rebuild the table; the guide
+  [shows both](../guides/dimension-modeling.md#when-stored-keys-came-from-another-type).
+  Integers of different sizes give the same keys, so they aren't affected.
+- **Change detection.** A tracked column whose source type differs gives every row **one extra
+  round of versions or updates**, as its hash changes once. Nothing stops the run. To undo it,
+  restore the table to the version before the run. For an incremental load, also
+  [reset the watermark](../concepts/idempotency.md#seed-or-reset-a-watermark), or the same rows
+  aren't read again. The next v2 run makes the same round, once.
+
 ### Quality gates
 
 Apart from an `expression` gate's `sql` (rule 14), `quality_gate` steps keep

@@ -973,7 +973,7 @@ instead of a path.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `expr` | `SparkExpr` | no | `null` | Spark SQL expression for the column value. Mutually exclusive with `discard`. |
-| `type` | `string` | no | `null` | Target data type (cast applied on write) |
+| `type` | `string` | no | `null` | Target data type (cast applied on write). A generated key made from the column of this name uses this type too; on a column that renames another (`expr`), it doesn't affect keys. |
 | `default` | `any` | no | `null` | Default value when the source column is null |
 | `discard` | `bool` | no | `false` | Leave this column out of what is loaded into the target. Mutually exclusive with `expr`. |
 
@@ -1243,6 +1243,10 @@ it was written with. Migrating a 1.x project sets `hash_encoding: legacy` on
 every block that hashes ([migration rule 13](../migration-rules.md#13-pin-the-legacy-hash-encoding)).
 `concat`, `copy` and `none` compute no hash and are not affected. See the
 guarantee [`keys.encoding-injective`](../guarantees.md#keys-encoding-injective).
+
+Each input is read in the type its target column stores, whatever type it arrives in (see
+[The type a key is made from](../../guides/dimension-modeling.md#the-type-a-key-is-made-from)).
+This applies to every algorithm except `none`.
 
 ### keys.additional_keys
 

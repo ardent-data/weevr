@@ -504,6 +504,7 @@ Base exception for runtime execution failures. Carries optional context:
 - Unsupported source type
 - Rows to quarantine and no Run Store to keep them in (`E134`), or a Run Store that can't be
   written (`E135`)
+- A table whose stored keys were made from another type than its columns have (`E136`)
 
 **Resolution:**
 
@@ -514,6 +515,8 @@ Base exception for runtime execution failures. Carries optional context:
 5. For `E134`, set `run_store.connection` in `weevr.yaml` or pass `Context(run_store=...)`; for
    `E135`, check that the run can write to the folder in the message and to the Run Store's
    `quarantine` table
+6. For `E136`, keep the stored keys or rebuild the table, as
+   [the guide shows](../../guides/dimension-modeling.md#when-stored-keys-came-from-another-type)
 
 **Example:**
 

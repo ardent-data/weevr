@@ -351,6 +351,70 @@ Each thread's telemetry records the encoding it used (`hash_encoding`) and how
 each key column was derived (`key_strategies`); see
 [Observability](observability.md).
 
+### The type a key is made from
+
+A key is made from the value the target stores, not from the type the source sends. If the
+target's `id` is a `double`, the integer `1` and the double `1.0` give the same key, so a
+source that changes type still finds its stored rows. Change-detection hashes follow the
+same rule: a value that only arrives in another type is not a change.
+
+For each input, weevr uses the type of:
+
+1. The target column with the input's own name, including a `type:` that `target.columns`
+   gives it. That `type:` counts from the first load.
+2. Otherwise, the first column in `target.columns` that only renames the input
+   (`customer_id: {expr: id}`). A renamed column that also sets a `type:` holds another value,
+   so it doesn't count.
+
+An input that no target column stores keeps the type it arrives in. A thread in
+`load.mode: cdc` skips `target.columns`, so only the first rule applies there, without a
+`type:`.
+
+Under `drift.data_type: set_null`, `quarantine` or `discard_row`, a value its column can't
+hold never gets the key of a value it can: `1.5` in an `int` column doesn't get the key
+of `1`. A key with `algorithm: copy` becomes null, or is rejected, with its column.
+
+Keys that are meant to join must be made from the same type in both tables. A dimension
+that stores `customer_id` as a `bigint` and a fact that stores it as a `string` can give one
+customer two keys.
+
+### When stored keys came from another type
+
+A table can hold keys made from another type than its columns have, for example when an
+earlier version filled a `double` column from an `int` source. When an input's type differs
+from its column's, weevr first makes up to 100 stored keys again. If they came from the other
+type, the thread stops with [`E136`](../reference/diagnostics.md#e136) before it writes to
+the target. Because this is a sample, a table that already holds keys of both types can pass.
+
+**Keep the stored keys.** This works for every thread. Cast the input to its old type under a new
+name, make the key from that column, and leave the column out of the target:
+
+```yaml
+steps:
+  - derive:
+      columns:
+        id_key: "cast(id as int)"
+target:
+  path: Tables/dim_customer
+  columns:
+    id_key:
+      discard: true
+  dimension:
+    business_key: [id]
+    surrogate_key:
+      name: customer_sk
+      columns: [id_key]
+```
+
+In a thread with `load.mode: cdc`, the default `drift.columns: discard` leaves the column
+out. With `add`, the table gains the column. With `abort`, set `discard` first.
+
+With `drift.data_type: widen`, a table whose key input isn't stored widens whole numbers only
+(see [Widening](schema-drift.md#widening)).
+
+**Rebuild the table.** This works only for a full load that isn't a dimension: run it once with
+`write.mode: overwrite`. The keys change, so rebuild every table that refers to them too.
+
 ## SCD Column Customization
 
 Override default column names and date boundaries.
