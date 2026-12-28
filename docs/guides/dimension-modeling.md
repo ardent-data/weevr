@@ -239,8 +239,8 @@ dimension whose `date_id` is `20240229`. Hashing it would throw the encoding
 away. Two strategies keep it:
 
 - `copy` adopts one column's value as a new key column. The source column
-  stays, so use it when both should be kept. The value keeps its type;
-  `output: string` casts it to text:
+  stays, so use it when both should be kept. The value has the type the
+  target stores the source column as; `output: string` casts it to text:
 
     ```yaml
     dimension:
@@ -361,7 +361,9 @@ same rule: a value that only arrives in another type is not a change.
 For each input, weevr uses the type of:
 
 1. The target column with the input's own name, including a `type:` that `target.columns`
-   gives it. That `type:` counts from the first load.
+   gives it. That `type:` counts from the first load, and so does the type of a `default:`
+   (an integer column with `default: 0.0` is a `double`). A column that `target.columns`
+   computes from something else, such as `trim(id)`, doesn't count.
 2. Otherwise, the first column in `target.columns` that only renames the input
    (`customer_id: {expr: id}`). A renamed column that also sets a `type:` holds another value,
    so it doesn't count.
@@ -372,7 +374,8 @@ An input that no target column stores keeps the type it arrives in. A thread in
 
 Under `drift.data_type: set_null`, `quarantine` or `discard_row`, a value its column can't
 hold never gets the key of a value it can: `1.5` in an `int` column doesn't get the key
-of `1`. A key with `algorithm: copy` becomes null, or is rejected, with its column.
+of `1`. A key with `algorithm: copy` becomes null, or is rejected, with its column, unless it
+has `output: string`.
 
 Keys that are meant to join must be made from the same type in both tables. A dimension
 that stores `customer_id` as a `bigint` and a fact that stores it as a `string` can give one
@@ -384,7 +387,24 @@ A table can hold keys made from another type than its columns have, for example 
 earlier version filled a `double` column from an `int` source. When an input's type differs
 from its column's, weevr first makes up to 100 stored keys again. If they came from the other
 type, the thread stops with [`E136`](../reference/diagnostics.md#e136) before it writes to
-the target. Because this is a sample, a table that already holds keys of both types can pass.
+the target. Some old keys can't be made again: a `type:` can drop detail, and text can write one
+number in several ways (`01`, `1`). There, the thread also stops when none of the sampled keys
+matches the target's type.
+
+These cases aren't caught:
+
+- **A thread that overwrites its table**, which is the default write mode outside dimensions. It
+  keeps no stored rows, so it isn't checked. Its keys change on the next run, so rebuild the
+  tables that refer to them, or keep the old keys as shown below.
+- **A key with an input that no target column stores.** Its old value can't be read back. If
+  another input of that key has a type that differs from its target column's, rows can get
+  second keys without an error. Before you upgrade, compare the types of such a key's inputs
+  with the target's, and keep the stored keys if they differ.
+- **A table that already holds keys of both types.** Because the check is a sample, it can pass.
+- **Text that is only sometimes written another way.** If some of the sampled keys match the
+  target's type (`10`), the thread loads, and `1` can still get a second row beside `01`.
+- **A map whose keys have another type** than the column's map keys, unless a `type:` drops
+  detail there.
 
 **Keep the stored keys.** This works for every thread. Cast the input to its old type under a new
 name, make the key from that column, and leave the column out of the target:

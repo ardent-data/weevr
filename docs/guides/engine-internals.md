@@ -290,11 +290,14 @@ write -> finalize
    `rename`, `revert`, and `discard`. See
    [configuration keys](../reference/configuration-keys.md#reservedwordconfig)
    for details.
-9. Compute generated keys and change detection hashes. Mapping and casts come later,
-   so each input is read as the value its target column will store. When an input's
-   type differs from its column's in a way that can change a key, up to 100
-   stored keys are checked first, and the thread stops if they came from the other
-   type (`E136`). For a dimension target, the SCD columns are injected next
+9. Compute generated keys and change detection hashes. Mapping and casts
+   come later, so each input is read as the value its target column will
+   store. When an input's type differs from its column's in a way that can
+   change a key, up to 100 stored keys are checked first, where the write
+   keeps stored rows, and the thread stops if they came from the other type
+   (`E136`; see [what isn't
+   caught](dimension-modeling.md#when-stored-keys-came-from-another-type)).
+   For a dimension target, the SCD columns are injected next
 10. Resolve the target write path. For a fact target, the target schema is
     then validated (schema only, no Spark action)
 11. Apply target column mapping

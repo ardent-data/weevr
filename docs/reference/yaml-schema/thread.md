@@ -1187,7 +1187,7 @@ A `GeneratedKey`: one model for every generated key column, used by
 | `algorithm` | `string` | no | `"sha256"` | Derivation strategy (see the table below) |
 | `columns` | `list[string]` | no | `business_key` | Input columns |
 | `separator` | `string` | `concat` only | `null` | Text `concat` puts between values. Not allowed with any other strategy. |
-| `output` | `string` | no | `"native"` | For integer-returning algorithms (xxhash64, crc32, murmur3) and `copy`: `"native"` keeps the type; `"string"` casts to StringType. No effect on sha*/md5. |
+| `output` | `string` | no | `"native"` | For integer-returning algorithms (xxhash64, crc32, murmur3) and `copy`: `"native"` keeps the algorithm's type, or for `copy` the type the target stores the column as; `"string"` casts to StringType. No effect on sha*/md5. |
 
 `algorithm` says how the key's value is derived from its columns:
 
@@ -1195,7 +1195,7 @@ A `GeneratedKey`: one model for every generated key column, used by
 |----------|-------|---------|
 | `sha256` (default), `sha1`, `sha384`, `sha512`, `md5`, `xxhash64`, `crc32`, `murmur3` | A hash of the columns' values | at least one |
 | `concat` | The values joined with `separator`, as a string. Any NULL value makes the key NULL. | at least two |
-| `copy` | The one column's value, unchanged. The source column stays. | exactly one |
+| `copy` | The one column's value, in the type the target stores that column as. The source column stays. | exactly one |
 | `none` | Nothing: the column `name` names already holds the key. Only on `dimension.surrogate_key`. | none allowed |
 
 Each rule fails the config load with its own code:
@@ -1244,7 +1244,8 @@ every block that hashes ([migration rule 13](../migration-rules.md#13-pin-the-le
 `concat`, `copy` and `none` compute no hash and are not affected. See the
 guarantee [`keys.encoding-injective`](../guarantees.md#keys-encoding-injective).
 
-Each input is read in the type its target column stores, whatever type it arrives in (see
+Each input that a target column stores is read in that column's type, whatever type it arrives
+in; any other input keeps its own type (see
 [The type a key is made from](../../guides/dimension-modeling.md#the-type-a-key-is-made-from)).
 This applies to every algorithm except `none`.
 

@@ -88,7 +88,8 @@ Accumulating snapshot patterns use `fact:` combined with
 A fact can hash its business keys into foreign keys with `keys.additional_keys`. They match the
 dimension's surrogate keys only when both tables make them from the same type, algorithm and
 `hash_encoding`. The type that counts is the one each target stores, not the one its source
-sends, so give the business key the same type in both tables (see
+sends. A `type:` on a column that renames the business key (`expr: customer_id`) doesn't count.
+Give the business key the same type in both tables (see
 [The type a key is made from](dimension-modeling.md#the-type-a-key-is-made-from)).
 
 ## Example: Transactional Fact

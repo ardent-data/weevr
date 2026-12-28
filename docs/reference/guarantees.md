@@ -218,12 +218,14 @@ change (see [Hash encoding](yaml-schema/thread.md#hash-encoding)).
 
 `keys.encoding-injective`
 
-Under `hash_encoding: canonical` (the default), every hash a key block
-computes (surrogate key, additional keys and change detection) is taken over
-an encoding of the input values in which two different tuples of values never
-produce the same text. NULL is distinct from every value, including the text
-`__NULL__`, and no character inside a value, such as `|`, can make two tuples
-agree. Hash collisions of the algorithm itself are outside this guarantee.
+Under `hash_encoding: canonical` (the default), every hash a key block computes
+(surrogate key, additional keys and change detection) is taken over an encoding
+of the input values in which two different tuples of values never produce the same
+text. A value is read as the target stores it or, for a key, as it arrived when its
+column can't hold it. NULL is distinct from every value, including
+the text `__NULL__`, and no character inside a value, such as `|`, can make two
+tuples agree. Hash collisions of the algorithm itself are outside this
+guarantee.
 `hash_encoding: legacy` keeps the 1.x encoding and its known collisions.
 
 ### Added columns keep the table's rows {#drift-add-columns-keeps-rows}

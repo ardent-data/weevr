@@ -595,13 +595,19 @@ No rule changes a config for this. Report each thread that hashes, joins or copi
 input whose type differs from its target column's, including one with a `type:` in
 `target.columns`:
 
-- **Generated keys.** If the table's keys came from the source's type, the first v2 run stops
-  with [`E136`](diagnostics.md#e136) before it writes to the target. Keep the stored keys, or
+- **Generated keys.** If the table's keys came from the source's type, the first v2 run of a
+  dimension, CDC, merge or append thread stops with [`E136`](diagnostics.md#e136) before it
+  writes to the target. Keep the stored keys, or
   rebuild the table; the guide
   [shows both](../guides/dimension-modeling.md#when-stored-keys-came-from-another-type).
   Integers of different sizes give the same keys, so they aren't affected.
-- **Change detection.** A tracked column whose source type differs gives every row **one extra
-  round of versions or updates**, as its hash changes once. Nothing stops the run. To undo it,
+- **Keys that change without an error.** A thread that overwrites its table (the default write
+  mode) isn't stopped: its keys change on the first v2 run. Rebuild the tables that refer to
+  them, or keep the old keys. A key with an input that no target column stores isn't checked
+  either. Report both.
+- **Change detection.** A tracked column whose source type reads differently from the target's
+  (an `int` in a `double` column does; integers of different sizes don't) gives every row **one
+  extra round of versions or updates**, as its hash changes once. Nothing stops the run. To undo it,
   restore the table to the version before the run. For an incremental load, also
   [reset the watermark](../concepts/idempotency.md#seed-or-reset-a-watermark), or the same rows
   aren't read again. The next v2 run makes the same round, once.
