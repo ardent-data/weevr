@@ -581,24 +581,31 @@ def rejected_row_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
     """Check that rows aren't rejected on a merge that deletes unmatched rows (``C402``).
 
     ``drift.data_type: quarantine`` and ``discard_row`` take a row out of the
-    batch, and ``on_no_match_source`` would then delete or flag the good row
-    the target holds for its key.
+    batch, and so does a validation rule with ``on_failure: quarantine`` (the
+    default). ``on_no_match_source`` would then delete or flag the good row the
+    target holds for its key.
 
     Args:
         thread_config: The resolved, cascaded thread config dict.
 
     Returns:
-        Two diagnostics when they are combined, one at each setting.
+        For each conflict, a diagnostic at every setting that takes part.
     """
-    target, write = thread_config.get("target"), thread_config.get("write")
-    drift = target.get("drift") if isinstance(target, dict) else None
-    if not isinstance(drift, dict) or not isinstance(write, dict):
+    write = thread_config.get("write")
+    deleting = write.get("on_no_match_source") if isinstance(write, dict) else None
+    if deleting not in ("hard_delete", "soft_delete"):
         return []
-    rejecting, deleting = drift.get("data_type"), write.get("on_no_match_source")
-    if rejecting not in ("quarantine", "discard_row") or deleting not in (
-        "hard_delete",
-        "soft_delete",
-    ):
+    return [
+        *_drift_reject_diagnostics(thread_config.get("target"), deleting),
+        *_quarantine_rule_diagnostics(thread_config.get("validations"), deleting),
+    ]
+
+
+def _drift_reject_diagnostics(target: Any, deleting: str) -> list[Diagnostic]:
+    """The conflict of ``drift.data_type`` with a merge that deletes unmatched rows."""
+    drift = target.get("drift") if isinstance(target, dict) else None
+    rejecting = drift.get("data_type") if isinstance(drift, dict) else None
+    if rejecting not in ("quarantine", "discard_row"):
         return []
     message = (
         f"target.drift.data_type: {rejecting} can't be combined with "
@@ -609,6 +616,40 @@ def rejected_row_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
     return [
         diagnostic("C402", message, resolved_path=path)
         for path in ("/target/drift/data_type", "/write/on_no_match_source")
+    ]
+
+
+def _quarantine_rule_diagnostics(rules: Any, deleting: str) -> list[Diagnostic]:
+    """The conflict of quarantining rules with a merge that deletes unmatched rows.
+
+    A rule that leaves ``on_failure`` at its default is reported at the rule itself,
+    and one without a name is called by its position.
+    """
+    if not isinstance(rules, list):
+        return []
+    found: dict[str, str] = {}
+    for index, rule in enumerate(rules):
+        if isinstance(rule, dict) and rule.get("on_failure", "quarantine") == "quarantine":
+            path = f"/validations/{index}" + ("/on_failure" if "on_failure" in rule else "")
+            found[path] = repr(rule["name"]) if rule.get("name") else f"#{index + 1}"
+    if not found:
+        return []
+    outcome = "deleted" if deleting == "hard_delete" else "flagged as deleted"
+
+    def message(names: str) -> str:
+        return (
+            f"validation {names} can't quarantine rows with write.on_no_match_source: "
+            f"{deleting}: a quarantined row would count as gone from the source, and its stored "
+            f"row would be {outcome}. Use on_failure: abort, or on_no_match_source: ignore"
+        )
+
+    every_rule = f"{'rules' if len(found) > 1 else 'rule'} {', '.join(found.values())}"
+    return [
+        *(
+            diagnostic("C402", message(f"rule {name}"), resolved_path=path)
+            for path, name in found.items()
+        ),
+        diagnostic("C402", message(every_rule), resolved_path="/write/on_no_match_source"),
     ]
 
 
@@ -747,7 +788,7 @@ def inherited_clustering_diagnostics(tiers: Sequence[CascadeTier]) -> list[Diagn
 
 
 def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
-    """Run the checks on ``write`` and ``target`` settings that clash on a hydrated thread.
+    """Run the checks on settings that clash with ``write`` or ``target`` on a hydrated thread.
 
     These are :func:`merge_setting_diagnostics`, :func:`rejected_row_diagnostics`
     and :func:`storage_diagnostics`.
@@ -761,6 +802,7 @@ def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
     target, write = thread.target, thread.write
     config = {
         "write": None if write is None else write.model_dump(exclude_unset=True),
+        "validations": [rule.model_dump(exclude_unset=True) for rule in thread.validations or []],
         "target": {
             "drift": target.drift.model_dump(),
             "dimension": target.dimension,

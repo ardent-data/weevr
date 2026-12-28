@@ -198,7 +198,8 @@ The rows are saved before the target is written. If they can't be, the thread fa
 - **Not with deletes.** `quarantine` and `discard_row` can't be combined with
   `on_no_match_source: hard_delete` or `soft_delete`; the load fails with
   [`C402`](../reference/diagnostics.md#c402). The merge would see the rejected row's
-  key as gone from the source and delete the good row it has stored.
+  key as gone from the source and delete the good row it has stored. The same goes for
+  [validation rules that quarantine](../how-to/add-validation-rules.md#not-with-deletes).
 - **CDC uses the latest change.** If a key's latest change is rejected, its stored
   row stays as it was, and an older change in the same window isn't applied. A
   delete applies whatever its other values are, but its key has to fit.

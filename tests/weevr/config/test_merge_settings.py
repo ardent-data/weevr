@@ -12,7 +12,11 @@ from pyspark.sql import SparkSession
 from documents import loom_body, thread_body, weave_body, write_named, write_project
 from resolving import load_failure, with_code
 from weevr.config import load_config
-from weevr.config.validation import merge_setting_diagnostics, merge_setting_thread_diagnostics
+from weevr.config.validation import (
+    merge_setting_diagnostics,
+    merge_setting_thread_diagnostics,
+    rejected_row_diagnostics,
+)
 from weevr.engine.executor import execute_thread
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.thread import Thread
@@ -195,3 +199,120 @@ def test_a_thread_built_in_code_cannot_combine_them_either() -> None:
     with pytest.raises(ExecutionError) as exc_info:
         execute_thread(MagicMock(spec=SparkSession), thread)
     assert {d.code for d in exc_info.value.diagnostics} == {"C402"}
+
+
+RULE = {"name": "positive", "expr": "v > 0"}
+DELETING_MERGE = {**MERGE, "on_no_match_source": "hard_delete"}
+
+
+@pytest.mark.parametrize("deleting", ["hard_delete", "soft_delete"])
+@pytest.mark.parametrize("dimension", [False, True], ids=["merge", "dimension"])
+def test_a_quarantine_rule_cannot_be_combined_with_deleting_unmatched_rows(
+    tmp_path: Path, deleting: str, dimension: bool
+) -> None:
+    write_project(tmp_path)
+    write = {"on_no_match_source": deleting, "soft_delete_column": "gone"}
+    body = thread_body(
+        "out.a",
+        write=write if dimension else {**write, **MERGE},
+        validations=[
+            RULE,
+            {**RULE, "name": "known", "on_failure": "quarantine"},
+            {**RULE, "name": "recent", "on_failure": "warn"},
+        ],
+    )
+    if dimension:
+        body["target"]["dimension"] = DIMENSION
+    thread = write_named(tmp_path, "a.thread", body)
+    found = with_code(load_failure(thread).diagnostics, "C402")
+    # A rule that leaves on_failure at its default has no such key to point at.
+    assert {d.pointer for d in found} == {
+        "/validations/0",
+        "/validations/1/on_failure",
+        "/write/on_no_match_source",
+    }
+    assert {d.file for d in found} == {str(thread)}
+    assert all(d.line for d in found)
+
+
+@pytest.mark.parametrize(
+    ("deleting", "outcome"),
+    [("hard_delete", "would be deleted"), ("soft_delete", "would be flagged as deleted")],
+)
+def test_the_message_says_what_would_happen_and_how_to_avoid_it(
+    deleting: str, outcome: str
+) -> None:
+    write = {**MERGE, "on_no_match_source": deleting}
+    found = rejected_row_diagnostics({"write": write, "validations": [RULE]})
+    assert len(found) == 2
+    for d in found:
+        assert "validation rule 'positive' can't quarantine" in d.message
+        assert outcome in d.message
+        assert "on_failure: abort" in d.message
+        assert "on_no_match_source: ignore" in d.message
+
+
+def test_the_write_setting_names_every_rule_even_one_without_a_name() -> None:
+    config = {"write": DELETING_MERGE, "validations": [RULE, {"expr": "v > 0"}]}
+    [_, unnamed, at_write] = rejected_row_diagnostics(config)
+    assert "validation rule #2 can't" in unnamed.message
+    assert "validation rules 'positive', #2 can't" in at_write.message
+
+
+def test_an_inherited_quarantine_rule_is_reported_where_it_was_declared(tmp_path: Path) -> None:
+    write_project(tmp_path, defaults={"validations": [RULE], "write": DELETING_MERGE})
+    thread = write_named(tmp_path, "a.thread", thread_body("out.a"))
+    found = with_code(load_failure(thread).diagnostics, "C402")
+    assert {(d.file, d.pointer) for d in found} == {
+        (str(tmp_path / "weevr.yaml"), "/defaults/validations/0"),
+        (str(tmp_path / "weevr.yaml"), "/defaults/write/on_no_match_source"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("on_failure", "on_no_match_source"),
+    [("warn", "hard_delete"), ("abort", "hard_delete"), ("quarantine", "ignore")],
+)
+def test_the_other_rule_actions_load(
+    tmp_path: Path, on_failure: str, on_no_match_source: str
+) -> None:
+    write_project(tmp_path)
+    body = thread_body(
+        "out.a",
+        write={**MERGE, "on_no_match_source": on_no_match_source},
+        validations=[{**RULE, "on_failure": on_failure}],
+    )
+    assert isinstance(load_config(write_named(tmp_path, "a.thread", body)), Thread)
+
+
+def test_drift_and_rule_conflicts_are_reported_together(tmp_path: Path) -> None:
+    write_project(tmp_path)
+    body = thread_body("out.a", write=DELETING_MERGE, validations=[RULE])
+    body["target"]["drift"] = {"data_type": "quarantine"}
+    thread = write_named(tmp_path, "a.thread", body)
+    found = with_code(load_failure(thread).diagnostics, "C402")
+    assert {d.pointer for d in found} >= {"/target/drift/data_type", "/validations/0"}
+
+
+@pytest.mark.parametrize("validations", ["positive", ["positive"], [None], {"positive": RULE}])
+def test_malformed_rules_are_left_to_the_schema(validations: Any) -> None:
+    config = {"write": DELETING_MERGE, "validations": validations}
+    assert rejected_row_diagnostics(config) == []
+
+
+def test_a_thread_built_in_code_cannot_quarantine_and_delete_either() -> None:
+    thread = Thread.model_validate(
+        {
+            "name": "fact",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": "raw.orders"}},
+            "target": {"alias": "gold.fact"},
+            "write": DELETING_MERGE,
+            "validations": [RULE],
+        }
+    )
+    spark = MagicMock(spec=SparkSession)
+    with pytest.raises(ExecutionError) as exc_info:
+        execute_thread(spark, thread)
+    assert {d.code for d in exc_info.value.diagnostics} == {"C402"}
+    spark.read.format.assert_not_called()

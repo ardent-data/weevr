@@ -98,7 +98,6 @@ target:
 write:
   mode: merge
   match_keys: [reference]
-  on_no_match_source: delete
 
 pre_steps:
   - type: quality_gate

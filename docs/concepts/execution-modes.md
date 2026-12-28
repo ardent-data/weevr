@@ -270,6 +270,11 @@ loads with [C488](../reference/diagnostics.md#c488); set `load.mode: full`,
 or `on_no_match_source: ignore`
 ([guarantee](../reference/guarantees.md#merge-delete-needs-a-full-batch)).
 
+They can't be combined with a validation rule that quarantines rows either: a
+quarantined row would count as gone from the source. That fails the load with
+[C402](../reference/diagnostics.md#c402); see
+[Not with deletes](../how-to/add-validation-rules.md#not-with-deletes).
+
 Merge is idempotent by match key -- rerunning with the same data produces
 the same target state
 ([guarantee](../reference/guarantees.md#merge-rerun-changes-nothing)).

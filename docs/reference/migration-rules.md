@@ -621,7 +621,8 @@ FROM gold.fact_orders
 WHERE order_id IS NULL OR source_system IS NULL
 ```
 
-Fill, filter or quarantine such rows in the thread. weevr doesn't remove the rows
+Fill, filter or quarantine such rows in the thread. A merge that deletes unmatched rows
+[can't quarantine](#quarantined-rows), so fill or filter there. weevr doesn't remove the rows
 v1 already wrote. No later batch matches them, so delete them by hand, or let
 `on_no_match_source` treat them as rows missing from the source.
 
@@ -639,7 +640,7 @@ No key changes, but rejected rows go somewhere else. v1 wrote them to
 in the project's [Run Store](project-layout.md#run-store): a Parquet folder per set and a
 line in the `quarantine` table (see
 [Understand quarantine behavior](../how-to/add-validation-rules.md#step-2-understand-quarantine-behavior)).
-Report each thread that quarantines, and check three things:
+Report each thread that quarantines, and check four things:
 
 - **What reads the old tables.** v2 never writes, changes or drops a
   `{target}_quarantine` table. It stays as v1 left it, so a report on it goes stale
@@ -649,6 +650,13 @@ Report each thread that quarantines, and check three things:
   `quarantined_at`. A row that fails two rules is kept once, not twice.
 - **That there is a Run Store.** A thread that has rows to quarantine and none to keep them in
   fails with [`E134`](diagnostics.md#e134).
+- **That it doesn't also delete unmatched rows.** v1 accepted `severity: error`, the default, with
+  `on_no_match_source: delete` or `soft_delete`, and deleted or flagged the stored row of each
+  quarantined one. In v2 the pair fails the load with [`C402`](diagnostics.md#c402). No rule
+  changes it, because only the author knows which setting matters more: use `on_failure: abort`
+  or `on_no_match_source: ignore` (see
+  [Not with deletes](../how-to/add-validation-rules.md#not-with-deletes)).
+  Settings inherited from `defaults:` count.
 
 ### Example
 

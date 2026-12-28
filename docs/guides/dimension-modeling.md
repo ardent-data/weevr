@@ -27,6 +27,7 @@ first (a `dedup` on the source, for example). A null in any business key
 column fails the batch the same way, because it doesn't say which entity
 the row is: fill, filter or quarantine such rows first
 ([Null keys in a merge](../concepts/idempotency.md#null-keys-in-a-merge)).
+A dimension that deletes unmatched rows can't quarantine, so fill or filter there.
 
 ## Composable Behavioral Flags
 
@@ -390,6 +391,8 @@ apply to the **current row only**. Closed history rows are never deleted and
 never re-stamped — an entity that disappears from the source keeps its full
 version history; only its current row is removed or flagged. Seeded system
 members are always excluded from both actions.
+Neither can be combined with a validation rule that quarantines rows; see
+[Not with deletes](../how-to/add-validation-rules.md#not-with-deletes).
 
 The engine manages the soft-delete column: it creates it on the first
 write (and adds it to a target written without it), sets

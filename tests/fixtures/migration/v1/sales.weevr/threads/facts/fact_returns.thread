@@ -10,3 +10,8 @@ target:
 
 keys:
   business_key: [return_id]
+
+write:
+  mode: merge
+  match_keys: [return_id]
+  on_no_match_source: delete
