@@ -161,6 +161,20 @@ A thread that fails later, after its rows were quarantined, keeps its folder and
     always shown with quarantined rows split out — the view you are
     previewing for. Execute mode still stops.
 
+### Not with deletes
+
+A rule that quarantines can't be combined with `write.on_no_match_source: hard_delete` or
+`soft_delete`, on a merge or a dimension target. The thread fails when its config loads, with
+[`C402`](../reference/diagnostics.md#c402) at each such rule and at the `write` setting. A
+quarantined row isn't in the batch, so the merge would see its key as gone from the source and
+delete or flag the good row already stored for it. Choose one:
+
+- `on_failure: abort` on those rules: a failing row stops the thread before it writes.
+- `on_no_match_source: ignore`: failing rows are quarantined, and rows that leave the source stay
+  in the target.
+
+A rule that sets no `on_failure` quarantines, so it counts too.
+
 ## Step 3 -- Look at quarantined rows and load them again
 
 Start from the table to find the folder. In a lakehouse with schemas:

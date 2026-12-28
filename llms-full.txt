@@ -180,6 +180,8 @@ The `write:` block controls how data is written to the target:
   `soft_delete_active_value` (explicit value written on retained
   rows; defaults to leaving the source value untouched). These settings
   need `mode: merge`, and a null in a match key fails the thread.
+  `hard_delete` and `soft_delete` can't be combined with a validation
+  that has `on_failure: quarantine` (the default): the load fails
 
 ## Incremental Load Modes
 
