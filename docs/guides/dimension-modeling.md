@@ -401,8 +401,10 @@ These cases aren't caught:
   second keys without an error. Before you upgrade, compare the types of such a key's inputs
   with the target's, and keep the stored keys if they differ.
 - **A table that already holds keys of both types.** Because the check is a sample, it can pass.
-- **Text that is only sometimes written another way.** If some of the sampled keys match the
-  target's type (`10`), the thread loads, and `1` can still get a second row beside `01`.
+- **Text or a `type:` that changes only some values.** If some of the sampled keys match the
+  target's type and none can be traced to the other type, the thread loads. `1` can then get a
+  second row beside `01`, and so can `1.2345` when `type: decimal(10,2)` rounds it but most of
+  the stored values had two decimal places.
 - **A map whose keys have another type** than the column's map keys, unless a `type:` drops
   detail there.
 
