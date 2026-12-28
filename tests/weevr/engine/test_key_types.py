@@ -339,6 +339,7 @@ class TestValuesThatDoNotFit:
     ) -> None:
         route = make(write={"mode": "append"}, keys=key(**settings))
         rows = [(value, f"fits {value}") for value in fitting]
+        before = route.spark.conf.get("spark.sql.ansi.enabled") or "false"
         route.spark.conf.set("spark.sql.ansi.enabled", ansi)
         try:
             route.run(NAMED.format(stored), *rows, (None, "null"))
@@ -346,7 +347,8 @@ class TestValuesThatDoNotFit:
             route.run(NAMED.format(arriving), *odd, drift={"data_type": "set_null"})
             found = keyed_rows(route)
         finally:
-            route.spark.conf.unset("spark.sql.ansi.enabled")
+            # Unsetting it would leave Spark's own default, which is on, for later tests.
+            route.spark.conf.set("spark.sql.ansi.enabled", before)
         assert all(found[name][0] is None for _, name in odd)
         assert len({sk for _, sk in found.values()}) == len(found)
 
