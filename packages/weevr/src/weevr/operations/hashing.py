@@ -1,15 +1,18 @@
 """Hashing operations — surrogate key generation and change detection."""
 
 import logging
+from collections.abc import Mapping
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
+from pyspark.sql import types as T
 
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.dimension import ChangeDetectionGroupConfig, DimensionConfig
 from weevr.model.keys import ChangeDetectionConfig, GeneratedKey, HashEncoding, KeyConfig
 from weevr.operations.key_rendering import render_canonical, render_legacy
+from weevr.operations.key_types import KeyInputs, copied_value, copies_value, read_input
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +26,20 @@ _KEY_SEPARATOR = "|"
 # a digit (its length), so the two can never be confused.
 _NULL_SEGMENT = "~"
 
+# What a value the target can't hold is marked with, so that it never gets the key of a
+# value the target does hold. A canonical segment starts with a digit or the NULL segment.
+_UNFIT_SEGMENT = "!"
+_UNFIT_SENTINEL = "__UNFIT__"
 
-def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
+_NO_INPUTS: KeyInputs = {}
+
+
+def compute_keys(
+    df: DataFrame,
+    keys: KeyConfig,
+    inputs: KeyInputs = _NO_INPUTS,
+    table_types: Mapping[str, T.DataType] | None = None,
+) -> DataFrame:
     """Apply key and hash computations declared in a :class:`KeyConfig`.
 
     Steps are applied in this order:
@@ -37,6 +52,9 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
         df: Input DataFrame.
         keys: Key configuration — business key columns, surrogate key spec,
             change detection spec, additional keys.
+        inputs: How the target stores the columns (:func:`~weevr.operations.key_types.key_inputs`);
+            a column that isn't listed keeps its own type.
+        table_types: The existing table's column types, by folded name.
 
     Returns:
         DataFrame with the surrogate key, change detection hash and additional
@@ -51,13 +69,17 @@ def compute_keys(df: DataFrame, keys: KeyConfig) -> DataFrame:
         _require_columns(df, keys.business_key, "Business key columns")
 
     if keys.surrogate_key is not None:
-        result = _compute_generated_key(result, keys.surrogate_key, keys.hash_encoding)
+        result = compute_generated_key(
+            result, keys.surrogate_key, keys.hash_encoding, inputs, table_types
+        )
 
     if keys.change_detection is not None:
-        result = _compute_change_hash(result, keys.change_detection, keys.hash_encoding)
+        result = _compute_change_hash(result, keys.change_detection, keys.hash_encoding, inputs)
 
     if keys.additional_keys:
-        result = compute_additional_keys(result, keys.additional_keys, encoding=keys.hash_encoding)
+        result = compute_additional_keys(
+            result, keys.additional_keys, keys.hash_encoding, inputs, table_types
+        )
 
     return result
 
@@ -79,8 +101,12 @@ def _require_columns(df: DataFrame, columns: list[str], what: str) -> None:
         raise ExecutionError(message, diagnostics=[diagnostic("E125", message, expected=missing)])
 
 
-def _compute_generated_key(
-    df: DataFrame, key: GeneratedKey, encoding: HashEncoding = "canonical"
+def compute_generated_key(
+    df: DataFrame,
+    key: GeneratedKey,
+    encoding: HashEncoding = "canonical",
+    inputs: KeyInputs = _NO_INPUTS,
+    table_types: Mapping[str, T.DataType] | None = None,
 ) -> DataFrame:
     """Add one generated key column, derived by the key's strategy.
 
@@ -91,11 +117,17 @@ def _compute_generated_key(
     one input column through unchanged (cast to string under ``output: string``).
     ``none`` adds nothing: the key column must already be in ``df``.
 
+    Each input is read as the target stores it. A value the target can't hold is
+    marked in hashed and joined keys, so it never gets the key of a value it can hold.
+
     Args:
         df: Input DataFrame.
         key: The generated key, with its name and columns filled by its
             declaring block.
         encoding: The declaring block's ``hash_encoding``.
+        inputs: How the target stores the columns (:func:`~weevr.operations.key_types.key_inputs`);
+            a column that isn't listed keeps its own type.
+        table_types: The existing table's column types, by folded name.
 
     Returns:
         DataFrame with the key column appended.
@@ -113,22 +145,33 @@ def _compute_generated_key(
         for at, column in enumerate(key.input_columns):
             if at:
                 parts.append(F.lit(key.separator))
-            parts.append(render_canonical(df, column))
+            parts.append(_marked_text(df, column, inputs))
         # concat is NULL as soon as any part is: a NULL input gives a NULL key.
         return df.withColumn(key.output_column, F.concat(*parts))
     if key.algorithm == "copy":
         (source,) = key.input_columns
-        value = F.col(source)
-        if key.output == "string":
-            value = value.cast("string")
+        if not copies_value(key):
+            read = read_input(df, source, inputs)
+            value = read.value.cast("string")
+            if read.unfit is not None:
+                marked = F.concat(F.lit(_UNFIT_SENTINEL), read.arrived.cast("string"))
+                value = F.when(read.unfit, marked).otherwise(value)
+        elif source in inputs:
+            kept_as = (table_types or {}).get(key.output_column.lower())
+            value = copied_value(key, inputs[source], kept_as)
+        else:
+            value = F.col(source)
         return df.withColumn(key.output_column, value)
-    preimage = build_key_preimage(df, key.input_columns, encoding)
+    preimage = build_key_preimage(df, key.input_columns, encoding, inputs)
     hash_col = _apply_hash(preimage, key.algorithm, key.output)
     return df.withColumn(key.output_column, hash_col)
 
 
 def _compute_change_hash(
-    df: DataFrame, config: ChangeDetectionConfig, encoding: HashEncoding = "canonical"
+    df: DataFrame,
+    config: ChangeDetectionConfig,
+    encoding: HashEncoding = "canonical",
+    inputs: KeyInputs = _NO_INPUTS,
 ) -> DataFrame:
     """Add a change detection hash column derived by hashing the specified columns.
 
@@ -139,17 +182,24 @@ def _compute_change_hash(
         config: Change detection configuration — output column name, column list,
             and hash algorithm.
         encoding: The key block's ``hash_encoding``.
+        inputs: How the target stores the columns (:func:`~weevr.operations.key_types.key_inputs`);
+            a column that isn't listed keeps its own type.
 
     Returns:
         DataFrame with the change detection hash column appended.
     """
-    preimage = build_key_preimage(df, config.columns, encoding)
+    preimage = build_key_preimage(df, config.columns, encoding, inputs, mark_unfit=False)
     hash_col = _apply_hash(preimage, config.algorithm, config.output)
     return df.withColumn(config.name, hash_col)
 
 
 def build_key_preimage(
-    df: DataFrame, columns: list[str], encoding: HashEncoding = "canonical"
+    df: DataFrame,
+    columns: list[str],
+    encoding: HashEncoding = "canonical",
+    inputs: KeyInputs = _NO_INPUTS,
+    *,
+    mark_unfit: bool = True,
 ) -> Column:
     """Build the text a key or change-detection hash is computed over.
 
@@ -159,26 +209,59 @@ def build_key_preimage(
     string, NULL replaced by ``__NULL__``, joined with ``|`` — kept byte for byte so
     tables written by 1.x keep their stored keys.
 
+    A value the target can't hold is written as it arrived with a mark no other value
+    has: ``!<length>:<text>``, or ``__UNFIT__<text>`` under ``legacy``.
+
     Args:
         df: The frame the columns belong to.
         columns: The input columns, in key order.
         encoding: ``canonical`` or ``legacy``.
+        inputs: How the target stores the columns (:func:`~weevr.operations.key_types.key_inputs`);
+            a column that isn't listed keeps its own type.
+        mark_unfit: False to read a value the target can't hold as the NULL
+            stored for it, as change detection does.
 
     Returns:
         A string Column expression, never NULL.
     """
     if encoding == "legacy":
-        coerced = [F.coalesce(render_legacy(df, c), F.lit(_NULL_SENTINEL)) for c in columns]
+        coerced = []
+        for column in columns:
+            read = read_input(df, column, inputs)
+            text = F.coalesce(render_legacy(read.value, read.kind), F.lit(_NULL_SENTINEL))
+            if mark_unfit and read.unfit is not None:
+                arrived = render_legacy(read.arrived, read.arrived_kind)
+                marked = F.concat(F.lit(_UNFIT_SENTINEL), arrived)
+                text = F.when(read.unfit, marked).otherwise(text)
+            coerced.append(text)
         return F.concat_ws(_KEY_SEPARATOR, *coerced)
     segments = []
     for column in columns:
-        text = render_canonical(df, column)
-        segments.append(
-            F.when(F.col(column).isNull(), F.lit(_NULL_SEGMENT)).otherwise(
-                F.concat(F.length(text).cast("string"), F.lit(":"), text)
-            )
+        read = read_input(df, column, inputs)
+        segment = F.when(read.value.isNull(), F.lit(_NULL_SEGMENT)).otherwise(
+            _with_length(render_canonical(read.value, read.kind))
         )
+        if mark_unfit and read.unfit is not None:
+            arrived = _with_length(render_canonical(read.arrived, read.arrived_kind))
+            marked = F.concat(F.lit(_UNFIT_SEGMENT), arrived)
+            segment = F.when(read.unfit, marked).otherwise(segment)
+        segments.append(segment)
     return F.concat(*segments)
+
+
+def _with_length(text: Column) -> Column:
+    """``<length>:<text>``."""
+    return F.concat(F.length(text).cast("string"), F.lit(":"), text)
+
+
+def _marked_text(df: DataFrame, column: str, inputs: KeyInputs) -> Column:
+    """One value's canonical text, marked when the target can't hold the value."""
+    read = read_input(df, column, inputs)
+    text = render_canonical(read.value, read.kind)
+    if read.unfit is None:
+        return text
+    arrived = render_canonical(read.arrived, read.arrived_kind)
+    return F.when(read.unfit, F.concat(F.lit(_UNFIT_SENTINEL), arrived)).otherwise(text)
 
 
 def _apply_hash(col_expr: Column, algorithm: str, output: str = "native") -> Column:
@@ -224,6 +307,8 @@ def compute_dimension_keys(
     dimension_config: DimensionConfig,
     audit_columns: set[str] | None = None,
     discarded_columns: set[str] | None = None,
+    inputs: KeyInputs = _NO_INPUTS,
+    table_types: Mapping[str, T.DataType] | None = None,
 ) -> DataFrame:
     """Apply all key and hash computations declared in a :class:`DimensionConfig`.
 
@@ -250,6 +335,9 @@ def compute_dimension_keys(
         discarded_columns: Columns drift handling leaves out of the load,
             excluded from ``auto`` too: a value that is never stored can't be
             a change to the stored row.
+        inputs: How the target stores the columns (:func:`~weevr.operations.key_types.key_inputs`);
+            a column that isn't listed keeps its own type.
+        table_types: The existing table's column types, by folded name.
 
     Returns:
         DataFrame with surrogate key, change detection hash, and additional key
@@ -265,7 +353,9 @@ def compute_dimension_keys(
 
     # 2. Compute the primary surrogate key.
     encoding = dimension_config.hash_encoding
-    result = _compute_generated_key(result, dimension_config.surrogate_key, encoding)
+    result = compute_generated_key(
+        result, dimension_config.surrogate_key, encoding, inputs, table_types
+    )
 
     # 3. Build the exclusion set used for auto column resolution.
     not_payload = (audit_columns or set()) | (discarded_columns or set())
@@ -274,14 +364,14 @@ def compute_dimension_keys(
     # 4. Compute change detection group hashes.
     if dimension_config.change_detection:
         result = compute_named_group_hashes(
-            result, dimension_config.change_detection, exclude, encoding
+            result, dimension_config.change_detection, exclude, encoding, inputs
         )
         log_unassigned_columns(df.columns, dimension_config, not_payload)
 
     # 5. Compute additional keys.
     if dimension_config.additional_keys:
         result = compute_additional_keys(
-            result, dimension_config.additional_keys, encoding=encoding
+            result, dimension_config.additional_keys, encoding, inputs, table_types
         )
 
     return result
@@ -351,6 +441,7 @@ def compute_named_group_hashes(
     groups: dict[str, ChangeDetectionGroupConfig],
     exclude_columns: set[str],
     encoding: HashEncoding = "canonical",
+    inputs: KeyInputs = _NO_INPUTS,
 ) -> DataFrame:
     """Add one hash column per change detection group to the DataFrame.
 
@@ -370,6 +461,8 @@ def compute_named_group_hashes(
         groups: Mapping of group key → :class:`ChangeDetectionGroupConfig`.
         exclude_columns: Columns to omit when resolving ``columns: "auto"``.
         encoding: The dimension's ``hash_encoding``.
+        inputs: How the target stores the columns (:func:`~weevr.operations.key_types.key_inputs`);
+            a column that isn't listed keeps its own type.
 
     Returns:
         DataFrame with one hash column appended per qualifying group.
@@ -398,7 +491,7 @@ def compute_named_group_hashes(
             columns = list(group.columns)  # type: ignore[arg-type]
             _require_columns(result, columns, f"Columns of change_detection group '{group_key}'")
 
-        preimage = build_key_preimage(result, columns, encoding)
+        preimage = build_key_preimage(result, columns, encoding, inputs, mark_unfit=False)
         hash_col = _apply_hash(preimage, algorithm, group.output)
         result = result.withColumn(output_col, hash_col)
 
@@ -409,6 +502,8 @@ def compute_additional_keys(
     df: DataFrame,
     additional_keys: dict[str, GeneratedKey],
     encoding: HashEncoding = "canonical",
+    inputs: KeyInputs = _NO_INPUTS,
+    table_types: Mapping[str, T.DataType] | None = None,
 ) -> DataFrame:
     """Add one hash column per additional key to the DataFrame.
 
@@ -419,13 +514,16 @@ def compute_additional_keys(
         df: Input DataFrame.
         additional_keys: Mapping of map key → :class:`GeneratedKey`.
         encoding: The declaring block's ``hash_encoding``.
+        inputs: How the target stores the columns (:func:`~weevr.operations.key_types.key_inputs`);
+            a column that isn't listed keeps its own type.
+        table_types: The existing table's column types, by folded name.
 
     Returns:
         DataFrame with one hash column appended per additional key.
     """
     result = df
     for key in additional_keys.values():
-        result = _compute_generated_key(result, key, encoding)
+        result = compute_generated_key(result, key, encoding, inputs, table_types)
     return result
 
 

@@ -24,6 +24,11 @@ _NESTED = (T.StructType, T.ArrayType, T.MapType)
 _FITS = "__fits_{}__"
 
 
+def fits_type(value: Column, incoming: T.DataType, stored: T.DataType) -> Column:
+    """True when casting a value to ``stored`` and back gives the same value; a null fits."""
+    return value.try_cast(stored).try_cast(incoming).eqNullSafe(value)
+
+
 @dataclass(frozen=True)
 class Retype:
     """A column to bring to the target's type value by value."""
@@ -38,14 +43,11 @@ class Retype:
 
     def cast(self) -> Column:
         """The value as the target's type, null when it doesn't cast."""
-        source = quote_identifier(self.name)
-        return F.expr(f"try_cast({source} AS {self.stored.simpleString()})")
+        return F.col(quote_identifier(self.name)).try_cast(self.stored)
 
     def fits(self) -> Column:
         """True when casting there and back gives the same value; a null fits."""
-        source = quote_identifier(self.name)
-        there = f"try_cast({source} AS {self.stored.simpleString()})"
-        return F.expr(f"try_cast({there} AS {self.incoming.simpleString()}) <=> {source}")
+        return fits_type(F.col(quote_identifier(self.name)), self.incoming, self.stored)
 
 
 @dataclass

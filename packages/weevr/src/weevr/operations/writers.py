@@ -32,6 +32,7 @@ from weevr.operations.readers import typed_watermark_col
 from weevr.operations.seeding import execute_seeds
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
+from weevr.operations.type_fit import declared
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +83,7 @@ def apply_target_mapping(
 
             # Build a single column expression that chains expr → type → default.
             col_expr = F.expr(mapping.expr) if mapping.expr is not None else F.col(col_name)
-            if mapping.type is not None:
-                col_expr = col_expr.cast(mapping.type)
+            col_expr = declared(col_expr, mapping.type)
             if mapping.default is not None:
                 col_expr = F.coalesce(col_expr, F.lit(mapping.default))
 

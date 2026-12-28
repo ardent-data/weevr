@@ -295,6 +295,11 @@ def conformed(column: Column, incoming: T.DataType, stored: T.DataType) -> Colum
     return column.cast(stored)
 
 
+def declared(column: Column, cast_to: str | None) -> Column:
+    """A column cast to the ``type:`` its target mapping declares, if any."""
+    return column if cast_to is None else column.cast(cast_to)
+
+
 def same_type(incoming: T.DataType, stored: T.DataType) -> bool:
     """Whether two types match, field order included, whatever their nullability."""
     if isinstance(incoming, T.StructType) and isinstance(stored, T.StructType):

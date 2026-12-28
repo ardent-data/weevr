@@ -7,12 +7,13 @@ decimals in scientific notation. ``render_canonical`` is the canonical encoding'
 rendering; ``render_legacy`` reproduces the text 1.x hashed, in any session.
 """
 
-from pyspark.sql import Column, DataFrame
+from pyspark.sql import Column
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
     ArrayType,
     BinaryType,
     CharType,
+    DataType,
     DecimalType,
     MapType,
     StringType,
@@ -22,8 +23,8 @@ from pyspark.sql.types import (
 )
 
 
-def render_legacy(df: DataFrame, column: str) -> Column:
-    """Render one column's values as 1.x did: ``cast(string)``, with ANSI mode off.
+def render_legacy(value: Column, data_type: DataType) -> Column:
+    """Render a column's values as 1.x did: ``cast(string)``, with ANSI mode off.
 
     1.x ran on Spark 3.5, whose sessions default to ANSI mode off. A decimal cast to
     string then follows Java's ``BigDecimal.toString``, which switches to scientific
@@ -32,10 +33,9 @@ def render_legacy(df: DataFrame, column: str) -> Column:
     the values 1.x stored whatever the session's ANSI mode. Other types cast the same
     way in both modes.
     """
-    data_type = df.schema[column].dataType
     if isinstance(data_type, DecimalType) and data_type.scale > 0:
-        return _java_decimal_text(F.col(column), data_type.scale)
-    return F.col(column).cast("string")
+        return _java_decimal_text(value, data_type.scale)
+    return value.cast("string")
 
 
 def _plain_decimal_text(value: Column, scale: int) -> Column:
@@ -67,8 +67,8 @@ def _java_decimal_text(value: Column, scale: int) -> Column:
     )
 
 
-def render_canonical(df: DataFrame, column: str) -> Column:
-    """Render one column's values as the text the canonical encoding segments.
+def render_canonical(value: Column, data_type: DataType) -> Column:
+    """Render a column's values as the text the canonical encoding segments.
 
     The text depends only on the value, never on session settings (time zone,
     ANSI mode):
@@ -85,8 +85,6 @@ def render_canonical(df: DataFrame, column: str) -> Column:
     - everything else (integers, booleans, dates, ``timestamp_ntz``, floats)
       cast to string, which no session setting affects.
     """
-    value = F.col(column)
-    data_type = df.schema[column].dataType
     if isinstance(data_type, StringType | CharType | VarcharType):
         return value.cast("string")
     if isinstance(data_type, TimestampType):
