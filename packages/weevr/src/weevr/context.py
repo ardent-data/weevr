@@ -1849,7 +1849,6 @@ class Context:
 
     def _preview_baseline(self, thread: Thread) -> DriftBaseline:
         """What a run would compare the output with; no table when it can't be read."""
-        from weevr.config.paths import resolve_fuse_path
         from weevr.config.warp import build_effective_warp
         from weevr.operations.warp import warp_table_schema
         from weevr.operations.writers import existing_target_schema

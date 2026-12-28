@@ -571,6 +571,18 @@ class TestStoredKeysOfAnotherType:
         found = stopped(route, NAMED.format(arriving), (again, "b"))
         assert "neither" in found.message
 
+    @pytest.mark.parametrize("algorithm", ["sha256", "concat"])
+    def test_a_declared_type_that_cuts_a_decimals_scale(self, make, algorithm) -> None:
+        settings: dict[str, Any] = {"algorithm": algorithm}
+        if algorithm == "concat":
+            settings |= {"columns": ["id", "id"], "separator": "-"}
+        wide, narrow = NAMED.format("decimal(10,4)"), "decimal(10,2)"
+        route = merging(make, **settings)
+        rekeyed(route, wide, (Decimal("1.2345"), "a"), stored=narrow)
+        route.target = {"columns": {"id": {"type": narrow}}}
+        found = stopped(route, wide, (Decimal("1.2345"), "b"))
+        assert "neither" in found.message
+
     def test_a_declared_type_that_loses_detail_under_a_wider_default(self, make) -> None:
         # The default makes the column a double again, after the cast has rounded the value.
         route = merging(make)
@@ -787,6 +799,24 @@ class TestCheckCost:
         route.run(NAMED.format(stored), (value, "a"))
         usual = self._actions(route, spark_action_counter, NAMED.format(stored), (value, "b"))
         found = self._actions(route, spark_action_counter, NAMED.format(arriving), (again, "c"))
+        assert found == usual
+
+    @pytest.mark.parametrize(
+        ("arriving", "declared"),
+        [("bigint", "decimal(18,2)"), ("decimal(10,2)", "decimal(10,4)")],
+        ids=["integer", "more-places"],
+    )
+    def test_none_when_a_declared_decimal_rounds_nothing(
+        self, make, spark_action_counter, arriving, declared
+    ) -> None:
+        route = make(write={"mode": "append"}, keys=key())
+        route.target = {"columns": {"id": {"type": declared}}}
+        whole = int if arriving == "bigint" else Decimal
+        route.run(NAMED.format(declared), (Decimal(1), "a"))
+        usual = self._actions(
+            route, spark_action_counter, NAMED.format(declared), (Decimal(1), "b")
+        )
+        found = self._actions(route, spark_action_counter, NAMED.format(arriving), (whole(2), "c"))
         assert found == usual
 
     def test_none_when_no_column_stores_the_input(self, make, spark_action_counter) -> None:

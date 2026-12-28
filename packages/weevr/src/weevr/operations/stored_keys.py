@@ -122,13 +122,21 @@ def _reads_alike(source: KeyInput, exact: bool) -> bool:
     """Whether every type the value goes through gives a key the same text.
 
     Integers always do. The canonical text drops a decimal's trailing zeros, so
-    there decimals do too, unless ``exact`` text is hashed.
+    there decimals do too, unless ``exact`` text is hashed or the declared type
+    has fewer decimal places.
     """
     types = [source.arriving, source.cast, source.mapped, source.stored]
     if all(kind is not None and same_type(source.arriving, kind) for kind in types):
         return True
+    if _decimal_places(source.cast) < _decimal_places(source.arriving):
+        return False  # The declared type rounds the value.
     alike = (T.IntegralType,) if exact else (T.IntegralType, T.DecimalType)
     return all(isinstance(kind, alike) for kind in types)
+
+
+def _decimal_places(kind: T.DataType) -> int:
+    """A decimal's scale; 0 for any other type."""
+    return kind.scale if isinstance(kind, T.DecimalType) else 0
 
 
 def _check(thread: Thread, suspect: _Suspect, table: DataFrame) -> None:
