@@ -78,6 +78,7 @@ from weevr.model.source import Source
 from weevr.model.telemetry import SinkDeclaration, TelemetryConfig, resolve_effective_telemetry
 from weevr.model.thread import Thread
 from weevr.model.weave import ConditionSpec, Weave
+from weevr.operations.drift import DriftBaseline
 from weevr.operations.quarantine import QuarantineStore
 from weevr.operations.table_storage import TableLayout, check_storage
 from weevr.result import (
@@ -1846,6 +1847,25 @@ class Context:
         except ConfigLocationError:
             return None
 
+    def _preview_baseline(self, thread: Thread) -> DriftBaseline:
+        """What a run would compare the output with; no table when it can't be read."""
+        from weevr.config.paths import resolve_fuse_path
+        from weevr.operations.writers import existing_target_schema
+
+        target = thread.target
+        warp = thread.warp_binding.warp if thread.warp_binding is not None else None
+        table = None
+        try:
+            location = self._target_location(thread) or target.alias
+            if location is None and target.path:
+                location = resolve_fuse_path(target.path, self._spark)
+            table = existing_target_schema(self._spark, location)
+        except Exception:
+            logger.debug("Preview can't read the target of '%s'", thread.name, exc_info=True)
+        return DriftBaseline(
+            table=table, warp=None if warp is None else [column.name for column in warp.columns]
+        )
+
     def _registry(self, effective: Mapping[str, OneLakeConnection] | None) -> ConnectionRegistry:
         """A connection registry over ``effective`` under this Context's session seed."""
         return ConnectionRegistry(effective, self._session_seed())
@@ -2039,6 +2059,7 @@ class Context:
     ) -> RunResult:
         """Execute with sampled data — no writes, no assertions."""
         from weevr.operations.hashing import compute_keys
+        from weevr.operations.key_types import key_inputs
         from weevr.operations.pipeline import ObservationRegistry, run_pipeline
         from weevr.operations.pipeline._observations import (
             ObservationReader,
@@ -2132,7 +2153,10 @@ class Context:
                     df = outcome.clean_df
 
                 if thread.keys is not None:
-                    df = compute_keys(df, thread.keys)
+                    baseline = self._preview_baseline(thread)
+                    inputs = key_inputs(df, thread, baseline)
+                    table_types = {f.name.lower(): f.dataType for f in baseline.table or ()}
+                    df = compute_keys(df, thread.keys, inputs, table_types)
 
                 df = apply_target_mapping(
                     df,
