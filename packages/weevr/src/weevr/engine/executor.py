@@ -118,6 +118,7 @@ from weevr.operations.readers import (
     read_source_incremental,
 )
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
+from weevr.operations.stored_keys import check_stored_keys
 from weevr.operations.table_storage import TableLayout, check_storage, widen_column
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
@@ -1594,8 +1595,9 @@ def _validate_and_key(
 
     Raises:
         DataValidationError: If a rule with ``on_failure: abort`` fails (before any write).
-        ExecutionError: If rejected rows can't be kept (``E134``, ``E135``), or a
-            fact target's schema is invalid.
+        ExecutionError: If rejected rows can't be kept (``E134``, ``E135``), stored
+            keys were made from other types (``E136``), or a fact target's schema
+            is invalid.
     """
     validation_results: list[Any] = []
     rows_quarantined = 0
@@ -1688,6 +1690,9 @@ def _validate_and_key(
         baseline = _drift_baseline(spark, target_path, target_handle, resolved_warp)
         inputs = key_inputs(df, thread, baseline)
         table_types = {f.name.lower(): f.dataType for f in baseline.table or ()}
+        if baseline.table is not None:
+            stored = partial(read_delta, spark, target_path)
+            check_stored_keys(thread, inputs, baseline.table.names, stored)
     if dim_config is not None:
         # Dimension mode: use dimension-aware key computation.
         df = compute_dimension_keys(

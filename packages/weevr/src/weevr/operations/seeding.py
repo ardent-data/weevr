@@ -199,6 +199,11 @@ _DEFAULT_SYSTEM_MEMBERS: list[SystemMemberConfig] = [
 ]
 
 
+def system_members(dimension_config: DimensionConfig) -> list[SystemMemberConfig]:
+    """The system members a dimension declares, else the default ones."""
+    return list(dimension_config.system_members or _DEFAULT_SYSTEM_MEMBERS)
+
+
 def build_system_member_rows(
     dimension_config: DimensionConfig,
     target_df: DataFrame,
@@ -223,11 +228,7 @@ def build_system_member_rows(
     Returns:
         List of row dicts ready for :func:`build_seed_dataframe`.
     """
-    members = (
-        dimension_config.system_members
-        if dimension_config.system_members
-        else _DEFAULT_SYSTEM_MEMBERS
-    )
+    members = system_members(dimension_config)
 
     sk_col = dimension_config.surrogate_key.output_column
     rows: list[dict[str, Any]] = []

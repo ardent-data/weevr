@@ -246,7 +246,9 @@ def _atom_fits(incoming: T.DataType, stored: T.DataType) -> bool:
     return type(incoming) in _EXACT_IN.get(type(stored), ())
 
 
-def conformed(column: Column, incoming: T.DataType, stored: T.DataType) -> Column:
+def conformed(
+    column: Column, incoming: T.DataType, stored: T.DataType, *, attempt: bool = False
+) -> Column:
     """Cast a column whose type fits to the stored type.
 
     Nested fields are taken by name, not by position as a plain struct cast
@@ -257,6 +259,7 @@ def conformed(column: Column, incoming: T.DataType, stored: T.DataType) -> Colum
         column: The column.
         incoming: Its type.
         stored: The table's type, which ``incoming`` fits.
+        attempt: ``incoming`` might not fit: a value that doesn't cast becomes null.
 
     Returns:
         The column with the stored type, unchanged when it already has it.
@@ -271,7 +274,7 @@ def conformed(column: Column, incoming: T.DataType, stored: T.DataType) -> Colum
             if source is None:
                 return F.lit(None).cast(field.dataType)
             value = column.getField(source.name)
-            return conformed(value, source.dataType, field.dataType)
+            return conformed(value, source.dataType, field.dataType, attempt=attempt)
 
         known = [taken(field).alias(field.name) for field in stored]
         stored_names = {name.lower() for name in stored.names}
@@ -283,16 +286,17 @@ def conformed(column: Column, incoming: T.DataType, stored: T.DataType) -> Colum
         return F.when(column.isNotNull(), F.struct(*known, *new))
     if isinstance(incoming, T.ArrayType) and isinstance(stored, T.ArrayType):
         source, target = incoming.elementType, stored.elementType
-        return F.transform(column, lambda item: conformed(item, source, target))
+        return F.transform(column, lambda item: conformed(item, source, target, attempt=attempt))
     if isinstance(incoming, T.MapType) and isinstance(stored, T.MapType):
         keys, values = incoming, stored
         with_keys = F.transform_keys(
-            column, lambda key, _: conformed(key, keys.keyType, values.keyType)
+            column, lambda key, _: conformed(key, keys.keyType, values.keyType, attempt=attempt)
         )
         return F.transform_values(
-            with_keys, lambda _, value: conformed(value, keys.valueType, values.valueType)
+            with_keys,
+            lambda _, value: conformed(value, keys.valueType, values.valueType, attempt=attempt),
         )
-    return column.cast(stored)
+    return column.try_cast(stored) if attempt else column.cast(stored)
 
 
 def declared(column: Column, cast_to: str | None) -> Column:

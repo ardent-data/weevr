@@ -6,16 +6,19 @@ One value gives one key whatever type it arrives in, as long as its target colum
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 
 from quarantine_store import quarantined
+from weevr.diagnostics import Diagnostic
 from weevr.engine.executor import execute_thread
-from weevr.errors import ExecutionError
+from weevr.errors import ExecutionError, SchemaDriftError
 from weevr.model.thread import Thread
 
 from .test_drift_integration import CDC, ROUTES, Route
@@ -429,6 +432,284 @@ class TestChangesThatDoNotFit:
         self._apply(route, "int", "abort", (1, "a", "I", 1), (None, "null", "I", 1))
         self._apply(route, "double", "set_null", (1.5, "", "D", 2))
         assert names(route) == ["a", "null"]
+
+
+def rekeyed(route: Route, columns: str, *rows: tuple, stored: str = "double") -> int:
+    """Load ``rows``, then give ``id`` another type while its keys stay; return the version.
+
+    This is the table a release that made keys from the arriving type left behind.
+    """
+    route.run(columns, *rows)
+    path = route.path
+    frame = route.spark.read.format("delta").load(path)
+    writer = frame.withColumn("id", F.col("id").cast(stored)).write.format("delta")
+    writer.mode("overwrite").option("overwriteSchema", "true").save(path)
+    return route.version()
+
+
+def stopped(route: Route, columns: str, *rows: tuple, **settings: Any) -> Diagnostic:
+    """Run a batch that must stop with ``E136``, writing nothing."""
+    version = route.version()
+    with pytest.raises(ExecutionError) as exc_info:
+        route.run(columns, *rows, **settings)
+    (found,) = exc_info.value.diagnostics
+    assert found.code == "E136"
+    assert route.version() == version
+    return found
+
+
+OVERWRITE = "write.mode: overwrite"
+INT, DOUBLE = NAMED.format("int"), NAMED.format("double")
+DIM_COLUMNS = "code string, id {}, amount int"
+
+
+class TestStoredKeysOfAnotherType:
+    """A table whose keys came from the arriving type stops before the write."""
+
+    @pytest.mark.parametrize("mode", ["merge", "append"])
+    @pytest.mark.parametrize(
+        "settings",
+        [{}, {"hash_encoding": "legacy"}, {"algorithm": "copy", "output": "string"}],
+        ids=["canonical", "legacy", "copy-as-text"],
+    )
+    def test_standard_writes(self, make, mode, settings) -> None:
+        write = MERGE_ON_KEY if mode == "merge" else {"mode": "append"}
+        route = make(write=write, keys=key(**settings))
+        rekeyed(route, INT, (1, "a"))
+        found = stopped(route, INT, (1, "b"))
+        for text in ("'sk'", "id", "int", "double", OVERWRITE, "discard: true"):
+            assert text in found.message
+        assert found.message.index("discard: true") < found.message.index(OVERWRITE)
+
+    @pytest.mark.parametrize("history", [False, True], ids=["type-1", "scd2"])
+    def test_dimensions(self, make, history) -> None:
+        route = make(target=dimension(history, None))
+        rekeyed(route, DIM_COLUMNS.format("int"), ("x", 1, 5))
+        found = stopped(route, DIM_COLUMNS.format("int"), ("x", 1, 6))
+        assert OVERWRITE not in found.message
+
+    @pytest.mark.parametrize("columns", ["discard", "add", "abort"])
+    def test_change_feeds(self, make, columns) -> None:
+        route = make(write=MERGE_ON_KEY, load=CDC, keys=key())
+        rekeyed(route, INT, (1, "a"))
+        found = stopped(route, INT, (1, "b"), drift={"columns": columns})
+        assert OVERWRITE not in found.message
+        assert ("set drift.columns: discard" in found.message) == (columns == "abort")
+
+    def test_an_incremental_load_is_not_offered_a_rebuild(self, make) -> None:
+        load = {
+            "mode": "incremental_watermark",
+            "watermark_column": "id",
+            "watermark_type": "long",
+        }
+        route = make(write={"mode": "append"}, keys=key(), load=load)
+        # Not a change feed, so its batches have no operation column.
+        route.name = "keyed"
+        ROUTES["keyed"] = ROUTES.pop("cdc")
+        try:
+            rekeyed(route, INT, (1, "a"))
+            found = stopped(route, INT, (5, "b"))
+        finally:
+            ROUTES["cdc"] = ROUTES.pop("keyed")
+        assert OVERWRITE not in found.message
+
+    def test_values_settled_one_by_one(self, make) -> None:
+        # Keys of an ``int`` column made from a double, as ``set_null`` once did.
+        route = merging(make)
+        rekeyed(route, DOUBLE, (1.0, "a"), stored="int")
+        stopped(route, DOUBLE, (1.0, "b"), drift={"data_type": "set_null"})
+
+    def test_a_declared_type(self, make) -> None:
+        route = merging(make)
+        rekeyed(route, INT, (1, "a"))
+        route.target = {"columns": {"id": {"type": "double"}}}
+        stopped(route, INT, (1, "b"))
+
+    @pytest.mark.parametrize(
+        ("arriving", "first", "again", "declared"),
+        [
+            ("timestamp", dt.datetime(2024, 1, 2, 9), dt.datetime(2024, 1, 2, 9), "date"),
+            ("string", "01", "1", "bigint"),
+        ],
+        ids=["time-of-day", "leading-zero"],
+    )
+    def test_a_declared_type_that_loses_detail(
+        self, make, arriving, first, again, declared
+    ) -> None:
+        route = merging(make)
+        rekeyed(route, NAMED.format(arriving), (first, "a"), stored=declared)
+        route.target = {"columns": {"id": {"type": declared}}}
+        found = stopped(route, NAMED.format(arriving), (again, "b"))
+        assert "neither" in found.message
+
+    def test_a_struct(self, make) -> None:
+        route = merging(make)
+        rekeyed(route, "id struct<a: int>, name string", ((1,), "a"), stored="struct<a: double>")
+        stopped(route, "id struct<a: int>, name string", ((1,), "b"))
+
+
+class TestKeepingTheStoredKeys:
+    """The way out that every thread can take: a key column of the old type."""
+
+    STEP = [{"derive": {"columns": {"id_key": "cast(id as int)"}}}]
+    COLUMNS = {"id_key": {"discard": True}}
+
+    def _keep(self, route: Route, blocks: dict[str, Any]) -> None:
+        ROUTES[route.name] = {**ROUTES[route.name], "steps": self.STEP, **blocks}
+
+    def test_merge(self, make) -> None:
+        route = merging(make)
+        rekeyed(route, INT, (1, "a"))
+        self._keep(route, {"keys": key(columns=["id_key"])})
+        route.target = {"columns": self.COLUMNS}
+        route.run(INT, (1, "b"))
+        assert names(route) == ["b"]
+        route.run(DOUBLE, (1.0, "c"))
+        assert names(route) == ["c"]
+        assert route.columns() == {"id", "name", "sk"}
+
+    @pytest.mark.parametrize("history", [False, True], ids=["type-1", "scd2"])
+    def test_dimensions(self, make, history) -> None:
+        route = make(target=dimension(history, None))
+        rekeyed(route, DIM_COLUMNS.format("int"), ("x", 1, 5))
+        stored = {row["sk"] for row in route.rows()}
+        self._keep(route, {})
+        kept = dimension(history, None, columns=["id_key"])
+        route.target = {**kept, "columns": self.COLUMNS}
+        route.run(DIM_COLUMNS.format("int"), ("x", 1, 5), ("y", 1, 5))
+        route.run(DIM_COLUMNS.format("double"), ("z", 1.0, 5))
+        assert {row["sk"] for row in route.rows()} == stored
+        assert len({row["code"] for row in route.rows()}) == 3
+
+    @pytest.mark.parametrize("columns", ["discard", "add"])
+    def test_change_feeds(self, make, columns) -> None:
+        route = make(write=MERGE_ON_KEY, load=CDC, keys=key())
+        rekeyed(route, INT, (1, "a"))
+        self._keep(route, {"keys": key(columns=["id_key"])})
+        for batch, value, name in [(INT, 1, "b"), (DOUBLE, 1.0, "c")]:
+            route.run(batch, (value, name), drift={"columns": columns})
+            assert names(route) == [name]
+        assert ("id_key" in route.columns()) == (columns == "add")
+
+
+class TestTablesThatLoad:
+    """What isn't a reason to stop."""
+
+    def test_rows_that_say_nothing_are_left_out(self, make) -> None:
+        # A seed whose key is the arriving type's, which would stop the thread.
+        given = hashlib.sha256(b"1:5").hexdigest()
+        seed = {"on": "first_write", "rows": [{"id": 5, "name": "seed", "sk": given}]}
+        route = make(write={"mode": "append"}, keys=key(), target={"seed": seed})
+        rekeyed(route, INT, (None, "null"))
+        route.run(INT, (1, "b"))
+        assert names(route) == ["b", "null", "seed"]
+
+    def test_rows_with_the_mappings_default(self, make) -> None:
+        # Their key is the null's, so neither type gives it.
+        route = make(write={"mode": "append"}, keys=key())
+        route.target = {"columns": {"id": {"type": "date", "default": dt.date(1900, 1, 1)}}}
+        route.run(NAMED.format("timestamp"), (None, "null"))
+        route.run(NAMED.format("timestamp"), (MIDNIGHT, "a"))
+        assert names(route) == ["a", "null"]
+
+    def test_system_members(self, make) -> None:
+        block = dimension(False, None, algorithm="xxhash64")["dimension"]
+        block["seed_system_members"] = True
+        columns = {"id": {"type": "bigint"}}
+        route = make(target={"dimension": block, "columns": columns})
+        route.run(DIM_COLUMNS.format("string"), ("x", None, 5))
+        route.run(DIM_COLUMNS.format("string"), ("y", "2", 5))
+        assert {"x", "y"} <= {row["code"] for row in route.rows()}
+
+    def test_a_table_without_the_key_column_yet(self, make) -> None:
+        route = make(write={"mode": "append"}, keys=key())
+        route.spark.sql(f"CREATE TABLE delta.`{route.path}` (id double, name string) USING delta")
+        route.spark.sql(f"INSERT INTO delta.`{route.path}` VALUES (1.0, 'a')")
+        route.run(INT, (1, "b"), drift={"columns": "add"})
+        assert names(route) == ["a", "b"]
+
+    def test_change_hashes_are_not_checked(self, make) -> None:
+        keys = {"change_detection": {"name": "changed", "columns": ["id"]}}
+        route = make(write={"mode": "append"}, keys=keys)
+        rekeyed(route, INT, (1, "a"))
+        route.run(INT, (1, "b"))
+        assert len({row["changed"] for row in route.rows()}) == 2
+
+    def test_a_type_that_stops_the_thread_anyway(self, make) -> None:
+        route = merging(make)
+        rekeyed(route, DOUBLE, (1.0, "a"), stored="int")
+        with pytest.raises(SchemaDriftError) as exc_info:
+            route.run(DOUBLE, (1.0, "b"))
+        assert [d.code for d in exc_info.value.diagnostics] == ["E127"]
+
+    def test_restoring_the_table_gives_the_rows_of_one_run(self, make) -> None:
+        groups = {"changes": {"columns": ["id"], "on_change": "version"}}
+        route = make(target=dimension(True, groups, columns=["code"]))
+        columns = DIM_COLUMNS.format("int")
+        version = rekeyed(route, columns, ("x", 1, 5))
+
+        def versions() -> list[tuple]:
+            return sorted((r["code"], r["id"], r["_is_current"]) for r in route.rows())
+
+        route.run(columns, ("x", 1, 5))
+        once = versions()
+        assert len(once) == 2  # The hash changed once, though the value didn't.
+        route.spark.sql(f"RESTORE TABLE delta.`{route.path}` TO VERSION AS OF {version}")
+        route.run(columns, ("x", 1, 5))
+        assert versions() == once
+        route.run(columns, ("x", 1, 5))
+        assert versions() == once
+
+
+class TestCheckCost:
+    """The check reads the table only when the keys could have come from another type."""
+
+    @staticmethod
+    def _actions(route: Route, counter: dict[str, int], columns: str, row: tuple, **kw) -> int:
+        start = counter["total"]
+        route.run(columns, row, **kw)
+        return counter["total"] - start
+
+    def _extra(self, route: Route, counter, columns: str, row: tuple, **kw) -> int:
+        """Actions of a run beyond those of the same run with the table's types."""
+        usual = self._actions(route, counter, DOUBLE, (8.0, "usual"))
+        return self._actions(route, counter, columns, row, **kw) - usual
+
+    def test_one_action_per_key_that_needs_it(self, make, spark_action_counter) -> None:
+        keys = {**key(), "additional_keys": {"other": {"columns": ["id"]}}}
+        route = make(write={"mode": "append"}, keys=keys)
+        route.run(DOUBLE, (1.0, "a"))
+        assert self._extra(route, spark_action_counter, INT, (2, "b")) == 2
+
+    @pytest.mark.parametrize(
+        ("settings", "write"),
+        [({}, {"mode": "overwrite"}), ({"algorithm": "copy"}, {"mode": "append"})],
+        ids=["overwrite", "copied"],
+    )
+    def test_none_when_no_key_is_at_risk(self, make, spark_action_counter, settings, write) -> None:
+        route = make(write=write, keys=key(**settings))
+        route.run(DOUBLE, (1.0, "a"))
+        assert self._extra(route, spark_action_counter, INT, (2, "b")) == 0
+
+    @pytest.mark.parametrize(
+        ("stored", "value", "arriving", "again"),
+        [("bigint", 1, "int", 2), ("decimal(12,3)", Decimal(1), "decimal(10,2)", Decimal(2))],
+        ids=["integers", "decimals"],
+    )
+    def test_none_when_both_types_read_the_same(
+        self, make, spark_action_counter, stored, value, arriving, again
+    ) -> None:
+        route = make(write={"mode": "append"}, keys=key())
+        route.run(NAMED.format(stored), (value, "a"))
+        usual = self._actions(route, spark_action_counter, NAMED.format(stored), (value, "b"))
+        found = self._actions(route, spark_action_counter, NAMED.format(arriving), (again, "c"))
+        assert found == usual
+
+    def test_none_when_no_column_stores_the_input(self, make, spark_action_counter) -> None:
+        route = make(write={"mode": "append"}, keys=key())
+        route.target = {"columns": {"id": {"discard": True}}}
+        route.run(DOUBLE, (1.0, "a"))
+        assert self._extra(route, spark_action_counter, INT, (2, "b")) == 0
 
 
 def test_a_thread_without_keys_is_unchanged(spark: SparkSession, tmp_path: Path) -> None:
