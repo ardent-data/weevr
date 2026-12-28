@@ -27,6 +27,7 @@ first (a `dedup` on the source, for example). A null in any business key
 column fails the batch the same way, because it doesn't say which entity
 the row is: fill, filter or quarantine such rows first
 ([Null keys in a merge](../concepts/idempotency.md#null-keys-in-a-merge)).
+A dimension that deletes unmatched rows can't quarantine, so fill or filter there.
 
 ## Composable Behavioral Flags
 

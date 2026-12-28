@@ -478,7 +478,7 @@ Pre-write data quality rules.
 |-------|------|---------|-------------|
 | `name` | `str` | *required* | Rule name |
 | `expr` | `SparkExpr` | *required* | Spark SQL boolean expression |
-| `on_failure` | `"warn" \| "quarantine" \| "abort"` | `"quarantine"` | What happens when rows fail |
+| `on_failure` | `"warn" \| "quarantine" \| "abort"` | `"quarantine"` | What happens when rows fail. `quarantine` [can't be combined with unmatched-row deletes](../how-to/add-validation-rules.md#not-with-deletes) |
 | `severity` | `"info" \| "warn" \| "error"` | follows `on_failure` | How a failure is reported: `warn` for warn, else `error` when unset |
 
 ---

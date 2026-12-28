@@ -300,7 +300,8 @@ null, on the first load too. Decide what such a row is before the write:
 
 - **It has a known meaning:** give it a value, for example with `fill_null`.
 - **It isn't needed:** remove it with `filter`.
-- **It needs a look:** set it aside with a validation rule.
+- **It needs a look:** set it aside with a validation rule. A merge that deletes
+  unmatched rows [can't quarantine](../how-to/add-validation-rules.md#not-with-deletes).
 
 ```yaml
 validations:

@@ -778,7 +778,8 @@ Also raised when a rule that quarantines or aborts can't be evaluated
 1. Inspect the source data for the failing condition
 2. Check the validation rule expression for correctness
 3. Consider `on_failure: quarantine` if the rule
-   should allow partial writes
+   should allow partial writes. It
+   [can't be combined with unmatched-row deletes](../../how-to/add-validation-rules.md#not-with-deletes)
 
 **Example:**
 
