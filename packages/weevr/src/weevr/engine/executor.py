@@ -586,6 +586,7 @@ def execute_thread(
                 quarantine_store=quarantine_store,
                 target_handle=target_handle,
                 resolved_warp=resolved_warp,
+                casts=casts,
                 collector=collector,
                 parent_span_id=thread_span_id,
             )
@@ -624,6 +625,7 @@ def execute_thread(
                 quarantine_store=quarantine_store,
                 layout=TableLayout.of_thread(thread),
                 key_inputs=shaped.key_inputs,
+                casts=casts,
             )
             # The route and its writer are decided together, so the span's route
             # attribute always names the branch taken.
@@ -1007,6 +1009,8 @@ class _WriteContext:
     layout: TableLayout = field(default_factory=TableLayout)
     # How the target stores the columns the keys were made from.
     key_inputs: KeyInputs = field(default_factory=dict)
+    # The casts that stop the thread when a value can't be cast.
+    casts: CastChecks = field(default_factory=CastChecks)
 
     def seed_stamp(self) -> CommitStamp:
         """The stamp for seed rows: without the watermark, which only the data write reaches."""
@@ -1595,6 +1599,7 @@ def _validate_and_key(
     quarantine_store: QuarantineStore | None,
     target_handle: TargetHandle,
     resolved_warp: WarpConfig | None,
+    casts: CastChecks,
     collector: SpanCollector | None = None,
     parent_span_id: str | None = None,
 ) -> _Shaped:
@@ -1698,7 +1703,7 @@ def _validate_and_key(
     if dim_config is not None or thread.keys is not None:
         # Keys are read as the target stores their inputs, which are mapped and cast later.
         baseline = _drift_baseline(spark, target_path, target_handle, resolved_warp)
-        inputs = key_inputs(df, thread, baseline)
+        inputs = key_inputs(df, thread, baseline, casts)
         table_types = {f.name.lower(): f.dataType for f in baseline.table or ()}
         if baseline.table is not None:
             stored = partial(read_delta, spark, target_path)
@@ -2690,7 +2695,9 @@ def _shape_for_target(
     """
     # One read of the existing table's schema serves drift and narrowing
     table = existing_target_schema(spark, target_path, target_handle)
-    df = apply_target_mapping(df, thread.target, spark, handle=target_handle, narrow=False)
+    df = apply_target_mapping(
+        df, thread.target, spark, handle=target_handle, narrow=False, casts=ctx.casts
+    )
     mapped_cols = set(df.columns)
     audit_applied: list[str] = []
     if audit_columns and audit_ctx is not None:

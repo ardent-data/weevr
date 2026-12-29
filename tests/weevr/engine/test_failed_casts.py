@@ -18,7 +18,8 @@ from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
 from weevr.errors import ExecutionError
 from weevr.model.thread import Thread
-from weevr.operations import pipeline, safe_cast
+from weevr.operations import pipeline
+from weevr.operations.pipeline.transforms import count_nulled
 
 pytestmark = pytest.mark.spark
 
@@ -271,7 +272,7 @@ def test_a_count_the_native_engine_lost_is_unknown(
     try:
         registry = pipeline.ObservationRegistry()
         df = spark.sql("SELECT 'x' AS amount")
-        safe_cast.count_nulled(df, {"amount": "int"}, registry)
+        count_nulled(df, {"amount": "int"}, registry)
         (entry,) = registry._entries
         assert entry.derive is not None
         seen = {"rows": rows, "failed_0": 2 if rows else 0}
@@ -281,3 +282,121 @@ def test_a_count_the_native_engine_lost_is_unknown(
             spark.conf.unset("spark.native.enabled")
         else:
             spark.conf.set("spark.native.enabled", before)
+
+
+def _mapped(
+    spark: SparkSession, root: Path, rows: list[tuple], mapping: dict[str, Any], **blocks: Any
+) -> ThreadResult:
+    """Load ``rows`` with ``amount`` mapped, and no cast step."""
+    _source(spark, root, rows)
+    target = {"path": str(root / "target"), "columns": {"amount": mapping}}
+    thread = Thread.model_validate(
+        {
+            "name": "orders",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": str(root / "source")}},
+            "target": {**target, **blocks.pop("target", {})},
+            "write": {"mode": "append"},
+            **blocks,
+        }
+    )
+    return execute_thread(spark, thread, quarantine_store=local_store(root))
+
+
+def _loaded(spark: SparkSession, root: Path) -> dict[int, Any]:
+    rows = spark.read.format("delta").load(str(root / "target")).orderBy("id").collect()
+    return {row["id"]: row["amount"] for row in rows}
+
+
+class TestTargetMapping:
+    """``type:`` in ``target.columns`` follows ``on_error`` as a cast step does."""
+
+    def test_none_of_the_batch_is_written(
+        self, spark: SparkSession, tmp_path: Path, ansi: str
+    ) -> None:
+        _mapped(spark, tmp_path, CLEAN, {"type": "int"})
+        with pytest.raises(ExecutionError) as caught:
+            _mapped(spark, tmp_path, DIRTY, {"type": "int"})
+        (problem,) = caught.value.diagnostics
+        assert (problem.code, problem.expected) == ("E137", ("amount",))
+        assert "'orders', target.columns: 2 values of column 'amount'" in problem.message
+        assert caught.value.step_index is None
+        assert _loaded(spark, tmp_path) == {1: 10, 2: 20}
+
+    def test_set_null(self, spark: SparkSession, tmp_path: Path, ansi: str) -> None:
+        _mapped(spark, tmp_path, DIRTY, {"type": "int", "on_error": "set_null"})
+        assert _loaded(spark, tmp_path) == {1: 11, 3: None, 4: None}
+
+    def test_the_expression_is_cast_and_then_given_its_default(
+        self, spark: SparkSession, tmp_path: Path, ansi: str
+    ) -> None:
+        mapping = {
+            "expr": "substr(amount, 1, 1)",
+            "type": "int",
+            "default": -1,
+            "on_error": "set_null",
+        }
+        _mapped(spark, tmp_path, DIRTY, mapping)
+        assert _loaded(spark, tmp_path) == {1: 1, 3: -1, 4: -1}
+
+    def test_a_default_does_not_hide_a_failed_cast(
+        self, spark: SparkSession, tmp_path: Path, ansi: str
+    ) -> None:
+        with pytest.raises(ExecutionError) as caught:
+            _mapped(spark, tmp_path, DIRTY, {"type": "int", "default": 0})
+        assert caught.value.diagnostics[0].code == "E137"
+
+    @pytest.mark.parametrize(
+        ("mapping", "expected"),
+        [
+            ({"type": "int", "default": "none"}, {1: "10", 2: "none"}),
+            ({"default": 0}, {1: "10", 2: "0"}),
+            ({"type": "int", "default": 0.5}, {1: 10.0, 2: 0.5}),
+        ],
+        ids=["text-for-a-number", "number-for-text", "wider-number"],
+    )
+    def test_a_default_of_another_type(
+        self,
+        spark: SparkSession,
+        tmp_path: Path,
+        ansi: str,
+        mapping: dict[str, Any],
+        expected: dict[int, Any],
+    ) -> None:
+        _mapped(spark, tmp_path, [(1, "10", "a"), (2, None, "b")], mapping)
+        assert _loaded(spark, tmp_path) == expected
+
+    @pytest.mark.parametrize("algorithm", ["sha256", "copy"])
+    def test_a_key_made_from_the_column_fails_the_same_way(
+        self, spark: SparkSession, tmp_path: Path, ansi: str, algorithm: str
+    ) -> None:
+        keys = {"surrogate_key": {"name": "sk", "columns": ["amount"], "algorithm": algorithm}}
+        with pytest.raises(ExecutionError) as caught:
+            _mapped(spark, tmp_path, DIRTY, {"type": "int"}, keys=keys)
+        assert caught.value.diagnostics[0].code == "E137"
+
+    def test_a_key_and_its_column_null_the_same_values(
+        self, spark: SparkSession, tmp_path: Path, ansi: str
+    ) -> None:
+        keys = {"surrogate_key": {"name": "sk", "columns": ["amount"], "algorithm": "copy"}}
+        _mapped(spark, tmp_path, DIRTY, {"type": "int", "on_error": "set_null"}, keys=keys)
+        rows = spark.read.format("delta").load(str(tmp_path / "target")).collect()
+        assert {(row["amount"], row["sk"]) for row in rows} == {(11, 11), (None, None)}
+
+    @pytest.mark.parametrize("on_error", ["abort", "set_null"])
+    def test_a_cast_to_the_tables_type_is_no_drift(
+        self, spark: SparkSession, tmp_path: Path, ansi: str, on_error: str
+    ) -> None:
+        mapping = {"type": "int", "on_error": on_error}
+        drift = {"drift": {"data_type": "abort"}}
+        _mapped(spark, tmp_path, CLEAN, mapping, target=drift)
+        _mapped(spark, tmp_path, [(3, "30", "c")], mapping, target=drift)
+        assert _loaded(spark, tmp_path) == {1: 10, 2: 20, 3: 30}
+
+    def test_the_mapped_type_widens_the_column(
+        self, spark: SparkSession, tmp_path: Path, ansi: str
+    ) -> None:
+        drift = {"drift": {"data_type": "widen"}}
+        _mapped(spark, tmp_path, CLEAN, {"type": "int"}, target=drift)
+        _mapped(spark, tmp_path, [(3, "5000000000", "c")], {"type": "bigint"}, target=drift)
+        assert _loaded(spark, tmp_path)[3] == 5_000_000_000

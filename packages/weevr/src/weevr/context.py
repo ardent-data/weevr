@@ -2164,7 +2164,7 @@ class Context:
 
                 if thread.keys is not None:
                     baseline = self._preview_baseline(thread)
-                    inputs = key_inputs(df, thread, baseline)
+                    inputs = key_inputs(df, thread, baseline, casts)
                     table_types = {f.name.lower(): f.dataType for f in baseline.table or ()}
                     df = compute_keys(df, thread.keys, inputs, table_types)
 
@@ -2173,6 +2173,7 @@ class Context:
                     thread.target,
                     self._spark,
                     location=self._target_location(thread),
+                    casts=casts,
                 )
 
                 preview_data[thread_name] = df

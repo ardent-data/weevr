@@ -8,7 +8,7 @@ whatever type a source sends it in.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from pyspark.errors import AnalysisException, ParseException
@@ -20,7 +20,8 @@ from weevr.model.keys import GeneratedKey
 from weevr.model.target import ColumnMapping
 from weevr.model.thread import Thread
 from weevr.operations.drift import DriftBaseline, folded, new_columns
-from weevr.operations.type_fit import conformed, declared, same_type, type_mismatches
+from weevr.operations.safe_cast import CastChecks, with_default
+from weevr.operations.type_fit import conformed, same_type, type_mismatches
 from weevr.operations.value_fit import fits_type
 
 _VALUE_BY_VALUE = ("set_null", "quarantine", "discard_row")
@@ -63,6 +64,7 @@ class KeyInput:
             doesn't have it yet.
         judged: Whether ``stored`` can't hold every value of ``mapped``, and
             ``drift.data_type`` settles the values one by one.
+        typed: The value after that cast, by the expression the mapping uses.
     """
 
     column: str
@@ -73,6 +75,7 @@ class KeyInput:
     mapped: T.DataType
     stored: T.DataType | None
     judged: bool
+    typed: Column = field(compare=False)
 
     @property
     def stops(self) -> bool:
@@ -89,10 +92,7 @@ class KeyInput:
         A null stays null: the mapping's default changes the type a key is made
         from, never the key.
         """
-        value = F.col(self.column)
-        if self.declared is None and self.mapped == self.arriving:
-            return value
-        return declared(value, self.declared).cast(self.mapped)
+        return self.typed if self.mapped == self.cast else self.typed.cast(self.mapped)
 
     def read(self) -> InputValue:
         """The value as the target stores it."""
@@ -126,7 +126,9 @@ def read_input(df: DataFrame, column: str, inputs: KeyInputs) -> InputValue:
     return InputValue(value, kind, None, value, kind)
 
 
-def key_inputs(df: DataFrame, thread: Thread, baseline: DriftBaseline) -> dict[str, KeyInput]:
+def key_inputs(
+    df: DataFrame, thread: Thread, baseline: DriftBaseline, casts: CastChecks | None = None
+) -> dict[str, KeyInput]:
     """How the target stores each column of the output that a key could be made from.
 
     A column is stored in the target column of its own name, or in the first one
@@ -139,6 +141,7 @@ def key_inputs(df: DataFrame, thread: Thread, baseline: DriftBaseline) -> dict[s
         df: The output, before keys are computed.
         thread: Thread configuration.
         baseline: The existing table's schema, and the warp's columns.
+        casts: The thread's casts, to trace a Spark error to the one behind it.
 
     Returns:
         The columns that are stored. A key that copies its input's value is
@@ -146,29 +149,32 @@ def key_inputs(df: DataFrame, thread: Thread, baseline: DriftBaseline) -> dict[s
     """
     if thread.target.dimension is None and thread.keys is None:
         return {}
+    casts = casts if casts is not None else CastChecks()
     table = {f.name.lower(): f.dataType for f in baseline.table or ()}
     by_value = thread.target.drift.data_type in _VALUE_BY_VALUE
     mappings = _mappings(thread)
     stored_names = _stored_columns(df, thread, baseline, mappings)
     managed = _managed(thread)
     inputs: dict[str, KeyInput] = {}
-    for field in df.schema:
-        if field.name.lower() in managed:
+    for source in df.schema:
+        name = source.name
+        if name.lower() in managed:
             continue
-        home = _home(field.name.lower(), mappings, stored_names)
+        home = _home(name.lower(), mappings, stored_names)
         if home is None:
             continue
-        cast_to, cast, mapped = _mapped_type(df, field, mappings.get(home))
+        typed = _typed(df, source, mappings.get(home), home, casts)
         stored = table.get(home)
-        inputs[field.name] = KeyInput(
-            column=field.name,
+        inputs[name] = KeyInput(
+            column=name,
             home=home,
-            arriving=field.dataType,
-            declared=cast_to,
-            cast=cast,
-            mapped=mapped,
+            arriving=source.dataType,
+            declared=typed.declared,
+            cast=typed.cast,
+            mapped=typed.mapped,
             stored=stored,
-            judged=by_value and stored is not None and _judged(df, field.name, mapped, stored),
+            judged=by_value and stored is not None and _judged(df, name, typed.mapped, stored),
+            typed=typed.value,
         )
     for key in generated_keys(thread):
         if copies_value(key) and key.input_columns[0] in inputs:
@@ -326,22 +332,37 @@ def _home(
     return None
 
 
-def _mapped_type(
-    df: DataFrame, field: T.StructField, mapping: ColumnMapping | None
-) -> tuple[str | None, T.DataType, T.DataType]:
-    """The mapping's ``type:``, the type it gives, and the type once nulls have their default."""
+@dataclass(frozen=True)
+class _Typed:
+    """A column after its mapping's cast, and the types that and the ``default:`` give it."""
+
+    value: Column
+    declared: str | None
+    cast: T.DataType
+    mapped: T.DataType
+
+
+def _typed(
+    df: DataFrame,
+    source: T.StructField,
+    mapping: ColumnMapping | None,
+    home: str,
+    casts: CastChecks,
+) -> _Typed:
+    """What the mapping of ``home``, the target column that stores it, makes of a column."""
+    value = F.col(source.name)
+    as_it_is = _Typed(value, None, source.dataType, source.dataType)
     if mapping is None or (mapping.type is None and mapping.default is None):
-        return None, field.dataType, field.dataType
-    column = F.col(field.name)
+        return as_it_is
     try:
-        cast, mapped = df.select(
-            declared(column, mapping.type).alias("cast"),
-            declared(column, mapping.type, mapping.default).alias("mapped"),
-        ).schema
-        return mapping.type, cast.dataType, mapped.dataType
+        if mapping.type is not None:
+            value = casts.cast(df, value, mapping.type, home, on_error=mapping.on_error)
+        filled = with_default(df, value, mapping.default)
+        cast, mapped = df.select(value.alias("cast"), filled.alias("mapped")).schema
+        return _Typed(value, mapping.type, cast.dataType, mapped.dataType)
     except (AnalysisException, ParseException):
         # The mapping itself fails on it, with the message for that.
-        return None, field.dataType, field.dataType
+        return as_it_is
 
 
 def _judged(df: DataFrame, column: str, mapped: T.DataType, stored: T.DataType) -> bool:

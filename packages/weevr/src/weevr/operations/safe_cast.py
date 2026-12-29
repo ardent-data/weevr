@@ -9,9 +9,8 @@ run costs no extra Spark action; the rows are counted only once it has failed.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
@@ -19,10 +18,8 @@ from pyspark.sql import types as T
 
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
+from weevr.model.target import ColumnMapping
 from weevr.operations.type_fit import type_mismatches
-
-if TYPE_CHECKING:
-    from weevr.operations.pipeline._observations import ObservationRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +95,22 @@ class CastChecks:
         self._sites.append(site)
         return F.when(failed, F.raise_error(F.lit(site.marker))).otherwise(tried)
 
+    def mapped(self, df: DataFrame, value: Column, mapping: ColumnMapping, column: str) -> Column:
+        """``value`` as its target mapping stores it: cast to its ``type:``, nulls as its default.
+
+        Args:
+            df: The frame ``value`` is read from.
+            value: The mapping's ``expr:``, or the column itself.
+            mapping: The column's entry in ``target.columns``.
+            column: The target column's name.
+
+        Returns:
+            The value for the target column.
+        """
+        if mapping.type is not None:
+            value = self.cast(df, value, mapping.type, column, on_error=mapping.on_error)
+        return with_default(df, value, mapping.default)
+
     def failure_behind(self, exc: BaseException, thread: str) -> ExecutionError | None:
         """The coded error when a failed cast is what ``exc`` is about, else None.
 
@@ -124,55 +137,37 @@ class CastChecks:
         return None
 
 
-def count_nulled(
-    df: DataFrame, columns: Mapping[str, str], observations: ObservationRegistry
-) -> DataFrame:
-    """Count the values a cast step with ``on_error: set_null`` is about to null.
+def with_default(df: DataFrame, value: Column, default: Any) -> Column:
+    """``value`` with its nulls replaced by a mapping's ``default:``.
 
-    The counts, one per column, become the step's ``failed`` statistic when the
-    thread's write runs, at no extra Spark action. With Fabric's native engine a
-    Delta write can leave every observed metric at 0, the row total among them;
-    the counts are then None, since 0 would say the data was clean.
+    A default of a wider type changes the column's type: an integer column with
+    the default ``0.0`` is a double. Text beside any other type gives text; left
+    to Spark, that would depend on the session's ANSI mode.
+    """
+    if default is None:
+        return value
+    filler = F.lit(default)
+    is_text = [isinstance(kind, T.StringType) for kind in _types(df, value, filler)]
+    if any(is_text) and not all(is_text):
+        value, filler = value.try_cast("string"), filler.try_cast("string")
+    return F.coalesce(value, filler)
+
+
+def lost_in_cast(df: DataFrame, value: Column, tried: Column) -> Column:
+    """Whether a value became null in its cast, itself or anywhere inside it. Never null.
 
     Args:
-        df: The frame the step reads.
-        columns: The type each column is cast to.
-        observations: The thread's step observations; the step has begun.
-
-    Returns:
-        ``df`` with the counting attached.
+        df: The frame both are read from.
+        value: The value.
+        tried: ``value`` after ``try_cast``.
     """
-    names = list(columns)
-    native = _native_engine(df)
-
-    def counts(seen: dict[str, Any]) -> dict[str, Any]:
-        if native and not seen.get("rows"):
-            return dict.fromkeys(names)
-        return {name: int(seen.get(f"failed_{i}") or 0) for i, name in enumerate(names)}
-
-    failed: list[Column] = []
-    for name, to in columns.items():
-        value = F.col(name)
-        tried = value.try_cast(to)
-        lost = _lost(value, tried, *_types(df, value, tried))
-        failed.append(F.count(F.when(lost, 1)).alias(f"failed_{len(failed)}"))
-    observation = observations.create(step="cast", name="failed", derive=counts)
-    return df.observe(observation, F.count(F.lit(1)).alias("rows"), *failed)
+    return _lost(value, tried, *_types(df, value, tried))
 
 
 def _types(df: DataFrame, value: Column, tried: Column) -> tuple[T.DataType, T.DataType]:
-    """The types of a value before and after its cast."""
+    """The types of two values read from ``df``, usually one before and after its cast."""
     before, after = df.select(value.alias("before"), tried.alias("after")).schema
     return before.dataType, after.dataType
-
-
-def _native_engine(df: DataFrame) -> bool:
-    """Whether Fabric's native engine is on in the session."""
-    try:
-        return (df.sparkSession.conf.get("spark.native.enabled", "false") or "").lower() == "true"
-    except Exception:
-        logger.debug("Could not read whether the native engine is on", exc_info=True)
-        return False
 
 
 def _failure(site: _Site, rows: int | None, thread: str) -> ExecutionError:

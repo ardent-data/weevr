@@ -29,10 +29,10 @@ from weevr.operations.batch_keys import (
     require_unique_keys,
 )
 from weevr.operations.readers import typed_watermark_col
+from weevr.operations.safe_cast import CastChecks
 from weevr.operations.seeding import execute_seeds
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
-from weevr.operations.type_fit import declared
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ def apply_target_mapping(
     handle: TargetHandle | None = None,
     narrow: bool = True,
     location: str | None = None,
+    casts: CastChecks | None = None,
 ) -> DataFrame:
     """Apply target column mapping to shape the DataFrame for writing.
 
@@ -67,10 +68,12 @@ def apply_target_mapping(
             narrow later with :func:`narrow_to_target`.
         location: The target's resolved location (an ``abfss://`` path for a
             connection-form target); when absent, its alias or path.
+        casts: The thread's casts, to trace a Spark error to the one behind it.
 
     Returns:
         DataFrame shaped for writing to the target.
     """
+    casts = casts if casts is not None else CastChecks()
     result = df
     cols_to_drop: set[str] = set()
 
@@ -83,7 +86,7 @@ def apply_target_mapping(
 
             # Build a single column expression that chains expr → type → default.
             col_expr = F.expr(mapping.expr) if mapping.expr is not None else F.col(col_name)
-            col_expr = declared(col_expr, mapping.type, mapping.default)
+            col_expr = casts.mapped(result, col_expr, mapping, col_name)
 
             result = result.withColumn(col_name, col_expr)
 

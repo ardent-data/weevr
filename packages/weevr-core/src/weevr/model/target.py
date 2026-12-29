@@ -21,6 +21,7 @@ class ColumnMapping(FrozenBase):
 
     Cross-field validation:
     - ``expr`` and ``discard=True`` are mutually exclusive.
+    - ``on_error`` needs a ``type``.
     """
 
     expr: SparkExpr | None = Field(
@@ -30,6 +31,14 @@ class ColumnMapping(FrozenBase):
     type: str | None = Field(
         default=None,
         description="Target data type to cast to (e.g. 'string', 'decimal(18,2)').",
+    )
+    on_error: Literal["abort", "set_null"] = Field(
+        default="abort",
+        description=(
+            "What happens to a value that can't be cast to 'type': 'abort' fails the thread "
+            "before any of its rows are written, 'set_null' makes the value null, which "
+            "'default' then replaces."
+        ),
     )
     default: Any = Field(
         default=None,
@@ -44,6 +53,16 @@ class ColumnMapping(FrozenBase):
     def _validate_expr_discard_exclusive(self) -> "ColumnMapping":
         if self.expr is not None and self.discard:
             raise rule_error("C402", "'expr' and 'discard=True' are mutually exclusive")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_on_error_has_a_type(self) -> "ColumnMapping":
+        if "on_error" in self.model_fields_set and self.type is None:
+            raise rule_error(
+                "C404",
+                "'on_error' only applies to a cast, and the column has no 'type'",
+                hint="Set 'type', or remove 'on_error'.",
+            )
         return self
 
 

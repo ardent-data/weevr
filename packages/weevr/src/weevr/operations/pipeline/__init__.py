@@ -59,9 +59,10 @@ from weevr.operations.pipeline.transforms import (
     apply_filter,
     apply_rename,
     apply_select,
+    count_nulled,
 )
 from weevr.operations.pipeline.value_mapping import apply_map
-from weevr.operations.safe_cast import CastChecks, count_nulled
+from weevr.operations.safe_cast import CastChecks
 from weevr.telemetry.context import (
     Attribution,
     current_attribution,

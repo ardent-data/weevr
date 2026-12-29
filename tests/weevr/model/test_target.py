@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
+from weevr.diagnostics.pydantic import from_validation_error
 from weevr.model.drift import DriftConfig
 from weevr.model.target import ColumnMapping, Target
 from weevr.model.types import SparkExpr
@@ -28,6 +29,21 @@ class TestColumnMapping:
         """ColumnMapping with a type cast."""
         cm = ColumnMapping(type="decimal(18,2)")
         assert cm.type == "decimal(18,2)"
+
+    def test_on_error_aborts_by_default(self):
+        """A value that can't be cast stops the thread unless the mapping says otherwise."""
+        assert ColumnMapping(type="int").on_error == "abort"
+        assert ColumnMapping(type="int", on_error="set_null").on_error == "set_null"
+
+    @pytest.mark.parametrize(
+        ("data", "code"),
+        [({"type": "int", "on_error": "null"}, "C103"), ({"on_error": "set_null"}, "C404")],
+    )
+    def test_on_error_is_refused(self, data, code):
+        """Another option is refused, and so is one for a column that isn't cast."""
+        with pytest.raises(ValidationError) as caught:
+            ColumnMapping.model_validate(data)
+        assert [d.code for d in from_validation_error(caught.value, data)] == [code]
 
     def test_with_default(self):
         """ColumnMapping with a default value."""
