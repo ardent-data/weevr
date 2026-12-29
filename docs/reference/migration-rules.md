@@ -612,6 +612,24 @@ input whose type differs from its target column's, including one with a `type:` 
   [reset the watermark](../concepts/idempotency.md#seed-or-reset-a-watermark), or the same rows
   aren't read again. The next v2 run makes the same round, once.
 
+### Casts and mixed types
+
+A `cast` step and a `type:` in `target.columns` gave null for a value they couldn't cast, with
+Fabric's default settings. v2 stops the thread with [`E137`](diagnostics.md#e137) instead. No rule
+changes a config for this. To keep loading such values as null, set `on_error: set_null` on the
+step or the column. Report these too, as they change results:
+
+| v1, with ANSI mode off | v2 |
+|------------------------|----|
+| Text with a fraction cast to an integer type (`"1.5"` gave 1) | Can't be cast; cast to a `decimal` first |
+| A number out of an integer type's range (300 as a `tinyint` gave 44) | Can't be cast |
+| An `int` cast to `binary`, a `boolean` to `timestamp`, a `timestamp` to `boolean`, a `date` to a number | The step fails: Spark has no such cast outside its old rules |
+| A small decimal in a `cast` to text, a `concat` or a `format` pattern read `1E-10` | `0.0000000001` |
+| Text `1.5` matched the whole number 1 in a `join`, `resolve` or `map` | No match |
+| In a null-safe `join`, text that is no number matched a null number | No match |
+| Lookup keys `1` and `01` matched one number, unreported | Duplicates, handled as `on_duplicate` says |
+| A `fill_null` value, `pivot` value or warp default that its column can't hold gave nulls | The thread stops with [`E138`](diagnostics.md#e138) |
+
 ### Quality gates
 
 Apart from an `expression` gate's `sql` (rule 14), `quality_gate` steps keep

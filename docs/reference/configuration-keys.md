@@ -349,6 +349,7 @@ Write destination with column mapping and partitioning.
 |-------|------|---------|-------------|
 | `expr` | `SparkExpr` | `None` | Expression for column value (mutually exclusive with `discard`) |
 | `type` | `str` | `None` | Target data type for casting |
+| `on_error` | `"abort" \| "set_null"` | `"abort"` | What happens to a value that can't be cast to `type`: stop the thread, or make it null, which `default` then replaces. Only valid with `type` |
 | `default` | `Any` | `None` | Default when source is null |
 | `discard` | `bool` | `False` | Leave this column out of the load (mutually exclusive with `expr`) |
 

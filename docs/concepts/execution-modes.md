@@ -545,8 +545,8 @@ load:
   watermark_format: "yyyy-MM-dd HH:mm:ss.SSSSSX"
 ```
 
-With the field set, weevr wraps the column in `to_timestamp(col, format)`
-(or `to_date(col, format)` for `watermark_type: date`) in both the filter
+With the field set, weevr parses the column with `try_to_timestamp(col, format)`
+(and casts it to a date for `watermark_type: date`) in both the filter
 predicate and the high-water mark aggregate. The persisted HWM is stored
 as a canonical ISO string and is independent of the source pattern, so
 changing `watermark_format` on a later run does not require replaying
@@ -555,8 +555,8 @@ of `timestamp` or `date`; pairing it with `int` or `long` is rejected at
 config load time.
 
 Rows whose values do not parse against the declared pattern are silently
-excluded from both the predicate and the HWM — Spark's `to_timestamp`
-and `to_date` return `NULL` on parse failure. The practical implication:
+excluded from both the predicate and the HWM, whatever the session's ANSI
+mode: they parse to `NULL`. The practical implication:
 if every row fails to parse on the first run, the thread reads zero
 rows, captures no HWM, and nothing is persisted. This is the
 "zero rows through" diagnostic signal that the format string is wrong;
@@ -565,16 +565,13 @@ whenever `watermark_format` is active, capturing the column, format,
 prior HWM, and new HWM — enable DEBUG on `weevr.operations.readers` to
 see it.
 
-This field assumes the default Fabric Spark 3.5+ time parser policy.
-Under the default policy, `to_timestamp` and `to_date` with an explicit
-format return `NULL` on parse failure rather than throwing — which is
-what the silent-drop contract above relies on. Sessions that override
+This field assumes Spark's default time parser policy. Sessions that override
 `spark.sql.legacy.timeParserPolicy` will observe whatever parse
 semantics Spark applies under that policy.
 
 Delta-typed timestamp and date columns should not set `watermark_format`;
 the implicit-cast path is already correct and keeps Delta predicate
-pushdown available. Wrapping a Delta-typed column in `to_timestamp` has
+pushdown available. Parsing a Delta-typed column has
 no functional benefit and would defeat file skipping.
 
 ## Choosing the right combination

@@ -11,6 +11,8 @@
     "interleavings",
     "getschema",
     "abfss",
+    "wasb",
+    "zstd",
     "sparkjob",
     "AEDATTM",
     "autouse",

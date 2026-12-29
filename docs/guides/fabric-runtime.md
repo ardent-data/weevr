@@ -20,8 +20,8 @@ tooling can validate configs outside a Spark session. Every release is tested
 against PySpark 4.1.1 with Delta 4.2.0.
 
 Fabric Runtime 1.3 ships Python 3.11, which can't install weevr 2. Items that
-stay on Runtime 1.3 use weevr 1.x; see
-[Compatibility](../reference/compatibility.md#support-window-for-weevr-1x).
+stay on Runtime 1.3 use weevr 1.x until that runtime's support ends in March 2027;
+see [Compatibility](../reference/compatibility.md#support-window-for-weevr-1x).
 
 ### Notes for Runtime 2.0
 
@@ -36,11 +36,64 @@ stay on Runtime 1.3 use weevr 1.x; see
 - **Incremental state.** Watermark and CDC state carries over between the
   runtimes in both directions, so incremental threads continue where they
   stopped after a move.
-- **Native Execution Engine.** weevr produces the same results with the Native
-  Execution Engine on or off.
-- **ANSI mode.** weevr doesn't change `spark.sql.ansi.enabled`. Fabric's
-  default is off on both runtimes. If you turn it on, a cast that fails raises an
-  error instead of returning `NULL`, on either runtime.
+- **ANSI mode and the Native Execution Engine.** What weevr does itself gives the
+  same result with either setting. Your own SQL follows the session; see
+  [below](#ansi-mode-and-the-native-execution-engine).
+- **Libraries.** An Environment published for Runtime 1.3 holds packages built for
+  Python 3.11. After you change its runtime, publish it again, or the session fails
+  with "No module found".
+- **Storage and languages.** Runtime 2.0 deprecates WASB paths (`wasb://`) and
+  SparkR. weevr needs neither; use `abfss://` paths.
+- **ORC and map keys.** Spark 4 compresses ORC files with zstd by default, and
+  treats a map key of `-0.0` as `0.0`. This matters only to SQL and exports of your
+  own that use them.
+
+### ANSI mode and the Native Execution Engine
+
+With ANSI mode on (`spark.sql.ansi.enabled`), Spark stops a query that divides by
+zero, overflows, or casts text that is no number. With it off, which is Fabric's
+default on Runtime 2.0, the same query gives `NULL`. weevr never changes the setting.
+
+**What weevr does itself doesn't depend on it.** Casts, joins, keys, merges, format
+conversions and fill values give the same result, or the same error, with ANSI mode
+on or off and with the Native Execution Engine on or off. In particular:
+
+- A value a [`cast` step](../reference/yaml-schema/thread.md#cast) or a `type:` in
+  [`target.columns`](../reference/yaml-schema/thread.md#targetcolumns-columnmapping)
+  can't cast stops the thread, or becomes null, as its `on_error` says.
+- Where a step compares or combines a number with text, the text is read as a number
+  to compare them (`01` matches 1, and `n/a` matches nothing), and a column that
+  receives both is text.
+
+Two cases are left to Spark, and so to the session: structs, arrays and maps of
+different types in one `union` or `coalesce` column, and a CDC operation value that
+isn't a value of the operation column's type, such as `insert_value: "I"` for an
+integer column.
+
+**SQL you write follows the session.** That is every `expr`, `filter`, `when:`,
+measure, rule, assertion and `sql` statement. To get the same result in any session,
+use the `try_` functions:
+
+| Instead of | Write | On a bad value |
+|------------|-------|----------------|
+| `cast(amount as int)` | `try_cast(amount as int)`, or a `cast` step | null |
+| `total / quantity` | `try_divide(total, quantity)` | null |
+| `to_date(day, 'dd/MM/yyyy')` | `cast(try_to_timestamp(day, 'dd/MM/yyyy') as date)` | null |
+| `price * quantity` | `try_multiply(price, quantity)` | null on overflow |
+
+Don't rely on ANSI mode to catch bad data in your SQL while the Native Execution
+Engine is on. On Runtime 2.0's default release channel (checked December 2026),
+planning a query can turn the setting off
+([details](../reference/guarantees.md#nee-ansi-may-reset-during-planning)). The early
+access channel keeps it, and runs the queries that need it outside the native engine.
+Use a `cast` step with `on_error: abort`, or a validation rule.
+
+**Turn the Native Execution Engine on where it helps.** weevr's results don't change,
+so it is a question of speed only: compare a run of your own workload with each
+setting. In a test of a million rows in December 2026, the operations weevr generates
+gave identical rows with it on and off, on both release channels. Counts taken while a
+Delta table is written can be missing with it on; see
+[Observability](observability.md#per-step-row-counts).
 
 ### Choosing a runtime
 

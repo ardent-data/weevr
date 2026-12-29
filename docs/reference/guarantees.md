@@ -344,7 +344,8 @@ CDC loads read their window at one version
 On Fabric Runtime 2.0 with the Native Execution Engine on, query planning can
 leave `spark.sql.ansi.enabled` off even when the session turned it on. weevr
 doesn't rely on ANSI mode, and records the setting at the start and end of
-each run so a change shows in the run's telemetry. Observed 2026-11-03.
+each run so a change shows in the run's telemetry. Observed 2026-11-03, and again
+2026-12-29 on the default release channel; the early access channel kept the setting.
 
 ### Observed row counts on Delta writes {#nee-delta-write-observation-counts}
 
@@ -355,4 +356,5 @@ weevr's per-step row counts come from Spark observations. On Fabric Runtime
 reports zero rows, without an error; with the Native Execution Engine off, it
 is correct. Treat per-step counts as unreliable on such runs (see
 [Observability](../guides/observability.md)). The rows written come from the
-Delta commit and are not affected. Observed 2026-12-04.
+Delta commit and are not affected. Observed 2026-12-04, and again 2026-12-29 on the
+default release channel; the early access channel counted correctly.

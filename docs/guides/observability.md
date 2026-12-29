@@ -308,9 +308,16 @@ below it, so leave counting off for routine production runs.
 
 !!! warning "Native Execution Engine"
     With the Native Execution Engine enabled, metrics observed on a
-    Delta write currently read as zero (a platform issue reported to
-    Microsoft). Treat per-step counts as unreliable on runs that use the
-    Native Execution Engine and write to Delta.
+    Delta write read as zero on Runtime 2.0's default release channel (a
+    platform issue reported to Microsoft; the early access channel had it
+    fixed in December 2026). Treat per-step counts as unreliable on runs
+    that use the Native Execution Engine and write to Delta. The `failed`
+    count of a `cast` step is unknown (`None`) there, never zero.
+
+!!! note "Tables addressed by name"
+    Spark 4.1 loses what it observed when a write creates or overwrites a
+    table by its name (`alias`). The step statistics of such a run are
+    absent. A target with a `path` keeps them.
 
 `spans: false` on the config you run leaves `RunResult.telemetry`
 `None`; on a weave inside a loom it drops that weave's nodes from the
@@ -719,7 +726,9 @@ every v1 field to its new home.
   [Per-step row counts](#per-step-row-counts)); otherwise they are
   null. Steps get no spans and carry no timings, because a step is a
   lazy transformation. `extras` holds step-specific
-  statistics (resolve match rates, map counts under `on_unmapped: warn`) keyed
+  statistics (resolve match rates, map counts under `on_unmapped: warn`, and
+  under `failed` how many values of each column a `cast` with
+  `on_error: set_null` made null; `None` where the count was lost) keyed
   by stat name; it is experimental and its keys and value shapes
   may change in a minor release. Collection is best-effort: an
   observation read that fails leaves its count `None`, and a read
@@ -984,7 +993,7 @@ expression, an assertion's target could not be read or evaluating it
 raised, or a gate's check raised. When a rule that quarantines or aborts can't
 be evaluated, the thread stops before any rule runs, so that rule has a row and the thread's other rules
 have none. When Spark accepts the rules but fails while counting their rows (a
-bad cast in ANSI mode, for example), the thread stops with no validation rows;
+value a `cast` step can't cast, for example), the thread stops with no validation rows;
 the run's `execution_history` row carries the error.
 
 **blocking.** True for a gate or rule that aborts, and for a quarantine
