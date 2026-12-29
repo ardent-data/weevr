@@ -463,6 +463,8 @@ Union the current DataFrame with one or more other sources.
     allow_missing: true
 ```
 
+If a column is text in one source and not in another, it is text in the result.
+
 ### aggregate
 
 Group and aggregate rows.
@@ -531,6 +533,9 @@ Pivot rows into columns.
     values: ["Q1", "Q2", "Q3", "Q4"]
     aggregate: "sum(revenue)"
 ```
+
+A value that can't be cast to the pivot column's type stops the thread
+([`E138`](../diagnostics.md#e138)).
 
 ### unpivot
 
@@ -601,8 +606,8 @@ At least one of `columns` or `mode` must be set. The `code`, `include`,
 supplying any of them in the explicit-columns-only form raises a
 `ConfigSchemaError`.
 
-A value in `columns` or `overrides` that its column can't hold, such as `"n/a"` for an
-`int`, stops the thread ([`E138`](../diagnostics.md#e138)).
+A value in `columns` or `overrides` that can't be cast to its column's type, such as
+`"n/a"` for an `int`, stops the thread ([`E138`](../diagnostics.md#e138)).
 
 **Explicit columns:**
 

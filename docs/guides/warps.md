@@ -52,7 +52,7 @@ keys:
 | `name` | Yes | — | Column name in the target table |
 | `type` | Yes | — | Spark SQL type string |
 | `nullable` | No | `true` | Whether the column allows nulls |
-| `default` | No | `null` | Default value for warp-only append |
+| `default` | No | `null` | Default value for warp-only append. One that can't be cast to `type` stops the thread ([`E138`](../reference/diagnostics.md#e138)) |
 | `description` | No | — | Human-readable column description |
 | `discovered` | No | `false` | Set on columns added by `drift.columns: add` |
 | `widened` | No | `false` | Set on columns whose type `drift.data_type: widen` changed |

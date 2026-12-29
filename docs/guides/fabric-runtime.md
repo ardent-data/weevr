@@ -63,7 +63,8 @@ on or off and with the Native Execution Engine on or off. In particular:
   can't cast stops the thread, or becomes null, as its `on_error` says.
 - Where a step compares or combines a number with text, the text is read as a number
   to compare them (`01` matches 1, and `n/a` matches nothing), and a column that
-  receives both is text.
+  receives both is text. A `map` with `case_sensitive: false` compares everything as
+  text.
 
 Two cases are left to Spark, and so to the session: structs, arrays and maps of
 different types in one `union` or `coalesce` column, and a CDC operation value that

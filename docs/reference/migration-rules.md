@@ -628,7 +628,7 @@ step or the column. Report these too, as they change results:
 | Text `1.5` matched the whole number 1 in a `join`, `resolve` or `map` | No match |
 | In a null-safe `join`, text that is no number matched a null number | No match |
 | Lookup keys `1` and `01` matched one number, unreported | Duplicates, handled as `on_duplicate` says |
-| A `fill_null` value, `pivot` value or warp default that its column can't hold gave nulls | The thread stops with [`E138`](diagnostics.md#e138) |
+| A `fill_null` value, `pivot` value or warp default that can't be cast to its column's type gave nulls | The thread stops with [`E138`](diagnostics.md#e138) |
 
 ### Quality gates
 

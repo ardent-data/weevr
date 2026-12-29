@@ -506,7 +506,7 @@ Base exception for runtime execution failures. Carries optional context:
   written (`E135`)
 - A table whose stored keys were made from another type than its columns have (`E136`)
 - A value that can't be cast by a `cast` step or a `type:` in `target.columns` (`E137`)
-- A fill value, pivot value or warp default that its column can't hold (`E138`)
+- A fill value, pivot value or warp default that can't be cast to its column's type (`E138`)
 
 **Resolution:**
 
