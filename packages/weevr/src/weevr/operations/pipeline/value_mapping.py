@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import reduce
 from typing import Any
 
 import pyspark.sql.functions as F
 from pyspark.sql import Column, DataFrame
+from pyspark.sql import types as T
 
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.model.pipeline import MapParams
+from weevr.operations.mixed_types import alike, one_type, types_of
 from weevr.operations.pipeline._observations import ObservationRegistry
 from weevr.operations.pipeline._result import StepResult
 from weevr.telemetry.tree import StepRecord
@@ -43,23 +46,25 @@ def apply_map(
     metadata: dict[str, Any] = {}
 
     # For case-insensitive matching, compare lowered values
-    compare_col: Column = col_ref if params.case_sensitive else F.lower(col_ref)
+    (kind,) = types_of(df, col_ref)
+    compare_col: Column = col_ref
+    if not params.case_sensitive:
+        compare_col, kind = F.lower(col_ref.try_cast("string")), T.StringType()
 
-    # Build CASE WHEN chain — NULL handled first, then each mapped key
-    expr: Column | None = None
+    # CASE WHEN branches — NULL handled first, then each mapped key
+    branches: list[tuple[Column, Column]] = []
+    matches: list[Column] = []
 
     # Null handling cascade: null_value → default → passthrough (None)
     null_value = params.null_value if params.null_value is not None else params.default
     if null_value is not None:
-        expr = F.when(col_ref.isNull(), F.lit(null_value))
+        branches.append((col_ref.isNull(), F.lit(null_value)))
 
     for key, mapped_value in params.values.items():
-        compare_key = key if params.case_sensitive else key.lower()
-        condition = compare_col == F.lit(compare_key)
-        if expr is None:
-            expr = F.when(condition, F.lit(mapped_value))
-        else:
-            expr = expr.when(condition, F.lit(mapped_value))
+        compare_key = F.lit(key if params.case_sensitive else key.lower())
+        ours, theirs = alike(compare_col, kind, compare_key, T.StringType())
+        matches.append(ours == theirs)
+        branches.append((matches[-1], F.lit(mapped_value)))
 
     # Resolve otherwise clause based on default / on_unmapped
     if params.default is not None:
@@ -70,6 +75,12 @@ def apply_map(
         # keep or warn — retain original value
         otherwise = col_ref
 
+    values = [value for _, value in branches] + [otherwise]
+    values = one_type(list(zip(values, types_of(df, *values), strict=True)))
+    otherwise = values.pop()
+    expr: Column | None = None
+    for (condition, _), value in zip(branches, values, strict=True):
+        expr = F.when(condition, value) if expr is None else expr.when(condition, value)
     expr = otherwise if expr is None else expr.otherwise(otherwise)
 
     # warn: compute the unmapped flag against the original column
@@ -78,11 +89,7 @@ def apply_map(
     # in the same pipeline don't clobber each other's flags.
     flag_col_name = f"__map_unmapped_{target_col}"
     if params.on_unmapped == "warn":
-        mapped_keys = list(params.values.keys())
-        if params.case_sensitive:
-            is_mapped = col_ref.isin(mapped_keys)
-        else:
-            is_mapped = F.lower(col_ref).isin([k.lower() for k in mapped_keys])
+        is_mapped = F.coalesce(reduce(lambda a, b: a | b, matches, F.lit(False)), F.lit(False))
 
         flag_expr = F.when(col_ref.isNull(), F.lit(False)).otherwise(~is_mapped)
         df = df.withColumn(flag_col_name, flag_expr)

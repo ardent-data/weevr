@@ -17,6 +17,7 @@ from pyspark.sql.window import Window
 
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.pipeline import ResolveParams
+from weevr.operations.mixed_types import alike, equal, one_type, types_of
 from weevr.operations.pipeline._lookup_meta import LookupMeta
 from weevr.operations.pipeline._observations import ObservationRegistry
 from weevr.operations.pipeline._result import StepResult
@@ -113,9 +114,8 @@ def apply_resolve(
         eff = params.effective
         if eff.current is not None and not isinstance(eff.current, str):
             # Current flag mode — filter lookup to active records
-            current_col = eff.current.column
-            current_val = eff.current.value
-            lookup_df = lookup_df.filter(F.col(current_col) == F.lit(current_val))
+            current = F.col(f"{eff.current.column}")
+            lookup_df = lookup_df.filter(equal(lookup_df, current, F.lit(eff.current.value)))
         # Date range mode is handled in the join condition (step 3)
 
     # ---------------------------------------------------------------
@@ -130,21 +130,33 @@ def apply_resolve(
     # ---------------------------------------------------------------
     # Step 3: Build join condition
     # ---------------------------------------------------------------
-    join_cols_src = [norm_source_map.get(sc, sc) for sc in source_cols]
+    join_cols_src: list[str] = [norm_source_map.get(sc) or sc for sc in source_cols]
     join_cols_lkp: list[str] = [norm_lookup_map.get(lc) or lc for lc in lookup_bk_cols]
     join_cond: Column = F.lit(True)
-    for src_c, lkp_c in zip(join_cols_src, join_cols_lkp, strict=True):
-        join_cond = join_cond & (F.col(f"__fact__.{src_c}") == F.col(f"__lkp__.{lkp_c}"))
+    keys_converted = False
+    for at, (src_c, lkp_c) in enumerate(zip(join_cols_src, join_cols_lkp, strict=True)):
+        (src_type,) = types_of(df, F.col(src_c))
+        (lkp_type,) = types_of(lookup_df, F.col(lkp_c))
+        key = F.col(lkp_c)
+        ours, theirs = alike(F.col(f"__fact__.{src_c}"), src_type, key, lkp_type)
+        if theirs is not key:
+            # Texts that differ can be one number: count duplicates of what is compared.
+            keys_converted = True
+            join_cols_lkp[at] = f"__key_lkp_{at}__"
+            lookup_df = lookup_df.withColumn(join_cols_lkp[at], theirs)
+        join_cond = join_cond & (ours == F.col(f"__lkp__.{join_cols_lkp[at]}"))
 
     # Add effective date range condition to join
     if params.effective is not None and params.effective.date_column is not None:
         eff = params.effective
-        date_col = f"__fact__.{eff.date_column}"
-        from_col = f"__lkp__.{eff.from_}"
-        to_col = f"__lkp__.{eff.to}"
+        from_col, to_col = F.col(f"__lkp__.{eff.from_}"), F.col(f"__lkp__.{eff.to}")
+        date_col = F.col(f"__fact__.{eff.date_column}")
+        (date_type,) = types_of(df, F.col(f"{eff.date_column}"))
+        from_type, to_type = types_of(lookup_df, F.col(f"{eff.from_}"), F.col(f"{eff.to}"))
         # Half-open interval: [from, to) with null to = current record
-        join_cond = join_cond & (F.col(date_col) >= F.col(from_col))
-        join_cond = join_cond & (F.col(to_col).isNull() | (F.col(date_col) < F.col(to_col)))
+        starts, start = alike(date_col, date_type, from_col, from_type)
+        ends, end = alike(date_col, date_type, to_col, to_type)
+        join_cond = join_cond & (starts >= start) & (to_col.isNull() | (ends < end))
 
     # ---------------------------------------------------------------
     # Step 4: Duplicate gate. For plain business-key resolves, decide
@@ -165,7 +177,9 @@ def apply_resolve(
 
     plain_bk = params.effective is None
     if plain_bk:
-        if _uniqueness_reusable(lookup_meta, lookup_bk_cols, params.normalize):
+        if not keys_converted and _uniqueness_reusable(
+            lookup_meta, lookup_bk_cols, params.normalize
+        ):
             need_dup_window = False
         else:
             need_dup_window = _has_duplicate_join_keys(lookup_df, join_cols_lkp)
@@ -214,16 +228,12 @@ def apply_resolve(
     # ---------------------------------------------------------------
     # Step 6: Resolve FK value — match, unknown, invalid
     # ---------------------------------------------------------------
+    found = [F.lit(params.invalid_value), F.lit(params.unknown_value), F.col(pk_col)]
+    invalid, unknown, matched = one_type(list(zip(found, types_of(joined, *found), strict=True)))
     resolved_col = (
-        F.when(
-            F.col(f"__fact__.{invalid_flag}"),
-            F.lit(params.invalid_value),
-        )
-        .when(
-            F.col(pk_col).isNull(),
-            F.lit(params.unknown_value),
-        )
-        .otherwise(F.col(pk_col))
+        F.when(F.col(f"__fact__.{invalid_flag}"), invalid)
+        .when(F.col(pk_col).isNull(), unknown)
+        .otherwise(matched)
     )
     joined = joined.withColumn(params.name, resolved_col)
 
@@ -293,10 +303,12 @@ def apply_resolve(
     # usable outside the engine.
     # ---------------------------------------------------------------
     fk_col = F.col(params.name)
+    is_invalid = equal(result_df, fk_col, F.lit(params.invalid_value))
+    is_unknown = equal(result_df, fk_col, F.lit(params.unknown_value))
     stat_exprs = (
         F.count(F.lit(1)).alias("total"),
-        F.sum(F.when(fk_col == F.lit(params.invalid_value), 1).otherwise(0)).alias("invalid"),
-        F.sum(F.when(fk_col == F.lit(params.unknown_value), 1).otherwise(0)).alias("unknown"),
+        F.sum(F.when(is_invalid, 1).otherwise(0)).alias("invalid"),
+        F.sum(F.when(is_unknown, 1).otherwise(0)).alias("unknown"),
     )
 
     if observations is not None:

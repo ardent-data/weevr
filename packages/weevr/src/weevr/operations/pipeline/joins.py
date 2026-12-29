@@ -4,11 +4,13 @@ import logging
 from fnmatch import fnmatch
 from functools import reduce
 
-from pyspark.sql import DataFrame
-from pyspark.sql.functions import expr
+from pyspark.sql import Column, DataFrame
+from pyspark.sql.functions import col, expr
 
+from weevr.delta import quote_identifier
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.pipeline import JoinParams, UnionParams
+from weevr.operations.mixed_types import alike, one_type, types_of
 
 logger = logging.getLogger(__name__)
 
@@ -188,12 +190,42 @@ def apply_union(
             raise ExecutionError(
                 f"Union source '{alias}' not found in loaded sources. Available: {sorted(sources)}"
             )
-        other = sources[alias]
+        result, other = _with_one_type(result, sources[alias], by_name=params.mode == "by_name")
         if params.mode == "by_name":
             result = result.unionByName(other, allowMissingColumns=params.allow_missing)
         else:
             result = result.union(other)
     return result
+
+
+def _with_one_type(
+    df: DataFrame, other: DataFrame, *, by_name: bool
+) -> tuple[DataFrame, DataFrame]:
+    """Both sides of a union, with the columns they share converted to one type."""
+    if by_name:
+        theirs = {name.lower(): name for name in other.columns}
+        shared = [(name, theirs[name.lower()]) for name in df.columns if name.lower() in theirs]
+    else:
+        shared = list(zip(df.columns, other.columns, strict=False))
+    if len(set(df.columns)) < len(df.columns) or len(set(other.columns)) < len(other.columns):
+        return df, other
+    mine_changed: dict[str, Column] = {}
+    theirs_changed: dict[str, Column] = {}
+    for mine, their in shared:
+        kinds = df.schema[mine].dataType, other.schema[their].dataType
+        if kinds[0] == kinds[1]:
+            continue
+        columns = col(quote_identifier(mine)), col(quote_identifier(their))
+        converted = one_type(list(zip(columns, kinds, strict=True)))
+        if converted[0] is not columns[0]:
+            mine_changed[mine] = converted[0]
+        if converted[1] is not columns[1]:
+            theirs_changed[their] = converted[1]
+    if mine_changed:
+        df = df.withColumns(mine_changed)
+    if theirs_changed:
+        other = other.withColumns(theirs_changed)
+    return df, other
 
 
 def _build_join_condition(df: DataFrame, right_df: DataFrame, params: JoinParams):  # type: ignore[return]
@@ -204,10 +236,14 @@ def _build_join_condition(df: DataFrame, right_df: DataFrame, params: JoinParams
     """
     conditions = []
     for pair in params.on:
-        left_col = df[pair.left]
-        right_col = right_df[pair.right]
+        left_col, right_col = df[pair.left], right_df[pair.right]
+        (left_type,), (right_type,) = types_of(df, left_col), types_of(right_df, right_col)
+        ours, theirs = alike(left_col, left_type, right_col, right_type)
         if params.null_safe:
-            conditions.append(left_col.eqNullSafe(right_col))
+            conditions.append(ours.eqNullSafe(theirs))
+            if ours is not left_col or theirs is not right_col:
+                # Text that didn't convert became null; it isn't the other side's null.
+                conditions.append(left_col.isNull() == right_col.isNull())
         else:
-            conditions.append(left_col == right_col)
+            conditions.append(ours == theirs)
     return reduce(lambda a, b: a & b, conditions)

@@ -20,6 +20,7 @@ from pyspark.sql import types as T
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.target import ColumnMapping
+from weevr.operations.mixed_types import one_type, types_of
 from weevr.operations.type_fit import type_mismatches
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,7 @@ class CastChecks:
         tried = value.try_cast(to)
         if on_error == "set_null":
             return tried
-        arriving, wanted = _types(df, value, tried)
+        arriving, wanted = types_of(df, value, tried)
         if isinstance(wanted, T.StringType) or not type_mismatches(arriving, wanted, column):
             return tried
         failed = _lost(value, tried, arriving, wanted)
@@ -211,16 +212,13 @@ def with_default(df: DataFrame, value: Column, default: Any) -> Column:
     """``value`` with its nulls replaced by a mapping's ``default:``.
 
     A default of a wider type changes the column's type: an integer column with
-    the default ``0.0`` is a double. Text beside any other type gives text; left
-    to Spark, that would depend on the session's ANSI mode.
+    the default ``0.0`` is a double. Text beside any other type gives text.
     """
     if default is None:
         return value
     filler = F.lit(default)
-    is_text = [isinstance(kind, T.StringType) for kind in _types(df, value, filler)]
-    if any(is_text) and not all(is_text):
-        value, filler = value.try_cast("string"), filler.try_cast("string")
-    return F.coalesce(value, filler)
+    kinds = types_of(df, value, filler)
+    return F.coalesce(*one_type(list(zip((value, filler), kinds, strict=True))))
 
 
 def lost_in_cast(df: DataFrame, value: Column, tried: Column) -> Column:
@@ -231,13 +229,7 @@ def lost_in_cast(df: DataFrame, value: Column, tried: Column) -> Column:
         value: The value.
         tried: ``value`` after ``try_cast``.
     """
-    return _lost(value, tried, *_types(df, value, tried))
-
-
-def _types(df: DataFrame, value: Column, tried: Column) -> tuple[T.DataType, T.DataType]:
-    """The types of two values read from ``df``, usually one before and after its cast."""
-    before, after = df.select(value.alias("before"), tried.alias("after")).schema
-    return before.dataType, after.dataType
+    return _lost(value, tried, *types_of(df, value, tried))
 
 
 def _failure(site: _Site, rows: int | None, thread: str) -> ExecutionError:

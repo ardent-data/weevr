@@ -4,6 +4,8 @@ from pyspark.sql import Column, DataFrame, Window, WindowSpec
 from pyspark.sql import functions as F
 
 from weevr.model.pipeline import AggregateParams, PivotParams, UnpivotParams, WindowParams
+from weevr.operations.mixed_types import types_of
+from weevr.operations.safe_cast import check_setting
 
 
 def _parse_order_by(columns: list[str]) -> list[Column]:
@@ -109,7 +111,14 @@ def apply_pivot(df: DataFrame, params: PivotParams) -> DataFrame:
 
     Returns:
         Pivoted DataFrame with one column per pivot value.
+
+    Raises:
+        ExecutionError: With ``E138`` when a value can't be cast to the pivot
+            column's type.
     """
+    (kind,) = types_of(df, F.col(params.pivot_column))
+    for value in params.values:
+        check_setting(df, value, kind, params.pivot_column, "The pivot value")
     return (
         df.groupBy(*params.group_by)
         .pivot(params.pivot_column, params.values)

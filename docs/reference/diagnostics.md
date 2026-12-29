@@ -729,8 +729,8 @@ Values can't be cast to the type a cast step or a target column mapping gives th
 
 `setting-does-not-fit-column` · error · stable
 
-A fill value or a warp column's default can't be cast to its column's type; none of the thread's
-rows were written. The column is in `expected`.
+A fill value, a pivot value or a warp column's default can't be cast to its column's type; none of
+the thread's rows were written. The column is in `expected`.
 
 ## P1xx — Variables and parameters
 

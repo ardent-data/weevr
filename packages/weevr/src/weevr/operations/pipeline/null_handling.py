@@ -11,6 +11,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import DateType, DecimalType, StructField, TimestampType
 
 from weevr.model.pipeline import CoalesceParams, FillNullParams
+from weevr.operations.mixed_types import one_type, types_of
 from weevr.operations.pipeline._batch_safety import references_any_column
 from weevr.operations.pipeline._result import StepResult
 from weevr.operations.pipeline.type_defaults import resolve_type_defaults
@@ -184,5 +185,8 @@ def apply_coalesce(df: DataFrame, params: CoalesceParams) -> StepResult:
     """
     result = df
     for output_col, source_cols in params.columns.items():
-        result = result.withColumn(output_col, F.coalesce(*[F.col(c) for c in source_cols]))
+        sources = [F.col(c) for c in source_cols]
+        kinds = types_of(result, *sources)
+        values = one_type(list(zip(sources, kinds, strict=True)))
+        result = result.withColumn(output_col, F.coalesce(*values))
     return StepResult(result)

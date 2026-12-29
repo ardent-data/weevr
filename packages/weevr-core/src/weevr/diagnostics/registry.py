@@ -817,8 +817,8 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform(
         "E138",
         "setting-does-not-fit-column",
-        "A fill value or a warp column's default can't be cast to its column's type; none of the "
-        "thread's rows were written. The column is in `expected`.",
+        "A fill value, a pivot value or a warp column's default can't be cast to its column's "
+        "type; none of the thread's rows were written. The column is in `expected`.",
     ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
