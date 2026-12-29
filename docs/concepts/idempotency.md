@@ -219,9 +219,9 @@ store. Use the same value form weevr stores (see [Stored values](#stored-values)
 
 A stored value that can't be parsed for the `watermark_type` fails the run
 with a `StateError` rather than being ignored; seed or reset it to continue.
-This includes a string `watermark_column` holding timestamps or dates in a
-format Spark can't cast, which fails on the run after its watermark is
-stored. For that column, set `load.watermark_format`.
+A string `watermark_column` holding timestamps or dates in a format Spark can't
+cast fails its first run, before anything is stored. For that column, set
+`load.watermark_format`.
 
 **`metadata_table` store** — upsert a row for the thread into the table at
 `watermark_store.table_path`:

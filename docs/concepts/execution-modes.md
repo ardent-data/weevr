@@ -120,6 +120,10 @@ names is read once. Lookups come from the same places as in execution, with
 thread lookups over weave lookups over loom lookups. Validate mode never reads
 a lookup.
 
+A value that a [`cast`](../reference/yaml-schema/thread.md#cast) can't cast fails the
+previewed thread with the same error as a run, but only when it is among the rows
+preview shows: a preview that passes doesn't prove the source holds none.
+
 `with:` sub-pipelines run in preview on those sampled rows, so a selective
 sub-pipeline can show few or no rows even when a real run would find matches.
 
@@ -568,6 +572,12 @@ see it.
 This field assumes Spark's default time parser policy. Sessions that override
 `spark.sql.legacy.timeParserPolicy` will observe whatever parse
 semantics Spark applies under that policy.
+
+**Text without a `watermark_format`.** A text column is read as its `watermark_type`,
+in the filter, in the stored mark and in the order of a CDC feed's changes: `10` comes
+after `9`. A row whose value isn't of that type is loaded by a first run, which reads
+everything, and skipped by later ones; in a CDC feed it stops the thread. If no value
+can be read, the thread stops instead of loading the whole source on every run.
 
 Delta-typed timestamp and date columns should not set `watermark_format`;
 the implicit-cast path is already correct and keeps Delta predicate

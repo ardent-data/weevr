@@ -66,10 +66,8 @@ on or off and with the Native Execution Engine on or off. In particular:
   receives both is text. A `map` with `case_sensitive: false` compares everything as
   text.
 
-Two cases are left to Spark, and so to the session: structs, arrays and maps of
-different types in one `union` or `coalesce` column, and a CDC operation value that
-isn't a value of the operation column's type, such as `insert_value: "I"` for an
-integer column.
+One case is left to Spark, and so to the session: structs, arrays and maps of
+different types in one `union` or `coalesce` column.
 
 **SQL you write follows the session.** That is every `expr`, `filter`, `when:`,
 measure, rule, assertion and `sql` statement. To get the same result in any session,
@@ -89,9 +87,9 @@ planning a query can turn the setting off
 access channel keeps it, and runs the queries that need it outside the native engine.
 Use a `cast` step with `on_error: abort`, or a validation rule.
 
-**Turn the Native Execution Engine on where it helps.** weevr's results don't change,
-so it is a question of speed only: compare a run of your own workload with each
-setting. In a test of a million rows in December 2026, the operations weevr generates
+**We strongly recommend the Native Execution Engine.** weevr's results don't change,
+so all that is left to compare is speed: run your own workload with each setting. In
+a test of a million rows in December 2026, the operations weevr generates
 gave identical rows with it on and off, on both release channels. Counts taken while a
 Delta table is written can be missing with it on; see
 [Observability](observability.md#per-step-row-counts).

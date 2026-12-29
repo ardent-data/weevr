@@ -628,6 +628,9 @@ step or the column. Report these too, as they change results:
 | Text `1.5` matched the whole number 1 in a `join`, `resolve` or `map` | No match |
 | In a null-safe `join`, text that is no number matched a null number | No match |
 | Lookup keys `1` and `01` matched one number, unreported | Duplicates, handled as `on_duplicate` says |
+| A text watermark column without a `watermark_format` stored its largest text (`9` over `10`), or a value that is no number or date | The largest number, date or time |
+| A text ordering column put `9` after `10` in a CDC feed | Ordered as its `watermark_type` |
+| A CDC operation value that can't be cast to the operation column's type matched no row | The thread stops with [`E138`](diagnostics.md#e138) |
 | A `fill_null` value, `pivot` value or warp default that can't be cast to its column's type gave nulls | The thread stops with [`E138`](diagnostics.md#e138) |
 
 ### Quality gates
