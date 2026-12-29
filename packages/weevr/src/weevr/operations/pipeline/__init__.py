@@ -61,6 +61,7 @@ from weevr.operations.pipeline.transforms import (
     apply_select,
 )
 from weevr.operations.pipeline.value_mapping import apply_map
+from weevr.operations.safe_cast import CastChecks
 from weevr.telemetry.context import (
     Attribution,
     current_attribution,
@@ -82,8 +83,8 @@ _STEP_HANDLERS: dict[type, StepHandler] = {
     DeriveStep: lambda df, step, _src: StepResult(apply_derive(df, step.derive)),
     SelectStep: lambda df, step, _src: StepResult(apply_select(df, step.select)),
     DropStep: lambda df, step, _src: StepResult(apply_drop(df, step.drop)),
-    # RenameStep is dispatched separately in run_pipeline to support column sets
-    CastStep: lambda df, step, _src: StepResult(apply_cast(df, step.cast)),
+    # RenameStep and CastStep are dispatched separately in run_pipeline: one needs the
+    # column sets, the other its own place in the pipeline
     DedupStep: lambda df, step, _src: StepResult(apply_dedup(df, step.dedup)),
     SortStep: lambda df, step, _src: StepResult(apply_sort(df, step.sort)),
     JoinStep: lambda df, step, src: StepResult(apply_join(df, step.join, src)),
@@ -124,6 +125,8 @@ def run_pipeline(
     lookups: dict[str, DataFrame] | None = None,
     observations: ObservationRegistry | None = None,
     lookup_meta: dict[str, LookupMeta] | None = None,
+    casts: CastChecks | None = None,
+    scope: str | None = None,
 ) -> DataFrame:
     """Execute a sequence of pipeline steps against a working DataFrame.
 
@@ -155,6 +158,9 @@ def run_pipeline(
         lookup_meta: Materialization-time lookup facts keyed by lookup
             name; resolve steps reuse unique-key outcomes to skip their
             duplicate pre-check when valid.
+        casts: The thread's casts; the caller uses it to trace a Spark error
+            to the cast step behind it.
+        scope: The ``with`` block these steps belong to, if any.
 
     Returns:
         Final DataFrame after all steps have been applied.
@@ -268,6 +274,8 @@ def run_pipeline(
             elif isinstance(step, ResolveStep):
                 step_result = _dispatch_resolve(result, step)
                 result = step_result.df
+            elif isinstance(step, CastStep):
+                result = apply_cast(result, step.cast, casts, step=i, scope=scope)
             elif isinstance(step, MapStep):
                 step_result = apply_map(result, step.map, observations=observations)
                 result = step_result.df

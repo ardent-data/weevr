@@ -417,7 +417,8 @@
               "columns": {
                 "customer_id": "int",
                 "signup_date": "date"
-              }
+              },
+              "on_error": "abort"
             }
           }
         ],
@@ -526,7 +527,8 @@
             "cast": {
               "columns": {
                 "unit_price": "decimal(10,2)"
-              }
+              },
+              "on_error": "abort"
             }
           }
         ],
@@ -717,7 +719,8 @@
               "columns": {
                 "order_total": "decimal(12,2)",
                 "unit_price": "decimal(10,2)"
-              }
+              },
+              "on_error": "abort"
             }
           }
         ],

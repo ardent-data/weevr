@@ -71,7 +71,8 @@
         "cast": {
           "columns": {
             "unit_price": "decimal(10,2)"
-          }
+          },
+          "on_error": "abort"
         }
       }
     ],

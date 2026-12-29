@@ -14,6 +14,7 @@ from weevr.model.pipeline import (
     RenameParams,
     SelectParams,
 )
+from weevr.operations.safe_cast import CastChecks
 
 _log = logging.getLogger(__name__)
 
@@ -148,14 +149,35 @@ def apply_rename(
     return df
 
 
-def apply_cast(df: DataFrame, params: CastParams) -> DataFrame:
-    """Cast columns to new data types.
+def apply_cast(
+    df: DataFrame,
+    params: CastParams,
+    checks: CastChecks | None = None,
+    *,
+    step: int = 0,
+    scope: str | None = None,
+) -> DataFrame:
+    """Cast columns to new data types, alike with ANSI mode on or off.
+
+    A value that can't be cast fails the query that reads it, or becomes null
+    with ``on_error: set_null``.
 
     Args:
         df: Input DataFrame.
         params: Cast parameters mapping column names to Spark SQL type strings.
+        checks: The thread's casts, to trace a Spark error to the one behind it.
+        step: The step's index in its pipeline.
+        scope: The ``with`` block the pipeline belongs to, if any.
 
     Returns:
         DataFrame with the specified columns cast to their new types.
     """
-    return df.withColumns({col: F.col(col).cast(dtype) for col, dtype in params.columns.items()})
+    checks = checks if checks is not None else CastChecks()
+    return df.withColumns(
+        {
+            col: checks.cast(
+                df, F.col(col), dtype, col, on_error=params.on_error, step=step, scope=scope
+            )
+            for col, dtype in params.columns.items()
+        }
+    )

@@ -231,6 +231,13 @@ class CastParams(FrozenBase):
     """Parameters for the cast step."""
 
     columns: dict[str, str]
+    on_error: Literal["abort", "set_null"] = Field(
+        default="abort",
+        description=(
+            "What happens to a value that can't be cast to its column's type: 'abort' fails the "
+            "thread before any of its rows are written, 'set_null' loads the value as null."
+        ),
+    )
 
     @field_validator("columns")
     @classmethod

@@ -1,0 +1,228 @@
+"""A cast that fails stops its thread the same way, wherever Spark first reads the column."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pyspark.sql import SparkSession
+
+from documents import write_document, write_project
+from quarantine_store import local_store
+from spark_helpers import dataframe_class
+from weevr.context import Context
+from weevr.delta import delta_table_exists
+from weevr.engine.executor import execute_thread
+from weevr.engine.result import ThreadResult
+from weevr.errors import ExecutionError
+from weevr.model.thread import Thread
+
+pytestmark = pytest.mark.spark
+
+MERGE: dict[str, Any] = {"mode": "merge", "match_keys": ["id"]}
+DIMENSION: dict[str, Any] = {
+    "business_key": ["id"],
+    "surrogate_key": {"name": "sk", "columns": ["id"]},
+    "track_history": True,
+    "change_detection": {"all": {"columns": ["amount"], "on_change": "version"}},
+}
+ROUTES: dict[str, dict[str, Any]] = {
+    "append": {"write": {"mode": "append"}},
+    "overwrite": {"write": {"mode": "overwrite"}},
+    "merge": {"write": MERGE},
+    "scd2": {"target": {"dimension": DIMENSION}},
+    "cdc": {
+        "write": MERGE,
+        "load": {
+            "mode": "cdc",
+            "cdc": {"operation_column": "op", "insert_value": "I", "update_value": "U"},
+            "watermark_column": "seq",
+            "watermark_type": "long",
+        },
+    },
+}
+
+CLEAN = [(1, "10", "a"), (2, "20", "b")]
+DIRTY = [(1, "11", "a"), (3, "x-1", "c"), (4, "x-2", "d")]
+
+
+@pytest.fixture(params=["false", "true"], ids=["ansi-off", "ansi-on"])
+def ansi(request: pytest.FixtureRequest, spark: SparkSession) -> Iterator[str]:
+    """Run the test with ANSI mode off, then on."""
+    before = spark.conf.get("spark.sql.ansi.enabled") or "false"
+    spark.conf.set("spark.sql.ansi.enabled", request.param)
+    yield request.param
+    spark.conf.set("spark.sql.ansi.enabled", before)
+
+
+def _source(spark: SparkSession, root: Path, rows: list[tuple]) -> None:
+    frame = spark.createDataFrame(rows, "id int, amount string, note string")
+    seq = 1 if rows == CLEAN else 2
+    frame = frame.selectExpr("*", "'U' AS op", f"{seq}L AS seq")
+    frame.write.format("delta").mode("overwrite").save(str(root / "source"))
+
+
+def _run(
+    spark: SparkSession, root: Path, rows: list[tuple], body: dict[str, Any], **step: Any
+) -> ThreadResult:
+    _source(spark, root, rows)
+    blocks = {k: v for k, v in body.items() if k not in ("target", "steps")}
+    cast = {"cast": {"columns": {"amount": "int"}, **step}}
+    thread = Thread.model_validate(
+        {
+            "name": "orders",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": str(root / "source")}},
+            "steps": [cast, *body.get("steps", [])],
+            "target": {"path": str(root / "target"), **body.get("target", {})},
+            **blocks,
+        }
+    )
+    return execute_thread(spark, thread, quarantine_store=local_store(root))
+
+
+def _ids(spark: SparkSession, root: Path) -> set[int]:
+    rows = spark.read.format("delta").load(str(root / "target")).collect()
+    return {row["id"] for row in rows if row["id"] in (1, 2, 3, 4)}
+
+
+def _check(caught: pytest.ExceptionInfo[ExecutionError], rows: int = 2) -> None:
+    error = caught.value
+    (problem,) = error.diagnostics
+    assert problem.code == "E137"
+    assert problem.expected == ("amount",)
+    assert (error.thread_name, error.step_index, error.step_type) == ("orders", 0, "cast")
+    assert "'orders', step 0" in error.message
+    assert f"{rows} value" in error.message
+    assert "to int" in error.message
+    assert "x-1" not in str(error)
+
+
+@pytest.mark.parametrize("route", list(ROUTES))
+def test_none_of_the_batch_is_written(
+    spark: SparkSession, tmp_path: Path, ansi: str, route: str
+) -> None:
+    _run(spark, tmp_path, CLEAN, ROUTES[route])
+    with pytest.raises(ExecutionError) as caught:
+        _run(spark, tmp_path, DIRTY, ROUTES[route])
+    _check(caught)
+    assert _ids(spark, tmp_path) == {1, 2}
+
+
+@pytest.mark.parametrize("route", list(ROUTES))
+def test_set_null_loads_the_row_without_the_value(
+    spark: SparkSession, tmp_path: Path, ansi: str, route: str
+) -> None:
+    _run(spark, tmp_path, CLEAN, ROUTES[route], on_error="set_null")
+    _run(spark, tmp_path, DIRTY, ROUTES[route], on_error="set_null")
+    loaded = spark.read.format("delta").load(str(tmp_path / "target"))
+    found = {row["id"]: row["amount"] for row in loaded.orderBy("amount").collect()}
+    assert (found[1], found[3], found[4]) == (11, None, None)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"validations": [{"name": "r", "expr": "amount > 0"}]}, id="rule"),
+        pytest.param(
+            {"validations": [{"name": "r", "expr": "id < 3", "on_failure": "quarantine"}]},
+            id="quarantine-write",
+        ),
+        pytest.param({"steps": [{"sort": {"columns": ["amount"]}}]}, id="sort"),
+        pytest.param(
+            {
+                "exports": [
+                    {"name": "out", "type": "parquet", "path": "{root}/out", "on_failure": "warn"}
+                ]
+            },
+            id="export",
+        ),
+        pytest.param({"target": {"columns": {"amount": {"type": "bigint"}}}}, id="mapping"),
+    ],
+)
+def test_the_cast_is_the_error_wherever_it_is_read(
+    spark: SparkSession, tmp_path: Path, body: dict[str, Any]
+) -> None:
+    body = {"write": {"mode": "overwrite"}, **body}
+    if "exports" in body:
+        body["exports"] = [{**body["exports"][0], "path": str(tmp_path / "out")}]
+    with pytest.raises(ExecutionError) as caught:
+        _run(spark, tmp_path, DIRTY, body)
+    _check(caught)
+    assert not delta_table_exists(spark, str(tmp_path / "target"))
+
+
+def test_a_dropped_column_is_not_checked(spark: SparkSession, tmp_path: Path) -> None:
+    body = {**ROUTES["overwrite"], "steps": [{"drop": {"columns": ["amount"]}}]}
+    assert _run(spark, tmp_path, DIRTY, body).status == "success"
+
+
+def test_a_with_block_is_named(spark: SparkSession, tmp_path: Path) -> None:
+    _source(spark, tmp_path, DIRTY)
+    thread = Thread.model_validate(
+        {
+            "name": "orders",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": str(tmp_path / "source")}},
+            "with": {
+                "typed": {
+                    "from": "main",
+                    "steps": [
+                        {"cast": {"columns": {"amount": "int"}}},
+                        {"rename": {"columns": {"amount": "typed_amount"}}},
+                        {"select": {"columns": ["id", "typed_amount"]}},
+                    ],
+                }
+            },
+            "steps": [{"join": {"source": "typed", "on": ["id"]}}],
+            "target": {"path": str(tmp_path / "target")},
+            "write": {"mode": "overwrite"},
+        }
+    )
+    with pytest.raises(ExecutionError) as caught:
+        execute_thread(spark, thread)
+    assert caught.value.diagnostics[0].code == "E137"
+    assert "with block 'typed'" in caught.value.message
+
+
+def test_the_cast_that_failed_is_the_one_named(spark: SparkSession, tmp_path: Path) -> None:
+    body = {**ROUTES["overwrite"], "steps": [{"cast": {"columns": {"note": "date"}}}]}
+    rows = [(1, "10", "nope")]
+    with pytest.raises(ExecutionError) as caught:
+        _run(spark, tmp_path, rows, body)
+    assert caught.value.step_index == 1
+    assert caught.value.diagnostics[0].expected == ("note",)
+
+
+def test_clean_data_costs_no_extra_job(spark: SparkSession, tmp_path: Path, job_counter) -> None:
+    jobs = {}
+    for on_error in ("set_null", "abort"):
+        with job_counter() as counted:
+            _run(spark, tmp_path / on_error, CLEAN, ROUTES["overwrite"], on_error=on_error)
+        jobs[on_error] = counted.jobs
+    assert jobs["abort"] == jobs["set_null"]
+
+
+def test_preview_reports_the_same_error(
+    spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The sample needs only the rows, and pandas isn't installed here.
+    monkeypatch.setattr(dataframe_class(), "toPandas", lambda self: self.collect())
+    _source(spark, tmp_path, DIRTY)
+    project = write_project(tmp_path / "p")
+    write_document(
+        project / "orders.thread",
+        {
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": str(tmp_path / "source")}},
+            "steps": [{"cast": {"columns": {"amount": "int"}}}],
+            "target": {"path": str(tmp_path / "target")},
+        },
+    )
+    result = Context(spark, project).run("orders.thread", mode="preview")
+    assert result.status == "failure"
+    (problem,) = [d for d in result.diagnostics if d.code == "E137"]
+    assert problem.node == "orders"
+    assert "2 values" in problem.message

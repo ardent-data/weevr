@@ -117,7 +117,8 @@
           "columns": {
             "customer_id": "int",
             "signup_date": "date"
-          }
+          },
+          "on_error": "abort"
         }
       }
     ],

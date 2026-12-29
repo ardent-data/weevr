@@ -1092,6 +1092,16 @@
       "docs_anchor": "e136"
     },
     {
+      "code": "E137",
+      "name": "cast-failed",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "Values can't be cast to the type a cast step or a target column mapping gives them, and its `on_error` is `abort`; none of the thread's rows were written. The column is in `expected`.",
+      "docs_anchor": "e137"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

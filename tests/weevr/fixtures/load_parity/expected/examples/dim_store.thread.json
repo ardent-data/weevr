@@ -101,7 +101,8 @@
         "cast": {
           "columns": {
             "square_footage": "int"
-          }
+          },
+          "on_error": "abort"
         }
       }
     ],

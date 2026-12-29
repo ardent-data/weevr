@@ -73,7 +73,8 @@
             "subtotal": "decimal(18,2)",
             "tax_amount": "decimal(18,2)",
             "total_with_tax": "decimal(18,2)"
-          }
+          },
+          "on_error": "abort"
         }
       }
     ],

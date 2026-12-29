@@ -2073,6 +2073,7 @@ class Context:
         )
         from weevr.operations.pipeline.value_mapping import unmapped_value_warnings
         from weevr.operations.readers import read_sources
+        from weevr.operations.safe_cast import CastChecks
         from weevr.operations.validation import validate_dataframe
         from weevr.operations.writers import apply_target_mapping
 
@@ -2093,6 +2094,7 @@ class Context:
         reader = ObservationReader()
 
         for thread_name, thread in all_threads.items():
+            casts = CastChecks()
             try:
                 # Resolve steps get full lookup frames: matching sampled rows
                 # against a sampled lookup would miss most valid keys.
@@ -2139,6 +2141,7 @@ class Context:
                         sources_map,
                         observations=obs_registry,
                         lookups=resolve_lookups or None,
+                        casts=casts,
                     )
 
                 df = next(iter(sources_map.values()))
@@ -2148,6 +2151,7 @@ class Context:
                     sources_map,
                     lookups=resolve_lookups or None,
                     observations=obs_registry,
+                    casts=casts,
                 )
 
                 if thread.validations:
@@ -2180,6 +2184,14 @@ class Context:
                 try:
                     meta["samples"] = {"output": df.limit(10).toPandas().to_dict("records")}
                 except Exception as exc:
+                    if (failed_cast := casts.failure_behind(exc, thread_name)) is not None:
+                        # The thread would fail when run, so it fails here.
+                        failed = True
+                        del preview_data[thread_name]
+                        run_problems += [
+                            replace(d, node=thread_name) for d in failed_cast.diagnostics
+                        ]
+                        continue
                     run_problems.append(_preview_capture_failed(thread_name, "sample", exc))
                 # Harvest the steps after the sampling action fulfilled the
                 # observations. Sample-scoped by construction (no write in

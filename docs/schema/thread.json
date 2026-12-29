@@ -307,6 +307,16 @@
           },
           "title": "Columns",
           "type": "object"
+        },
+        "on_error": {
+          "default": "abort",
+          "description": "What happens to a value that can't be cast to its column's type: 'abort' fails the thread before any of its rows are written, 'set_null' loads the value as null.",
+          "enum": [
+            "abort",
+            "set_null"
+          ],
+          "title": "On Error",
+          "type": "string"
         }
       },
       "required": [
