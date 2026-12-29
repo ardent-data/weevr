@@ -15,7 +15,7 @@ from typing import Any
 from pyspark import StorageLevel
 from pyspark.sql import Observation, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import FloatType, StructType, TimestampNTZType
+from pyspark.sql.types import DataType, FloatType, StructType, TimestampNTZType
 
 from weevr.config.audit_templates import AuditContext
 from weevr.config.connection_registry import ConnectionRegistry
@@ -48,7 +48,6 @@ from weevr.errors.exceptions import (
 )
 from weevr.model.column_set import ColumnSet
 from weevr.model.drift import DriftOutcome
-from weevr.model.keys import GeneratedKey
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.lookup import Lookup
 from weevr.model.seed import SeedConfig
@@ -86,6 +85,18 @@ from weevr.operations.fact import (
     validate_fact_schema,
 )
 from weevr.operations.hashing import compute_dimension_keys, compute_keys
+from weevr.operations.key_types import (
+    KeyInput,
+    KeyInputs,
+    copies_value,
+    generated_columns,
+    generated_keys,
+    judged_copies,
+    key_inputs,
+    settle_copies,
+    source_column,
+    with_key_inputs,
+)
 from weevr.operations.naming import normalize_columns
 from weevr.operations.pipeline import LookupMeta, ObservationRegistry, run_pipeline
 from weevr.operations.pipeline._observations import (
@@ -107,6 +118,7 @@ from weevr.operations.readers import (
     read_source_incremental,
 )
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
+from weevr.operations.stored_keys import check_stored_keys
 from weevr.operations.table_storage import TableLayout, check_storage, widen_column
 from weevr.operations.target_handle import CommitStamp, TargetHandle
 from weevr.operations.validation import validate_dataframe
@@ -608,6 +620,7 @@ def execute_thread(
                 span_id=thread_span_id,
                 quarantine_store=quarantine_store,
                 layout=TableLayout.of_thread(thread),
+                key_inputs=shaped.key_inputs,
             )
             # The route and its writer are decided together, so the span's route
             # attribute always names the branch taken.
@@ -956,6 +969,7 @@ class _Shaped:
     diagnostics: list[Diagnostic]
     quarantine_sample: list[dict[str, Any]] | None
     dim_builder: DimensionMergeBuilder | None
+    key_inputs: KeyInputs = field(default_factory=dict)
 
 
 @dataclass
@@ -984,6 +998,8 @@ class _WriteContext:
     quarantine_store: QuarantineStore | None = None
     # What a table this thread creates is created with.
     layout: TableLayout = field(default_factory=TableLayout)
+    # How the target stores the columns the keys were made from.
+    key_inputs: KeyInputs = field(default_factory=dict)
 
     def seed_stamp(self) -> CommitStamp:
         """The stamp for seed rows: without the watermark, which only the data write reaches."""
@@ -1579,8 +1595,9 @@ def _validate_and_key(
 
     Raises:
         DataValidationError: If a rule with ``on_failure: abort`` fails (before any write).
-        ExecutionError: If rejected rows can't be kept (``E134``, ``E135``), or a
-            fact target's schema is invalid.
+        ExecutionError: If rejected rows can't be kept (``E134``, ``E135``), stored
+            keys were made from other types (``E136``), or a fact target's schema
+            is invalid.
     """
     validation_results: list[Any] = []
     rows_quarantined = 0
@@ -1666,6 +1683,16 @@ def _validate_and_key(
     audit_col_names = (
         set(thread.target.audit_columns.keys()) if thread.target.audit_columns else None
     )
+    inputs: dict[str, KeyInput] = {}
+    table_types: dict[str, DataType] = {}
+    if dim_config is not None or thread.keys is not None:
+        # Keys are read as the target stores their inputs, which are mapped and cast later.
+        baseline = _drift_baseline(spark, target_path, target_handle, resolved_warp)
+        inputs = key_inputs(df, thread, baseline)
+        table_types = {f.name.lower(): f.dataType for f in baseline.table or ()}
+        if baseline.table is not None:
+            stored = partial(read_delta, spark, target_path)
+            check_stored_keys(thread, inputs, baseline.table.names, stored)
     if dim_config is not None:
         # Dimension mode: use dimension-aware key computation.
         df = compute_dimension_keys(
@@ -1675,9 +1702,11 @@ def _validate_and_key(
             discarded_columns=_discarded_columns(
                 spark, thread, df.columns, target_path, target_handle, resolved_warp
             ),
+            inputs=inputs,
+            table_types=table_types,
         )
     elif thread.keys is not None:
-        df = compute_keys(df, thread.keys)
+        df = compute_keys(df, thread.keys, inputs, table_types)
 
     # Step 9b — inject SCD columns for versioned dimensions
     dim_builder: DimensionMergeBuilder | None = None
@@ -1700,6 +1729,7 @@ def _validate_and_key(
         diagnostics=unapplied + capture_problems,
         quarantine_sample=quarantine_sample,
         dim_builder=dim_builder,
+        key_inputs=inputs,
     )
 
 
@@ -1884,7 +1914,8 @@ def _write_cdc(
             op, delete = columns["operation_column"], columns["delete_value"]
             deletes = F.col(op) == delete if op and delete else None
             retyped = retyped_columns(df, table, drift_report)
-            output = loadable_rows(df, retyped, deletes, cdc_write.match_keys or [])
+            output = loadable_rows(df, retyped, deletes, _settled_keys(thread, ctx))
+            output = settle_copies(output, thread, ctx.key_inputs)
 
     output, output_schema, output_sample = _capture_output(output, thread, ctx)
     if settle is None:
@@ -2438,7 +2469,7 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
     Returns:
         Column names to exclude from drift detection.
     """
-    managed = _generated_columns(thread)
+    managed = generated_columns(thread)
     if thread.write is not None and thread.write.soft_delete_column:
         managed.append(thread.write.soft_delete_column)
     if dim_builder is not None:
@@ -2503,8 +2534,10 @@ def _settle_values(
             columns,
             keep=option == "quarantine",
             always_load=always_load,
-            keys=thread.write.match_keys or [] if thread.write is not None else [],
+            keys=_settled_keys(thread, ctx),
         )
+    # A key that copies its column's value holds what the column does.
+    fitted.df = settle_copies(fitted.df, thread, ctx.key_inputs)
     ctx.cleanup.drift_frame = fitted.cached
     drift_report.outcomes.append(
         DriftOutcome(
@@ -2541,6 +2574,12 @@ def _settle_values(
     return fitted.df
 
 
+def _settled_keys(thread: Thread, ctx: _WriteContext) -> set[str]:
+    """The columns every change must fit: the match keys, and what they are made from."""
+    match_keys = thread.write.match_keys if thread.write is not None else None
+    return with_key_inputs(match_keys or [], thread, ctx.key_inputs)
+
+
 def _settle_window(
     spark: SparkSession,
     thread: Thread,
@@ -2552,6 +2591,19 @@ def _settle_window(
 ) -> Any:
     """:func:`_settle_values` for a CDC window reduced to one row per key; deletes always apply."""
     return _settle_values(spark, thread, window, table, drift_report, ctx, deletes)
+
+
+def _drift_baseline(
+    spark: SparkSession,
+    target_path: str,
+    target_handle: TargetHandle,
+    resolved_warp: WarpConfig | None,
+) -> DriftBaseline:
+    """The existing table and the warp, as the output is compared with them."""
+    return DriftBaseline(
+        table=existing_target_schema(spark, target_path, target_handle),
+        warp=None if resolved_warp is None else [c.name for c in resolved_warp.columns],
+    )
 
 
 def _discarded_columns(
@@ -2577,10 +2629,7 @@ def _discarded_columns(
     groups = (dimension.change_detection or {}).values() if dimension is not None else ()
     if thread.target.drift.columns != "discard" or all(g.columns != "auto" for g in groups):
         return set()
-    baseline = DriftBaseline(
-        table=existing_target_schema(spark, target_path, target_handle),
-        warp=None if resolved_warp is None else [c.name for c in resolved_warp.columns],
-    )
+    baseline = _drift_baseline(spark, target_path, target_handle, resolved_warp)
     mapped = thread.target.columns or {}
     used = " ".join(str(mapping.expr) for mapping in mapped.values() if mapping.expr is not None)
     managed = {*_writer_managed_columns(thread, None), *(thread.target.audit_columns or {})}
@@ -2590,27 +2639,6 @@ def _discarded_columns(
         if name.lower() not in folded(mapped)
         and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", used, re.IGNORECASE)
     }
-
-
-def _generated_columns(thread: Thread) -> list[str]:
-    """Columns the thread's keys and dimension settings generate.
-
-    A key with ``algorithm: none`` isn't one: it is the data's own column.
-    """
-    dimension, keys = thread.target.dimension, thread.keys
-    generated: list[str] = []
-    if dimension is not None:
-        generated += [name for name, how in dimension.key_strategies().items() if how != "none"]
-        generated += dimension.change_hash_columns()
-        generated += dimension.previous_columns or {}
-        if dimension.track_history:
-            scd = dimension.columns
-            generated += [scd.valid_from, scd.valid_to, scd.is_current]
-    elif keys is not None:
-        generated += keys.key_strategies()
-        if keys.change_detection is not None:
-            generated.append(keys.change_detection.name)
-    return generated
 
 
 def _shape_for_target(
@@ -2795,12 +2823,18 @@ def _apply_warp_and_drift(
     elif (
         table is not None
         and thread.target.drift.columns == "add"
-        and (grown := silently_widened(df, table, all_engine))
+        and (grown := silently_widened(df, table, _unsettled(all_engine, thread, ctx)))
         and ctx.target_handle.can_widen()
     ):
         raise generated_type_error(grown, drift_report, thread.target.drift.data_type)
     skip = [*all_engine, *drift_report.type_mismatches]
     return conform_types(df, table, skip), warp_findings, drift_report
+
+
+def _unsettled(columns: list[str], thread: Thread, ctx: _WriteContext) -> list[str]:
+    """``columns`` without the copied keys that are cast with their column before the write."""
+    settled = folded(judged_copies(thread, ctx.key_inputs))
+    return [name for name in columns if name.lower() not in settled]
 
 
 def _widen_columns(
@@ -2892,26 +2926,12 @@ def _widen_columns(
     return existing_target_schema(spark, ctx.target_path, ctx.target_handle) or table
 
 
-def _generated_keys(thread: Thread) -> list[GeneratedKey]:
-    """The thread's surrogate and additional keys, from its dimension or its ``keys`` block."""
-    block = thread.target.dimension or thread.keys
-    if block is None:
-        return []
-    surrogate = [block.surrogate_key] if block.surrogate_key is not None else []
-    return [*surrogate, *(block.additional_keys or {}).values()]
-
-
-def _copies_value(key: GeneratedKey) -> bool:
-    """Whether a key is its column's own value, in the column's own type."""
-    return key.algorithm == "copy" and key.output != "string"
-
-
 def _copied_keys(thread: Thread) -> dict[str, str]:
     """Each key that is its column's own value, with that column; names folded."""
     return {
         key.output_column.lower(): key.input_columns[0].lower()
-        for key in _generated_keys(thread)
-        if _copies_value(key)
+        for key in generated_keys(thread)
+        if copies_value(key)
     }
 
 
@@ -2931,11 +2951,9 @@ def _carried_columns(
     carried: dict[str, set[str]] = {}
     for name in folded([*table.names, *added]) - unsent:
         mapping = mapped.get(name)
-        source = name
-        if mapping is not None and mapping.expr is not None:
-            source = str(mapping.expr).strip().strip("`").lower()
-            if mapping.type is not None and source != name:
-                continue
+        source = source_column(name, mapping)
+        if mapping is not None and mapping.type is not None and source != name:
+            continue
         carried.setdefault(source, set()).add(name)
     return carried
 
@@ -2959,7 +2977,7 @@ def _widenings_that_change_keys(
         are to any column when there are such inputs.
     """
     copied = _copied_keys(thread)
-    made = [k for k in _generated_keys(thread) if k.algorithm != "none" and not _copies_value(k)]
+    made = [k for k in generated_keys(thread) if not copies_value(k)]
     outputs = folded(key.output_column for key in made)
     inputs: set[str] = set()
     hidden: list[str] = []

@@ -226,6 +226,15 @@ surrogate key generation, business key, change detection groups,
 history tracking, system member seeding, and SCD column/date
 boundaries.
 
+Generated keys and change hashes are made from the type the target column
+stores (a `type:` in `target.columns` counts from the first load), not the
+type the source sends. Keys that should join need the same type in both
+tables. A dimension, CDC, merge or append thread whose stored keys came from
+another type stops with `E136` before the write. A thread that overwrites its
+table isn't checked, nor is a key with an input no target column stores. Keep
+the keys by making them from a column cast to the old type and discarded from
+the target.
+
 ### Fact Tables
 
 The `fact:` block declares foreign key columns and sentinel value

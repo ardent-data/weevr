@@ -145,26 +145,29 @@ Fields inside structs, arrays and maps widen in the same way.
   such as an older Delta version, can't read the table.
 - **`previous_columns`** outputs widen with the column they track. If one can't, because it
   was created with another type, the thread stops with `E127`.
-- **Generated keys.** A surrogate or additional key made from a column's text, by hashing or
-  joining, may not match its stored rows once the type changes: `5` becomes `5.0` as a
-  `double`. For a column that feeds such a key, only an integer that grows to a larger
-  integer is widened. Any other change stops the thread with `E127`. Cast the column to the
-  table's type in the thread. If no table column holds the value such a key is made from,
-  weevr can't see that value's type change, so the rule applies to every column. That is the
-  case when the column is discarded, and when `target.columns` changes it, as `trim(name)`
-  does. For a new table, make such a change in a step instead; on an existing one that would
-  change the keys. A key that
-  copies its column's value (`algorithm: copy`) widens with the column, and an existing key
+- **Generated keys.** Keys are made from the type the table stores
+  ([why](dimension-modeling.md#the-type-a-key-is-made-from)), so changing that type can change
+  them. A surrogate or additional key made from a column's text, by hashing or joining, may not
+  match its stored rows any more: `5` becomes `5.0` as a `double`. For a column that feeds such
+  a key, only an integer that grows to a larger integer is widened. Any other change stops the
+  thread with `E127`. Cast the column to the table's type in the thread. If no table column
+  holds the value such a key is made from, weevr can't see that value's type change, so the rule
+  applies to every column. That is the case when the column is discarded, and when
+  `target.columns` changes it, as `trim(name)` does. For a new table, make such a change in a
+  step instead; on an existing one that would change the keys. A key that copies its column's
+  value (`algorithm: copy` without `output: string`) widens with the column, and an existing key
   (`algorithm: none`) widens like any other column.
 - **Match keys.** A `float` column that rows are matched on isn't widened, because its stored
   values don't equal the same numbers as a `double`. The thread stops with `E127`.
 - **Generated columns without `widen`.** On a table with type widening on, `columns: add`
   would let Delta widen a generated column, such as an audit column whose expression
   changed. weevr stops the thread with `E127` instead.
-- **Change detection.** The same changes make every row of a dimension look changed once:
+- **Change detection.** Hashes are made from the table's types too, so a value that only
+  arrives in another type is not a change. Widening the table's column is: the same
+  changes make every row of a dimension look changed once:
   a number that becomes a `double`, and a `date` that becomes a `timestamp_ntz`. With
-  `hash_encoding: legacy`, so does a `decimal` that gets more decimal places. To undo it,
-  restore the table to the version before the run.
+  `hash_encoding: legacy`, so does a column that becomes a `decimal` with more decimal places than it
+  had, an integer column included. To undo it, restore the table to the version before the run.
 - **Failed runs.** The table is widened before the write. If the write then fails, the
   columns stay widened (`E133`), and the next run continues from there.
 - **Generated warps.** With `warp_mode: auto`, the column's new type is written to the warp
@@ -202,7 +205,8 @@ The rows are saved before the target is written. If they can't be, the thread fa
   [validation rules that quarantine](../how-to/add-validation-rules.md#not-with-deletes).
 - **CDC uses the latest change.** If a key's latest change is rejected, its stored
   row stays as it was, and an older change in the same window isn't applied. A
-  delete applies whatever its other values are, but its key has to fit.
+  delete applies whatever its other values are, but its match key has to fit, and so do
+  the columns a generated match key is made from.
 - **Incremental loads move on.** The watermark passes rejected rows, so the next run
   doesn't read them again. To load them, fix the type, then reset the watermark.
 - **Keys can't become null.** `set_null` on a match key or business key fails the

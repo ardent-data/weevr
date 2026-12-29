@@ -798,6 +798,13 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "Quarantined rows, or their line in the Run Store's `quarantine` table, couldn't be "
         "written; none of the thread's rows were written to the target.",
     ),
+    # E136 — generated keys and the types they are made from
+    _platform(
+        "E136",
+        "stored-keys-of-another-type",
+        "The target's stored keys were made from another type than its columns have, so stored "
+        "rows would no longer match; no rows were written to the target.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

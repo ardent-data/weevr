@@ -224,7 +224,7 @@ def pre_initialize_table(
         logger.debug("Table already exists at %s, skipping pre-init", target_path)
         return False
 
-    schema = _build_spark_schema(effective_warp)
+    schema = warp_table_schema(effective_warp)
     lacking = layout.missing_columns(schema.names) if layout is not None else []
     if lacking:
         raise ExecutionError(
@@ -237,7 +237,7 @@ def pre_initialize_table(
     return True
 
 
-def _build_spark_schema(effective_warp: EffectiveWarp) -> T.StructType:
+def warp_table_schema(effective_warp: EffectiveWarp) -> T.StructType:
     """Build a Spark StructType from the effective warp.
 
     Args:

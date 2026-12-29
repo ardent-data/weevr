@@ -711,6 +711,13 @@ The thread has rows to quarantine and no Run Store to keep them in; none of its 
 Quarantined rows, or their line in the Run Store's `quarantine` table, couldn't be written; none of
 the thread's rows were written to the target.
 
+### E136
+
+`stored-keys-of-another-type` · error · stable
+
+The target's stored keys were made from another type than its columns have, so stored rows would no
+longer match; no rows were written to the target.
+
 ## P1xx — Variables and parameters
 
 ### P101

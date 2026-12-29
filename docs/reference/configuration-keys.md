@@ -457,7 +457,7 @@ One model for every generated key column: `keys.surrogate_key`,
 | `algorithm` | `"sha256" \| "sha1" \| "sha384" \| "sha512" \| "md5" \| "xxhash64" \| "crc32" \| "murmur3" \| "concat" \| "copy" \| "none"` | `"sha256"` | Derivation strategy. `none` only on `dimension.surrogate_key`. See [keys.surrogate_key](yaml-schema/thread.md#keyssurrogate_key). |
 | `columns` | `list[str]` | `None` | Input columns; defaults to the block's `business_key`. Not allowed with `none`. |
 | `separator` | `str` | `None` | Text between `concat` values. Required for `concat`, not allowed otherwise. |
-| `output` | `"native" \| "string"` | `"native"` | Output type for integer-returning algorithms (xxhash64, crc32, murmur3) and `copy`. `native` preserves the type; `string` casts to StringType. |
+| `output` | `"native" \| "string"` | `"native"` | Output type for integer-returning algorithms (xxhash64, crc32, murmur3) and `copy`. `native` keeps the algorithm's type, or for `copy` the type the target stores the column as; `string` casts to StringType. |
 
 ### ChangeDetectionConfig
 

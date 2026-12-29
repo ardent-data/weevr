@@ -1082,6 +1082,16 @@
       "docs_anchor": "e135"
     },
     {
+      "code": "E136",
+      "name": "stored-keys-of-another-type",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The target's stored keys were made from another type than its columns have, so stored rows would no longer match; no rows were written to the target.",
+      "docs_anchor": "e136"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

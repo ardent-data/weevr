@@ -1531,6 +1531,106 @@ class TestPreviewMode:
         # Target should NOT exist after preview
         assert not Path(tgt).exists() or not any(Path(tgt).iterdir())
 
+    @staticmethod
+    def _keyed_thread(tmp_path: Path, tgt: str, columns: str = "") -> Path:
+        """A thread that appends rows keyed by ``id`` from ``<tmp_path>/src``."""
+        yaml_path = tmp_path / "threads" / "keyed.thread"
+        yaml_path.parent.mkdir(parents=True, exist_ok=True)
+        write_document(
+            yaml_path,
+            f"""\
+config_version: "2.0"
+sources:
+  main:
+    type: delta
+    alias: "{tmp_path / "src"}"
+keys:
+  surrogate_key:
+    name: sk
+    columns: [id]
+target:
+  path: "{tgt}"
+{columns}
+write:
+  mode: append
+""",
+        )
+        return yaml_path
+
+    @pytest.mark.parametrize("declared", [False, True], ids=["table", "declared"])
+    def test_preview_shows_the_keys_a_run_writes(
+        self, spark: SparkSession, tmp_path: Path, declared: bool
+    ) -> None:
+        tgt = str(tmp_path / "tgt")
+        columns = ""
+        if declared:
+            # No table yet: the mapping alone gives the type.
+            columns = "  columns:\n    id:\n      type: double"
+        else:
+            spark.sql(f"CREATE TABLE delta.`{tgt}` (id double, sk string) USING delta")
+        spark.sql("SELECT 7 AS id").write.format("delta").save(str(tmp_path / "src"))
+        yaml_path = self._keyed_thread(tmp_path, tgt, columns)
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+
+        preview = ctx.run(yaml_path, mode="preview")
+        assert preview.status == "success", preview.diagnostics
+        shown = (preview.preview_data or {})["keyed"].collect()[0]["sk"]
+        assert ctx.run(yaml_path).status == "success"
+        assert spark.read.format("delta").load(tgt).collect()[0]["sk"] == shown
+
+    def test_preview_of_a_table_the_warp_will_create(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        tgt = str(tmp_path / "tgt")
+        spark.sql("SELECT 7 AS id").write.format("delta").save(str(tmp_path / "src"))
+        yaml_path = self._keyed_thread(tmp_path, tgt, "  warp: keyed\n  warp_init: true")
+        write_document(
+            yaml_path.with_name("keyed.warp"),
+            """\
+config_version: "2.0"
+columns:
+  - {name: id, type: double}
+  - {name: sk, type: string}
+""",
+        )
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        preview = ctx.run(yaml_path, mode="preview")
+        shown = (preview.preview_data or {})["keyed"].collect()[0]["sk"]
+        assert not Path(tgt).exists()
+        assert ctx.run(yaml_path).status == "success"
+        assert spark.read.format("delta").load(tgt).collect()[0]["sk"] == shown
+
+    def test_preview_never_checks_the_stored_keys(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        # Keys of the arriving type under a double column, which stop a run.
+        tgt = str(tmp_path / "tgt")
+        spark.sql("SELECT 7 AS id").write.format("delta").save(str(tmp_path / "src"))
+        yaml_path = self._keyed_thread(tmp_path, tgt)
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        assert ctx.run(yaml_path).status == "success"
+        table = spark.read.format("delta").load(tgt)
+        writer = table.selectExpr("CAST(id AS double) AS id", "sk").write.format("delta")
+        writer.mode("overwrite").option("overwriteSchema", "true").save(tgt)
+
+        assert ctx.run(yaml_path, mode="preview").status == "success"
+        stopped = ctx.run(yaml_path)
+        assert stopped.status == "failure"
+        assert "E136" in [d.code for d in stopped.diagnostics]
+
+    def test_preview_works_when_the_target_cannot_be_read(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unreadable(*_: object, **__: object) -> None:
+            raise RuntimeError("no access")
+
+        spark.sql("SELECT 7 AS id").write.format("delta").save(str(tmp_path / "src"))
+        explicit = "  mapping_mode: explicit\n  columns:\n    id: {}\n    sk: {}"
+        yaml_path = self._keyed_thread(tmp_path, str(tmp_path / "tgt"), explicit)
+        ctx = Context(spark=spark, project=_project_dir(tmp_path))
+        monkeypatch.setattr("weevr.operations.writers.existing_target_schema", unreadable)
+        assert ctx.run(yaml_path, mode="preview").status == "success"
+
 
 @pytest.mark.spark
 class TestColumnSetWiring:
