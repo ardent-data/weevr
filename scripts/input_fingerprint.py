@@ -15,6 +15,9 @@ carry the ``x-release-please-version`` marker, and a ``toml`` entry on
 ``uv.lock`` normalizes one package's ``version``. Any other entry is an error,
 so the two lists cannot drift apart silently.
 
+A run of the Spark tests with ANSI mode on (``WEEVR_TEST_ANSI=true``) has a
+fingerprint of its own, so a pass with it off never stands in for one with it on.
+
 The Spark Tests workflow uses the fingerprint to reuse an earlier passing run
 of the same inputs. If in doubt, a path is hashed: a missed input would let a
 broken tree reuse a green run, while an extra one only costs a full run.
@@ -30,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -55,6 +59,9 @@ ALLOWLIST = frozenset(
         ".github/workflows/spark-tests.yaml",
     }
 )
+
+# The variable that turns ANSI mode on for a test run (tests/spark_helpers.py).
+ANSI_VARIABLE = "WEEVR_TEST_ANSI"
 
 VERSION_MARKER = "x-release-please-version"
 PLACEHOLDER = "<release-version>"
@@ -175,6 +182,8 @@ def explain(root: Path, select: Callable[[str], bool] | None = None) -> Explanat
     """
     generic, lock = _normalization_rules(root)
     digest = hashlib.sha256()
+    if os.environ.get(ANSI_VARIABLE) == "true":
+        digest.update(f"{ANSI_VARIABLE}=true".encode() + b"\0")
     count = 0
     denylisted: list[str] = []
     for path in _list_files(root):

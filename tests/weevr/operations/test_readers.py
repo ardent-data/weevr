@@ -1220,6 +1220,7 @@ class TestReadSourceIncrementalWatermarkFormat:
         assert new_hwm is not None
         assert new_hwm.startswith("2026-01-07T10:00:00")
 
+    @pytest.mark.ansi_dependent("watermark_format parses with to_timestamp")
     def test_unparseable_rows_silently_dropped(self, spark: SparkSession, tmp_delta_path) -> None:
         """DEC-003: parseable rows flow through, unparseable rows drop out
         of both the predicate and the HWM aggregate.
@@ -1258,6 +1259,7 @@ class TestReadSourceIncrementalWatermarkFormat:
         assert new_hwm is not None
         assert new_hwm.startswith("2026-01-04T10:00:00")
 
+    @pytest.mark.ansi_dependent("watermark_format parses with to_timestamp")
     def test_unparseable_row_above_hwm_still_dropped(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:

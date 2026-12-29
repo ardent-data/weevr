@@ -121,6 +121,18 @@ def test_output_is_a_sha256_hex_digest(repo: Path) -> None:
     int(digest, 16)
 
 
+def test_a_run_with_ansi_on_has_its_own_fingerprint(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WEEVR_TEST_ANSI", raising=False)
+    unset = fingerprint(repo)
+    monkeypatch.setenv("WEEVR_TEST_ANSI", "false")
+    off = fingerprint(repo)
+    monkeypatch.setenv("WEEVR_TEST_ANSI", "true")
+    on = fingerprint(repo)
+    assert unset == off != on
+
+
 def test_identical_trees_match(repo: Path, tmp_path: Path) -> None:
     clone = tmp_path / "clone"
     subprocess.run(["git", "clone", "-q", str(repo), str(clone)], check=True)

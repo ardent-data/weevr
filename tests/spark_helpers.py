@@ -20,6 +20,20 @@ from pyspark.sql.types import StructType
 os.environ["PYSPARK_PYTHON"] = sys.executable
 os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
 
+ANSI_VARIABLE = "WEEVR_TEST_ANSI"
+
+
+def ansi_on() -> bool:
+    """Whether this run's sessions have ANSI mode on: ``WEEVR_TEST_ANSI=true``.
+
+    Raises:
+        ValueError: The variable holds anything but ``true``, ``false`` or nothing.
+    """
+    value = os.environ.get(ANSI_VARIABLE) or "false"
+    if value not in ("true", "false"):
+        raise ValueError(f"{ANSI_VARIABLE} takes true or false, not {value!r}")
+    return value == "true"
+
 
 def build_session(tmp_path_factory: pytest.TempPathFactory) -> SparkSession:
     """Build the local SparkSession with Delta Lake support that the Spark tests share.
@@ -40,9 +54,10 @@ def build_session(tmp_path_factory: pytest.TempPathFactory) -> SparkSession:
     cache holds only a few. Spark keeps few past queries for the same reason; its
     job history stays, as the ``job_counter`` fixture reads it.
 
-    ANSI mode is off, as on both Fabric runtimes. Spark 3.5 already
-    defaults to off; Spark 4 defaults to on. Tests that need ANSI on set
-    it themselves.
+    ANSI mode is off, as on Fabric Runtime 2.0; Spark 4 itself defaults to on.
+    ``WEEVR_TEST_ANSI=true`` turns it on for the whole run: weevr's own
+    operations must give the same results either way. A test about ANSI mode
+    itself sets it, and puts the previous value back.
     """
     from delta import configure_spark_with_delta_pip
 
@@ -60,7 +75,7 @@ def build_session(tmp_path_factory: pytest.TempPathFactory) -> SparkSession:
         .config("spark.sql.sources.parallelPartitionDiscovery.parallelism", "1")
         .config("spark.sql.codegen.wholeStage", "false")
         .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.sql.ansi.enabled", "false")
+        .config("spark.sql.ansi.enabled", str(ansi_on()).lower())
         .config("spark.driver.memory", "3g")
         .config("spark.databricks.delta.delta.log.cacheSize", "5")
         .config("spark.sql.ui.retainedExecutions", "1")

@@ -40,6 +40,10 @@ permissions:
 # spark-tests job combines to enforce the coverage gate. Runtime 1.3 is tested
 # on the 1.x branch.
 #
+# The Spark tests run twice, with ANSI mode off (as Fabric sets it) and on:
+# weevr's own operations must give the same results in both. The gate needs both
+# to pass, so an evidence record always stands for the two of them.
+#
 # A run whose test inputs match an earlier passing run reuses it instead of
 # testing again. The fingerprint job keys the suite on every test input in the
 # tree (scripts/input_fingerprint.py) and the environment, and looks for a
@@ -99,6 +103,11 @@ jobs:
     needs: fingerprint
     if: needs.fingerprint.outputs.reuse_url == ''
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ansi: ["false", "true"]
+    name: spark-suite (ansi ${{ matrix.ansi }})
 
     steps:
       - uses: actions/checkout@v7
@@ -152,9 +161,12 @@ jobs:
         # --cov-report= skips the per-job report; the spark-tests job reports.
         env:
           COVERAGE_FILE: .coverage.spark
+          WEEVR_TEST_ANSI: ${{ matrix.ansi }}
         run: uv run pytest -m spark -n 2 --cov=weevr --cov-report=
 
+      # One upload: the other run covers the same code.
       - name: Upload coverage data
+        if: matrix.ansi == 'false'
         uses: actions/upload-artifact@v7
         with:
           name: coverage-spark

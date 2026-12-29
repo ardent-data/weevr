@@ -77,6 +77,7 @@ markers = [
     "differential: compares Spark runs with a model of the docs; run on its own (deselected by default)",
     "tla: runs the TLA+ model checker; needs Java and the pinned TLC jar (deselected by default)",
     "default_sinks: runs keep the invocation's default telemetry sinks (off in other tests)",
+    "ansi_dependent(reason): an engine result that still changes with ANSI mode; fails on purpose with it on",
     "guarantee(*names, control=None): cites the registered guarantees a test guards (tests/assurance)",
 ]
 

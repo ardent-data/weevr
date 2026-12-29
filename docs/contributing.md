@@ -150,6 +150,13 @@ Spark tests are excluded from the default run:
 uv run pytest -m spark -n 2
 ```
 
+CI runs them twice, with ANSI mode off and on: weevr's own operations must give
+the same results in both. To run them with it on:
+
+```bash
+WEEVR_TEST_ANSI=true uv run pytest -m spark -n 2
+```
+
 The first Spark run downloads the Delta 4.2 JARs; run it with `-n 1` once so
 parallel workers don't race the download.
 
