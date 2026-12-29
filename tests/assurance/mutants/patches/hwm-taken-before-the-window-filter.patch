@@ -1,8 +1,8 @@
 diff --git a/packages/weevr/src/weevr/operations/readers.py b/packages/weevr/src/weevr/operations/readers.py
-index 34e241e1..e449eb01 100644
+index 6b3e6dae..3210e705 100644
 --- a/packages/weevr/src/weevr/operations/readers.py
 +++ b/packages/weevr/src/weevr/operations/readers.py
-@@ -380,6 +380,7 @@ def read_source_incremental(
+@@ -388,6 +388,7 @@ def read_source_incremental(
      # Pinned: the HWM below and the later write are separate actions and must
      # see the same snapshot, or a commit in between is written above the HWM.
      df = _read_raw(spark, source, registry, pinned=True)
@@ -10,12 +10,12 @@ index 34e241e1..e449eb01 100644
  
      # Apply watermark filter if prior state exists
      if (
-@@ -406,7 +407,7 @@ def read_source_incremental(
-             load_config.watermark_type,
-             load_config.watermark_format,
-         )
--        new_hwm = max_hwm(df, typed)
-+        new_hwm = max_hwm(raw_df, typed)
+@@ -409,7 +410,7 @@ def read_source_incremental(
+     # Capture HWM before dedup (from filtered source)
+     new_hwm: str | None = None
+     if load_config.watermark_column is not None:
+-        new_hwm = _window_hwm(df, load_config)
++        new_hwm = _window_hwm(raw_df, load_config)
  
          if load_config.watermark_format is not None:
              logger.debug(

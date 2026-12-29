@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from pyspark.errors import AnalysisException
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
@@ -151,6 +152,16 @@ def test_another_error_is_not_a_failed_cast(spark: SparkSession) -> None:
     out = _cast(_one(spark, "string", "'1'"), "int", checks=checks)
     with pytest.raises(Exception) as caught:
         out.select(F.raise_error(F.lit("something else"))).collect()
+    assert checks.failure_behind(caught.value, thread="orders") is None
+
+
+def test_a_missing_column_after_a_dirty_cast_is_its_own_error(spark: SparkSession) -> None:
+    """Spark quotes the whole query, the cast's marker with it, when it can't analyse it."""
+    checks = CastChecks()
+    out = _cast(_one(spark, "string", "'x'"), "int", checks=checks)
+    with pytest.raises(AnalysisException) as caught:
+        out.filter("missing > 1")
+    assert "[weevr cast" in str(caught.value)
     assert checks.failure_behind(caught.value, thread="orders") is None
 
 

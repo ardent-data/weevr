@@ -29,7 +29,7 @@ from weevr.operations.batch_keys import (
     require_unique_keys,
 )
 from weevr.operations.readers import typed_watermark_col
-from weevr.operations.safe_cast import CastChecks
+from weevr.operations.safe_cast import CastChecks, check_setting
 from weevr.operations.seeding import execute_seeds
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
@@ -617,7 +617,7 @@ def require_cdc_keys(
     keys = write_config.match_keys or []
     window = _recognized_changes(df, resolve_cdc_columns(cdc_config))
     require_non_null_keys(window, keys, "match key")
-    if cdc_config.preset != "delta_cdf" and _typed_watermark(load_config) is None:
+    if cdc_config.preset != "delta_cdf" and _typed_watermark(df, load_config) is None:
         require_unique_keys(window, keys, "match key")
 
 
@@ -630,7 +630,7 @@ def _recognized_changes(df: DataFrame, columns: dict[str, str | None]) -> DataFr
     return df.filter(F.col(op_col).isin(operations))
 
 
-def _typed_watermark(load_config: LoadConfig | None) -> tuple[str, Column] | None:
+def _typed_watermark(df: DataFrame, load_config: LoadConfig | None) -> tuple[str, Column] | None:
     """The watermark column's name and typed ordering, or None when changes can't be ordered."""
     if (
         load_config is None
@@ -639,8 +639,24 @@ def _typed_watermark(load_config: LoadConfig | None) -> tuple[str, Column] | Non
     ):
         return None
     column = load_config.watermark_column
-    ordering = typed_watermark_col(column, load_config.watermark_type, load_config.watermark_format)
+    kind, pattern = load_config.watermark_type, load_config.watermark_format
+    ordering = typed_watermark_col(column, kind, pattern, df)
     return column, ordering
+
+
+def check_cdc_operations(df: DataFrame, cdc_config: CdcConfig) -> None:
+    """Stop when an operation value can't be one of the operation column's values.
+
+    Raises:
+        ExecutionError: With ``E138``.
+    """
+    columns = resolve_cdc_columns(cdc_config)
+    name = columns.pop("operation_column")
+    kind = next((f.dataType for f in df.schema if f.name.lower() == str(name).lower()), None)
+    if kind is None:
+        return  # reported where the column is read
+    for value in columns.values():
+        check_setting(df, value, kind, str(name), "The CDC operation value")
 
 
 def seed_cdc_target(
@@ -816,7 +832,7 @@ def execute_cdc_merge(
             insert_value=insert_val,
             delete_value=delete_val,
         )
-    elif (watermark := _typed_watermark(load_config)) is not None:
+    elif (watermark := _typed_watermark(df, load_config)) is not None:
         watermark_column, ordering = watermark
         _require_non_null_ordering(df, ordering, watermark_column)
         df = _reduce_to_latest_per_key(

@@ -132,12 +132,14 @@ from weevr.operations.value_fit import (
 from weevr.operations.warp import (
     append_warp_only_columns,
     auto_generate_warp,
+    check_warp_defaults,
     enforce_warp,
     pre_initialize_table,
 )
 from weevr.operations.writers import (
     CDC_REPLACE_COL,
     apply_target_mapping,
+    check_cdc_operations,
     execute_cdc_merge,
     existing_target_schema,
     narrow_to_target,
@@ -1188,6 +1190,9 @@ def _resolve_warp(
             target_alias=thread.target.alias,
         )
 
+    if resolved_warp is not None:
+        check_warp_defaults(spark, resolved_warp)
+
     # --- Warp pre-initialization ---
     # Note: SCD and soft-delete columns are not yet known at this
     # point. Dimension targets using warp_init should declare SCD
@@ -1456,6 +1461,7 @@ def _read_cdc_window(
         registry=registry,
         compute_hwm=False,
     )
+    check_cdc_operations(primary_df, cdc)
     # Persist the change window: the version capture, the
     # op-code counts, and the merge itself all execute this
     # lineage — window-scale, cached once, released in the

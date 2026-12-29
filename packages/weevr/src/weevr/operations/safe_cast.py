@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from typing import Any, Literal
 
+from pyspark.errors import AnalysisException
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
@@ -134,6 +135,9 @@ class CastChecks:
         Returns:
             An ``ExecutionError`` carrying ``E137``, or None.
         """
+        if _is_analysis_error(exc):
+            # Raised before any row was read, though its text quotes the query.
+            return None
         text = "\n".join(_texts(exc))
         named = sorted(
             (at, i) for i, s in enumerate(self._sites) if (at := text.find(s.marker)) >= 0
@@ -187,7 +191,10 @@ def setting_fits(df: DataFrame, value: Any, kind: T.DataType) -> bool:
     arriving = row.select(literal.alias("v")).schema[0].dataType
     if isinstance(kind, T.StringType) or not type_mismatches(arriving, kind, "v"):
         return True
-    return row.select(literal.try_cast(kind).isNotNull()).collect()[0][0]
+    try:
+        return row.select(literal.try_cast(kind).isNotNull()).collect()[0][0]
+    except AnalysisException:
+        return False  # Spark has no cast between the two types
 
 
 def _number_fits(value: int | float | Decimal, kind: T.DataType) -> bool | None:
@@ -266,6 +273,17 @@ def _count(site: _Site) -> int | None:
     except Exception:
         logger.debug("Could not count the values of a failed cast", exc_info=True)
         return None
+
+
+def _is_analysis_error(exc: BaseException | None) -> bool:
+    """Whether an exception, or one it was explicitly raised from, is Spark's analysis failing."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, AnalysisException):
+            return True
+        seen.add(id(exc))
+        exc = getattr(exc, "cause", None) or exc.__cause__
+    return False
 
 
 def _texts(exc: BaseException | None) -> list[str]:

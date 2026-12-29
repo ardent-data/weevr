@@ -53,7 +53,7 @@ def equal(df: DataFrame, left: Column, right: Column) -> Column:
 
 def _to_meet(value: Column, own: T.DataType, other: T.DataType) -> Column:
     """``value`` as it is compared with a value of type ``other``."""
-    if isinstance(own, _NESTED) or isinstance(other, _NESTED):
+    if isinstance(own, _NESTED) or isinstance(other, (*_NESTED, T.NullType)):
         return value
     if isinstance(own, _TEXT) and not isinstance(other, _TEXT):
         return value.try_cast(T.DoubleType() if isinstance(other, T.DecimalType) else other)

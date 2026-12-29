@@ -14,13 +14,13 @@ from weevr.errors import ExecutionError
 from weevr.model.keys import KeyConfig
 from weevr.model.pipeline import Step
 from weevr.model.validation import ValidationRule
-from weevr.model.warp import WarpColumn
+from weevr.model.warp import WarpColumn, WarpConfig
 from weevr.operations.hashing import compute_keys
 from weevr.operations.pipeline import run_pipeline
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.safe_cast import setting_fits
 from weevr.operations.validation import validate_dataframe
-from weevr.operations.warp import append_warp_only_columns
+from weevr.operations.warp import append_warp_only_columns, check_warp_defaults
 
 pytestmark = [pytest.mark.spark, pytest.mark.usefixtures("ansi")]
 
@@ -128,8 +128,9 @@ class TestWarpDefault:
 
     def test_one_that_does_not_fit_is_refused(self, spark: SparkSession) -> None:
         columns = [WarpColumn(name="n", type="int", default="none")]
+        warp = WarpConfig(config_version="2.0", columns=columns)
         with pytest.raises(ExecutionError) as caught:
-            append_warp_only_columns(spark.range(1).toDF("id"), columns)
+            check_warp_defaults(spark, warp)
         (problem,) = caught.value.diagnostics
         assert (problem.code, problem.expected) == ("E138", ("n",))
 
@@ -163,6 +164,14 @@ def test_a_setting_fits_when_spark_can_cast_it(spark: SparkSession, value: Any, 
     spark_says = one.select(F.lit(value).try_cast(kind).isNotNull()).collect()[0][0]
     data_type = one.select(F.lit(None).cast(kind).alias("v")).schema[0].dataType
     assert setting_fits(one, value, data_type) is spark_says
+
+
+@pytest.mark.parametrize(("value", "kind"), [(0, "date"), (True, "timestamp"), (1.5, "binary")])
+def test_a_setting_spark_has_no_cast_for_does_not_fit(
+    spark: SparkSession, value: Any, kind: str
+) -> None:
+    data_type = spark.sql(f"SELECT CAST(NULL AS {kind}) AS v").schema[0].dataType
+    assert not setting_fits(spark.range(1), value, data_type)
 
 
 def test_judging_a_number_costs_no_job(spark: SparkSession, job_counter) -> None:

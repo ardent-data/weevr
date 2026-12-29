@@ -6,20 +6,8 @@ from pathlib import Path
 import pytest
 from pyspark.sql import SparkSession
 
-from spark_helpers import ansi_on, build_session
+from spark_helpers import build_session
 from weevr.telemetry import defaults as default_sinks
-
-
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """With ANSI mode on, expect the tests marked ``ansi_dependent`` to fail.
-
-    Strictly: one that passes fails the run, so a mark goes when its cause does.
-    """
-    if not ansi_on():
-        return
-    for item in items:
-        if marker := item.get_closest_marker("ansi_dependent"):
-            item.add_marker(pytest.mark.xfail(reason=marker.args[0], strict=True))
 
 
 @pytest.fixture(autouse=True)

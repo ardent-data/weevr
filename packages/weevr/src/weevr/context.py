@@ -2187,12 +2187,7 @@ class Context:
                 except Exception as exc:
                     if (failed_cast := casts.failure_behind(exc, thread_name)) is not None:
                         # The thread would fail when run, so it fails here.
-                        failed = True
-                        del preview_data[thread_name]
-                        run_problems += [
-                            replace(d, node=thread_name) for d in failed_cast.diagnostics
-                        ]
-                        continue
+                        raise failed_cast from exc
                     run_problems.append(_preview_capture_failed(thread_name, "sample", exc))
                 # Harvest the steps after the sampling action fulfilled the
                 # observations. Sample-scoped by construction (no write in
@@ -2237,6 +2232,14 @@ class Context:
                 preview_metadata[thread_name] = meta
             except Exception as exc:
                 failed = True
+                preview_data.pop(thread_name, None)
+                coded = isinstance(exc, ExecutionError) and any(
+                    d.code == "E137" for d in exc.diagnostics
+                )
+                failed_cast: Any = exc if coded else casts.failure_behind(exc, thread_name)
+                if failed_cast is not None:
+                    run_problems += [replace(d, node=thread_name) for d in failed_cast.diagnostics]
+                    continue
                 run_problems.append(
                     diagnostic(
                         "E118",

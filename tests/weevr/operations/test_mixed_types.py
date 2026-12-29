@@ -120,6 +120,12 @@ class TestSteps:
         out = _run(spark.createDataFrame([(None,)], "id int"), step, r=right)
         assert [row["v"] for row in out.collect()] == [2]
 
+    def test_text_beside_a_column_of_nulls_matches_nothing(self, spark: SparkSession) -> None:
+        nulls = spark.sql("SELECT NULL AS id, 1 AS v")
+        step = {"join": {"source": "r", "on": ["id"], "type": "left"}}
+        out = _run(spark.createDataFrame([("a",), (None,)], "id string"), step, r=nulls)
+        assert {row["id"]: row["v"] for row in out.collect()} == {"a": None, None: 1}
+
     @pytest.mark.parametrize("mode", ["by_name", "by_position"])
     def test_union(self, spark: SparkSession, mode: str) -> None:
         df = spark.createDataFrame([(1, 1)], "id int, a int")

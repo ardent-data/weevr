@@ -7,16 +7,18 @@ from typing import Any
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 
 from documents import write_document, write_project
-from quarantine_store import local_store
+from quarantine_store import local_store, quarantine_lines
 from spark_helpers import dataframe_class
 from weevr.context import Context
 from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
 from weevr.errors import ExecutionError
-from weevr.model.thread import Thread
+from weevr.model.thread import Thread, WarpBinding
+from weevr.model.warp import WarpConfig
 from weevr.operations import pipeline
 from weevr.operations.pipeline.transforms import count_nulled
 
@@ -195,6 +197,98 @@ def test_clean_data_costs_no_extra_job(spark: SparkSession, tmp_path: Path, job_
             _run(spark, tmp_path / on_error, CLEAN, ROUTES["overwrite"], on_error=on_error)
         jobs[on_error] = counted.jobs
     assert jobs["abort"] == jobs["set_null"]
+
+
+def test_a_seeded_dimension_keeps_its_seeds(spark: SparkSession, tmp_path: Path, ansi: str) -> None:
+    seeded = {
+        **DIMENSION,
+        "seed_system_members": True,
+        "system_members": [{"sk": -1, "code": "UNKNOWN", "label": "Unknown"}],
+    }
+    with pytest.raises(ExecutionError) as caught:
+        _run(spark, tmp_path, DIRTY, {"target": {"dimension": seeded}})
+    _check(caught)
+    rows = spark.read.format("delta").load(str(tmp_path / "target")).collect()
+    assert [row["sk"] for row in rows] == ["-1"]
+
+
+def test_a_bad_warp_default_stops_before_rejects_are_saved(
+    spark: SparkSession, tmp_path: Path
+) -> None:
+    _source(spark, tmp_path, CLEAN)
+    thread = Thread.model_validate(
+        {
+            "name": "orders",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": str(tmp_path / "source")}},
+            "validations": [{"name": "r", "expr": "id > 1", "on_failure": "quarantine"}],
+            "target": {"path": str(tmp_path / "target")},
+            "write": {"mode": "overwrite"},
+        }
+    )
+    columns = [{"name": "n", "type": "int", "default": "none"}]
+    warp = WarpConfig.model_validate({"config_version": "2.0", "columns": columns})
+    thread.bind_warp(
+        WarpBinding(warp=warp, warp_file=None, thread_dir=str(tmp_path), writable=True)
+    )
+    store = local_store(tmp_path)
+    with pytest.raises(ExecutionError) as caught:
+        execute_thread(spark, thread, quarantine_store=store)
+    assert caught.value.diagnostics[0].code == "E138"
+    assert quarantine_lines(spark, store) == []
+
+
+def test_a_cdc_operation_the_column_cannot_hold(
+    spark: SparkSession, tmp_path: Path, ansi: str
+) -> None:
+    _source(spark, tmp_path, CLEAN)
+    changes = spark.read.format("delta").load(str(tmp_path / "source")).withColumn("op", F.lit(2))
+    changes.write.format("delta").save(str(tmp_path / "numbered"))
+    results = []
+    for insert in ("2", "I"):
+        load = {**ROUTES["cdc"]["load"], "cdc": {"operation_column": "op", "insert_value": insert}}
+        thread = Thread.model_validate(
+            {
+                "name": "orders",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": str(tmp_path / "numbered")}},
+                "target": {"path": str(tmp_path / insert)},
+                "write": MERGE,
+                "load": load,
+            }
+        )
+        try:
+            results.append(execute_thread(spark, thread).status)
+        except ExecutionError as exc:
+            results.append(exc.diagnostics[0].code)
+    assert results == ["success", "E138"]
+
+
+def test_preview_reports_the_error_of_an_earlier_action(
+    spark: SparkSession, tmp_path: Path
+) -> None:
+    """A resolve counts duplicates before the sample is taken, and reads the cast first."""
+    _source(spark, tmp_path, DIRTY)
+    lookup = spark.createDataFrame([(11, 1), (11, 2)], "amount int, sk int")
+    lookup.write.format("delta").save(str(tmp_path / "lookup"))
+    project = write_project(tmp_path / "p")
+    resolve = {"name": "k", "lookup": "l", "match": {"amount": "amount"}, "pk": "sk"}
+    write_document(
+        project / "orders.thread",
+        {
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": str(tmp_path / "source")}},
+            "lookups": {
+                "l": {"source": {"type": "delta", "alias": str(tmp_path / "lookup")}},
+            },
+            "steps": [{"cast": {"columns": {"amount": "int"}}}, {"resolve": resolve}],
+            "target": {"path": str(tmp_path / "target")},
+        },
+    )
+    result = Context(spark, project).run("orders.thread", mode="preview")
+    assert result.status == "failure"
+    assert "E137" in [d.code for d in result.diagnostics]
+    assert "E118" not in [d.code for d in result.diagnostics]
 
 
 def test_preview_reports_the_same_error(

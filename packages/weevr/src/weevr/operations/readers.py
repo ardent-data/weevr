@@ -11,10 +11,10 @@ from pyspark.sql.types import LongType, StructField, StructType
 
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.delta import is_table_alias, resolve_delta_table
-from weevr.errors.exceptions import ExecutionError
+from weevr.errors.exceptions import ExecutionError, StateError
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.source import FILE_SOURCE_TYPES, DedupConfig, Source
-from weevr.state.hwm import hwm_literal, max_hwm
+from weevr.state.hwm import hwm_literal, is_text, max_hwm
 from weevr.state.watermark import WatermarkState
 
 logger = logging.getLogger(__name__)
@@ -262,11 +262,14 @@ def typed_watermark_col(
     watermark_column: str,
     watermark_type: str | None,
     watermark_format: str | None,
+    df: DataFrame | None = None,
 ) -> Column:
-    """Return the watermark column expression, optionally parsed from a string.
+    """Return the watermark column expression, read as its declared type.
 
-    When ``watermark_format`` is ``None``, returns a bare ``F.col`` reference
-    so existing call sites stay byte-identical. When set, wraps the column
+    Without a ``watermark_format`` a text column of ``df`` is cast to the type
+    (``bigint`` for ``int`` too, so a larger number isn't lost), and text that
+    isn't one is null; a column of any other type is a bare reference, which
+    keeps predicate pushdown. When it is set, wraps the column
     in ``try_to_timestamp`` so a string-typed source column is parsed
     against the user-supplied Spark DateTimeFormatter pattern before any
     comparison or aggregate. Only meaningful for ``timestamp`` / ``date``;
@@ -274,6 +277,8 @@ def typed_watermark_col(
     """
     col = F.col(watermark_column)
     if watermark_format is None:
+        if df is not None and watermark_type is not None and is_text(df, col):
+            return col.try_cast("bigint" if watermark_type in ("int", "long") else watermark_type)
         return col
     if watermark_type == "timestamp":
         return F.try_to_timestamp(col, F.lit(watermark_format))
@@ -314,9 +319,12 @@ def build_watermark_filter(
     Returns:
         A Spark Column expression suitable for ``df.filter()``.
     """
-    typed = typed_watermark_col(watermark_column, watermark_type, watermark_format)
+    typed = typed_watermark_col(watermark_column, watermark_type, watermark_format, df)
     if df is not None:
-        lit_val = hwm_literal(df, typed, watermark_type, last_value, thread_name)
+        from_text = watermark_format is None and is_text(df, F.col(watermark_column))
+        lit_val = hwm_literal(
+            df, typed, watermark_type, last_value, thread_name, from_text=from_text
+        )
         return typed >= lit_val if inclusive else typed > lit_val
     if watermark_type in ("timestamp", "date"):
         lit_val = F.lit(last_value).cast(watermark_type)
@@ -401,12 +409,7 @@ def read_source_incremental(
     # Capture HWM before dedup (from filtered source)
     new_hwm: str | None = None
     if load_config.watermark_column is not None:
-        typed = typed_watermark_col(
-            load_config.watermark_column,
-            load_config.watermark_type,
-            load_config.watermark_format,
-        )
-        new_hwm = max_hwm(df, typed)
+        new_hwm = _window_hwm(df, load_config)
 
         if load_config.watermark_format is not None:
             logger.debug(
@@ -434,12 +437,28 @@ def compute_generic_cdc_hwm(df: DataFrame, load_config: LoadConfig) -> str | Non
     """
     if load_config.watermark_column is None:
         return None
-    typed = typed_watermark_col(
-        load_config.watermark_column,
-        load_config.watermark_type,
-        load_config.watermark_format,
-    )
-    return max_hwm(df, typed)
+    return _window_hwm(df, load_config)
+
+
+def _window_hwm(df: DataFrame, load_config: LoadConfig) -> str | None:
+    """The new high-water mark of a window that has a watermark column.
+
+    Raises:
+        StateError: If a text column without a ``watermark_format`` holds values
+            and none of them is one of the watermark type. With no mark to store,
+            every run would load the whole source again.
+    """
+    name, kind = str(load_config.watermark_column), load_config.watermark_type
+    pattern = load_config.watermark_format
+    found = max_hwm(df, typed_watermark_col(name, kind, pattern, df))
+    unread = found is None and pattern is None and is_text(df, F.col(name))
+    if unread and df.filter(F.col(name).isNotNull()).limit(1).count():
+        remedy = ", or set load.watermark_format" if kind in ("timestamp", "date") else ""
+        raise StateError(
+            f"No value of the watermark column '{name}' can be read as {kind}; "
+            f"correct load.watermark_type{remedy}"
+        )
+    return found
 
 
 def _read_cdf_snapshot(spark: SparkSession, alias: str, latest: Row) -> DataFrame:

@@ -161,6 +161,18 @@ def enforce_warp(
 # ---------------------------------------------------------------------------
 
 
+def check_warp_defaults(spark: SparkSession, warp: WarpConfig) -> None:
+    """Stop when a column's default can't be cast to its type, before anything is read.
+
+    Raises:
+        ExecutionError: With ``E138``.
+    """
+    for col in warp.columns:
+        if col.default is not None:
+            kind = _parse_spark_type(col.type)
+            check_setting(spark.range(1), col.default, kind, col.name, "The warp's default")
+
+
 def append_warp_only_columns(
     df: DataFrame,
     warp_only: list[WarpColumn],
@@ -179,9 +191,6 @@ def append_warp_only_columns(
 
     Returns:
         DataFrame with warp-only columns appended.
-
-    Raises:
-        ExecutionError: With ``E138`` when a default can't be cast to its column's type.
     """
     existing = {field.name.lower() for field in df.schema.fields}
     stored = {field.name.lower(): field.dataType for field in table or []}
@@ -193,7 +202,6 @@ def append_warp_only_columns(
         spark_type = _parse_spark_type(col.type)
         if col.default is None:
             spark_type = stored.get(name, spark_type)
-        check_setting(df, col.default, spark_type, col.name, "The warp's default")
         added[col.name] = F.lit(col.default).try_cast(spark_type)
     return df.withColumns(added) if added else df
 

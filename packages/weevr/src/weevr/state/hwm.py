@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
-from pyspark.sql.types import DataType, TimestampNTZType, TimestampType
+from pyspark.sql.types import DataType, StringType, TimestampNTZType, TimestampType
 
 from weevr.errors.exceptions import StateError
 
@@ -65,6 +65,11 @@ def _driver_tz() -> tzinfo:
     return local if local is not None else UTC
 
 
+def is_text(df: DataFrame, column: Column) -> bool:
+    """Whether a column of ``df`` is text."""
+    return isinstance(_column_type(df, column), StringType)
+
+
 def max_hwm(df: DataFrame, typed: Column) -> str | None:
     """Return the serialized maximum of a watermark column, or None when empty.
 
@@ -96,6 +101,8 @@ def hwm_literal(
     watermark_type: str,
     last_value: str,
     thread_name: str | None = None,
+    *,
+    from_text: bool = False,
 ) -> Column:
     """Return the stored HWM as a literal comparable with the watermark column.
 
@@ -105,6 +112,8 @@ def hwm_literal(
         watermark_type: One of ``timestamp``, ``date``, ``int``, ``long``.
         last_value: The stored HWM text.
         thread_name: The thread the HWM belongs to, for error context.
+        from_text: The source column is text. A mark stored from one before its
+            values were cast is in the source's own form and the session's zone.
 
     Returns:
         A literal Column of the column's type.
@@ -113,7 +122,7 @@ def hwm_literal(
         StateError: If the stored text can't be parsed for the watermark type.
     """
     try:
-        return _parsed_literal(df, typed, watermark_type, last_value)
+        return _parsed_literal(df, typed, watermark_type, last_value, from_text)
     except ValueError as exc:
         remedy = "seed or reset the watermark"
         if watermark_type in ("timestamp", "date"):
@@ -125,11 +134,13 @@ def hwm_literal(
         ) from exc
 
 
-def _parsed_literal(df: DataFrame, typed: Column, watermark_type: str, last_value: str) -> Column:
+def _parsed_literal(
+    df: DataFrame, typed: Column, watermark_type: str, last_value: str, from_text: bool
+) -> Column:
     """Build the literal for ``hwm_literal``; a ValueError means unparseable text."""
     if watermark_type == "timestamp":
         column_type = _column_type(df, typed)
-        if isinstance(column_type, TimestampType):
+        if isinstance(column_type, TimestampType) and not from_text:
             return F.expr(f"timestamp_micros({parse_timestamp_hwm(last_value)})")
         if isinstance(column_type, TimestampNTZType):
             return _checked_cast(df, last_value, "timestamp_ntz")
