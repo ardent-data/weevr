@@ -2228,6 +2228,8 @@ class Context:
                 try:
                     meta["row_count"] = df.count()
                 except Exception as exc:
+                    if (failed_cast := casts.failure_behind(exc, thread_name)) is not None:
+                        raise failed_cast from exc
                     run_problems.append(_preview_capture_failed(thread_name, "row count", exc))
                 preview_metadata[thread_name] = meta
             except Exception as exc:

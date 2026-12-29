@@ -14,7 +14,7 @@ from weevr.delta import is_table_alias, resolve_delta_table
 from weevr.errors.exceptions import ExecutionError, StateError
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.source import FILE_SOURCE_TYPES, DedupConfig, Source
-from weevr.state.hwm import hwm_literal, is_text, max_hwm
+from weevr.state.hwm import hwm_literal, is_text, max_hwm, max_text_hwm
 from weevr.state.watermark import WatermarkState
 
 logger = logging.getLogger(__name__)
@@ -222,17 +222,18 @@ def _read_raw(
     raise ExecutionError(f"Unsupported source type: '{source.type}'")
 
 
-def _apply_dedup(df: DataFrame, dedup: DedupConfig) -> DataFrame:
+def _apply_dedup(df: DataFrame, dedup: DedupConfig, latest: Column | None = None) -> DataFrame:
     """Remove duplicate rows, keeping one row per unique key combination.
 
     When ``dedup.order_by`` is set, rows are ranked by that expression and only
     rank-1 rows are kept. When omitted, ``dropDuplicates`` is used which retains
-    an arbitrary representative row for each key group.
+    an arbitrary representative row for each key group. ``latest`` replaces
+    ``order_by``: the row with its largest value is kept.
     """
     if dedup.order_by is None:
         return df.dropDuplicates(dedup.keys)
 
-    order_col = _parse_order_col(dedup.order_by)
+    order_col = _parse_order_col(dedup.order_by) if latest is None else latest.desc()
     window = Window.partitionBy(dedup.keys).orderBy(order_col)
     return (
         df.withColumn("__dedup_rn__", F.row_number().over(window))
@@ -422,7 +423,17 @@ def read_source_incremental(
 
     # Apply dedup after HWM capture
     if source.dedup is not None:
-        df = _apply_dedup(df, source.dedup)
+        latest: Column | None = None
+        if load_config.watermark_column is not None:
+            # The load requires the watermark as the order; read as its type, as
+            # the mark is, so that the row the mark passes is the row kept.
+            latest = typed_watermark_col(
+                load_config.watermark_column,
+                load_config.watermark_type,
+                load_config.watermark_format,
+                df,
+            )
+        df = _apply_dedup(df, source.dedup, latest)
 
     return df, new_hwm
 
@@ -450,9 +461,13 @@ def _window_hwm(df: DataFrame, load_config: LoadConfig) -> str | None:
     """
     name, kind = str(load_config.watermark_column), load_config.watermark_type
     pattern = load_config.watermark_format
-    found = max_hwm(df, typed_watermark_col(name, kind, pattern, df))
-    unread = found is None and pattern is None and is_text(df, F.col(name))
-    if unread and df.filter(F.col(name).isNotNull()).limit(1).count():
+    typed = typed_watermark_col(name, kind, pattern, df)
+    from_text = pattern is None and is_text(df, F.col(name))
+    if from_text and kind == "timestamp":
+        found = max_text_hwm(df, F.col(name), typed)
+    else:
+        found = max_hwm(df, typed)
+    if found is None and from_text and df.filter(F.col(name).isNotNull()).limit(1).count():
         remedy = ", or set load.watermark_format" if kind in ("timestamp", "date") else ""
         raise StateError(
             f"No value of the watermark column '{name}' can be read as {kind}; "

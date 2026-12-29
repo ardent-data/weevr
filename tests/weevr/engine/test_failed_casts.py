@@ -264,6 +264,47 @@ def test_a_cdc_operation_the_column_cannot_hold(
     assert results == ["success", "E138"]
 
 
+def test_cdc_operations_are_judged_after_the_steps(spark: SparkSession, tmp_path: Path) -> None:
+    """A step may turn a feed's integer codes into the words the config names."""
+    _source(spark, tmp_path, CLEAN)
+    changes = spark.read.format("delta").load(str(tmp_path / "source")).withColumn("op", F.lit(4))
+    changes.write.format("delta").save(str(tmp_path / "numbered"))
+    named = {"map": {"column": "op", "values": {"2": "I", "4": "U"}}}
+    thread = Thread.model_validate(
+        {
+            "name": "orders",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": str(tmp_path / "numbered")}},
+            "steps": [named],
+            "target": {"path": str(tmp_path / "target")},
+            **ROUTES["cdc"],
+        }
+    )
+    execute_thread(spark, thread)
+    assert _ids(spark, tmp_path) == {1, 2}
+
+
+def test_preview_reports_a_bad_value_past_the_sample(
+    spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The row count reads every sampled row when a filter needs the cast."""
+    monkeypatch.setattr(dataframe_class(), "toPandas", lambda self: self.collect())
+    _source(spark, tmp_path, [*((n, str(n), "a") for n in range(1, 41)), (99, "x-1", "b")])
+    project = write_project(tmp_path / "p")
+    write_document(
+        project / "orders.thread",
+        {
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": str(tmp_path / "source")}},
+            "steps": [{"cast": {"columns": {"amount": "int"}}}, {"filter": {"expr": "amount > 0"}}],
+            "target": {"path": str(tmp_path / "target")},
+        },
+    )
+    result = Context(spark, project).run("orders.thread", mode="preview")
+    assert result.status == "failure"
+    assert [d.code for d in result.diagnostics if d.code in ("E137", "E112", "E118")] == ["E137"]
+
+
 def test_preview_reports_the_error_of_an_earlier_action(
     spark: SparkSession, tmp_path: Path
 ) -> None:

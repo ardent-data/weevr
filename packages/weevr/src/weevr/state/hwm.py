@@ -4,8 +4,8 @@ Timestamp HWMs are stored as UTC ISO-8601 instants with microseconds and a
 ``Z`` suffix (``2024-01-01T17:00:00.000000Z``). The instant is taken inside
 Spark (``unix_micros``) and read back with ``timestamp_micros``, so neither
 the driver's nor the session's time zone takes part. ``TimestampNTZ``
-columns have no zone and keep their wall-clock text; dates and numbers are
-stored as before.
+columns have no zone and keep their wall-clock text, and a text column its own
+text; dates and numbers are stored as before.
 
 A stored timestamp without ``Z`` predates this format: it is ``str()`` of a
 datetime PySpark collected in the driver's zone, so it is read in that zone
@@ -95,6 +95,22 @@ def max_hwm(df: DataFrame, typed: Column) -> str | None:
     return None
 
 
+def max_text_hwm(df: DataFrame, text: Column, typed: Column) -> str | None:
+    """The source's own text of the latest timestamp in a text column, or None.
+
+    Text without an offset is a time in the session's zone, whichever that is
+    when it is read. Kept as text, the mark moves with the column when the
+    session's zone changes; as an instant it would skip or repeat rows.
+
+    Args:
+        df: The (filtered) watermark window.
+        text: The text column.
+        typed: The column cast to a timestamp; null where the text isn't one.
+    """
+    row = df.agg(F.max_by(text, typed).alias("hwm")).collect()
+    return row[0]["hwm"] if row else None
+
+
 def hwm_literal(
     df: DataFrame,
     typed: Column,
@@ -112,8 +128,8 @@ def hwm_literal(
         watermark_type: One of ``timestamp``, ``date``, ``int``, ``long``.
         last_value: The stored HWM text.
         thread_name: The thread the HWM belongs to, for error context.
-        from_text: The source column is text. A mark stored from one before its
-            values were cast is in the source's own form and the session's zone.
+        from_text: The source column is text, so a timestamp mark is in the source's
+            own form (:func:`max_text_hwm`) and read as the column is.
 
     Returns:
         A literal Column of the column's type.

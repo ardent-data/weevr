@@ -574,6 +574,10 @@ def execute_thread(
             if dispatch is not None and thread_span_id is not None:
                 dispatch.steps_planned(thread_span_id, obs_registry.planned_steps())
 
+            if load_mode == "cdc" and thread.load is not None and thread.load.cdc is not None:
+                # The merge compares the column as the steps leave it.
+                check_cdc_operations(transformed.df, thread.load.cdc)
+
             # Steps 7-9b — validation and quarantine, naming, keys, SCD columns,
             # fact schema check
             shaped = _validate_and_key(
@@ -1461,7 +1465,6 @@ def _read_cdc_window(
         registry=registry,
         compute_hwm=False,
     )
-    check_cdc_operations(primary_df, cdc)
     # Persist the change window: the version capture, the
     # op-code counts, and the merge itself all execute this
     # lineage — window-scale, cached once, released in the

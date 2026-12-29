@@ -62,26 +62,57 @@ def test_a_number_larger_than_an_int_is_not_lost(spark: SparkSession, tmp_path: 
     ("kind", "old", "new", "mark"),
     [
         ("date", "2026-01-02", "2026-01-10", "2026-01-10"),
-        ("timestamp", "2026-01-02 08:00:00", "2026-01-02 10:00:00", "2026-01-02T10:00:00.000000Z"),
+        ("timestamp", "2026-01-02 08:00:00", "2026-01-02 10:00:00", "2026-01-02 10:00:00"),
     ],
 )
 def test_dates_and_times(
     spark: SparkSession, tmp_path: Path, kind: str, old: str, new: str, mark: str
 ) -> None:
-    # ``old`` is also a mark stored before the column was read as its type.
     assert _read(spark, tmp_path, kind, [old, new, "soon"], old) == ([new], mark)
     assert _read(spark, tmp_path, kind, [old, new, "soon"], mark) == ([], None)
 
 
-def test_an_old_mark_keeps_the_sessions_zone(spark: SparkSession, tmp_path: Path) -> None:
+def test_a_mark_follows_a_change_of_the_sessions_zone(spark: SparkSession, tmp_path: Path) -> None:
     before = spark.conf.get("spark.sql.session.timeZone") or "UTC"
-    spark.conf.set("spark.sql.session.timeZone", "Asia/Tokyo")
+    values: list[str | None] = ["2026-01-02 08:00:00", "2026-01-02 09:00:00"]
     try:
-        values: list[str | None] = ["2026-01-02 08:00:00", "2026-01-02 08:00:01"]
-        found, mark = _read(spark, tmp_path, "timestamp", values, "2026-01-02 08:00:00")
-        assert (found, mark) == (["2026-01-02 08:00:01"], "2026-01-01T23:00:01.000000Z")
+        spark.conf.set("spark.sql.session.timeZone", "UTC")
+        _, mark = _read(spark, tmp_path, "timestamp", values[:1])
+        spark.conf.set("spark.sql.session.timeZone", "Asia/Tokyo")
+        assert _read(spark, tmp_path, "timestamp", values, mark) == (values[1:], values[1])
     finally:
         spark.conf.set("spark.sql.session.timeZone", before)
+
+
+def test_times_with_offsets_are_ordered_as_instants(spark: SparkSession, tmp_path: Path) -> None:
+    late, early = "2026-01-02T08:00:00+00:00", "2026-01-02T09:00:00+02:00"
+    assert _read(spark, tmp_path, "timestamp", [late, early])[1] == late
+
+
+@pytest.mark.parametrize(
+    ("kind", "pattern", "old", "new"),
+    [("int", None, "9", "10"), ("date", "dd/MM/yyyy", "31/01/2026", "01/02/2026")],
+    ids=["number", "formatted-date"],
+)
+def test_dedup_keeps_the_row_the_mark_passes(
+    spark: SparkSession, tmp_path: Path, kind: str, pattern: str | None, old: str, new: str
+) -> None:
+    path = str(tmp_path / "source")
+    df = spark.createDataFrame([(1, old), (1, new)], "id int, w string")
+    df.write.format("delta").save(path)
+    source = Source.model_validate(
+        {"type": "delta", "alias": path, "dedup": {"keys": ["id"], "order_by": "w DESC"}}
+    )
+    load = LoadConfig.model_validate(
+        {
+            "mode": "incremental_watermark",
+            "watermark_column": "w",
+            "watermark_type": kind,
+            "watermark_format": pattern,
+        }
+    )
+    out, _ = read_source_incremental(spark, "src", source, load, prior_state=None)
+    assert [row["w"] for row in out.collect()] == [new]
 
 
 @pytest.mark.parametrize("kind", ["int", "timestamp"])
