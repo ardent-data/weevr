@@ -61,7 +61,7 @@ from weevr.operations.pipeline.transforms import (
     apply_select,
 )
 from weevr.operations.pipeline.value_mapping import apply_map
-from weevr.operations.safe_cast import CastChecks
+from weevr.operations.safe_cast import CastChecks, count_nulled
 from weevr.telemetry.context import (
     Attribution,
     current_attribution,
@@ -275,6 +275,8 @@ def run_pipeline(
                 step_result = _dispatch_resolve(result, step)
                 result = step_result.df
             elif isinstance(step, CastStep):
+                if observations is not None and step.cast.on_error == "set_null":
+                    result = count_nulled(result, step.cast.columns, observations)
                 result = apply_cast(result, step.cast, casts, step=i, scope=scope)
             elif isinstance(step, MapStep):
                 step_result = apply_map(result, step.map, observations=observations)

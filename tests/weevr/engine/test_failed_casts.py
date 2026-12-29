@@ -18,6 +18,7 @@ from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
 from weevr.errors import ExecutionError
 from weevr.model.thread import Thread
+from weevr.operations import pipeline, safe_cast
 
 pytestmark = pytest.mark.spark
 
@@ -226,3 +227,57 @@ def test_preview_reports_the_same_error(
     (problem,) = [d for d in result.diagnostics if d.code == "E137"]
     assert problem.node == "orders"
     assert "2 values" in problem.message
+
+
+def _failed_counts(result: ThreadResult) -> Any:
+    assert result.telemetry is not None
+    return result.telemetry.steps[0].extras.get("failed")
+
+
+@pytest.mark.parametrize("route", ["append", "merge"])
+def test_nulled_values_are_counted(spark: SparkSession, tmp_path: Path, route: str) -> None:
+    first = _run(spark, tmp_path, CLEAN, ROUTES[route], on_error="set_null")
+    second = _run(spark, tmp_path, DIRTY, ROUTES[route], on_error="set_null")
+    assert _failed_counts(first) == {"amount": 0}
+    assert _failed_counts(second) == {"amount": 2}
+
+
+def test_an_aborting_cast_counts_nothing(spark: SparkSession, tmp_path: Path) -> None:
+    assert _failed_counts(_run(spark, tmp_path, CLEAN, ROUTES["append"])) is None
+
+
+def test_counting_costs_no_extra_job(
+    spark: SparkSession, tmp_path: Path, job_counter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = []
+    for name in ("counted", "uncounted"):
+        if name == "uncounted":
+            monkeypatch.setattr(pipeline, "count_nulled", lambda df, *_: df)
+        with job_counter() as counted:
+            _run(spark, tmp_path / name, DIRTY, ROUTES["overwrite"], on_error="set_null")
+        jobs.append(counted.jobs)
+    assert jobs[0] == jobs[1]
+
+
+@pytest.mark.parametrize(
+    ("native", "rows", "expected"),
+    [("true", 0, None), ("true", 3, 2), ("false", 0, 0), ("false", 3, 2)],
+)
+def test_a_count_the_native_engine_lost_is_unknown(
+    spark: SparkSession, native: str, rows: int, expected: int | None
+) -> None:
+    before = spark.conf.get("spark.native.enabled", None)
+    spark.conf.set("spark.native.enabled", native)
+    try:
+        registry = pipeline.ObservationRegistry()
+        df = spark.sql("SELECT 'x' AS amount")
+        safe_cast.count_nulled(df, {"amount": "int"}, registry)
+        (entry,) = registry._entries
+        assert entry.derive is not None
+        seen = {"rows": rows, "failed_0": 2 if rows else 0}
+        assert entry.derive(seen) == {"amount": expected}
+    finally:
+        if before is None:
+            spark.conf.unset("spark.native.enabled")
+        else:
+            spark.conf.set("spark.native.enabled", before)
