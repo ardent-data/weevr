@@ -576,8 +576,9 @@ semantics Spark applies under that policy.
 **Text without a `watermark_format`.** A text column is read as its `watermark_type`,
 in the filter, in the stored mark and in the order of a CDC feed's changes: `10` comes
 after `9`. A row whose value isn't of that type is loaded by a first run, which reads
-everything, and skipped by later ones; in a CDC feed it stops the thread. If no value
-can be read, the thread stops instead of loading the whole source on every run.
+everything, and skipped by later ones. The first run of a CDC feed stops on such a
+row, as it can't be placed in the order of changes. If no value can be read, the
+thread stops instead of loading the whole source on every run.
 
 Delta-typed timestamp and date columns should not set `watermark_format`;
 the implicit-cast path is already correct and keeps Delta predicate
