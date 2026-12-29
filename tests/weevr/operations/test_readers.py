@@ -1083,10 +1083,11 @@ class TestTypedWatermarkCol:
         assert "to_timestamp(" in rendered
         assert "AEDATTM" in rendered
 
-    def test_wraps_in_to_date_for_date_type(self, spark: SparkSession) -> None:
+    def test_parses_to_a_date_for_date_type(self, spark: SparkSession) -> None:
         col = typed_watermark_col("event_date", "date", "yyyyMMdd")
         rendered = str(col)
-        assert "to_date(" in rendered
+        assert "try_to_timestamp(" in rendered
+        assert "AS DATE" in rendered
         assert "event_date" in rendered
 
     @pytest.mark.parametrize("bad_type", ["int", "long", None, "datetime"])
@@ -1220,7 +1221,6 @@ class TestReadSourceIncrementalWatermarkFormat:
         assert new_hwm is not None
         assert new_hwm.startswith("2026-01-07T10:00:00")
 
-    @pytest.mark.ansi_dependent("watermark_format parses with to_timestamp")
     def test_unparseable_rows_silently_dropped(self, spark: SparkSession, tmp_delta_path) -> None:
         """DEC-003: parseable rows flow through, unparseable rows drop out
         of both the predicate and the HWM aggregate.
@@ -1259,7 +1259,6 @@ class TestReadSourceIncrementalWatermarkFormat:
         assert new_hwm is not None
         assert new_hwm.startswith("2026-01-04T10:00:00")
 
-    @pytest.mark.ansi_dependent("watermark_format parses with to_timestamp")
     def test_unparseable_row_above_hwm_still_dropped(
         self, spark: SparkSession, tmp_delta_path
     ) -> None:

@@ -551,12 +551,6 @@ class TestFillNullWherePreservesTypes:
             ("amt", 1.5),
             ("f", 2),
             ("n", 2.7),
-            pytest.param(
-                "n",
-                "x",
-                marks=pytest.mark.ansi_dependent("a fill the column can't hold is cast"),
-                id="n-x",
-            ),
             ("s", 5),
         ],
     )

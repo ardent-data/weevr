@@ -92,7 +92,7 @@ class KeyInput:
         A null stays null: the mapping's default changes the type a key is made
         from, never the key.
         """
-        return self.typed if self.mapped == self.cast else self.typed.cast(self.mapped)
+        return self.typed if self.mapped == self.cast else self.typed.try_cast(self.mapped)
 
     def read(self) -> InputValue:
         """The value as the target stores it."""
@@ -356,7 +356,7 @@ def _typed(
         return as_it_is
     try:
         if mapping.type is not None:
-            value = casts.cast(df, value, mapping.type, home, on_error=mapping.on_error)
+            value = casts.checked(df, value, mapping.type, home, on_error=mapping.on_error)
         filled = with_default(df, value, mapping.default)
         cast, mapped = df.select(value.alias("cast"), filled.alias("mapped")).schema
         return _Typed(value, mapping.type, cast.dataType, mapped.dataType)

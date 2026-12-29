@@ -122,7 +122,7 @@ def validate_dataframe(
         col_name = f"__vr_{i}"
         try:
             # Built inside the probe: some Spark versions parse eagerly.
-            expr = F.coalesce(F.expr(str(rule.expr)).cast("boolean"), F.lit(False))
+            expr = F.coalesce(F.expr(str(rule.expr)).try_cast("boolean"), F.lit(False))
             tagged.select(expr)  # analysis only — no job
         except Exception as exc:
             reason = failure_reason(exc)

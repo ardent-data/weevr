@@ -725,6 +725,13 @@ longer match; no rows were written to the target.
 Values can't be cast to the type a cast step or a target column mapping gives them, and its
 `on_error` is `abort`; none of the thread's rows were written. The column is in `expected`.
 
+### E138
+
+`setting-does-not-fit-column` · error · stable
+
+A fill value or a warp column's default can't be cast to its column's type; none of the thread's
+rows were written. The column is in `expected`.
+
 ## P1xx — Variables and parameters
 
 ### P101

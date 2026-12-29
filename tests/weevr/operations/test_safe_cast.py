@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any
 
@@ -53,15 +52,6 @@ CLEAN = [
 ]
 
 
-@pytest.fixture(params=["false", "true"], ids=["ansi-off", "ansi-on"])
-def ansi(request: pytest.FixtureRequest, spark: SparkSession) -> Iterator[str]:
-    """Run the test with ANSI mode off, then on."""
-    before = spark.conf.get("spark.sql.ansi.enabled") or "false"
-    spark.conf.set("spark.sql.ansi.enabled", request.param)
-    yield request.param
-    spark.conf.set("spark.sql.ansi.enabled", before)
-
-
 def _one(spark: SparkSession, kind: str, literal: str) -> DataFrame:
     """One row with ``v`` of type ``kind``, beside a row where it is null."""
     return spark.sql(
@@ -71,7 +61,7 @@ def _one(spark: SparkSession, kind: str, literal: str) -> DataFrame:
 
 def _cast(df: DataFrame, to: str, on_error: str = "abort", checks: CastChecks | None = None) -> Any:
     checks = checks if checks is not None else CastChecks()
-    value = checks.cast(df, F.col("v"), to, "v", on_error=on_error, step=3)  # type: ignore[arg-type]
+    value = checks.checked(df, F.col("v"), to, "v", on_error=on_error, step=3)  # type: ignore[arg-type]
     return df.select("id", value.alias("v"))
 
 

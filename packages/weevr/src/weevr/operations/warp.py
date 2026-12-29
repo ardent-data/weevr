@@ -13,6 +13,7 @@ from pyspark.sql import types as T
 from weevr.delta import probe_delta_table_exists
 from weevr.errors import ExecutionError, WarpEnforcementError
 from weevr.model.warp import WarpColumn, WarpConfig
+from weevr.operations.safe_cast import check_setting
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp
 
@@ -178,6 +179,9 @@ def append_warp_only_columns(
 
     Returns:
         DataFrame with warp-only columns appended.
+
+    Raises:
+        ExecutionError: With ``E138`` when a default can't be cast to its column's type.
     """
     existing = {field.name.lower() for field in df.schema.fields}
     stored = {field.name.lower(): field.dataType for field in table or []}
@@ -189,7 +193,8 @@ def append_warp_only_columns(
         spark_type = _parse_spark_type(col.type)
         if col.default is None:
             spark_type = stored.get(name, spark_type)
-        added[col.name] = F.lit(col.default).cast(spark_type)
+        check_setting(df, col.default, spark_type, col.name, "The warp's default")
+        added[col.name] = F.lit(col.default).try_cast(spark_type)
     return df.withColumns(added) if added else df
 
 

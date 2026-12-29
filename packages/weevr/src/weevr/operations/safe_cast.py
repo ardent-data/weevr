@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
 from typing import Any, Literal
 
 from pyspark.sql import Column, DataFrame
@@ -24,6 +25,13 @@ from weevr.operations.type_fit import type_mismatches
 logger = logging.getLogger(__name__)
 
 OnError = Literal["abort", "set_null"]
+
+_INTEGER_BITS: dict[type[T.DataType], int] = {
+    T.ByteType: 8,
+    T.ShortType: 16,
+    T.IntegerType: 32,
+    T.LongType: 64,
+}
 
 
 @dataclass(frozen=True)
@@ -58,7 +66,7 @@ class CastChecks:
         """Start with no casts."""
         self._sites: list[_Site] = []
 
-    def cast(
+    def checked(
         self,
         df: DataFrame,
         value: Column,
@@ -108,7 +116,7 @@ class CastChecks:
             The value for the target column.
         """
         if mapping.type is not None:
-            value = self.cast(df, value, mapping.type, column, on_error=mapping.on_error)
+            value = self.checked(df, value, mapping.type, column, on_error=mapping.on_error)
         return with_default(df, value, mapping.default)
 
     def failure_behind(self, exc: BaseException, thread: str) -> ExecutionError | None:
@@ -135,6 +143,68 @@ class CastChecks:
             if rows != 0:
                 return _failure(site, rows, thread)
         return None
+
+
+def check_setting(df: DataFrame, value: Any, kind: T.DataType, column: str, what: str) -> None:
+    """Stop when a value from the config can't be cast to its column's type.
+
+    Args:
+        df: Any frame of the session.
+        value: The value.
+        kind: The column's type.
+        column: The column's name.
+        what: What the value is, for the message.
+
+    Raises:
+        ExecutionError: With ``E138`` when it can't.
+    """
+    if setting_fits(df, value, kind):
+        return
+    message = f"{what} {value!r} can't be cast to {kind.simpleString()}, the type of '{column}'"
+    raise ExecutionError(
+        message,
+        diagnostics=[
+            diagnostic("E138", message, expected=[column], hint="Set a value of the column's type.")
+        ],
+    )
+
+
+def setting_fits(df: DataFrame, value: Any, kind: T.DataType) -> bool:
+    """Whether a value from the config can be cast to a type.
+
+    Numbers are judged here; Spark is asked, in a job over no data, about the rest
+    unless the type holds every value of the setting's own.
+    """
+    if value is None:
+        return True
+    if isinstance(value, int | float | Decimal) and not isinstance(value, bool):
+        known = _number_fits(value, kind)
+        if known is not None:
+            return known
+    literal = F.lit(value)
+    row = df.sparkSession.range(1)
+    arriving = row.select(literal.alias("v")).schema[0].dataType
+    if isinstance(kind, T.StringType) or not type_mismatches(arriving, kind, "v"):
+        return True
+    return row.select(literal.try_cast(kind).isNotNull()).collect()[0][0]
+
+
+def _number_fits(value: int | float | Decimal, kind: T.DataType) -> bool | None:
+    """Whether a number fits a numeric type; None for another type."""
+    if isinstance(kind, T.FloatType | T.DoubleType):
+        return True
+    bits = _INTEGER_BITS.get(type(kind))
+    if bits is None and not isinstance(kind, T.DecimalType):
+        return None
+    number = Decimal(str(value))
+    if not number.is_finite():
+        return False
+    if bits is not None:
+        return -(2 ** (bits - 1)) <= int(number) < 2 ** (bits - 1)
+    assert isinstance(kind, T.DecimalType)
+    with localcontext(prec=400):
+        rounded = round(abs(number), kind.scale) if kind.scale else abs(number).to_integral_value()
+        return rounded < Decimal(10) ** (kind.precision - kind.scale)
 
 
 def with_default(df: DataFrame, value: Column, default: Any) -> Column:

@@ -178,7 +178,7 @@ def apply_cast(
     checks = checks if checks is not None else CastChecks()
     return df.withColumns(
         {
-            col: checks.cast(
+            col: checks.checked(
                 df, F.col(col), dtype, col, on_error=params.on_error, step=step, scope=scope
             )
             for col, dtype in params.columns.items()

@@ -1102,6 +1102,16 @@
       "docs_anchor": "e137"
     },
     {
+      "code": "E138",
+      "name": "setting-does-not-fit-column",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A fill value or a warp column's default can't be cast to its column's type; none of the thread's rows were written. The column is in `expected`.",
+      "docs_anchor": "e138"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

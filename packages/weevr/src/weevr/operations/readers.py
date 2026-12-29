@@ -267,7 +267,7 @@ def typed_watermark_col(
 
     When ``watermark_format`` is ``None``, returns a bare ``F.col`` reference
     so existing call sites stay byte-identical. When set, wraps the column
-    in ``to_timestamp``/``to_date`` so a string-typed source column is parsed
+    in ``try_to_timestamp`` so a string-typed source column is parsed
     against the user-supplied Spark DateTimeFormatter pattern before any
     comparison or aggregate. Only meaningful for ``timestamp`` / ``date``;
     callers are responsible for passing ``None`` on numeric watermark types.
@@ -276,9 +276,9 @@ def typed_watermark_col(
     if watermark_format is None:
         return col
     if watermark_type == "timestamp":
-        return F.to_timestamp(col, watermark_format)
+        return F.try_to_timestamp(col, F.lit(watermark_format))
     if watermark_type == "date":
-        return F.to_date(col, watermark_format)
+        return F.try_to_timestamp(col, F.lit(watermark_format)).try_cast("date")
     raise ValueError(
         f"watermark_format is only valid with watermark_type 'timestamp' "
         f"or 'date', got {watermark_type!r}"
@@ -303,7 +303,7 @@ def build_watermark_filter(
         inclusive: If ``True``, use ``>=`` (re-read boundary row).
             Defaults to ``False`` (strict ``>``).
         watermark_format: Optional Spark DateTimeFormatter pattern. When set,
-            the column is parsed with ``to_timestamp``/``to_date(col, fmt)``
+            the column is parsed with ``try_to_timestamp(col, fmt)``
             before the comparison. Only valid with ``timestamp``/``date``
             watermark types; ignored for numeric types.
         df: The DataFrame the filter applies to. When given, the stored value

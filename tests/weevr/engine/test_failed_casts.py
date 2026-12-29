@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -48,15 +47,6 @@ ROUTES: dict[str, dict[str, Any]] = {
 
 CLEAN = [(1, "10", "a"), (2, "20", "b")]
 DIRTY = [(1, "11", "a"), (3, "x-1", "c"), (4, "x-2", "d")]
-
-
-@pytest.fixture(params=["false", "true"], ids=["ansi-off", "ansi-on"])
-def ansi(request: pytest.FixtureRequest, spark: SparkSession) -> Iterator[str]:
-    """Run the test with ANSI mode off, then on."""
-    before = spark.conf.get("spark.sql.ansi.enabled") or "false"
-    spark.conf.set("spark.sql.ansi.enabled", request.param)
-    yield request.param
-    spark.conf.set("spark.sql.ansi.enabled", before)
 
 
 def _source(spark: SparkSession, root: Path, rows: list[tuple]) -> None:

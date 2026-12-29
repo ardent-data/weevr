@@ -152,9 +152,10 @@ def compute_generated_key(
         (source,) = key.input_columns
         if not copies_value(key):
             read = read_input(df, source, inputs)
-            value = read.value.cast("string")
+            value = render_legacy(read.value, read.kind)
             if read.unfit is not None:
-                marked = F.concat(F.lit(_UNFIT_SENTINEL), read.arrived.cast("string"))
+                arrived = render_legacy(read.arrived, read.arrived_kind)
+                marked = F.concat(F.lit(_UNFIT_SENTINEL), arrived)
                 value = F.when(read.unfit, marked).otherwise(value)
         elif source in inputs:
             kept_as = (table_types or {}).get(key.output_column.lower())
