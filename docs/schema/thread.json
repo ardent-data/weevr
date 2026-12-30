@@ -1471,6 +1471,66 @@
       "title": "ExecutionConfig",
       "type": "object"
     },
+    "ExplodeParams": {
+      "description": "Parameters for the explode step.\n\n``position`` can't be the item's own name.",
+      "properties": {
+        "column": {
+          "description": "Array column to turn into rows, one per item.",
+          "title": "Column",
+          "type": "string"
+        },
+        "as": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the item's column. Defaults to the array column's name.",
+          "title": "As"
+        },
+        "outer": {
+          "default": true,
+          "description": "Keep a row whose array is null or empty, with a null item. When false, the row is dropped.",
+          "title": "Outer",
+          "type": "boolean"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of a column for the item's place in the array, counted from 0.",
+          "title": "Position"
+        }
+      },
+      "required": [
+        "column"
+      ],
+      "title": "ExplodeParams",
+      "type": "object"
+    },
+    "ExplodeStep": {
+      "description": "Pipeline step: turn each item of an array column into a row.",
+      "properties": {
+        "explode": {
+          "$ref": "#/$defs/ExplodeParams"
+        }
+      },
+      "required": [
+        "explode"
+      ],
+      "title": "ExplodeStep",
+      "type": "object"
+    },
     "Export": {
       "description": "A named secondary output destination for thread data.\n\nExports write the same post-mapping, audit-injected DataFrame as the\nprimary target to additional locations in configurable formats.\n\nAttributes:\n    name: Unique identifier within the resolved thread.\n    description: Optional human-readable label shown in explain() output.\n    type: Output format (delta, parquet, csv, json, orc).\n    path: OneLake path for the export. Supports context variables.\n    alias: Metastore alias (delta type only, mutually exclusive with path).\n    connection: Named connection reference (delta type only). Mutually\n        exclusive with ``path`` and ``alias``. Requires ``table``.\n    schema_override: Schema override within the connection's lakehouse.\n        Aliased as ``schema`` in YAML configs.\n    table: Table name within the connection's lakehouse. Required when\n        ``connection`` is set; without it, the ``default`` connection's.\n    mode: Write mode. Only ``\"overwrite\"`` in v1.\n    partition_by: Partition columns, independent of primary target.\n    on_failure: Behavior on write error \u2014 ``\"abort\"`` fails the thread,\n        ``\"warn\"`` logs and continues.\n    enabled: Set to ``False`` to suppress an inherited export.\n    options: Format-specific Spark DataFrameWriter options.",
       "properties": {
@@ -1935,6 +1995,55 @@
         "filter"
       ],
       "title": "FilterStep",
+      "type": "object"
+    },
+    "FlattenParams": {
+      "description": "Parameters for the flatten step.",
+      "properties": {
+        "columns": {
+          "description": "Struct columns to replace, each with one column per field.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Columns",
+          "type": "array"
+        },
+        "separator": {
+          "default": "_",
+          "description": "Text between the parts of a new column's name.",
+          "title": "Separator",
+          "type": "string"
+        },
+        "prefix": {
+          "default": true,
+          "description": "Start a new column's name with the struct column's name.",
+          "title": "Prefix",
+          "type": "boolean"
+        },
+        "recursive": {
+          "default": false,
+          "description": "Flatten structs inside the struct too. Arrays and maps are left whole.",
+          "title": "Recursive",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "columns"
+      ],
+      "title": "FlattenParams",
+      "type": "object"
+    },
+    "FlattenStep": {
+      "description": "Pipeline step: replace struct columns with one column per field.",
+      "properties": {
+        "flatten": {
+          "$ref": "#/$defs/FlattenParams"
+        }
+      },
+      "required": [
+        "flatten"
+      ],
+      "title": "FlattenStep",
       "type": "object"
     },
     "FormatParams": {
@@ -4572,6 +4681,15 @@
               },
               {
                 "$ref": "#/$defs/ResolveStep"
+              },
+              {
+                "$ref": "#/$defs/ExplodeStep"
+              },
+              {
+                "$ref": "#/$defs/FlattenStep"
+              },
+              {
+                "$ref": "#/$defs/VariantExtractStep"
               }
             ]
           },
@@ -4973,6 +5091,12 @@
           ],
           "default": null,
           "description": "Settings of the target's Delta table, such as clustering and properties."
+        },
+        "allow_variant": {
+          "default": false,
+          "description": "Whether the target may have variant columns, which only Spark can read in Fabric. When false, writing one is reported as a warning, and a thread that would add the first one to an existing table stops.",
+          "title": "Allow Variant",
+          "type": "boolean"
         }
       },
       "title": "Target",
@@ -5263,6 +5387,104 @@
         "type"
       ],
       "title": "VariableSpec",
+      "type": "object"
+    },
+    "VariantExtractParams": {
+      "description": "Parameters for the variant_extract step.\n\n``fields`` maps each new column to its place in the document. Their names\nand ``keep`` must differ.",
+      "properties": {
+        "column": {
+          "description": "Column to read: JSON text, or a variant.",
+          "title": "Column",
+          "type": "string"
+        },
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/VariantField"
+          },
+          "description": "The columns to make, by name, each with its path and type.",
+          "title": "Fields",
+          "type": "object"
+        },
+        "on_error": {
+          "default": "abort",
+          "description": "What happens to text that isn't valid JSON, and to a value that doesn't fit its field's type: 'abort' fails the thread before any of its rows are written, 'set_null' loads null. A path the document doesn't have always loads null.",
+          "enum": [
+            "abort",
+            "set_null"
+          ],
+          "title": "On Error",
+          "type": "string"
+        },
+        "keep": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of a column for the whole document as a variant.",
+          "title": "Keep"
+        }
+      },
+      "required": [
+        "column",
+        "fields"
+      ],
+      "title": "VariantExtractParams",
+      "type": "object"
+    },
+    "VariantExtractStep": {
+      "description": "Pipeline step: typed columns from JSON text or a variant.",
+      "properties": {
+        "variant_extract": {
+          "$ref": "#/$defs/VariantExtractParams"
+        }
+      },
+      "required": [
+        "variant_extract"
+      ],
+      "title": "VariantExtractStep",
+      "type": "object"
+    },
+    "VariantField": {
+      "description": "One column a variant_extract step makes.",
+      "properties": {
+        "path": {
+          "description": "Where the value is in the document: '$' for all of it, then '.name', '['name']' or '[0]' for each level.",
+          "title": "Path",
+          "type": "string"
+        },
+        "type": {
+          "description": "Spark SQL type of the column (e.g. 'decimal(18,2)').",
+          "title": "Type",
+          "type": "string"
+        },
+        "on_error": {
+          "anyOf": [
+            {
+              "enum": [
+                "abort",
+                "set_null"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What happens to a value that doesn't fit 'type'. Defaults to the step's 'on_error'.",
+          "title": "On Error"
+        }
+      },
+      "required": [
+        "path",
+        "type"
+      ],
+      "title": "VariantField",
       "type": "object"
     },
     "WatermarkStoreConfig": {
@@ -5621,6 +5843,15 @@
           },
           {
             "$ref": "#/$defs/ResolveStep"
+          },
+          {
+            "$ref": "#/$defs/ExplodeStep"
+          },
+          {
+            "$ref": "#/$defs/FlattenStep"
+          },
+          {
+            "$ref": "#/$defs/VariantExtractStep"
           }
         ]
       },

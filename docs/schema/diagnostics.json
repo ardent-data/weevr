@@ -512,6 +512,16 @@
       "docs_anchor": "c406"
     },
     {
+      "code": "C407",
+      "name": "invalid-variant-path",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A `variant_extract` path isn't one Spark takes: `$`, then `.name`, `['name']`, `[\"name\"]` or `[0]` for each level.",
+      "docs_anchor": "c407"
+    },
+    {
       "code": "C440",
       "name": "column-in-several-groups",
       "category": "config",
@@ -730,6 +740,16 @@
       "removed_in": null,
       "summary": "A thread or weave below the run's root declares a telemetry setting that only a wider scope applies: a thread's level, spans, redact, user_identity, spark_conf, spark_conf_dump, defaults or step_rows, a weave's redact, user_identity, spark_conf, spark_conf_dump, defaults or step_rows under a loom, or sinks on either: a run builds its sinks from its root config only.",
       "docs_anchor": "c494"
+    },
+    {
+      "code": "C495",
+      "name": "variant-in-warp",
+      "category": "config",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A warp declares a variant column, so in Fabric only Spark can read the target. `target.allow_variant: true` says that this is intended. The columns are in `expected`.",
+      "docs_anchor": "c495"
     },
     {
       "code": "D100",
@@ -1110,6 +1130,56 @@
       "removed_in": null,
       "summary": "A fill value, a pivot value, a CDC operation value or a warp column's default can't be cast to its column's type; none of the thread's rows were written. The column is in `expected`.",
       "docs_anchor": "e138"
+    },
+    {
+      "code": "E139",
+      "name": "extraction-failed",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A `variant_extract` step met text that isn't valid JSON, or a value that doesn't fit its field's type, and `on_error` is `abort`; none of the thread's rows were written. The source column or the field is in `expected`.",
+      "docs_anchor": "e139"
+    },
+    {
+      "code": "E140",
+      "name": "step-input-type",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A step reads a column of a type it can't work on, such as an `explode` of text; nothing was written. The column is in `expected`.",
+      "docs_anchor": "e140"
+    },
+    {
+      "code": "E141",
+      "name": "step-output-exists",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A step would make a column whose name another column already has; nothing was written. The names are in `expected`.",
+      "docs_anchor": "e141"
+    },
+    {
+      "code": "E142",
+      "name": "variant-in-target",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread writes a variant column, so in Fabric only Spark can read the target. `target.allow_variant: true` says that this is intended. The columns are in `expected`.",
+      "docs_anchor": "e142"
+    },
+    {
+      "code": "E143",
+      "name": "variant-upgrade-blocked",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread would add the first variant column to an existing table. That changes the table for good: readers without variant support can't read any of it. Set `target.allow_variant: true` to allow it. The columns are in `expected`.",
+      "docs_anchor": "e143"
     },
     {
       "code": "P101",

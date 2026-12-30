@@ -37,6 +37,7 @@ Machine-readable schema files for LLM and IDE consumption:
 - [Schema drift](https://ardent-data.github.io/weevr/latest/guides/schema-drift/)
 - [Resolve](https://ardent-data.github.io/weevr/latest/guides/resolve/)
 - [Sub-pipelines](https://ardent-data.github.io/weevr/latest/guides/sub-pipelines/)
+- [Semi-structured data](https://ardent-data.github.io/weevr/latest/guides/semi-structured-data/)
 - [Thread templates](https://ardent-data.github.io/weevr/latest/guides/thread-templates/)
 - [Audit templates](https://ardent-data.github.io/weevr/latest/guides/audit-templates/)
 - [Exports](https://ardent-data.github.io/weevr/latest/guides/exports/)

@@ -19,8 +19,10 @@ from weevr.model.pipeline import (
     DedupStep,
     DeriveStep,
     DropStep,
+    ExplodeStep,
     FillNullStep,
     FilterStep,
+    FlattenStep,
     FormatStep,
     JoinStep,
     MapStep,
@@ -33,6 +35,7 @@ from weevr.model.pipeline import (
     StringOpsStep,
     UnionStep,
     UnpivotStep,
+    VariantExtractStep,
     WindowStep,
 )
 from weevr.operations.pipeline._lookup_meta import LookupMeta
@@ -49,6 +52,7 @@ from weevr.operations.pipeline.concat import apply_concat
 from weevr.operations.pipeline.conditional import apply_case_when
 from weevr.operations.pipeline.formatting import apply_format
 from weevr.operations.pipeline.joins import apply_join, apply_union
+from weevr.operations.pipeline.nested import StepPlace, apply_explode, apply_flatten
 from weevr.operations.pipeline.null_handling import apply_coalesce, apply_fill_null
 from weevr.operations.pipeline.reshaping import apply_dedup, apply_sort
 from weevr.operations.pipeline.resolve import apply_resolve, apply_resolve_batch
@@ -62,6 +66,7 @@ from weevr.operations.pipeline.transforms import (
     count_nulled,
 )
 from weevr.operations.pipeline.value_mapping import apply_map
+from weevr.operations.pipeline.variant import apply_variant_extract
 from weevr.operations.safe_cast import CastChecks
 from weevr.telemetry.context import (
     Attribution,
@@ -84,8 +89,8 @@ _STEP_HANDLERS: dict[type, StepHandler] = {
     DeriveStep: lambda df, step, _src: StepResult(apply_derive(df, step.derive)),
     SelectStep: lambda df, step, _src: StepResult(apply_select(df, step.select)),
     DropStep: lambda df, step, _src: StepResult(apply_drop(df, step.drop)),
-    # RenameStep and CastStep are dispatched separately in run_pipeline: one needs the
-    # column sets, the other its own place in the pipeline
+    # Steps that need more than the frame and the sources are dispatched in run_pipeline: the
+    # column sets for a rename, its place in the pipeline for a cast or a nested-data step
     DedupStep: lambda df, step, _src: StepResult(apply_dedup(df, step.dedup)),
     SortStep: lambda df, step, _src: StepResult(apply_sort(df, step.sort)),
     JoinStep: lambda df, step, src: StepResult(apply_join(df, step.join, src)),
@@ -279,6 +284,15 @@ def run_pipeline(
                 if observations is not None and step.cast.on_error == "set_null":
                     result = count_nulled(result, step.cast.columns, observations)
                 result = apply_cast(result, step.cast, casts, step=i, scope=scope)
+            elif isinstance(step, ExplodeStep):
+                result = apply_explode(result, step.explode, StepPlace(i, _step_key(step), scope))
+            elif isinstance(step, FlattenStep):
+                result = apply_flatten(result, step.flatten, StepPlace(i, _step_key(step), scope))
+            elif isinstance(step, VariantExtractStep):
+                place = StepPlace(i, _step_key(step), scope)
+                result = apply_variant_extract(
+                    result, step.variant_extract, place, casts, observations
+                )
             elif isinstance(step, MapStep):
                 step_result = apply_map(result, step.map, observations=observations)
                 result = step_result.df
@@ -298,7 +312,7 @@ def run_pipeline(
         except ExecutionError:
             raise
         except Exception as exc:
-            step_type = type(step).__name__.removesuffix("Step").lower()
+            step_type = _step_key(step)
             raise ExecutionError(
                 f"Pipeline step {i} ({step_type}) failed",
                 cause=exc,

@@ -116,6 +116,9 @@ from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
 
 logger = logging.getLogger(__name__)
 
+_PREVIEW_KEEPS = frozenset({"E137", "E139", "E140", "E141"})
+"""Codes a preview reports as they are, not as a failed preview: the run would stop on them."""
+
 _DEFAULT_LAKEHOUSE_FILES = "/lakehouse/default/Files/"
 """Where Tier 1 looks for a project named without a path."""
 
@@ -2075,6 +2078,7 @@ class Context:
         from weevr.operations.readers import read_sources
         from weevr.operations.safe_cast import CastChecks
         from weevr.operations.validation import validate_dataframe
+        from weevr.operations.variant_guard import variant_columns, variant_in_target
         from weevr.operations.writers import apply_target_mapping
 
         step_rows = self._counts_step_rows(loaded)
@@ -2177,6 +2181,12 @@ class Context:
                 )
 
                 preview_data[thread_name] = df
+                variants = variant_columns(df.schema)
+                if variants and not thread.target.allow_variant:
+                    target = thread.target.alias or thread.target.path or thread.target.table
+                    run_problems.append(
+                        variant_in_target(thread_name, str(target), variants, thread_name)
+                    )
 
                 # Capture preview metadata for enhanced HTML rendering
                 meta: PreviewThreadMetadata = {
@@ -2236,7 +2246,7 @@ class Context:
                 failed = True
                 preview_data.pop(thread_name, None)
                 coded = isinstance(exc, ExecutionError) and any(
-                    d.code == "E137" for d in exc.diagnostics
+                    d.code in _PREVIEW_KEEPS for d in exc.diagnostics
                 )
                 failed_cast: Any = exc if coded else casts.failure_behind(exc, thread_name)
                 if failed_cast is not None:

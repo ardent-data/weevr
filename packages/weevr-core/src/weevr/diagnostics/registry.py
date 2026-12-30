@@ -329,6 +329,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "value-out-of-order",
         "A range's start comes after its end, or equals it where the rule needs a strict order.",
     ),
+    _config(
+        "C407",
+        "invalid-variant-path",
+        "A `variant_extract` path isn't one Spark takes: `$`, then `.name`, `['name']`, "
+        '`["name"]` or `[0]` for each level.',
+    ),
     # C440–C479 — other model rules (model/*.py)
     _config(
         "C440",
@@ -452,6 +458,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "spark_conf_dump, defaults or step_rows, a weave's redact, user_identity, spark_conf, "
         "spark_conf_dump, defaults or step_rows under a loom, or sinks on either: a run "
         "builds its sinks from its root config only.",
+    ),
+    _config_warning(
+        "C495",
+        "variant-in-warp",
+        "A warp declares a variant column, so in Fabric only Spark can read the target. "
+        "`target.allow_variant: true` says that this is intended. The columns are in `expected`.",
     ),
     # P101–P149 — variables and parameters (config/resolver.py)
     _config(
@@ -820,6 +832,42 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A fill value, a pivot value, a CDC operation value or a warp column's default can't be "
         "cast to its column's type; none of the thread's rows were written. The column is in "
         "`expected`.",
+    ),
+    # E139 — documents and values a variant_extract step can't read (`on_error: abort`)
+    _platform(
+        "E139",
+        "extraction-failed",
+        "A `variant_extract` step met text that isn't valid JSON, or a value that doesn't fit its "
+        "field's type, and `on_error` is `abort`; none of the thread's rows were written. The "
+        "source column or the field is in `expected`.",
+    ),
+    # E140-E141 — steps whose columns don't suit them
+    _platform(
+        "E140",
+        "step-input-type",
+        "A step reads a column of a type it can't work on, such as an `explode` of text; nothing "
+        "was written. The column is in `expected`.",
+    ),
+    _platform(
+        "E141",
+        "step-output-exists",
+        "A step would make a column whose name another column already has; nothing was written. "
+        "The names are in `expected`.",
+    ),
+    # E142 — variant columns in a target
+    _platform_warning(
+        "E142",
+        "variant-in-target",
+        "A thread writes a variant column, so in Fabric only Spark can read the target. "
+        "`target.allow_variant: true` says that this is intended. The columns are in `expected`.",
+    ),
+    # E143 — the first variant column of an existing table
+    _platform(
+        "E143",
+        "variant-upgrade-blocked",
+        "A thread would add the first variant column to an existing table. That changes the table "
+        "for good: readers without variant support can't read any of it. Set "
+        "`target.allow_variant: true` to allow it. The columns are in `expected`.",
     ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(

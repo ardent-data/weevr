@@ -1030,6 +1030,13 @@ class TestTargetPolicyInheritance:
         result = apply_tiers([CascadeTier("weave", weave)], thread)
         assert result["target"]["on_warp_violation"] == "abort"
 
+    def test_a_thread_can_refuse_the_variants_its_loom_allows(self):
+        loom: dict[str, Any] = {"target": {"allow_variant": True}}
+        tiers = [CascadeTier("loom", loom)]
+        assert apply_tiers(tiers, self.THREAD)["target"]["allow_variant"] is True
+        thread: dict[str, Any] = {"target": {"alias": "data.out", "allow_variant": False}}
+        assert apply_tiers(tiers, thread)["target"]["allow_variant"] is False
+
     def test_settings_no_tier_makes_are_left_to_the_model(self):
         assert apply_tiers([], self.THREAD) == self.THREAD
 

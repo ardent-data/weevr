@@ -288,6 +288,10 @@ steps:
       type: left
 ```
 
+A sub-pipeline is also the place to take nested data apart when the thread needs both
+levels: [explode](semi-structured-data.md#one-row-per-array-item) the lines in a `with:`
+block and aggregate them, while the main pipeline keeps one row per order.
+
 **Key differences to expect:**
 
 | Notebook | weevr |

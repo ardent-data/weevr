@@ -44,6 +44,9 @@ see [Compatibility](../reference/compatibility.md#support-window-for-weevr-1x).
   with "No module found".
 - **Storage and languages.** Runtime 2.0 deprecates WASB paths (`wasb://`) and
   SparkR. weevr needs neither; use `abfss://` paths.
+- **Variant columns.** Runtime 2.0 can store `variant` columns, but only Spark reads
+  them, and the first one changes a table for good. See
+  [Variant columns in a table](semi-structured-data.md#variant-columns-in-a-table).
 - **ORC and map keys.** Spark 4 compresses ORC files with zstd by default, and
   treats a map key of `-0.0` as `0.0`. This matters only to SQL and exports of your
   own that use them.
@@ -60,7 +63,8 @@ on or off and with the Native Execution Engine on or off. In particular:
 
 - A value a [`cast` step](../reference/yaml-schema/thread.md#cast) or a `type:` in
   [`target.columns`](../reference/yaml-schema/thread.md#targetcolumns-columnmapping)
-  can't cast stops the thread, or becomes null, as its `on_error` says.
+  can't cast stops the thread, or becomes null, as its `on_error` says. So does a
+  value a [`variant_extract` step](semi-structured-data.md) can't read.
 - Where a step compares or combines a number with text, the text is read as a number
   to compare them (`01` matches 1, and `n/a` matches nothing), and a column that
   receives both is text. A `map` with `case_sensitive: false` compares everything as

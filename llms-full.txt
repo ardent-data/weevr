@@ -85,6 +85,9 @@ order. Each step is a single-key dict. Supported step types:
 | `resolve` | Foreign key resolution with sentinel handling |
 | `string_ops` | String operations (trim, upper, lower, etc.) |
 | `date_ops` | Date/time operations |
+| `explode` | One row per array item; keeps rows without items by default |
+| `flatten` | Replace struct columns with one column per field |
+| `variant_extract` | Typed columns from JSON text or a variant, by path |
 
 ## Generated Sources
 
@@ -265,6 +268,13 @@ target table, before anything is written:
   `soft_delete`
 
 Each setting cascades on its own through `defaults.target.drift`.
+
+`target.allow_variant` (default `false`) says that `variant` columns are
+intended. In Fabric only Spark can read a table with one, and the first one
+changes a table for good. Without it, writing one warns (`E142`), a warp
+that declares one warns at load (`C495`), and adding the first one to an
+existing table stops the thread (`E143`). It cascades through
+`defaults.target`. Text and `variant` never fit each other (`E127`).
 
 `target.storage` declares settings of the Delta table. Unset means the
 platform default:

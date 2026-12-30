@@ -367,7 +367,7 @@ class RunResult:
             lines.append("    sub-pipelines:")
             for cte_name, cte in with_block.items():
                 cte_steps = getattr(cte, "steps", [])
-                step_types = [type(s).__name__.replace("Step", "").lower() for s in cte_steps]
+                step_types = [_step_type(s) for s in cte_steps]
                 cte_count = len(cte_steps)
                 cte_label = "step" if cte_count == 1 else "steps"
                 cte_from = getattr(cte, "from_", "?")
@@ -876,6 +876,12 @@ class PlanIssue:
     message: str
     error: Exception | None
     diagnostic: Diagnostic | None = None
+
+
+def _step_type(step: Any) -> str:
+    """A pipeline step's type key as written in config: its one field's name."""
+    fields = getattr(type(step), "model_fields", None)
+    return next(iter(fields)) if fields else type(step).__name__.replace("Step", "").lower()
 
 
 def with_derived_load_warnings(

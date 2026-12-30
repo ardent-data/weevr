@@ -312,7 +312,7 @@ below it, so leave counting off for routine production runs.
     platform issue reported to Microsoft; the early access channel had it
     fixed in December 2026). Treat per-step counts as unreliable on runs
     that use the Native Execution Engine and write to Delta. The `failed`
-    count of a `cast` step is unknown (`None`) there, never zero.
+    count of a `cast` or `variant_extract` step is unknown (`None`) there, never zero.
 
 !!! note "Tables addressed by name"
     Spark 4.1 loses what it observed when a write creates or overwrites a
@@ -727,8 +727,8 @@ every v1 field to its new home.
   null. Steps get no spans and carry no timings, because a step is a
   lazy transformation. `extras` holds step-specific
   statistics (resolve match rates, map counts under `on_unmapped: warn`, and
-  under `failed` how many values of each column a `cast` with
-  `on_error: set_null` made null; `None` where the count was lost) keyed
+  under `failed` how many values of each column a `cast` or a
+  `variant_extract` with `on_error: set_null` made null; `None` where the count was lost) keyed
   by stat name; it is experimental and its keys and value shapes
   may change in a minor release. Collection is best-effort: an
   observation read that fails leaves its count `None`, and a read
@@ -756,6 +756,9 @@ every v1 field to its new home.
 - **drift_detected**, **drift_columns**, **drift_missing_columns** --
   Whether the output differed from the target table, and its new and
   missing columns
+- **variant_columns**, **variant_allowed** -- The output columns that
+  are `variant` or hold one, which in Fabric only Spark can read, and
+  the target's `allow_variant` (`None` without such columns)
 - **drift** -- One entry per kind of drift met (`columns`,
   `data_type`): the setting in force, what was done, the columns, and
   the rows with values that didn't fit; see the

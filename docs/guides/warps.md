@@ -257,6 +257,18 @@ For dimension targets, SCD columns (effective date, current flag,
 etc.) are engine-managed and not known at pre-init time. Declare
 them in the warp if using `warp_init` with dimension targets.
 
+## Variant columns
+
+A warp can declare a column as `variant`, like any other type. In Fabric only Spark can
+read such a table, so the load warns with [`C495`](../reference/diagnostics.md#c495)
+unless the target sets `allow_variant: true`. See
+[Variant columns in a table](semi-structured-data.md#variant-columns-in-a-table).
+
+With `warp_init` and `drift.columns: add`, a `variant` column that the output has and the
+warp doesn't list is added to the table the run has just created. If that run fails, the
+empty table stays, and the next run stops with
+[`E143`](../reference/diagnostics.md#e143) as for any existing table.
+
 ## Configuration reference
 
 | Key | Level | Default | Description |
@@ -265,6 +277,7 @@ them in the warp if using `warp_init` with dimension targets.
 | `target.warp_mode` | Thread | `null` | `auto` for auto-gen |
 | `target.warp_init` | Thread | `false` | Pre-init from warp |
 | `target.on_warp_violation` | Cascadable | `warn` | Enforcement mode |
+| `target.allow_variant` | Cascadable | `false` | Whether `variant` columns are intended |
 
 See [Schema Drift](schema-drift.md) for the `target.drift` settings, and
 [how they use a warp](schema-drift.md#with-a-warp).

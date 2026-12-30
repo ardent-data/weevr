@@ -71,6 +71,7 @@
     "overwrite",
     "pathlib",
     "pipefail",
+    "posexplode",
     "powerbi",
     "pushdown",
     "pydantic",

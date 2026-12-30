@@ -193,6 +193,7 @@
         "tags": null,
         "target": {
           "alias": "gold.conv",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -350,6 +351,7 @@
         "tags": null,
         "target": {
           "alias": "gold.base",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -461,6 +463,7 @@
         "tags": null,
         "target": {
           "alias": "out.inline_core",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -559,6 +562,7 @@
         "tags": null,
         "target": {
           "alias": "gold.tpl_a",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -657,6 +661,7 @@
         "tags": null,
         "target": {
           "alias": "gold.tpl_b",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -750,6 +755,7 @@
         "tags": null,
         "target": {
           "alias": "gold.inline_t",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,

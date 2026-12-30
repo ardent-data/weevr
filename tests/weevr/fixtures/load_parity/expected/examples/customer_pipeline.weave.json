@@ -117,6 +117,7 @@
         "tags": null,
         "target": {
           "alias": "curated.dim_customer",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -227,6 +228,7 @@
         "tags": null,
         "target": {
           "alias": "curated.fact_customer_orders",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -302,6 +304,7 @@
         "tags": null,
         "target": {
           "alias": "staging.customers",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,

@@ -508,6 +508,9 @@ Base exception for runtime execution failures. Carries optional context:
 - A value that can't be cast by a `cast` step or a `type:` in `target.columns` (`E137`)
 - A fill value, pivot value, warp default or CDC operation value that can't be cast to its column's
   type (`E138`)
+- JSON that a `variant_extract` step can't read, or a value that doesn't fit its type (`E139`)
+- A step that reads a column of the wrong type (`E140`), or makes one whose name is taken (`E141`)
+- The first `variant` column of an existing table, without `allow_variant: true` (`E143`)
 
 **Resolution:**
 
@@ -523,6 +526,11 @@ Base exception for runtime execution failures. Carries optional context:
 7. For `E137`, find the values with `try_cast(<column> as <type>) IS NULL AND <column> IS NOT NULL`
    on the step's input, then correct them, or set
    [`on_error: set_null`](../yaml-schema/thread.md#cast)
+8. For `E139`, find the rows with `column IS NOT NULL AND try_parse_json(column) IS NULL`, or the
+   values with `variant_get(try_parse_json(column), '<path>', 'variant')`
+9. For `E143`, drop the `variant` column, or read
+   [what it does to the table](../../guides/semi-structured-data.md#variant-columns-in-a-table) and
+   set `allow_variant: true`
 
 **Example:**
 

@@ -26,6 +26,8 @@ BASE: dict[str, Any] = {
 RESOLVE_OK: dict[str, Any] = {"name": "k", "lookup": "l", "match": {"a": "b"}, "pk": "id"}
 
 BATCH_ITEM: dict[str, Any] = {"name": "k", "lookup": "l", "match": {"a": "b"}}
+FIELD_OK: dict[str, Any] = {"path": "$.x", "type": "int"}
+FIELDS_OK: dict[str, Any] = {"x": FIELD_OK}
 EMPTY_LITERAL: dict[str, Any] = {"null_mode": "literal", "null_literal": ""}
 
 CASES: list[tuple[str, str, dict[str, Any]]] = [
@@ -48,6 +50,16 @@ CASES: list[tuple[str, str, dict[str, Any]]] = [
     ("C401", "map", {"column": "c", "values": {}}),
     ("C401", "format", {"c": {"pattern": ""}}),
     ("C401", "resolve", {"batch": []}),
+    ("C401", "flatten", {"columns": []}),
+    ("C401", "variant_extract", {"column": "b", "fields": {}}),
+    ("C103", "variant_extract", {"column": "b", "fields": FIELDS_OK, "on_error": "null"}),
+    ("C103", "variant_extract", {"column": "b", "fields": FIELDS_OK, "on_error": None}),
+    ("C407", "variant_extract", {"column": "b", "fields": {"x": {"path": "a", "type": "int"}}}),
+    ("C444", "variant_extract", {"column": "b", "fields": FIELDS_OK, "keep": "X"}),
+    ("C444", "variant_extract", {"column": "b", "fields": {**FIELDS_OK, "X": FIELD_OK}}),
+    ("C444", "flatten", {"columns": ["a", "A"]}),
+    ("C405", "explode", {"column": "items", "position": "Items"}),
+    ("C405", "explode", {"column": "items", "as": "item", "position": "item"}),
     (
         "C402",
         "map",
@@ -122,14 +134,14 @@ def test_empty_sub_pipeline_steps() -> None:
     assert [d.code for d in diagnostics] == ["C401"]
 
 
-SHARED_SCHEMA_CODES = {"C102", "C103", "C105"}
+SHARED_CODES = {"C102", "C103", "C105", "C444"}
 
 
 def test_codes_are_registered_in_the_step_range() -> None:
-    """Step rules use their own block, or a shared schema code."""
+    """Step rules use their own block, or one shared with other models."""
     used = {code for code, _, _ in CASES}
     assert used <= set(REGISTRY)
-    assert all("C401" <= code <= "C439" for code in used - SHARED_SCHEMA_CODES)
+    assert all("C401" <= code <= "C439" for code in used - SHARED_CODES)
 
 
 @pytest.mark.parametrize("module", ["pipeline.py", "sub_pipeline.py"])
@@ -150,3 +162,12 @@ def test_validators_do_not_raise_plain_errors(module: str) -> None:
             ):
                 offenders.append(node.lineno)
     assert offenders == []
+
+
+def test_a_bad_path_is_located_at_the_field() -> None:
+    fields = {"x": {"path": "$.a[*]", "type": "int"}}
+    (problem,) = _diagnostics({"variant_extract": {"column": "b", "fields": fields}})
+    assert (problem.code, problem.pointer or problem.resolved_path) == (
+        "C407",
+        "/steps/1/variant_extract/fields/x/path",
+    )

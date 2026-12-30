@@ -1209,6 +1209,27 @@ class TestExplain:
         assert "discounts \u2190 bi" in text
         assert "taxes \u2190 pf" in text
 
+    def test_explain_names_steps_as_the_config_does(self) -> None:
+        """A step type of several words keeps its underscores."""
+        fields = {"a": {"path": "$.a", "type": "int"}}
+        steps = [
+            {"variant_extract": {"column": "body", "fields": fields}},
+            {"fill_null": {"columns": {"a": 0}}},
+        ]
+        thread = Thread.model_validate(
+            {
+                "name": "sales",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": "raw.sales"}},
+                "with": {"typed": {"from": "main", "steps": steps}},
+                "target": {"alias": "out.sales"},
+            }
+        )
+        plan = self._make_plan(threads=["sales"], execution_order=[["sales"]])
+        result = self._make_result([plan])
+        result.thread_models = {"sales": thread}
+        assert "(variant_extract, fill_null)" in result.explain()
+
     def test_explain_thread_detail_no_sub_pipelines_omitted(self) -> None:
         """Thread without with_ block produces no sub-pipelines section."""
         plan = self._make_plan(threads=["a"], execution_order=[["a"]])

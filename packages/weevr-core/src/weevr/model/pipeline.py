@@ -35,6 +35,9 @@ STEP_TYPES = frozenset(
         "map",
         "format",
         "resolve",
+        "explode",
+        "flatten",
+        "variant_extract",
     }
 )
 
@@ -44,6 +47,7 @@ _MULTI_WORD_STEP_NAMES: dict[str, str] = {
     "FillNullStep": "fill_null",
     "StringOpsStep": "string_ops",
     "DateOpsStep": "date_ops",
+    "VariantExtractStep": "variant_extract",
 }
 
 
@@ -1068,6 +1072,181 @@ class DateOpsStep(FrozenBase):
     date_ops: DateOpsParams
 
 
+class ExplodeParams(FrozenBase):
+    """Parameters for the explode step.
+
+    ``position`` can't be the item's own name.
+    """
+
+    model_config = {"frozen": True, "populate_by_name": True}
+
+    column: str = Field(description="Array column to turn into rows, one per item.")
+    as_: str | None = Field(
+        default=None,
+        alias="as",
+        description="Name of the item's column. Defaults to the array column's name.",
+    )
+    outer: bool = Field(
+        default=True,
+        description=(
+            "Keep a row whose array is null or empty, with a null item. When false, the row "
+            "is dropped."
+        ),
+    )
+    position: str | None = Field(
+        default=None,
+        description="Name of a column for the item's place in the array, counted from 0.",
+    )
+
+    @model_validator(mode="after")
+    def _position_is_not_the_item(self) -> "ExplodeParams":
+        if self.position is not None:
+            item = self.as_ or self.column
+            if self.position.lower() == item.lower():
+                raise rule_error(
+                    "C405", f"position and the item's column are both named '{self.position}'"
+                )
+        return self
+
+
+class ExplodeStep(FrozenBase):
+    """Pipeline step: turn each item of an array column into a row."""
+
+    explode: ExplodeParams
+
+
+class FlattenParams(FrozenBase):
+    """Parameters for the flatten step."""
+
+    columns: list[str] = Field(
+        description="Struct columns to replace, each with one column per field."
+    )
+    separator: str = Field(
+        default="_",
+        description="Text between the parts of a new column's name.",
+    )
+    prefix: bool = Field(
+        default=True,
+        description="Start a new column's name with the struct column's name.",
+    )
+    recursive: bool = Field(
+        default=False,
+        description="Flatten structs inside the struct too. Arrays and maps are left whole.",
+    )
+
+    @field_validator("columns")
+    @classmethod
+    def _columns_non_empty_and_distinct(cls, v: list[str]) -> list[str]:
+        if not v:
+            raise rule_error("C401", "columns must not be empty")
+        seen: set[str] = set()
+        for name in v:
+            if name.lower() in seen:
+                raise rule_error("C444", f"column '{name}' is listed more than once")
+            seen.add(name.lower())
+        return v
+
+
+class FlattenStep(FrozenBase):
+    """Pipeline step: replace struct columns with one column per field."""
+
+    flatten: FlattenParams
+
+
+_PATH_PART = re.compile(r"""\.[^.\[]+|\[(?P<index>[0-9]+)\]|\['[^']*'\]|\["[^"]*"\]""")
+_MAX_INDEX = 2**31 - 1
+
+
+def is_variant_path(path: str) -> bool:
+    """Whether Spark accepts a path into a variant value.
+
+    Spark itself only says so once it reads a row.
+
+    Args:
+        path: The path, such as ``$.lines[0]['unit price']``.
+    """
+    if not path.startswith("$"):
+        return False
+    at = 1
+    while at < len(path):
+        part = _PATH_PART.match(path, at)
+        if part is None or int(part["index"] or 0) > _MAX_INDEX:
+            return False
+        at = part.end()
+    return True
+
+
+class VariantField(FrozenBase):
+    """One column a variant_extract step makes."""
+
+    path: str = Field(
+        description=(
+            "Where the value is in the document: '$' for all of it, then '.name', '['name']' "
+            "or '[0]' for each level."
+        ),
+    )
+    type: str = Field(description="Spark SQL type of the column (e.g. 'decimal(18,2)').")
+    on_error: Literal["abort", "set_null"] | None = Field(
+        default=None,
+        description=(
+            "What happens to a value that doesn't fit 'type'. Defaults to the step's 'on_error'."
+        ),
+    )
+
+    @field_validator("path")
+    @classmethod
+    def _path_is_one_spark_takes(cls, v: str) -> str:
+        if not is_variant_path(v):
+            raise rule_error(
+                "C407",
+                f"'{v}' is not a path into a document",
+                hint="Start with $, then .name, ['name'] or [0] for each level: $.lines[0].sku",
+            )
+        return v
+
+
+class VariantExtractParams(FrozenBase):
+    """Parameters for the variant_extract step.
+
+    ``fields`` maps each new column to its place in the document. Their names
+    and ``keep`` must differ.
+    """
+
+    column: str = Field(description="Column to read: JSON text, or a variant.")
+    fields: dict[str, VariantField] = Field(
+        description="The columns to make, by name, each with its path and type."
+    )
+    on_error: Literal["abort", "set_null"] = Field(
+        default="abort",
+        description=(
+            "What happens to text that isn't valid JSON, and to a value that doesn't fit its "
+            "field's type: 'abort' fails the thread before any of its rows are written, "
+            "'set_null' loads null. A path the document doesn't have always loads null."
+        ),
+    )
+    keep: str | None = Field(
+        default=None,
+        description="Name of a column for the whole document as a variant.",
+    )
+
+    @model_validator(mode="after")
+    def _new_columns_are_there_and_distinct(self) -> "VariantExtractParams":
+        if not self.fields:
+            raise rule_error("C401", "fields must not be empty")
+        seen: set[str] = set()
+        for name in [*self.fields, *([self.keep] if self.keep is not None else [])]:
+            if name.lower() in seen:
+                raise rule_error("C444", f"the step would make two columns named '{name}'")
+            seen.add(name.lower())
+        return self
+
+
+class VariantExtractStep(FrozenBase):
+    """Pipeline step: typed columns from JSON text or a variant."""
+
+    variant_extract: VariantExtractParams
+
+
 # ---------------------------------------------------------------------------
 # Discriminated union type
 # ---------------------------------------------------------------------------
@@ -1095,7 +1274,10 @@ Step = Annotated[
     | Annotated[ConcatStep, Tag("concat")]
     | Annotated[MapStep, Tag("map")]
     | Annotated[FormatStep, Tag("format")]
-    | Annotated[ResolveStep, Tag("resolve")],
+    | Annotated[ResolveStep, Tag("resolve")]
+    | Annotated[ExplodeStep, Tag("explode")]
+    | Annotated[FlattenStep, Tag("flatten")]
+    | Annotated[VariantExtractStep, Tag("variant_extract")],
     Discriminator(_step_discriminator),
 ]
 """Discriminated union of all pipeline step types.

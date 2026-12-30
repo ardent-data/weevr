@@ -20,7 +20,7 @@ from weevr.delta import quote_identifier
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.operations.quarantine import reasons_column
 
-_NESTED = (T.StructType, T.ArrayType, T.MapType)
+_UNTESTABLE = (T.StructType, T.ArrayType, T.MapType, T.VariantType)
 _FITS = "__fits_{}__"
 
 
@@ -80,11 +80,12 @@ class FittedRows:
 def castable(df: DataFrame, columns: Sequence[Retype]) -> list[Retype]:
     """The columns whose values can be tested one by one.
 
-    Nested columns can't, nor can types Spark never casts between.
+    Nested columns can't, nor can types Spark never casts between, nor a variant:
+    Spark turns text into a variant that holds text, not the document it spells.
     """
 
     def plannable(column: Retype) -> bool:
-        if isinstance(column.incoming, _NESTED) or isinstance(column.stored, _NESTED):
+        if isinstance(column.incoming, _UNTESTABLE) or isinstance(column.stored, _UNTESTABLE):
             return False
         try:
             df.select(column.fits())

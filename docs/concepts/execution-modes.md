@@ -120,9 +120,15 @@ names is read once. Lookups come from the same places as in execution, with
 thread lookups over weave lookups over loom lookups. Validate mode never reads
 a lookup.
 
-A value that a [`cast`](../reference/yaml-schema/thread.md#cast) can't cast fails the
+A value that a [`cast`](../reference/yaml-schema/thread.md#cast) can't cast, or a
+[`variant_extract`](../reference/yaml-schema/thread.md#variant_extract) can't read, fails the
 previewed thread with the same error as a run, but only when it is among the rows
 preview shows: a preview that passes doesn't prove the source holds none.
+
+Preview warns about a `variant` column in the output
+([`E142`](../reference/diagnostics.md#e142)) unless the target sets `allow_variant: true`.
+It doesn't compare the output with the table, so it can name a column a run would discard,
+and it doesn't say whether a run would stop with `E143`.
 
 `with:` sub-pipelines run in preview on those sampled rows, so a selective
 sub-pipeline can show few or no rows even when a real run would find matches.

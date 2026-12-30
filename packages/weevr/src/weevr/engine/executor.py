@@ -129,6 +129,12 @@ from weevr.operations.value_fit import (
     quarantined,
     reject_unfit_rows,
 )
+from weevr.operations.variant_guard import (
+    VARIANT_FEATURE,
+    variant_columns,
+    variant_in_target,
+    variant_upgrade_blocked,
+)
 from weevr.operations.warp import (
     append_warp_only_columns,
     auto_generate_warp,
@@ -517,7 +523,9 @@ def execute_thread(
                 weave=weave_name or None,
                 mode=write_mode,
             )
-            resolved_warp = _resolve_warp(spark, thread, target_path, target_handle, stamp)
+            resolved_warp, table_created = _resolve_warp(
+                spark, thread, target_path, target_handle, stamp
+            )
             watermark_store, prior_state = _load_watermark_state(
                 spark, thread, load_mode, target_path, target_handle
             )
@@ -632,6 +640,7 @@ def execute_thread(
                 layout=TableLayout.of_thread(thread),
                 key_inputs=shaped.key_inputs,
                 casts=casts,
+                table_created=table_created,
             )
             # The route and its writer are decided together, so the span's route
             # attribute always names the branch taken.
@@ -711,6 +720,12 @@ def execute_thread(
                         f"reported as unknown",
                         node=node_path,
                     )
+                )
+
+            variants = variant_columns(written.df.schema)
+            if variants and not thread.target.allow_variant:
+                thread_diagnostics.append(
+                    variant_in_target(thread.name, target_path, variants, node_path)
                 )
 
             if written.drift_report is not None:
@@ -842,6 +857,8 @@ def execute_thread(
                 drift_columns=drift_report.extra_columns if drift_report else None,
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
                 drift=drift_report.outcomes if drift_report else None,
+                variant_columns=variants,
+                variant_allowed=thread.target.allow_variant if variants else None,
                 key_strategies=key_strategies,
                 hash_encoding=hash_encoding,
                 write_mode=write_mode,
@@ -1017,6 +1034,8 @@ class _WriteContext:
     key_inputs: KeyInputs = field(default_factory=dict)
     # The casts that stop the thread when a value can't be cast.
     casts: CastChecks = field(default_factory=CastChecks)
+    # Whether this run created the target from its warp, so nothing reads it yet.
+    table_created: bool = False
 
     def seed_stamp(self) -> CommitStamp:
         """The stamp for seed rows: without the watermark, which only the data write reaches."""
@@ -1172,13 +1191,17 @@ def _resolve_warp(
     target_path: str,
     target_handle: TargetHandle,
     stamp: CommitStamp,
-) -> WarpConfig | None:
+) -> tuple[WarpConfig | None, bool]:
     """Resolve the Thread's Warp and pre-initialize the target when asked.
 
     The loader resolves warps from the thread file and project root. A
     thread built without the loader has no binding; it keeps the original
     lookup beside the target, explicit references only.
+
+    Returns:
+        The warp, if any, and whether the target was created from it just now.
     """
+    created = False
     resolved_warp: WarpConfig | None = None
     if thread.warp_binding is not None:
         resolved_warp = thread.warp_binding.warp
@@ -1206,12 +1229,12 @@ def _resolve_warp(
 
         engine_col_names = list((thread.target.audit_columns or {}).keys())
         effective_warp = build_effective_warp(resolved_warp.columns, [], engine_col_names)
-        pre_initialize_table(
+        created = pre_initialize_table(
             spark, target_path, effective_warp, layout=TableLayout.of_thread(thread), stamp=stamp
         )
         target_handle.refresh()
 
-    return resolved_warp
+    return resolved_warp, created
 
 
 def _load_watermark_state(
@@ -2848,6 +2871,9 @@ def _apply_warp_and_drift(
             engine_columns=all_engine,
             warp_only_columns=[c.name for c in warp_only],
         )
+    if table is not None:
+        # Ahead of the widening and the write. Settings changed by storage.reconcile stay.
+        _require_variants_allowed(thread, df, ctx)
     if table is not None and thread.target.drift.data_type == "widen":
         table = _widen_columns(spark, thread, df, table, drift_report, ctx, all_engine)
     elif (
@@ -2859,6 +2885,22 @@ def _apply_warp_and_drift(
         raise generated_type_error(grown, drift_report, thread.target.drift.data_type)
     skip = [*all_engine, *drift_report.type_mismatches]
     return conform_types(df, table, skip), warp_findings, drift_report
+
+
+def _require_variants_allowed(thread: Thread, df: Any, ctx: _WriteContext) -> None:
+    """Stop before the output gives an existing table its first VARIANT column.
+
+    A table whose features can't be read counts as having none.
+
+    Raises:
+        ExecutionError: ``E143``, unless the target allows it, the table can
+            hold such columns already, or this run created it.
+    """
+    variants = variant_columns(df.schema)
+    if not variants or thread.target.allow_variant or ctx.table_created:
+        return
+    if not ctx.target_handle.has_feature(VARIANT_FEATURE):
+        raise variant_upgrade_blocked(thread.name, ctx.target_path, variants)
 
 
 def _unsettled(columns: list[str], thread: Thread, ctx: _WriteContext) -> list[str]:
@@ -3187,6 +3229,8 @@ def _build_telemetry(
     drift_columns: list[str] | None = None,
     drift_missing_columns: list[str] | None = None,
     drift: list[DriftOutcome] | None = None,
+    variant_columns: list[str] | None = None,
+    variant_allowed: bool | None = None,
     key_strategies: dict[str, str] | None = None,
     hash_encoding: str | None = None,
     steps: list[StepRecord] | None = None,
@@ -3248,6 +3292,8 @@ def _build_telemetry(
         drift_columns=drift_columns or [],
         drift_missing_columns=drift_missing_columns or [],
         drift=drift or [],
+        variant_columns=variant_columns or [],
+        variant_allowed=variant_allowed,
         key_strategies=key_strategies,
         hash_encoding=hash_encoding,
         steps=steps or [],

@@ -234,7 +234,7 @@ steps:
 ## steps
 
 An ordered list of transformation steps. Each step is a single-key object
-where the key identifies the step type. weevr supports 23 step types.
+where the key identifies the step type. weevr supports 26 step types.
 In addition, [`foreach`](#foreach) macro blocks are accepted in the
 top-level `steps` list and expanded before model hydration (not inside
 `with:` sub-pipelines).
@@ -907,6 +907,85 @@ detailed examples of all modes and features.
       - { column: customer_tier, as: tier }
 ```
 
+### explode
+
+Turn each item of an array column into a row. See the
+[Semi-Structured Data guide](../../guides/semi-structured-data.md) for this and the next
+two steps.
+
+| Key | Type | Required | Default | Description |
+|-----|------|----------|---------|-------------|
+| `column` | `string` | yes | -- | Array column |
+| `as` | `string` | no | `column` | Name of the item's column, which takes the array's place |
+| `outer` | `boolean` | no | `true` | Keep a row whose array is null or empty, with a null item. `false` drops it. |
+| `position` | `string` | no | `null` | Name of a column for the item's place in the array, counted from 0. Must differ from the item's name. |
+
+```yaml
+- explode:
+    column: lines
+    as: line
+    position: line_no
+```
+
+A column that isn't an array stops the thread ([`E140`](../diagnostics.md#e140)), and so
+does a new name that another column has ([`E141`](../diagnostics.md#e141)). Both are found
+before any data is read, in a run or a preview.
+
+### flatten
+
+Replace struct columns with one column per field, where the struct was.
+
+| Key | Type | Required | Default | Description |
+|-----|------|----------|---------|-------------|
+| `columns` | `list[string]` | yes | -- | Struct columns. Must not be empty or repeat a name. |
+| `separator` | `string` | no | `"_"` | Text between the parts of a new name |
+| `prefix` | `boolean` | no | `true` | Start a new name with the struct column's name |
+| `recursive` | `boolean` | no | `false` | Flatten structs inside the struct too. Arrays and maps are left whole. |
+
+```yaml
+- flatten:
+    columns: [customer, shipping]
+    recursive: true
+```
+
+A null struct gives null fields. A column that isn't a struct stops the thread
+([`E140`](../diagnostics.md#e140)), and so do two columns with the same name
+([`E141`](../diagnostics.md#e141)).
+
+### variant_extract
+
+Add typed columns read from JSON text or a `variant` column.
+
+| Key | Type | Required | Default | Description |
+|-----|------|----------|---------|-------------|
+| `column` | `string` | yes | -- | Column to read. It stays; a `drop` step removes it. |
+| `fields` | `dict[string, VariantField]` | yes | -- | The new columns by name. Must not be empty. |
+| `on_error` | `string` | no | `"abort"` | What happens to unreadable JSON and to a value that doesn't fit: `"abort"` stops the thread ([`E139`](../diagnostics.md#e139)), `"set_null"` loads null |
+| `keep` | `string` | no | `null` | Name of a `variant` column for the whole document |
+
+Each `VariantField` has:
+
+| Key | Type | Required | Default | Description |
+|-----|------|----------|---------|-------------|
+| `path` | `string` | yes | -- | Place in the document, such as `$.order.id` or `$.lines[0]`. See [Paths](../../guides/semi-structured-data.md#paths). |
+| `type` | `string` | yes | -- | Spark data type |
+| `on_error` | `string` | no | the step's | `"abort"` or `"set_null"`, for this field's value |
+
+```yaml
+- variant_extract:
+    column: payload
+    fields:
+      order_id: {path: "$.order.id", type: bigint}
+      amount: {path: "$.total", type: "decimal(18,2)", on_error: set_null}
+```
+
+A path the document doesn't have, and a JSON `null`, load null under either option. A
+`column` that holds neither text nor variants stops the thread
+([`E140`](../diagnostics.md#e140)). A new
+name that another column has stops the thread ([`E141`](../diagnostics.md#e141)). The result
+is the same whatever the session's
+[ANSI mode](../../guides/fabric-runtime.md#ansi-mode-and-the-native-execution-engine).
+
 ### foreach
 
 A macro block that expands into repeated step sequences before model
@@ -963,6 +1042,7 @@ Defines where the thread writes its output.
 | `warp_mode` | `"auto" \| null` | no | `null` | Warp generation mode. `"auto"` updates the warp the thread loaded, or writes `<target name>.warp` beside the thread file, after each successful run. Only local project folders are written to: in a project loaded from a remote source (such as OneLake) or from memory, it fails the load with `C493`. See [Warps](../../guides/warps.md#auto-generation). |
 | `warp_init` | `bool` | no | `false` | When `true` and a warp exists, create the Delta table from the effective warp before the first pipeline run. |
 | `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | no | `"warn"` | What happens when the output breaks its warp. `"abort"` stops the thread; `"warn"` reports the findings; `"ignore"` skips the check. |
+| `allow_variant` | `boolean` | no | `false` | Whether the target may have `variant` columns, which only Spark can read in Fabric. `false` warns when the thread writes one ([`E142`](../diagnostics.md#e142)) and stops it before `drift.columns: add` puts the first one in an existing table ([`E143`](../diagnostics.md#e143)). See [Variant columns](../../guides/semi-structured-data.md#variant-columns-in-a-table). |
 | `drift.tables` | `"create" \| "abort"` | no | `"create"` | What happens when the target table doesn't exist: create it, or stop the thread with `E127`. |
 | `drift.columns` | `"discard" \| "add" \| "abort"` | no | `"discard"` | What happens to an output column the table doesn't have: leave it out with a warning, add it to the table, or stop. A table column the output lacks is written as null, or stops the thread under `"abort"`. |
 | `drift.data_type` | `"abort" \| "widen" \| "set_null" \| "quarantine" \| "discard_row"` | no | `"abort"` | What happens when the table column can't hold an output type without loss: stop, [widen the column](../../guides/schema-drift.md#widening), write the values that don't fit as null, keep their rows in the Run Store, or leave their rows out. The last two can't be combined with `on_no_match_source: "hard_delete"` or `"soft_delete"`. See [Schema Drift](../../guides/schema-drift.md). |

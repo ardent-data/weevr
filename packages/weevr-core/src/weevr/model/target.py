@@ -191,6 +191,15 @@ class Target(FrozenBase):
         description="Settings of the target's Delta table, such as clustering and properties.",
     )
 
+    allow_variant: bool = Field(
+        default=False,
+        description=(
+            "Whether the target may have variant columns, which only Spark can read in Fabric. "
+            "When false, writing one is reported as a warning, and a thread that would add the "
+            "first one to an existing table stops."
+        ),
+    )
+
     @model_validator(mode="before")
     @classmethod
     def _table_means_default_connection(cls, data: Any) -> Any:

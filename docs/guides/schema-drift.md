@@ -103,7 +103,13 @@ fits when casting it to the column's type and back gives the same value. For a
 
 Structs, arrays and maps are compared field by field, by name. Their values can't
 be judged one by one, so a nested type that doesn't fit stops the thread under
-every option.
+every option. The same goes for `variant` and any other type: Spark would store JSON
+text in a `variant` column as text, not as the document. Use a
+[`variant_extract`](semi-structured-data.md) step with `keep` to parse it.
+
+With `columns: add`, a new `variant` column that would be the table's first stops the
+thread unless the target sets `allow_variant: true`, because it changes the table
+[for good](semi-structured-data.md#variant-columns-in-a-table).
 
 To cast on purpose, say so. The type then matches, and there is no drift:
 

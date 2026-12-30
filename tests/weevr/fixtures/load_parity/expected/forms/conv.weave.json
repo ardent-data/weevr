@@ -81,6 +81,7 @@
         "tags": null,
         "target": {
           "alias": "gold.conv",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,

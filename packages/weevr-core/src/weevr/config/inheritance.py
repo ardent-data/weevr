@@ -467,7 +467,7 @@ def _cascade_audit(tiers: Sequence[CascadeTier], thread_config: dict[str, Any]) 
     target.pop("audit_columns_exclude", None)
 
 
-_TARGET_POLICY_KEYS = ("on_warp_violation",)
+_TARGET_POLICY_KEYS = ("on_warp_violation", "allow_variant")
 """``target`` settings that cascade whole."""
 
 _TARGET_POLICY_BLOCKS = ("drift", "storage")
@@ -503,7 +503,7 @@ def _cascade_target_policies(
 ) -> None:
     """Cascade target-boundary policies from each tier's ``defaults.target`` into the thread.
 
-    Handles ``on_warp_violation`` and each setting of the ``drift`` and
+    Handles ``on_warp_violation``, ``allow_variant`` and each setting of the ``drift`` and
     ``storage`` blocks: the nearest tier that sets one wins, and the thread's
     own target beats every tier.
 
