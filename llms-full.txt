@@ -85,6 +85,9 @@ order. Each step is a single-key dict. Supported step types:
 | `resolve` | Foreign key resolution with sentinel handling |
 | `string_ops` | String operations (trim, upper, lower, etc.) |
 | `date_ops` | Date/time operations |
+| `explode` | One row per array item; keeps rows without items by default |
+| `flatten` | Replace struct columns with one column per field |
+| `variant_extract` | Typed columns from JSON text or a variant, by path |
 
 ## Generated Sources
 

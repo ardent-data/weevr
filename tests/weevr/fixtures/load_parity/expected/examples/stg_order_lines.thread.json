@@ -1,0 +1,166 @@
+{
+  "config_name": "stg_order_lines",
+  "config_type": "thread",
+  "execution_order": [],
+  "model": {
+    "assertions": null,
+    "audit_templates": null,
+    "cache": null,
+    "column_sets": null,
+    "config_version": "2.0",
+    "connections": null,
+    "defaults": null,
+    "execution": null,
+    "exports": null,
+    "keys": null,
+    "kind": "thread",
+    "load": null,
+    "lookups": null,
+    "name": "stg_order_lines",
+    "on_failure": "abort_weave",
+    "params": null,
+    "post_steps": null,
+    "pre_steps": null,
+    "qualified_key": "stg_order_lines.thread",
+    "sources": {
+      "events": {
+        "alias": "bronze.order_events",
+        "column": null,
+        "connection": null,
+        "dedup": null,
+        "end": null,
+        "lookup": null,
+        "options": {},
+        "path": null,
+        "schema_override": null,
+        "start": null,
+        "step": null,
+        "table": null,
+        "type": "delta"
+      }
+    },
+    "steps": [
+      {
+        "variant_extract": {
+          "column": "payload",
+          "fields": {
+            "coupon": {
+              "on_error": null,
+              "path": "$.order.coupon",
+              "type": "string"
+            },
+            "line": {
+              "on_error": null,
+              "path": "$.lines",
+              "type": "array<struct<sku:string,qty:int,price:decimal(18,2)>>"
+            },
+            "order_date": {
+              "on_error": null,
+              "path": "$.order.date",
+              "type": "date"
+            },
+            "order_id": {
+              "on_error": null,
+              "path": "$.order.id",
+              "type": "bigint"
+            }
+          },
+          "keep": null,
+          "on_error": "abort"
+        }
+      },
+      {
+        "drop": {
+          "columns": [
+            "payload"
+          ]
+        }
+      },
+      {
+        "explode": {
+          "as_": null,
+          "column": "line",
+          "outer": false,
+          "position": "line_no"
+        }
+      },
+      {
+        "flatten": {
+          "columns": [
+            "line"
+          ],
+          "prefix": true,
+          "recursive": false,
+          "separator": "_"
+        }
+      }
+    ],
+    "strict_params": null,
+    "tags": null,
+    "target": {
+      "alias": "silver.stg_order_lines",
+      "allow_variant": false,
+      "audit_columns": null,
+      "audit_columns_exclude": null,
+      "audit_template": null,
+      "audit_template_inherit": true,
+      "columns": null,
+      "connection": null,
+      "dimension": null,
+      "drift": {
+        "columns": "discard",
+        "data_type": "abort",
+        "tables": "create"
+      },
+      "fact": null,
+      "mapping_mode": "auto",
+      "naming": null,
+      "on_warp_violation": "warn",
+      "partition_by": null,
+      "path": null,
+      "schema_override": null,
+      "seed": null,
+      "storage": null,
+      "table": null,
+      "warp": null,
+      "warp_init": false,
+      "warp_mode": null
+    },
+    "telemetry": null,
+    "template_ref": null,
+    "validations": [
+      {
+        "expr": "order_id IS NOT NULL",
+        "name": "order_id_present",
+        "on_failure": "abort",
+        "severity": null
+      }
+    ],
+    "variables": null,
+    "with_": null,
+    "write": {
+      "match_keys": [
+        "order_id",
+        "line_no"
+      ],
+      "mode": "merge",
+      "on_match": "update",
+      "on_no_match_source": "ignore",
+      "on_no_match_target": "insert",
+      "soft_delete_active_value": null,
+      "soft_delete_column": null,
+      "soft_delete_value": true
+    }
+  },
+  "threads": {},
+  "tree": {
+    "children": [],
+    "effective": {},
+    "entry": null,
+    "kind": "thread",
+    "name": "stg_order_lines",
+    "source_ref": "<root>/stg_order_lines.thread"
+  },
+  "warnings": [],
+  "weaves": {}
+}

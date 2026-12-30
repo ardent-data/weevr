@@ -1,0 +1,80 @@
+{
+  "config_name": "stg_order_lines",
+  "config_type": "thread",
+  "model": {
+    "config_version": "2.0",
+    "name": "stg_order_lines",
+    "qualified_key": "stg_order_lines.thread",
+    "sources": {
+      "events": {
+        "alias": "bronze.order_events",
+        "type": "delta"
+      }
+    },
+    "steps": [
+      {
+        "variant_extract": {
+          "column": "payload",
+          "fields": {
+            "coupon": {
+              "path": "$.order.coupon",
+              "type": "string"
+            },
+            "line": {
+              "path": "$.lines",
+              "type": "array<struct<sku:string,qty:int,price:decimal(18,2)>>"
+            },
+            "order_date": {
+              "path": "$.order.date",
+              "type": "date"
+            },
+            "order_id": {
+              "path": "$.order.id",
+              "type": "bigint"
+            }
+          }
+        }
+      },
+      {
+        "drop": {
+          "columns": [
+            "payload"
+          ]
+        }
+      },
+      {
+        "explode": {
+          "column": "line",
+          "outer": false,
+          "position": "line_no"
+        }
+      },
+      {
+        "flatten": {
+          "columns": [
+            "line"
+          ]
+        }
+      }
+    ],
+    "target": {
+      "alias": "silver.stg_order_lines"
+    },
+    "validations": [
+      {
+        "expr": "order_id IS NOT NULL",
+        "name": "order_id_present",
+        "on_failure": "abort"
+      }
+    ],
+    "write": {
+      "match_keys": [
+        "order_id",
+        "line_no"
+      ],
+      "mode": "merge"
+    }
+  },
+  "threads": {},
+  "weaves": {}
+}

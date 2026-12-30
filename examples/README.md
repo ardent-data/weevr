@@ -20,6 +20,7 @@ one is a valid, current config.
 | `dim_store.thread` | Thread with data quality validations and post-write assertions. |
 | `stg_orders_with_exports.thread` | Thread with secondary exports: Parquet archive and CSV extract. |
 | `dim_contacts.thread` | concat, map, fill_null type_defaults, and format in a single pipeline. |
+| `stg_order_lines.thread` | JSON order events to typed order lines: variant_extract, explode, and flatten. |
 | `fact_sales.thread` | FK resolution: single, compound BK, SCD2 current flag, batch mode, sentinel assertions. |
 | `warp-auto.thread` | Warp auto-generation: the engine writes and evolves a `.warp` from the output. |
 | `warp-enforcement.thread` | Warp enforcement against `dim_customer.warp` with strict drift handling. |

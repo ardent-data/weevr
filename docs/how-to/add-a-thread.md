@@ -109,7 +109,8 @@ steps:
 Available step types include `filter`, `derive`, `join`, `select`,
 `drop`, `rename`, `cast`, `dedup`, `sort`, `union`, `aggregate`,
 `window`, `pivot`, `unpivot`, `case_when`, `fill_null`, `coalesce`,
-`string_ops`, `date_ops`, `concat`, `map`, `format`, and `resolve`.
+`string_ops`, `date_ops`, `concat`, `map`, `format`, `resolve`,
+`explode`, `flatten`, and `variant_extract`.
 See the [thread schema reference](../reference/yaml-schema/thread.md)
 for the full list.
 

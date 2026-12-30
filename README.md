@@ -62,7 +62,7 @@ writing data.
 
 ## Features
 
-* **Declarative transforms** — 23 step types expressed in YAML, covering filtering, joins, dedup, sorting, column shaping, type and null handling, `case_when`, value mapping, string and date operations, aggregation, windows, pivot and unpivot, union, and foreign key resolution
+* **Declarative transforms** — 26 step types expressed in YAML, covering filtering, joins, dedup, sorting, column shaping, type and null handling, `case_when`, value mapping, string and date operations, aggregation, windows, pivot and unpivot, union, foreign key resolution, and nested and JSON data
 * **Dimensional modeling** — SCD Type 2 dimensions with surrogate keys and system members, and fact tables with foreign key and sentinel handling
 * **Flexible write modes** — Overwrite, append, and merge (upsert) with configurable match, update, and delete behavior
 * **Validation and data quality** — Pre-write rules that warn, quarantine the failing rows, or abort the thread; post-write assertions for row counts, null checks, uniqueness, and custom expressions
