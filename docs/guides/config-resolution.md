@@ -206,11 +206,11 @@ the authored `file`, a JSON `pointer`, and the `line` and `column`.
 
 A value a thread inherits from a `defaults:` block (in `weevr.yaml`, a
 loom or a weave) is reported where that block wrote it: that file, a
-pointer under `/defaults/`, and its line. When several threads in one load
-inherit the same bad value, it is reported once. The exception is an
-undefined connection (`R201`): each thread looks the name up in its own
-scope, so each gets a diagnostic, all at the same location. `resolved_path`
-still names the place in the thread that received it.
+pointer under `/defaults/`, and its line. `resolved_path` still names the
+place in the thread that received it. When several threads inherit the same
+bad value, the error a load raises lists it once. An undefined connection
+(`R201`), a load warning, and a `validate` result can list it once per
+thread, each time at the same location.
 
 `location_fallback` marks a diagnostic whose `file` and `pointer` can't
 name the exact place the value was written: a value that came from a
