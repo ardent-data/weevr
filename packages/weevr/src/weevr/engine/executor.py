@@ -129,6 +129,7 @@ from weevr.operations.value_fit import (
     quarantined,
     reject_unfit_rows,
 )
+from weevr.operations.variant_guard import variant_columns, variant_in_target
 from weevr.operations.warp import (
     append_warp_only_columns,
     auto_generate_warp,
@@ -713,6 +714,12 @@ def execute_thread(
                     )
                 )
 
+            variants = variant_columns(written.df.schema)
+            if variants and not thread.target.allow_variant:
+                thread_diagnostics.append(
+                    variant_in_target(thread.name, target_path, variants, node_path)
+                )
+
             if written.drift_report is not None:
                 thread_diagnostics.extend(
                     _for_thread(thread, node_path, written.drift_report.diagnostics)
@@ -842,6 +849,8 @@ def execute_thread(
                 drift_columns=drift_report.extra_columns if drift_report else None,
                 drift_missing_columns=drift_report.missing_columns if drift_report else None,
                 drift=drift_report.outcomes if drift_report else None,
+                variant_columns=variants,
+                variant_allowed=thread.target.allow_variant if variants else None,
                 key_strategies=key_strategies,
                 hash_encoding=hash_encoding,
                 write_mode=write_mode,
@@ -3187,6 +3196,8 @@ def _build_telemetry(
     drift_columns: list[str] | None = None,
     drift_missing_columns: list[str] | None = None,
     drift: list[DriftOutcome] | None = None,
+    variant_columns: list[str] | None = None,
+    variant_allowed: bool | None = None,
     key_strategies: dict[str, str] | None = None,
     hash_encoding: str | None = None,
     steps: list[StepRecord] | None = None,
@@ -3248,6 +3259,8 @@ def _build_telemetry(
         drift_columns=drift_columns or [],
         drift_missing_columns=drift_missing_columns or [],
         drift=drift or [],
+        variant_columns=variant_columns or [],
+        variant_allowed=variant_allowed,
         key_strategies=key_strategies,
         hash_encoding=hash_encoding,
         steps=steps or [],

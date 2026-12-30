@@ -153,6 +153,7 @@
         "tags": null,
         "target": {
           "alias": "silver.dim_customer",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -267,6 +268,7 @@
         "tags": null,
         "target": {
           "alias": "silver.dim_product",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -399,6 +401,7 @@
         "tags": null,
         "target": {
           "alias": "staging.stg_customers",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -503,6 +506,7 @@
         "tags": null,
         "target": {
           "alias": "staging.stg_products",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,

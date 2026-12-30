@@ -848,6 +848,13 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A step would make a column whose name another column already has; nothing was written. "
         "The names are in `expected`.",
     ),
+    # E142 — variant columns in a target
+    _platform_warning(
+        "E142",
+        "variant-in-target",
+        "A thread writes a variant column, so in Fabric only Spark can read the target. "
+        "`target.allow_variant: true` says that this is intended. The columns are in `expected`.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

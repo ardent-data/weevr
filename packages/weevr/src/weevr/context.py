@@ -2078,6 +2078,7 @@ class Context:
         from weevr.operations.readers import read_sources
         from weevr.operations.safe_cast import CastChecks
         from weevr.operations.validation import validate_dataframe
+        from weevr.operations.variant_guard import variant_columns, variant_in_target
         from weevr.operations.writers import apply_target_mapping
 
         step_rows = self._counts_step_rows(loaded)
@@ -2180,6 +2181,12 @@ class Context:
                 )
 
                 preview_data[thread_name] = df
+                variants = variant_columns(df.schema)
+                if variants and not thread.target.allow_variant:
+                    target = thread.target.alias or thread.target.path or thread.target.table
+                    run_problems.append(
+                        variant_in_target(thread_name, str(target), variants, thread_name)
+                    )
 
                 # Capture preview metadata for enhanced HTML rendering
                 meta: PreviewThreadMetadata = {

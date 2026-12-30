@@ -121,6 +121,7 @@
         "tags": null,
         "target": {
           "alias": null,
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -213,6 +214,7 @@
         "tags": null,
         "target": {
           "alias": null,
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,

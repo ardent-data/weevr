@@ -339,6 +339,10 @@ class ThreadNode(_Node):
         drift_missing_columns: Columns present in the target but not the output.
         drift: Each kind of drift met, with the setting in force, what was
             done, and the rows concerned; empty without drift.
+        variant_columns: Output columns that are VARIANT or hold one, which
+            in Fabric only Spark can read.
+        variant_allowed: The target's ``allow_variant``; ``None`` without
+            such columns.
         key_strategies: Each generated key column (surrogate and additional
             keys) mapped to its derivation strategy (a hash algorithm,
             ``concat``, ``copy`` or ``none``); ``None`` when the thread
@@ -395,6 +399,8 @@ class ThreadNode(_Node):
     drift_columns: list[str] = []
     drift_missing_columns: list[str] = []
     drift: list[DriftOutcome] = []
+    variant_columns: list[str] = []
+    variant_allowed: bool | None = None
     key_strategies: dict[str, str] | None = None
     hash_encoding: str | None = None
     steps: list[StepRecord] = []

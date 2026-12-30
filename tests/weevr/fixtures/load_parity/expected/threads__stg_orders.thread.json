@@ -60,6 +60,7 @@
     "tags": null,
     "target": {
       "alias": "stg.orders",
+      "allow_variant": false,
       "audit_columns": null,
       "audit_columns_exclude": null,
       "audit_template": null,

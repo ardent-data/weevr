@@ -1152,6 +1152,16 @@
       "docs_anchor": "e141"
     },
     {
+      "code": "E142",
+      "name": "variant-in-target",
+      "category": "platform",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread writes a variant column, so in Fabric only Spark can read the target. `target.allow_variant: true` says that this is intended. The columns are in `expected`.",
+      "docs_anchor": "e142"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

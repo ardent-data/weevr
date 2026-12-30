@@ -104,6 +104,7 @@
         "tags": null,
         "target": {
           "alias": "ops.audit",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -182,6 +183,7 @@
         "tags": null,
         "target": {
           "alias": "ops.audit_summary",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -276,6 +278,7 @@
         "tags": null,
         "target": {
           "alias": "gold.orders_east",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -377,6 +380,7 @@
         "tags": null,
         "target": {
           "alias": "gold.orders_west",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -477,6 +481,7 @@
         "tags": null,
         "target": {
           "alias": "stg.orders",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,

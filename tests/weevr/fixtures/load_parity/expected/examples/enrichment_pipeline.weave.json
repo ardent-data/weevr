@@ -188,6 +188,7 @@
         "tags": null,
         "target": {
           "alias": "curated.customers_enriched",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,
@@ -298,6 +299,7 @@
         "tags": null,
         "target": {
           "alias": "curated.orders_enriched",
+          "allow_variant": false,
           "audit_columns": null,
           "audit_columns_exclude": null,
           "audit_template": null,

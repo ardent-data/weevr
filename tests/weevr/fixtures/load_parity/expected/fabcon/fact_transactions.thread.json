@@ -86,6 +86,7 @@
     "tags": null,
     "target": {
       "alias": "silver.fact_transactions",
+      "allow_variant": false,
       "audit_columns": null,
       "audit_columns_exclude": null,
       "audit_template": null,
