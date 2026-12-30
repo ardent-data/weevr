@@ -512,6 +512,16 @@
       "docs_anchor": "c406"
     },
     {
+      "code": "C407",
+      "name": "invalid-variant-path",
+      "category": "config",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A `variant_extract` path isn't one Spark takes: `$`, then `.name`, `['name']`, `[\"name\"]` or `[0]` for each level.",
+      "docs_anchor": "c407"
+    },
+    {
       "code": "C440",
       "name": "column-in-several-groups",
       "category": "config",
@@ -1110,6 +1120,16 @@
       "removed_in": null,
       "summary": "A fill value, a pivot value, a CDC operation value or a warp column's default can't be cast to its column's type; none of the thread's rows were written. The column is in `expected`.",
       "docs_anchor": "e138"
+    },
+    {
+      "code": "E139",
+      "name": "extraction-failed",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A `variant_extract` step met text that isn't valid JSON, or a value that doesn't fit its field's type, and `on_error` is `abort`; none of the thread's rows were written. The source column or the field is in `expected`.",
+      "docs_anchor": "e139"
     },
     {
       "code": "E140",

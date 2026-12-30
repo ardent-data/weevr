@@ -46,6 +46,7 @@ from weevr.model.pipeline import (
     UnionStep,
     UnpivotParams,
     UnpivotStep,
+    VariantExtractStep,
     WindowFrame,
     WindowParams,
     WindowStep,
@@ -1589,3 +1590,14 @@ def test_flatten_defaults():
     assert isinstance(step, FlattenStep)
     params = step.flatten
     assert (params.separator, params.prefix, params.recursive) == ("_", True, False)
+
+
+def test_variant_extract_defaults():
+    """Bad data stops the thread, and a field follows the step unless it says otherwise."""
+    fields = {"a": {"path": "$.a", "type": "int"}}
+    data = {"variant_extract": {"column": "body", "fields": fields}}
+    step = TypeAdapter(Step).validate_python(data)
+    assert isinstance(step, VariantExtractStep)
+    assert TypeAdapter(Step).validate_python(step) == step
+    assert (step.variant_extract.on_error, step.variant_extract.keep) == ("abort", None)
+    assert step.variant_extract.fields["a"].on_error is None

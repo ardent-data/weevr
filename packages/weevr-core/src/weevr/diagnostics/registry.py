@@ -329,6 +329,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "value-out-of-order",
         "A range's start comes after its end, or equals it where the rule needs a strict order.",
     ),
+    _config(
+        "C407",
+        "invalid-variant-path",
+        "A `variant_extract` path isn't one Spark takes: `$`, then `.name`, `['name']`, "
+        '`["name"]` or `[0]` for each level.',
+    ),
     # C440–C479 — other model rules (model/*.py)
     _config(
         "C440",
@@ -820,6 +826,14 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A fill value, a pivot value, a CDC operation value or a warp column's default can't be "
         "cast to its column's type; none of the thread's rows were written. The column is in "
         "`expected`.",
+    ),
+    # E139 — documents and values a variant_extract step can't read (`on_error: abort`)
+    _platform(
+        "E139",
+        "extraction-failed",
+        "A `variant_extract` step met text that isn't valid JSON, or a value that doesn't fit its "
+        "field's type, and `on_error` is `abort`; none of the thread's rows were written. The "
+        "source column or the field is in `expected`.",
     ),
     # E140-E141 — steps whose columns don't suit them
     _platform(

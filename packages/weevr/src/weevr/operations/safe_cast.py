@@ -38,11 +38,28 @@ _INTEGER_BITS: dict[type[T.DataType], int] = {
 
 @dataclass(frozen=True)
 class _Site:
-    """One aborting cast, and what counting its failures needs."""
+    """One place a bad value aborts at, and what counting such values needs.
 
+    Attributes:
+        code: The error's code.
+        column: The column to report.
+        mark: What names the place inside the raised error, beside its step.
+        problem: What is wrong with the values, after their number.
+        hint: What to do about it.
+        step: The step's index; None for a target mapping.
+        step_type: The step's key in the config; None for a target mapping.
+        scope: The ``with`` block the step is in, if any.
+        frame: The frame the values are read from.
+        failed: Whether a row of it holds such a value.
+    """
+
+    code: str
     column: str
-    to: str
+    mark: str
+    problem: str
+    hint: str
     step: int | None
+    step_type: str | None
     scope: str | None
     frame: DataFrame
     failed: Column
@@ -57,12 +74,13 @@ class _Site:
 
     @property
     def marker(self) -> str:
-        """What the raised error says: enough to find the cast, never a value."""
-        return f"[weevr cast: {self.where}, column '{self.column}' to {self.to}]"
+        """What the raised error says: enough to find the place, never a value."""
+        kind = "cast" if self.code == "E137" else "extraction"
+        return f"[weevr {kind}: {self.where}, {self.mark}]"
 
 
 class CastChecks:
-    """The aborting casts of one thread, so that a Spark error can be traced to its cast."""
+    """The aborting casts and extractions of one thread, to trace a Spark error to its place."""
 
     def __init__(self) -> None:
         """Start with no casts."""
@@ -100,10 +118,65 @@ class CastChecks:
         arriving, wanted = types_of(df, value, tried)
         if isinstance(wanted, T.StringType) or not type_mismatches(arriving, wanted, column):
             return tried
-        failed = _lost(value, tried, arriving, wanted)
-        site = _Site(column, to, step, scope, df, failed)
+        return self._raising(
+            tried,
+            _Site(
+                code="E137",
+                column=column,
+                mark=f"column '{column}' to {to}",
+                problem=f"of column '{column}' can't be cast to {to}",
+                hint="Correct the values before the cast, or set `on_error: set_null` to load "
+                "them as null.",
+                step=step,
+                step_type=None if step is None else "cast",
+                scope=scope,
+                frame=df,
+                failed=_lost(value, tried, arriving, wanted),
+            ),
+        )
+
+    def extracted(
+        self,
+        df: DataFrame,
+        value: Column,
+        failed: Column,
+        column: str,
+        *,
+        mark: str,
+        problem: str,
+        step: int,
+        scope: str | None = None,
+    ) -> Column:
+        """``value``, or the end of the thread for a row where ``failed`` holds.
+
+        Args:
+            df: The frame both are read from.
+            value: What a ``variant_extract`` step read.
+            failed: Whether the step couldn't read it. Never null.
+            column: The column to report.
+            mark: What tells this place from the step's others.
+            problem: What is wrong with the values, after their number.
+            step: The step's index.
+            scope: The ``with`` block the step is in, if any.
+        """
+        site = _Site(
+            code="E139",
+            column=column,
+            mark=mark,
+            problem=problem,
+            hint="Correct the data, or set `on_error: set_null` to load null instead.",
+            step=step,
+            step_type="variant_extract",
+            scope=scope,
+            frame=df,
+            failed=failed,
+        )
+        return self._raising(value, site)
+
+    def _raising(self, value: Column, site: _Site) -> Column:
+        """``value``, with an error the site is known by where it failed."""
         self._sites.append(site)
-        return F.when(failed, F.raise_error(F.lit(site.marker))).otherwise(tried)
+        return F.when(site.failed, F.raise_error(F.lit(site.marker))).otherwise(value)
 
     def mapped(self, df: DataFrame, value: Column, mapping: ColumnMapping, column: str) -> Column:
         """``value`` as its target mapping stores it: cast to its ``type:``, nulls as its default.
@@ -122,18 +195,18 @@ class CastChecks:
         return with_default(df, value, mapping.default)
 
     def failure_behind(self, exc: BaseException, thread: str) -> ExecutionError | None:
-        """The coded error when a failed cast is what ``exc`` is about, else None.
+        """The coded error when a failed cast or extraction is what ``exc`` is about, else None.
 
-        The rows are counted here, over the rows that reached the cast. An error
-        can quote the whole query, casts that didn't fail included, so a cast
-        whose count is zero isn't the cause.
+        The rows are counted here, over the rows that reached it. An error can
+        quote the whole query, casts that didn't fail included, so one whose
+        count is zero isn't the cause.
 
         Args:
             exc: What Spark raised, or an error raised from it.
             thread: The thread's name.
 
         Returns:
-            An ``ExecutionError`` carrying ``E137``, or None.
+            An ``ExecutionError`` carrying ``E137`` or ``E139``, or None.
         """
         if _is_analysis_error(exc):
             # Raised before any row was read, though its text quotes the query.
@@ -242,36 +315,34 @@ def lost_in_cast(df: DataFrame, value: Column, tried: Column) -> Column:
 def _failure(site: _Site, rows: int | None, thread: str) -> ExecutionError:
     subject = "values" if rows is None else "1 value" if rows == 1 else f"{rows} values"
     message = (
-        f"Thread '{thread}', {site.where}: {subject} of column '{site.column}' can't be cast to "
-        f"{site.to}; none of the thread's rows were written"
+        f"Thread '{thread}', {site.where}: {subject} {site.problem}; none of the thread's rows "
+        f"were written"
     )
-    is_step = site.step is not None
     return ExecutionError(
         message,
         thread_name=thread,
         step_index=site.step,
-        step_type="cast" if is_step else None,
+        step_type=site.step_type,
         diagnostics=[
             diagnostic(
-                "E137",
+                site.code,
                 message,
                 expected=[site.column],
                 step_index=site.step,
-                step_type="cast" if is_step else None,
-                hint="Correct the values before the cast, or set `on_error: set_null` to load "
-                "them as null.",
+                step_type=site.step_type,
+                hint=site.hint,
             )
         ],
     )
 
 
 def _count(site: _Site) -> int | None:
-    """How many rows hold a value the cast can't take; None when that can't be read."""
+    """How many rows hold a bad value; None when that can't be read."""
     try:
         counted = site.frame.agg(F.count(F.when(site.failed, 1))).collect()
         return int(counted[0][0])
     except Exception:
-        logger.debug("Could not count the values of a failed cast", exc_info=True)
+        logger.debug("Could not count the values that failed", exc_info=True)
         return None
 
 

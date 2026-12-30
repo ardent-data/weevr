@@ -26,6 +26,8 @@ BASE: dict[str, Any] = {
 RESOLVE_OK: dict[str, Any] = {"name": "k", "lookup": "l", "match": {"a": "b"}, "pk": "id"}
 
 BATCH_ITEM: dict[str, Any] = {"name": "k", "lookup": "l", "match": {"a": "b"}}
+FIELD_OK: dict[str, Any] = {"path": "$.x", "type": "int"}
+FIELDS_OK: dict[str, Any] = {"x": FIELD_OK}
 EMPTY_LITERAL: dict[str, Any] = {"null_mode": "literal", "null_literal": ""}
 
 CASES: list[tuple[str, str, dict[str, Any]]] = [
@@ -49,6 +51,12 @@ CASES: list[tuple[str, str, dict[str, Any]]] = [
     ("C401", "format", {"c": {"pattern": ""}}),
     ("C401", "resolve", {"batch": []}),
     ("C401", "flatten", {"columns": []}),
+    ("C401", "variant_extract", {"column": "b", "fields": {}}),
+    ("C103", "variant_extract", {"column": "b", "fields": FIELDS_OK, "on_error": "null"}),
+    ("C103", "variant_extract", {"column": "b", "fields": FIELDS_OK, "on_error": None}),
+    ("C407", "variant_extract", {"column": "b", "fields": {"x": {"path": "a", "type": "int"}}}),
+    ("C444", "variant_extract", {"column": "b", "fields": FIELDS_OK, "keep": "X"}),
+    ("C444", "variant_extract", {"column": "b", "fields": {**FIELDS_OK, "X": FIELD_OK}}),
     ("C444", "flatten", {"columns": ["a", "A"]}),
     ("C405", "explode", {"column": "items", "position": "Items"}),
     ("C405", "explode", {"column": "items", "as": "item", "position": "item"}),
@@ -154,3 +162,12 @@ def test_validators_do_not_raise_plain_errors(module: str) -> None:
             ):
                 offenders.append(node.lineno)
     assert offenders == []
+
+
+def test_a_bad_path_is_located_at_the_field() -> None:
+    fields = {"x": {"path": "$.a[*]", "type": "int"}}
+    (problem,) = _diagnostics({"variant_extract": {"column": "b", "fields": fields}})
+    assert (problem.code, problem.pointer or problem.resolved_path) == (
+        "C407",
+        "/steps/1/variant_extract/fields/x/path",
+    )

@@ -37,6 +37,7 @@ STEP_TYPES = frozenset(
         "resolve",
         "explode",
         "flatten",
+        "variant_extract",
     }
 )
 
@@ -46,6 +47,7 @@ _MULTI_WORD_STEP_NAMES: dict[str, str] = {
     "FillNullStep": "fill_null",
     "StringOpsStep": "string_ops",
     "DateOpsStep": "date_ops",
+    "VariantExtractStep": "variant_extract",
 }
 
 
@@ -1151,6 +1153,100 @@ class FlattenStep(FrozenBase):
     flatten: FlattenParams
 
 
+_PATH_PART = re.compile(r"""\.[^.\[]+|\[(?P<index>[0-9]+)\]|\['[^']*'\]|\["[^"]*"\]""")
+_MAX_INDEX = 2**31 - 1
+
+
+def is_variant_path(path: str) -> bool:
+    """Whether Spark accepts a path into a variant value.
+
+    Spark itself only says so once it reads a row.
+
+    Args:
+        path: The path, such as ``$.lines[0]['unit price']``.
+    """
+    if not path.startswith("$"):
+        return False
+    at = 1
+    while at < len(path):
+        part = _PATH_PART.match(path, at)
+        if part is None or int(part["index"] or 0) > _MAX_INDEX:
+            return False
+        at = part.end()
+    return True
+
+
+class VariantField(FrozenBase):
+    """One column a variant_extract step makes."""
+
+    path: str = Field(
+        description=(
+            "Where the value is in the document: '$' for all of it, then '.name', '['name']' "
+            "or '[0]' for each level."
+        ),
+    )
+    type: str = Field(description="Spark SQL type of the column (e.g. 'decimal(18,2)').")
+    on_error: Literal["abort", "set_null"] | None = Field(
+        default=None,
+        description=(
+            "What happens to a value that doesn't fit 'type'. Defaults to the step's 'on_error'."
+        ),
+    )
+
+    @field_validator("path")
+    @classmethod
+    def _path_is_one_spark_takes(cls, v: str) -> str:
+        if not is_variant_path(v):
+            raise rule_error(
+                "C407",
+                f"'{v}' is not a path into a document",
+                hint="Start with $, then .name, ['name'] or [0] for each level: $.lines[0].sku",
+            )
+        return v
+
+
+class VariantExtractParams(FrozenBase):
+    """Parameters for the variant_extract step.
+
+    ``fields`` maps each new column to its place in the document. Their names
+    and ``keep`` must differ.
+    """
+
+    column: str = Field(description="Column to read: JSON text, or a variant.")
+    fields: dict[str, VariantField] = Field(
+        description="The columns to make, by name, each with its path and type."
+    )
+    on_error: Literal["abort", "set_null"] = Field(
+        default="abort",
+        description=(
+            "What happens to text that isn't valid JSON, and to a value that doesn't fit its "
+            "field's type: 'abort' fails the thread before any of its rows are written, "
+            "'set_null' loads null. A path the document doesn't have always loads null."
+        ),
+    )
+    keep: str | None = Field(
+        default=None,
+        description="Name of a column for the whole document as a variant.",
+    )
+
+    @model_validator(mode="after")
+    def _new_columns_are_there_and_distinct(self) -> "VariantExtractParams":
+        if not self.fields:
+            raise rule_error("C401", "fields must not be empty")
+        seen: set[str] = set()
+        for name in [*self.fields, *([self.keep] if self.keep is not None else [])]:
+            if name.lower() in seen:
+                raise rule_error("C444", f"the step would make two columns named '{name}'")
+            seen.add(name.lower())
+        return self
+
+
+class VariantExtractStep(FrozenBase):
+    """Pipeline step: typed columns from JSON text or a variant."""
+
+    variant_extract: VariantExtractParams
+
+
 # ---------------------------------------------------------------------------
 # Discriminated union type
 # ---------------------------------------------------------------------------
@@ -1180,7 +1276,8 @@ Step = Annotated[
     | Annotated[FormatStep, Tag("format")]
     | Annotated[ResolveStep, Tag("resolve")]
     | Annotated[ExplodeStep, Tag("explode")]
-    | Annotated[FlattenStep, Tag("flatten")],
+    | Annotated[FlattenStep, Tag("flatten")]
+    | Annotated[VariantExtractStep, Tag("variant_extract")],
     Discriminator(_step_discriminator),
 ]
 """Discriminated union of all pipeline step types.

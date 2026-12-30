@@ -4688,6 +4688,9 @@
                 },
                 {
                   "$ref": "#/$defs/FlattenStep"
+                },
+                {
+                  "$ref": "#/$defs/VariantExtractStep"
                 }
               ]
             },
@@ -5381,6 +5384,104 @@
         "title": "VariableSpec",
         "type": "object"
       },
+      "VariantExtractParams": {
+        "description": "Parameters for the variant_extract step.\n\n``fields`` maps each new column to its place in the document. Their names\nand ``keep`` must differ.",
+        "properties": {
+          "column": {
+            "description": "Column to read: JSON text, or a variant.",
+            "title": "Column",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/$defs/VariantField"
+            },
+            "description": "The columns to make, by name, each with its path and type.",
+            "title": "Fields",
+            "type": "object"
+          },
+          "on_error": {
+            "default": "abort",
+            "description": "What happens to text that isn't valid JSON, and to a value that doesn't fit its field's type: 'abort' fails the thread before any of its rows are written, 'set_null' loads null. A path the document doesn't have always loads null.",
+            "enum": [
+              "abort",
+              "set_null"
+            ],
+            "title": "On Error",
+            "type": "string"
+          },
+          "keep": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Name of a column for the whole document as a variant.",
+            "title": "Keep"
+          }
+        },
+        "required": [
+          "column",
+          "fields"
+        ],
+        "title": "VariantExtractParams",
+        "type": "object"
+      },
+      "VariantExtractStep": {
+        "description": "Pipeline step: typed columns from JSON text or a variant.",
+        "properties": {
+          "variant_extract": {
+            "$ref": "#/$defs/VariantExtractParams"
+          }
+        },
+        "required": [
+          "variant_extract"
+        ],
+        "title": "VariantExtractStep",
+        "type": "object"
+      },
+      "VariantField": {
+        "description": "One column a variant_extract step makes.",
+        "properties": {
+          "path": {
+            "description": "Where the value is in the document: '$' for all of it, then '.name', '['name']' or '[0]' for each level.",
+            "title": "Path",
+            "type": "string"
+          },
+          "type": {
+            "description": "Spark SQL type of the column (e.g. 'decimal(18,2)').",
+            "title": "Type",
+            "type": "string"
+          },
+          "on_error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "abort",
+                  "set_null"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What happens to a value that doesn't fit 'type'. Defaults to the step's 'on_error'.",
+            "title": "On Error"
+          }
+        },
+        "required": [
+          "path",
+          "type"
+        ],
+        "title": "VariantField",
+        "type": "object"
+      },
       "WatermarkStoreConfig": {
         "description": "Watermark store configuration.\n\nInheritable via loom -> weave -> thread cascade.\nDefault store type is ``table_properties`` (zero-config).",
         "properties": {
@@ -5743,6 +5844,9 @@
             },
             {
               "$ref": "#/$defs/FlattenStep"
+            },
+            {
+              "$ref": "#/$defs/VariantExtractStep"
             }
           ]
         },

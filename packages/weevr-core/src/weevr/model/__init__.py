@@ -62,6 +62,7 @@ from weevr.model.pipeline import (
     StringOpsStep,
     UnionStep,
     UnpivotStep,
+    VariantExtractStep,
     WindowStep,
 )
 from weevr.model.project import Project, RunStore
@@ -116,6 +117,7 @@ __all__ = [
     "WindowStep",
     "PivotStep",
     "UnpivotStep",
+    "VariantExtractStep",
     "CaseWhenStep",
     "FillNullStep",
     "CoalesceStep",

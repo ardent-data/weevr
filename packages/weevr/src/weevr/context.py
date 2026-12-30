@@ -116,6 +116,9 @@ from weevr.telemetry.tree import LoomNode, RunTelemetry, ThreadNode, WeaveNode
 
 logger = logging.getLogger(__name__)
 
+_PREVIEW_KEEPS = frozenset({"E137", "E139", "E140", "E141"})
+"""Codes a preview reports as they are, not as a failed preview: the run would stop on them."""
+
 _DEFAULT_LAKEHOUSE_FILES = "/lakehouse/default/Files/"
 """Where Tier 1 looks for a project named without a path."""
 
@@ -2236,7 +2239,7 @@ class Context:
                 failed = True
                 preview_data.pop(thread_name, None)
                 coded = isinstance(exc, ExecutionError) and any(
-                    d.code == "E137" for d in exc.diagnostics
+                    d.code in _PREVIEW_KEEPS for d in exc.diagnostics
                 )
                 failed_cast: Any = exc if coded else casts.failure_behind(exc, thread_name)
                 if failed_cast is not None:
