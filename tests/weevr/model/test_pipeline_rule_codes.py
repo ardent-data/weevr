@@ -48,6 +48,8 @@ CASES: list[tuple[str, str, dict[str, Any]]] = [
     ("C401", "map", {"column": "c", "values": {}}),
     ("C401", "format", {"c": {"pattern": ""}}),
     ("C401", "resolve", {"batch": []}),
+    ("C405", "explode", {"column": "items", "position": "Items"}),
+    ("C405", "explode", {"column": "items", "as": "item", "position": "item"}),
     (
         "C402",
         "map",

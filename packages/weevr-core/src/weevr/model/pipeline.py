@@ -35,6 +35,7 @@ STEP_TYPES = frozenset(
         "map",
         "format",
         "resolve",
+        "explode",
     }
 )
 
@@ -1068,6 +1069,49 @@ class DateOpsStep(FrozenBase):
     date_ops: DateOpsParams
 
 
+class ExplodeParams(FrozenBase):
+    """Parameters for the explode step.
+
+    ``position`` can't be the item's own name.
+    """
+
+    model_config = {"frozen": True, "populate_by_name": True}
+
+    column: str = Field(description="Array column to turn into rows, one per item.")
+    as_: str | None = Field(
+        default=None,
+        alias="as",
+        description="Name of the item's column. Defaults to the array column's name.",
+    )
+    outer: bool = Field(
+        default=True,
+        description=(
+            "Keep a row whose array is null or empty, with a null item. When false, the row "
+            "is dropped."
+        ),
+    )
+    position: str | None = Field(
+        default=None,
+        description="Name of a column for the item's place in the array, counted from 0.",
+    )
+
+    @model_validator(mode="after")
+    def _position_is_not_the_item(self) -> "ExplodeParams":
+        if self.position is not None:
+            item = self.as_ or self.column
+            if self.position.lower() == item.lower():
+                raise rule_error(
+                    "C405", f"position and the item's column are both named '{self.position}'"
+                )
+        return self
+
+
+class ExplodeStep(FrozenBase):
+    """Pipeline step: turn each item of an array column into a row."""
+
+    explode: ExplodeParams
+
+
 # ---------------------------------------------------------------------------
 # Discriminated union type
 # ---------------------------------------------------------------------------
@@ -1095,7 +1139,8 @@ Step = Annotated[
     | Annotated[ConcatStep, Tag("concat")]
     | Annotated[MapStep, Tag("map")]
     | Annotated[FormatStep, Tag("format")]
-    | Annotated[ResolveStep, Tag("resolve")],
+    | Annotated[ResolveStep, Tag("resolve")]
+    | Annotated[ExplodeStep, Tag("explode")],
     Discriminator(_step_discriminator),
 ]
 """Discriminated union of all pipeline step types.

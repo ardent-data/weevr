@@ -821,6 +821,19 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "cast to its column's type; none of the thread's rows were written. The column is in "
         "`expected`.",
     ),
+    # E140-E141 — steps whose columns don't suit them
+    _platform(
+        "E140",
+        "step-input-type",
+        "A step reads a column of a type it can't work on, such as an `explode` of text; nothing "
+        "was written. The column is in `expected`.",
+    ),
+    _platform(
+        "E141",
+        "step-output-exists",
+        "A step would make a column whose name another column already has; nothing was written. "
+        "The names are in `expected`.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

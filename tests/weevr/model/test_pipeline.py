@@ -21,6 +21,8 @@ from weevr.model.pipeline import (
     DeriveStep,
     DropParams,
     DropStep,
+    ExplodeParams,
+    ExplodeStep,
     FillNullParams,
     FillNullStep,
     FilterParams,
@@ -293,7 +295,7 @@ class TestStepDiscriminator:
     def test_unknown_step_type_raises(self):
         """Dict with an unknown step key raises ValidationError."""
         with pytest.raises(ValidationError):
-            self._validate({"explode": {"column": "tags"}})
+            self._validate({"not_a_step": {"column": "tags"}})
 
     def test_ambiguous_step_keys_raises(self):
         """Dict with two step type keys raises ValidationError."""
@@ -1557,3 +1559,24 @@ class TestResolveIncludeColumnAsSyntax:
             include=["description", "category"],
         )
         assert item.include == ["description", "category"]
+
+
+class TestExplodeParams:
+    """The explode step's settings."""
+
+    def test_defaults(self):
+        """Rows without items are kept, and the item keeps the array's name."""
+        step = TypeAdapter(Step).validate_python({"explode": {"column": "items"}})
+        assert isinstance(step, ExplodeStep)
+        assert (step.explode.as_, step.explode.outer, step.explode.position) == (None, True, None)
+
+    def test_as_is_written_and_dumped_as_as(self):
+        """The YAML key is ``as``."""
+        params = ExplodeParams.model_validate({"column": "items", "as": "item"})
+        assert params.as_ == "item"
+        assert params.model_dump(by_alias=True)["as"] == "item"
+
+    def test_a_built_step_validates_again(self):
+        """A step that is already a model is recognized."""
+        step = TypeAdapter(Step).validate_python({"explode": {"column": "items"}})
+        assert TypeAdapter(Step).validate_python(step) == step

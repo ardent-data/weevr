@@ -1112,6 +1112,26 @@
       "docs_anchor": "e138"
     },
     {
+      "code": "E140",
+      "name": "step-input-type",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A step reads a column of a type it can't work on, such as an `explode` of text; nothing was written. The column is in `expected`.",
+      "docs_anchor": "e140"
+    },
+    {
+      "code": "E141",
+      "name": "step-output-exists",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A step would make a column whose name another column already has; nothing was written. The names are in `expected`.",
+      "docs_anchor": "e141"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

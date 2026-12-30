@@ -1471,6 +1471,66 @@
       "title": "ExecutionConfig",
       "type": "object"
     },
+    "ExplodeParams": {
+      "description": "Parameters for the explode step.\n\n``position`` can't be the item's own name.",
+      "properties": {
+        "column": {
+          "description": "Array column to turn into rows, one per item.",
+          "title": "Column",
+          "type": "string"
+        },
+        "as": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the item's column. Defaults to the array column's name.",
+          "title": "As"
+        },
+        "outer": {
+          "default": true,
+          "description": "Keep a row whose array is null or empty, with a null item. When false, the row is dropped.",
+          "title": "Outer",
+          "type": "boolean"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of a column for the item's place in the array, counted from 0.",
+          "title": "Position"
+        }
+      },
+      "required": [
+        "column"
+      ],
+      "title": "ExplodeParams",
+      "type": "object"
+    },
+    "ExplodeStep": {
+      "description": "Pipeline step: turn each item of an array column into a row.",
+      "properties": {
+        "explode": {
+          "$ref": "#/$defs/ExplodeParams"
+        }
+      },
+      "required": [
+        "explode"
+      ],
+      "title": "ExplodeStep",
+      "type": "object"
+    },
     "Export": {
       "description": "A named secondary output destination for thread data.\n\nExports write the same post-mapping, audit-injected DataFrame as the\nprimary target to additional locations in configurable formats.\n\nAttributes:\n    name: Unique identifier within the resolved thread.\n    description: Optional human-readable label shown in explain() output.\n    type: Output format (delta, parquet, csv, json, orc).\n    path: OneLake path for the export. Supports context variables.\n    alias: Metastore alias (delta type only, mutually exclusive with path).\n    connection: Named connection reference (delta type only). Mutually\n        exclusive with ``path`` and ``alias``. Requires ``table``.\n    schema_override: Schema override within the connection's lakehouse.\n        Aliased as ``schema`` in YAML configs.\n    table: Table name within the connection's lakehouse. Required when\n        ``connection`` is set; without it, the ``default`` connection's.\n    mode: Write mode. Only ``\"overwrite\"`` in v1.\n    partition_by: Partition columns, independent of primary target.\n    on_failure: Behavior on write error \u2014 ``\"abort\"`` fails the thread,\n        ``\"warn\"`` logs and continues.\n    enabled: Set to ``False`` to suppress an inherited export.\n    options: Format-specific Spark DataFrameWriter options.",
       "properties": {
@@ -4572,6 +4632,9 @@
               },
               {
                 "$ref": "#/$defs/ResolveStep"
+              },
+              {
+                "$ref": "#/$defs/ExplodeStep"
               }
             ]
           },
@@ -5621,6 +5684,9 @@
           },
           {
             "$ref": "#/$defs/ResolveStep"
+          },
+          {
+            "$ref": "#/$defs/ExplodeStep"
           }
         ]
       },

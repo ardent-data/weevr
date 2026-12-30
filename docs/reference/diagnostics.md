@@ -732,6 +732,20 @@ Values can't be cast to the type a cast step or a target column mapping gives th
 A fill value, a pivot value, a CDC operation value or a warp column's default can't be cast to its
 column's type; none of the thread's rows were written. The column is in `expected`.
 
+### E140
+
+`step-input-type` · error · stable
+
+A step reads a column of a type it can't work on, such as an `explode` of text; nothing was written.
+The column is in `expected`.
+
+### E141
+
+`step-output-exists` · error · stable
+
+A step would make a column whose name another column already has; nothing was written. The names are
+in `expected`.
+
 ## P1xx — Variables and parameters
 
 ### P101
