@@ -23,6 +23,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from weevr.config.attribution import AuthoredPlaces, TreePath
 from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.document import ResolvedDocument
 from weevr.config.onelake import check_same_form
@@ -52,6 +53,8 @@ class ConnectionReference:
             "project")``.
         standalone: The reference is in a thread loaded from its own file, so
             a weave or loom that declares the name can't be seen.
+        path: Where the config holding the reference sits in the tree;
+            ``None`` for the project.
     """
 
     name: str
@@ -61,6 +64,7 @@ class ConnectionReference:
     view: Mapping[str, OneLakeConnection]
     scope: tuple[str, ...]
     standalone: bool = False
+    path: TreePath | None = None
 
 
 def _named(model: Any, attr: str) -> Iterator[tuple[str, Any]]:
@@ -90,7 +94,7 @@ def _registry_references(
 
 
 def _thread_references(
-    document: ResolvedDocument, scope: tuple[str, ...], standalone: bool
+    document: ResolvedDocument, scope: tuple[str, ...], standalone: bool, path: TreePath
 ) -> Iterator[ConnectionReference]:
     """References from a thread's sources, target, exports, lookups and column sets."""
     thread = document.model
@@ -98,15 +102,16 @@ def _thread_references(
     view = dict(thread.connections or {})
     trail = (f"thread '{document.name}'", *scope)
 
-    def ref(name: str, *path: str | int) -> ConnectionReference:
+    def ref(name: str, *segments: str | int) -> ConnectionReference:
         return ConnectionReference(
             name,
             document.name,
             document.source_ref,
-            json_pointer(path),
+            json_pointer(segments),
             view,
             trail,
             standalone=standalone,
+            path=path,
         )
 
     for alias, source in sorted(thread.sources.items()):
@@ -118,7 +123,7 @@ def _thread_references(
         if export.connection is not None:
             yield ref(export.connection, "exports", index, "connection")
     yield from _registry_references(
-        thread, document.name, document.source_ref, view, trail, standalone=standalone
+        thread, document.name, document.source_ref, view, trail, standalone=standalone, path=path
     )
 
 
@@ -144,25 +149,35 @@ def connection_references(document: ResolvedDocument) -> list[ConnectionReferenc
 
     model = document.model
     if document.kind == "thread":
-        found.extend(_thread_references(document, ("project",), standalone=True))
+        found.extend(_thread_references(document, ("project",), standalone=True, path=()))
         return found
 
     if document.kind == "weave":
-        weaves = [(document, model, ("project",))]
+        weaves = [(document, model, ("project",), ())]
     else:
         loom_scope = (f"loom '{document.name}'", "project")
         loom_view = document.effective.connections
         found.extend(
-            _registry_references(model, document.name, document.source_ref, loom_view, loom_scope)
+            _registry_references(
+                model, document.name, document.source_ref, loom_view, loom_scope, path=()
+            )
         )
-        weaves = [(child, child.model, loom_scope) for child in document.children.values()]
+        weaves = [
+            (child, child.model, loom_scope, (name,)) for name, child in document.children.items()
+        ]
 
-    for weave_doc, weave, outer in weaves:
+    for weave_doc, weave, outer, path in weaves:
         scope = (f"weave '{weave_doc.name}'", *outer)
         view = weave_doc.effective.connections
-        found.extend(_registry_references(weave, weave_doc.name, weave_doc.source_ref, view, scope))
-        for thread_doc in weave_doc.children.values():
-            found.extend(_thread_references(thread_doc, scope, standalone=False))
+        found.extend(
+            _registry_references(
+                weave, weave_doc.name, weave_doc.source_ref, view, scope, path=path
+            )
+        )
+        for name, thread_doc in weave_doc.children.items():
+            found.extend(
+                _thread_references(thread_doc, scope, standalone=False, path=(*path, name))
+            )
     return found
 
 
@@ -190,20 +205,23 @@ def _undefined(ref: ConnectionReference) -> Diagnostic:
     )
 
 
-def undefined_connection_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
+def undefined_connection_diagnostics(
+    document: ResolvedDocument, places: AuthoredPlaces
+) -> list[Diagnostic]:
     """The load-time check: every reference names a connection its scope declares.
 
     ``default`` is never undefined here: the session seeds it at run time.
 
     Args:
         document: The loaded config tree.
+        places: Where the tree's configs are written.
 
     Returns:
         ``R201`` (error) per undeclared name, or ``R202`` (warning) for one in
-        a thread loaded on its own.
+        a thread loaded on its own, each where the reference is written.
     """
     return [
-        _undefined(ref)
+        places.place(ref.path, _undefined(ref))
         for ref in connection_references(document)
         if ref.name not in ref.view and ref.name != DEFAULT_CONNECTION
     ]
@@ -285,7 +303,7 @@ def session_dependent_diagnostics(
 _MOUNT = "/lakehouse/"
 
 
-def fuse_write_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
+def fuse_write_diagnostics(document: ResolvedDocument, places: AuthoredPlaces) -> list[Diagnostic]:
     """``R206`` (warning) per target or export ``path`` in ``/lakehouse/<mount>/...`` form.
 
     Such a path writes to the session's mounted lakehouse, at the OneLake
@@ -296,12 +314,13 @@ def fuse_write_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
 
     Args:
         document: The loaded config tree.
+        places: Where the tree's configs are written.
 
     Returns:
-        One ``R206`` per such path, in tree order.
+        One ``R206`` per such path, in tree order, where the path is written.
     """
     found: list[Diagnostic] = []
-    for node in _thread_nodes(document):
+    for tree_path, node in _thread_nodes(document):
         thread = node.model
         assert isinstance(thread, Thread)
         paths = [(("target", "path"), thread.target.path)]
@@ -311,26 +330,27 @@ def fuse_write_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
                 continue
             rest = path[len(_MOUNT) :].split("/", 1)
             suffix = rest[1] if len(rest) > 1 else ""
-            found.append(
-                diagnostic(
-                    "R206",
-                    f"'{json_pointer(pointer)}' is the mount path '{path}': it writes to the "
-                    f"session's mounted lakehouse at "
-                    f"abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/{suffix}, "
-                    "which weevr 1.x could not write; prefer table: or connection: + table:",
-                    node=node.name,
-                    file=node.source_ref or None,
-                    resolved_path=json_pointer(pointer),
-                )
+            warning = diagnostic(
+                "R206",
+                f"'{json_pointer(pointer)}' is the mount path '{path}': it writes to the "
+                f"session's mounted lakehouse at "
+                f"abfss://<workspace>@onelake.dfs.fabric.microsoft.com/<lakehouse>/{suffix}, "
+                "which weevr 1.x could not write; prefer table: or connection: + table:",
+                node=node.name,
+                file=node.source_ref or None,
+                resolved_path=json_pointer(pointer),
             )
+            found.append(places.place(tree_path, warning))
     return found
 
 
-def _thread_nodes(document: ResolvedDocument) -> list[ResolvedDocument]:
-    """The tree's thread nodes, in tree order."""
+def _thread_nodes(
+    document: ResolvedDocument, path: TreePath = ()
+) -> list[tuple[TreePath, ResolvedDocument]]:
+    """The tree's thread nodes with their paths, in tree order."""
     if document.kind == "thread":
-        return [document]
-    found: list[ResolvedDocument] = []
-    for child in document.children.values():
-        found.extend(_thread_nodes(child))
+        return [(path, document)]
+    found: list[tuple[TreePath, ResolvedDocument]] = []
+    for name, child in document.children.items():
+        found.extend(_thread_nodes(child, (*path, name)))
     return found

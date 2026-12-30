@@ -12,6 +12,7 @@ from documents import write_document
 from resolving import load_at, with_code
 from weevr.config.connection_registry import ConnectionRegistry
 from weevr.config.paths import resolve_fuse_path
+from weevr.diagnostics.positions import build_position_map
 from weevr.engine.executor import _write_exports, resolve_target_path
 from weevr.model import Thread
 
@@ -89,9 +90,25 @@ class TestMountPathWarning:
             "target": {"path": "/lakehouse/default/Tables/out"},
         }
         body.update(blocks)
-        loaded = load_at(write_document(tmp_path / "t.thread", body))
+        path = write_document(tmp_path / "t.thread", body)
+        loaded = load_at(path)
         (warning,) = with_code(loaded.diagnostics, "R206")
         assert warning.resolved_path == pointer
+        assert (warning.file, warning.pointer) == (str(path), pointer)
+        positions = build_position_map(path.read_text()).positions
+        assert (warning.line, warning.column) == positions[pointer]
+
+    def test_an_inline_thread_is_placed_in_its_weave(self, tmp_path: Path) -> None:
+        thread = {
+            "name": "t",
+            "config_version": "2.0",
+            "sources": {"s": {"type": "delta", "alias": "ref.s"}},
+            "target": {"path": "/lakehouse/default/Tables/out"},
+        }
+        path = write_document(tmp_path / "w.weave", {"config_version": "2.0", "threads": [thread]})
+        (warning,) = with_code(load_at(path).diagnostics, "R206")
+        assert (warning.file, warning.pointer) == (str(path), "/threads/0/target/path")
+        assert warning.line is not None
 
     def test_no_warning_for_relative_or_abfss_paths(self, tmp_path: Path) -> None:
         body = {

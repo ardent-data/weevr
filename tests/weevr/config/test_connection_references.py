@@ -7,14 +7,27 @@ from typing import Any
 
 import pytest
 
-from documents import lake_connection, write_document, write_project
+from documents import (
+    lake_connection,
+    loom_body,
+    parts_from_tree,
+    string_specs,
+    thread_body,
+    weave_body,
+    write_document,
+    write_named,
+    write_project,
+)
 from resolving import collected_at, load_at, load_failure, with_code
+from weevr.config import InMemorySource, load_resolved
 from weevr.config.connection_references import (
     connection_references,
     session_dependent_diagnostics,
 )
 from weevr.config.connection_registry import SessionSeed
-from weevr.diagnostics import Severity
+from weevr.diagnostics import Diagnostic, Severity
+from weevr.diagnostics.positions import build_position_map
+from weevr.errors import ConfigError
 
 LAKE = {"lake": lake_connection("ws")}
 
@@ -191,3 +204,124 @@ class TestSessionDependent:
     def test_reference_scope_trail(self, tmp_path: Path) -> None:
         refs = connection_references(self._document(tmp_path))
         assert {r.scope for r in refs} == {("thread 't'", "weave 'w'", "project")}
+
+
+NOPE = {"connection": "nope", "table": "t"}
+
+
+def _found(path: Path, code: str = "R201") -> list[Diagnostic]:
+    """The diagnostics with ``code`` a collecting load of ``path`` reports."""
+    _, warnings, errors = collected_at(path)
+    return with_code([*errors, *warnings], code)
+
+
+def _assert_at(found: Diagnostic, file: Path, pointer: str) -> None:
+    """``found`` is placed at ``pointer`` in ``file``, at the line and column written there."""
+    assert (found.file, found.pointer) == (str(file), pointer)
+    positions = build_position_map(file.read_text()).positions
+    assert (found.line, found.column) == positions[pointer]
+    assert found.location_fallback is False
+
+
+class TestReferenceLocations:
+    """``R201`` and ``R202`` name the line that holds the reference."""
+
+    @pytest.mark.parametrize(
+        ("blocks", "pointer"),
+        [
+            ({"sources": {"raw": NOPE}}, "/sources/raw/connection"),
+            ({"target": NOPE}, "/target/connection"),
+            ({"exports": [{"name": "e", "type": "delta", **NOPE}]}, "/exports/0/connection"),
+            ({"lookups": {"d": {"source": NOPE}}}, "/lookups/d/source/connection"),
+            (
+                {"column_sets": {"c": {"source": {"type": "delta", **NOPE}}}},
+                "/column_sets/c/source/connection",
+            ),
+        ],
+        ids=["source", "target", "export", "lookup", "column-set"],
+    )
+    def test_a_thread_file_is_placed_alike_from_every_load(
+        self, tmp_path: Path, blocks: dict[str, Any], pointer: str
+    ) -> None:
+        write_project(tmp_path)
+        thread = write_named(tmp_path, "t.thread", thread_body(**blocks))
+        weave = write_named(tmp_path, "w.weave", weave_body([{"ref": "t.thread"}]))
+        loom = write_named(tmp_path, "l.loom", loom_body([{"ref": "w.weave"}]))
+        for path, code in ((thread, "R202"), (weave, "R201"), (loom, "R201")):
+            [found] = _found(path, code)
+            _assert_at(found, thread, pointer)
+            assert found.resolved_path == pointer
+
+    def test_an_inline_thread_is_placed_in_its_weave(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        threads = [
+            {"name": "ok", **thread_body("out.ok")},
+            {"name": "bad", **thread_body(sources={"raw": NOPE})},
+        ]
+        weave = write_named(tmp_path, "w.weave", weave_body(threads))
+        loom = write_named(tmp_path, "l.loom", loom_body([{"ref": "w.weave"}]))
+        for path in (weave, loom):
+            [found] = _found(path)
+            _assert_at(found, weave, "/threads/1/sources/raw/connection")
+            assert found.resolved_path == "/sources/raw/connection"
+
+    def test_an_inline_thread_of_an_inline_weave_is_placed_in_the_loom(
+        self, tmp_path: Path
+    ) -> None:
+        write_project(tmp_path)
+        inline = weave_body([{"name": "bad", **thread_body(sources={"raw": NOPE})}])
+        loom = write_named(tmp_path, "l.loom", loom_body([{"name": "w", **inline}]))
+        [found] = _found(loom)
+        _assert_at(found, loom, "/weaves/0/threads/0/sources/raw/connection")
+
+    @pytest.mark.parametrize("block", ["lookups", "column_sets"])
+    @pytest.mark.parametrize("tier", ["project", "loom", "weave", "inline-weave"])
+    def test_registries_above_a_thread(self, tmp_path: Path, tier: str, block: str) -> None:
+        source = NOPE if block == "lookups" else {"type": "delta", **NOPE}
+        bad = {block: {"d": {"source": source}}}
+        project: dict[str, Any] = bad if tier == "project" else {}
+        write_project(tmp_path, **project)
+        write_named(tmp_path, "t.thread", thread_body())
+        body = weave_body([{"ref": "t.thread"}], **(bad if "weave" in tier else {}))
+        weave = write_named(tmp_path, "w.weave", body)
+        entry = {"name": "w", **body} if tier == "inline-weave" else {"ref": "w.weave"}
+        extra = bad if tier == "loom" else {}
+        loom = write_named(tmp_path, "l.loom", loom_body([entry], **extra))
+        file = {"project": tmp_path / "weevr.yaml", "weave": weave}.get(tier, loom)
+        prefix = "/weaves/0" if tier == "inline-weave" else ""
+        [found] = _found(loom)
+        _assert_at(found, file, f"{prefix}/{block}/d/source/connection")
+
+    def test_threads_of_one_name_in_two_weaves(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        bad = {"name": "same", **thread_body(sources={"raw": NOPE})}
+        first = write_named(tmp_path, "a.weave", weave_body([bad]))
+        second = write_named(
+            tmp_path, "b.weave", weave_body([{"name": "ok", **thread_body("out.ok")}, bad])
+        )
+        loom = write_named(tmp_path, "l.loom", loom_body([{"ref": "a.weave"}, {"ref": "b.weave"}]))
+        one, two = _found(loom)
+        _assert_at(one, first, "/threads/0/sources/raw/connection")
+        _assert_at(two, second, "/threads/1/sources/raw/connection")
+
+    def test_a_name_from_a_param_is_placed_at_the_reference(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        body = thread_body(
+            params=string_specs(c={"default": "nope"}),
+            sources={"raw": {"connection": "${param.c}", "table": "t"}},
+        )
+        thread = write_named(tmp_path, "t.thread", body)
+        [found] = _found(thread, "R202")
+        positions = build_position_map(thread.read_text()).positions
+        assert found.pointer == "/sources/raw/connection"
+        assert (found.line, found.column) == positions["/sources/raw/connection"]
+        assert found.location_fallback is True
+
+    def test_a_project_in_memory_gets_the_pointer_alone(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        write_named(tmp_path, "w.weave", weave_body([{"name": "t", **thread_body(target=NOPE)}]))
+        source = InMemorySource(parts_from_tree(tmp_path))
+        with pytest.raises(ConfigError) as info:
+            load_resolved(source.join("w.weave"), project_root=source)
+        [found] = with_code(info.value.diagnostics, "R201")
+        assert (found.pointer, found.line) == ("/threads/0/target/connection", None)

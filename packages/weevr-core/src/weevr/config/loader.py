@@ -17,7 +17,13 @@ from typing import Any, NamedTuple
 
 from pydantic import TypeAdapter, ValidationError
 
-from weevr.config.attribution import attribute_errors, attribute_to_defaults
+from weevr.config.attribution import (
+    AuthoredNode,
+    AuthoredPlaces,
+    TreePath,
+    attribute_errors,
+    attribute_to_defaults,
+)
 from weevr.config.collect import collecting, diagnostics_of, errors_recorded, raise_or_record
 from weevr.config.connection_bindings import AuthoredIndex, connection_bindings
 from weevr.config.connection_references import (
@@ -428,15 +434,32 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
     document = replace(
         document, connection_bindings=connection_bindings(document, _authored_connections(resolved))
     )
+    places = _authored_places(resolved)
     warnings.extend(
         raise_or_record(
-            undefined_connection_diagnostics(document) + mixed_form_diagnostics(document),
+            undefined_connection_diagnostics(document, places) + mixed_form_diagnostics(document),
             file=str(resolved.location),
         )
     )
-    warnings.extend(fuse_write_diagnostics(document))
+    warnings.extend(fuse_write_diagnostics(document, places))
     check_incremental(resolved, document, warnings)
     return document, warnings
+
+
+def _authored_places(resolved: ResolvedConfig) -> AuthoredPlaces:
+    """Where every config of the tree is written, by its path in the document tree."""
+    top = str(resolved.location)
+    nodes: dict[TreePath, AuthoredNode] = {(): AuthoredNode(top, (), resolved.data)}
+
+    def walk(children: list[ResolvedChild], outer: TreePath, enclosing: str) -> None:
+        for child in children:
+            path, file = (*outer, child_name(child)), child.source_path or enclosing
+            # Of two weaves with one name, hydration keeps the first (C350).
+            nodes.setdefault(path, AuthoredNode(file, child.at, child.data))
+            walk(child.children, path, file)
+
+    walk(resolved.children, (), top)
+    return AuthoredPlaces(nodes)
 
 
 def _authored_connections(resolved: ResolvedConfig) -> AuthoredIndex:

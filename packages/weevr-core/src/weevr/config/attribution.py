@@ -5,9 +5,9 @@ block supplied names the file and position that block wrote it at.
 """
 
 import copy
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from weevr.config.collect import recorded
@@ -16,10 +16,12 @@ from weevr.config.sources import ConfigSource
 from weevr.diagnostics import Diagnostic
 from weevr.diagnostics.positions import (
     ABSENT,
+    PositionMap,
     Segments,
     fill_lines,
     json_pointer,
     parse_pointer,
+    place,
     read_position_map,
     value_at,
 )
@@ -163,3 +165,60 @@ def _attribute_one(d: Diagnostic, tiers: Sequence[CascadeTier], received: Any) -
             location_fallback=fallback,
         )
     return d
+
+
+TreePath = tuple[str, ...]
+"""Where a config sits in a loaded tree: the effective names from the loaded file's children
+down, empty for the loaded file itself."""
+
+
+@dataclass(frozen=True)
+class AuthoredNode:
+    """Where one config of a loaded tree is written.
+
+    Attributes:
+        file: The file that holds it: its own, or the one it is inline in.
+        at: Its position in ``file``; empty for a config in its own file.
+        data: Its resolved dict.
+    """
+
+    file: str
+    at: Segments
+    data: dict[str, Any]
+
+
+class AuthoredPlaces:
+    """Places problems found in a loaded tree where their values are written.
+
+    For checks that run on the hydrated tree, after the per-file load.
+    """
+
+    def __init__(self, nodes: Mapping[TreePath, AuthoredNode]) -> None:
+        """Place against ``nodes``, the tree's configs by path."""
+        self._nodes = nodes
+        self._positions: dict[str, PositionMap | None] = {}
+
+    def place(self, path: TreePath | None, found: Diagnostic) -> Diagnostic:
+        """Give a problem its authored pointer, line and column.
+
+        Args:
+            path: The config that holds it; ``None`` for the project, whose
+                document is the diagnostic's own file.
+            found: The problem, its ``resolved_path`` relative to that config.
+
+        Returns:
+            The placed diagnostic.
+        """
+        if path is None:
+            return self._at(found, None, ())
+        node = self._nodes[path]
+        return self._at(replace(found, file=node.file), node.data, node.at)
+
+    def _at(self, found: Diagnostic, data: Any, at: Segments) -> Diagnostic:
+        """Place ``found`` in its file, reading that file's position map once."""
+        positions = None
+        if found.file is not None:
+            if found.file not in self._positions:
+                self._positions[found.file] = read_position_map(found.file)
+            positions = self._positions[found.file]
+        return place(found, positions, data, at)
