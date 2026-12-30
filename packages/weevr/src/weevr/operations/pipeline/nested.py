@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyspark.sql import Column, DataFrame
@@ -12,7 +12,7 @@ from pyspark.sql import types as T
 from weevr.delta import quote_identifier
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
-from weevr.model.pipeline import ExplodeParams
+from weevr.model.pipeline import ExplodeParams, FlattenParams
 
 
 @dataclass(frozen=True)
@@ -130,17 +130,78 @@ def apply_explode(df: DataFrame, params: ExplodeParams, place: StepPlace) -> Dat
         items = items.alias(params.position, item)
     else:
         items = (F.explode_outer(array) if params.outer else F.explode(array)).alias(item)
-    rows = df.select(*_replacing(df, field.name, [items]))
+    rows = df.select(*_replacing(df, {field.name: [items]}))
     if not params.position:
         return rows
     # Spark puts the position first.
-    order = _replacing(df, field.name, [F.col(quote_identifier(name)) for name in made])
+    order = _replacing(df, {field.name: [F.col(quote_identifier(name)) for name in made]})
     return rows.select(*order)
 
 
-def _replacing(df: DataFrame, name: str, columns: Sequence[Column]) -> list[Column]:
-    """The frame's columns in order, with ``columns`` in place of one of them."""
+def apply_flatten(df: DataFrame, params: FlattenParams, place: StepPlace) -> DataFrame:
+    """Replace struct columns with one column per field, in the struct's place.
+
+    A null struct gives null fields.
+
+    Args:
+        df: Input DataFrame.
+        params: Flatten parameters.
+        place: The step, for its errors.
+
+    Returns:
+        DataFrame with the struct columns replaced.
+
+    Raises:
+        ExecutionError: With ``E140`` when a column isn't a struct, ``E141``
+            when two columns would have the same name.
+    """
+    made: dict[str, list[tuple[str, Column]]] = {}
+    for name in params.columns:
+        field = input_field(df, name)
+        if not isinstance(field.dataType, T.StructType):
+            hint = "Flatten takes struct columns."
+            if isinstance(field.dataType, T.VariantType):
+                hint += " Use a variant_extract step to take fields out of a variant."
+            elif isinstance(field.dataType, T.ArrayType):
+                hint += " Use an explode step first to make a row of each item."
+            raise place.error(
+                "E140",
+                f"column '{name}' is {field.dataType.simpleString()}, not a struct",
+                [name],
+                hint=hint,
+            )
+        made[field.name] = _fields(
+            F.col(quote_identifier(field.name)),
+            field.dataType,
+            (field.name,) if params.prefix else (),
+            params,
+        )
+    # In the frame's order, so a clash is reported on the later column.
+    new_names = [new for name in df.columns for new, _ in made.get(name, [])]
+    require_new_names(place, new_names, (name for name in df.columns if name not in made))
+    return df.select(
+        *_replacing(df, {name: [c.alias(new) for new, c in found] for name, found in made.items()})
+    )
+
+
+def _fields(
+    value: Column, kind: T.StructType, path: tuple[str, ...], params: FlattenParams
+) -> list[tuple[str, Column]]:
+    """The new columns a struct gives, by name."""
+    found: list[tuple[str, Column]] = []
+    for field in kind:
+        inner = value.getField(field.name)
+        at = (*path, field.name)
+        if params.recursive and isinstance(field.dataType, T.StructType):
+            found += _fields(inner, field.dataType, at, params)
+        else:
+            found.append((params.separator.join(at), inner))
+    return found
+
+
+def _replacing(df: DataFrame, new: Mapping[str, Sequence[Column]]) -> list[Column]:
+    """The frame's columns in order, with the ``new`` ones in place of those they are keyed by."""
     chosen: list[Column] = []
-    for each in df.columns:
-        chosen += columns if each == name else [F.col(quote_identifier(each))]
+    for name in df.columns:
+        chosen += new.get(name) or [F.col(quote_identifier(name))]
     return chosen

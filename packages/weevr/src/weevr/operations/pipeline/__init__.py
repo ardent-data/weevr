@@ -22,6 +22,7 @@ from weevr.model.pipeline import (
     ExplodeStep,
     FillNullStep,
     FilterStep,
+    FlattenStep,
     FormatStep,
     JoinStep,
     MapStep,
@@ -50,7 +51,7 @@ from weevr.operations.pipeline.concat import apply_concat
 from weevr.operations.pipeline.conditional import apply_case_when
 from weevr.operations.pipeline.formatting import apply_format
 from weevr.operations.pipeline.joins import apply_join, apply_union
-from weevr.operations.pipeline.nested import StepPlace, apply_explode
+from weevr.operations.pipeline.nested import StepPlace, apply_explode, apply_flatten
 from weevr.operations.pipeline.null_handling import apply_coalesce, apply_fill_null
 from weevr.operations.pipeline.reshaping import apply_dedup, apply_sort
 from weevr.operations.pipeline.resolve import apply_resolve, apply_resolve_batch
@@ -86,8 +87,8 @@ _STEP_HANDLERS: dict[type, StepHandler] = {
     DeriveStep: lambda df, step, _src: StepResult(apply_derive(df, step.derive)),
     SelectStep: lambda df, step, _src: StepResult(apply_select(df, step.select)),
     DropStep: lambda df, step, _src: StepResult(apply_drop(df, step.drop)),
-    # RenameStep, CastStep and ExplodeStep are dispatched separately in run_pipeline: the
-    # first needs the column sets, the others their own place in the pipeline
+    # RenameStep, CastStep, ExplodeStep and FlattenStep are dispatched separately in
+    # run_pipeline: the first needs the column sets, the others their own place in the pipeline
     DedupStep: lambda df, step, _src: StepResult(apply_dedup(df, step.dedup)),
     SortStep: lambda df, step, _src: StepResult(apply_sort(df, step.sort)),
     JoinStep: lambda df, step, src: StepResult(apply_join(df, step.join, src)),
@@ -283,6 +284,8 @@ def run_pipeline(
                 result = apply_cast(result, step.cast, casts, step=i, scope=scope)
             elif isinstance(step, ExplodeStep):
                 result = apply_explode(result, step.explode, StepPlace(i, _step_key(step), scope))
+            elif isinstance(step, FlattenStep):
+                result = apply_flatten(result, step.flatten, StepPlace(i, _step_key(step), scope))
             elif isinstance(step, MapStep):
                 step_result = apply_map(result, step.map, observations=observations)
                 result = step_result.df

@@ -36,6 +36,7 @@ STEP_TYPES = frozenset(
         "format",
         "resolve",
         "explode",
+        "flatten",
     }
 )
 
@@ -1112,6 +1113,44 @@ class ExplodeStep(FrozenBase):
     explode: ExplodeParams
 
 
+class FlattenParams(FrozenBase):
+    """Parameters for the flatten step."""
+
+    columns: list[str] = Field(
+        description="Struct columns to replace, each with one column per field."
+    )
+    separator: str = Field(
+        default="_",
+        description="Text between the parts of a new column's name.",
+    )
+    prefix: bool = Field(
+        default=True,
+        description="Start a new column's name with the struct column's name.",
+    )
+    recursive: bool = Field(
+        default=False,
+        description="Flatten structs inside the struct too. Arrays and maps are left whole.",
+    )
+
+    @field_validator("columns")
+    @classmethod
+    def _columns_non_empty_and_distinct(cls, v: list[str]) -> list[str]:
+        if not v:
+            raise rule_error("C401", "columns must not be empty")
+        seen: set[str] = set()
+        for name in v:
+            if name.lower() in seen:
+                raise rule_error("C444", f"column '{name}' is listed more than once")
+            seen.add(name.lower())
+        return v
+
+
+class FlattenStep(FrozenBase):
+    """Pipeline step: replace struct columns with one column per field."""
+
+    flatten: FlattenParams
+
+
 # ---------------------------------------------------------------------------
 # Discriminated union type
 # ---------------------------------------------------------------------------
@@ -1140,7 +1179,8 @@ Step = Annotated[
     | Annotated[MapStep, Tag("map")]
     | Annotated[FormatStep, Tag("format")]
     | Annotated[ResolveStep, Tag("resolve")]
-    | Annotated[ExplodeStep, Tag("explode")],
+    | Annotated[ExplodeStep, Tag("explode")]
+    | Annotated[FlattenStep, Tag("flatten")],
     Discriminator(_step_discriminator),
 ]
 """Discriminated union of all pipeline step types.

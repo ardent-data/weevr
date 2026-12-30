@@ -1997,6 +1997,55 @@
       "title": "FilterStep",
       "type": "object"
     },
+    "FlattenParams": {
+      "description": "Parameters for the flatten step.",
+      "properties": {
+        "columns": {
+          "description": "Struct columns to replace, each with one column per field.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Columns",
+          "type": "array"
+        },
+        "separator": {
+          "default": "_",
+          "description": "Text between the parts of a new column's name.",
+          "title": "Separator",
+          "type": "string"
+        },
+        "prefix": {
+          "default": true,
+          "description": "Start a new column's name with the struct column's name.",
+          "title": "Prefix",
+          "type": "boolean"
+        },
+        "recursive": {
+          "default": false,
+          "description": "Flatten structs inside the struct too. Arrays and maps are left whole.",
+          "title": "Recursive",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "columns"
+      ],
+      "title": "FlattenParams",
+      "type": "object"
+    },
+    "FlattenStep": {
+      "description": "Pipeline step: replace struct columns with one column per field.",
+      "properties": {
+        "flatten": {
+          "$ref": "#/$defs/FlattenParams"
+        }
+      },
+      "required": [
+        "flatten"
+      ],
+      "title": "FlattenStep",
+      "type": "object"
+    },
     "FormatParams": {
       "description": "Parameters for the format step.\n\nMaps target column names to format specifications. Multiple columns\ncan be formatted in a single step.",
       "properties": {
@@ -4635,6 +4684,9 @@
               },
               {
                 "$ref": "#/$defs/ExplodeStep"
+              },
+              {
+                "$ref": "#/$defs/FlattenStep"
               }
             ]
           },
@@ -5687,6 +5739,9 @@
           },
           {
             "$ref": "#/$defs/ExplodeStep"
+          },
+          {
+            "$ref": "#/$defs/FlattenStep"
           }
         ]
       },

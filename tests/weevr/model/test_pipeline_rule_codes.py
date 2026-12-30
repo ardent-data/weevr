@@ -48,6 +48,8 @@ CASES: list[tuple[str, str, dict[str, Any]]] = [
     ("C401", "map", {"column": "c", "values": {}}),
     ("C401", "format", {"c": {"pattern": ""}}),
     ("C401", "resolve", {"batch": []}),
+    ("C401", "flatten", {"columns": []}),
+    ("C444", "flatten", {"columns": ["a", "A"]}),
     ("C405", "explode", {"column": "items", "position": "Items"}),
     ("C405", "explode", {"column": "items", "as": "item", "position": "item"}),
     (
@@ -124,14 +126,14 @@ def test_empty_sub_pipeline_steps() -> None:
     assert [d.code for d in diagnostics] == ["C401"]
 
 
-SHARED_SCHEMA_CODES = {"C102", "C103", "C105"}
+SHARED_CODES = {"C102", "C103", "C105", "C444"}
 
 
 def test_codes_are_registered_in_the_step_range() -> None:
-    """Step rules use their own block, or a shared schema code."""
+    """Step rules use their own block, or one shared with other models."""
     used = {code for code, _, _ in CASES}
     assert used <= set(REGISTRY)
-    assert all("C401" <= code <= "C439" for code in used - SHARED_SCHEMA_CODES)
+    assert all("C401" <= code <= "C439" for code in used - SHARED_CODES)
 
 
 @pytest.mark.parametrize("module", ["pipeline.py", "sub_pipeline.py"])

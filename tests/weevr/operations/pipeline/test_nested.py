@@ -1,13 +1,16 @@
-"""The explode step: rows from arrays, and what it refuses."""
+"""The explode and flatten steps: what they make of nested columns, and what they refuse."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import TypeAdapter
 from pyspark.sql import DataFrame, SparkSession
 
+from documents import write_document, write_project
+from weevr.context import Context
 from weevr.errors import ExecutionError
 from weevr.model.pipeline import Step
 from weevr.operations.pipeline import run_pipeline
@@ -126,3 +129,121 @@ class TestExplodeRefuses:
     def test_a_missing_column(self, orders: DataFrame) -> None:
         error = _refused(orders, {"explode": {"column": "nope"}})
         assert (error.step_index, error.step_type) == (0, "explode")
+
+
+@pytest.fixture()
+def customers(spark: SparkSession) -> DataFrame:
+    return spark.sql(
+        """
+        SELECT 1 AS id,
+               named_struct('name', 'Ann', 'address',
+                            named_struct('city', 'Oslo', 'tags', array('a'))) AS customer,
+               'x' AS note
+        UNION ALL
+        SELECT 2, NULL, 'y'
+        """
+    )
+
+
+class TestFlatten:
+    """One column per struct field."""
+
+    def test_fields_take_the_structs_place(self, customers: DataFrame, ansi: str) -> None:
+        out = _run(customers, {"flatten": {"columns": ["customer"]}})
+        assert out.columns == ["id", "customer_name", "customer_address", "note"]
+        assert dict(out.dtypes)["customer_address"].startswith("struct<")
+
+    def test_a_null_struct_keeps_its_row(self, customers: DataFrame) -> None:
+        out = _run(customers, {"flatten": {"columns": ["customer"], "recursive": True}})
+        assert _rows(out) == [(1, "Ann", "Oslo", ["a"], "x"), (2, None, None, None, "y")]
+
+    def test_recursive_joins_the_names_on_the_way(self, customers: DataFrame) -> None:
+        step = {"columns": ["customer"], "recursive": True, "separator": "__"}
+        out = _run(customers, {"flatten": step})
+        assert out.columns == [
+            "id",
+            "customer__name",
+            "customer__address__city",
+            "customer__address__tags",
+            "note",
+        ]
+
+    def test_without_prefix(self, customers: DataFrame) -> None:
+        out = _run(customers, {"flatten": {"columns": ["customer"], "prefix": False}})
+        assert out.columns == ["id", "name", "address", "note"]
+
+    def test_without_prefix_nested_structs_keep_their_own(self, customers: DataFrame) -> None:
+        step = {"columns": ["customer"], "prefix": False, "recursive": True}
+        out = _run(customers, {"flatten": step})
+        assert out.columns == ["id", "name", "address_city", "address_tags", "note"]
+
+    def test_several_columns(self, spark: SparkSession) -> None:
+        df = spark.sql("SELECT struct(1 AS x) AS a, 9 AS m, struct(2 AS x) AS b")
+        out = _run(df, {"flatten": {"columns": ["b", "a"]}})
+        assert out.columns == ["a_x", "m", "b_x"]
+        assert _rows(out) == [(1, 9, 2)]
+
+    def test_a_field_can_take_the_structs_name(self, spark: SparkSession) -> None:
+        df = spark.sql("SELECT struct(1 AS a, 2 AS b) AS a")
+        assert _run(df, {"flatten": {"columns": ["a"], "prefix": False}}).columns == ["a", "b"]
+
+    def test_names_with_dots_or_another_case(self, spark: SparkSession) -> None:
+        df = spark.sql("SELECT named_struct('x.y', 1) AS `C.d`")
+        out = _run(df, {"flatten": {"columns": ["c.D"]}})
+        assert out.columns == ["C.d_x.y"]
+        assert _rows(out) == [(1,)]
+
+
+class TestFlattenRefuses:
+    """What stops the thread while it is planned."""
+
+    def test_every_clash_is_named(self, spark: SparkSession) -> None:
+        df = spark.sql("SELECT 1 AS ID, struct(1 AS id, 2 AS x) AS a, struct(3 AS X, 4 AS y) AS b")
+        error = _refused(df, {"flatten": {"columns": ["a", "b"], "prefix": False}})
+        (problem,) = error.diagnostics
+        assert (problem.code, problem.expected) == ("E141", ("id", "X"))
+        assert (problem.step_index, problem.step_type) == (0, "flatten")
+
+    def test_a_column_that_is_no_struct(self, customers: DataFrame) -> None:
+        (problem,) = _refused(customers, {"flatten": {"columns": ["customer", "note"]}}).diagnostics
+        assert (problem.code, problem.expected) == ("E140", ("note",))
+
+    def test_variant_points_to_its_own_step(self, spark: SparkSession) -> None:
+        df = spark.sql("SELECT parse_json('{}') AS v")
+        (problem,) = _refused(df, {"flatten": {"columns": ["v"]}}).diagnostics
+        assert problem.code == "E140"
+        assert "variant_extract" in (problem.hint or "")
+
+
+def test_both_steps_in_a_with_block_and_a_preview(spark: SparkSession, tmp_path: Path) -> None:
+    root = tmp_path / "p.weevr"
+    write_project(root)
+    source = str(tmp_path / "source")
+    spark.sql(
+        "SELECT 1 AS id, array(struct('a' AS sku), struct('b' AS sku)) AS lines"
+    ).write.format("delta").save(source)
+    write_document(
+        root / "lines.thread",
+        {
+            "config_version": "2.0",
+            "sources": {"orders": {"type": "delta", "alias": source}},
+            "with": {
+                "lines": {
+                    "from": "orders",
+                    "steps": [
+                        {"explode": {"column": "lines", "as": "line", "position": "no"}},
+                        {"flatten": {"columns": ["line"]}},
+                    ],
+                }
+            },
+            "steps": [{"join": {"source": "lines", "on": ["id"], "include": ["line_sku", "no"]}}],
+            "target": {"path": str(tmp_path / "target")},
+        },
+    )
+    context = Context(spark, project=str(root))
+    preview = context.run("lines.thread", mode="preview")
+    assert preview.status == "success"
+    assert context.run("lines.thread").status == "success"
+    loaded = spark.read.format("delta").load(str(tmp_path / "target"))
+    found = {(row["line_sku"], row["no"]) for row in loaded.collect()}
+    assert found == {("a", 0), ("b", 1)}

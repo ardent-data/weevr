@@ -27,6 +27,7 @@ from weevr.model.pipeline import (
     FillNullStep,
     FilterParams,
     FilterStep,
+    FlattenStep,
     JoinKeyPair,
     JoinParams,
     JoinStep,
@@ -1580,3 +1581,11 @@ class TestExplodeParams:
         """A step that is already a model is recognized."""
         step = TypeAdapter(Step).validate_python({"explode": {"column": "items"}})
         assert TypeAdapter(Step).validate_python(step) == step
+
+
+def test_flatten_defaults():
+    """Field names get the struct's name in front, one level deep."""
+    step = TypeAdapter(Step).validate_python({"flatten": {"columns": ["customer"]}})
+    assert isinstance(step, FlattenStep)
+    params = step.flatten
+    assert (params.separator, params.prefix, params.recursive) == ("_", True, False)
