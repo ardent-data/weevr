@@ -295,7 +295,9 @@ def resolve_config(
         walk_complete = errors_recorded() == errors_before
         warnings.extend(param_use_diagnostics(walk, walk_complete=walk_complete))
         warnings.extend(
-            collect_execution_warnings(config_type, data, children, project_tier=project_tier)
+            collect_execution_warnings(
+                config_type, data, children, location, project_tier=project_tier
+            )
         )
     # Dimension override rules apply to what each thread declares itself, so
     # they also run before the cascade adds loom/weave write and keys defaults.
@@ -1178,6 +1180,7 @@ def collect_execution_warnings(
     config_type: str,
     resolved: dict[str, Any],
     children: list[ResolvedChild],
+    location: ConfigSource,
     *,
     project_tier: CascadeTier | None = None,
 ) -> list[Diagnostic]:
@@ -1200,11 +1203,14 @@ def collect_execution_warnings(
         weave_label = f"weave '{resolved.get('name') or '(unnamed)'}'"
         defaults_by_scope.append((weave_label, resolved.get("defaults")))
 
-    threads = [thread for thread, _, _ in _thread_dicts(config_type, resolved, children, "")]
-    weaves = [weave.data for weave in children] if config_type == "loom" else []
+    top = str(location)
+    threads = _thread_dicts(config_type, resolved, children, top)
+    weaves = []
+    if config_type == "loom":
+        weaves = [(weave.data, weave.source_path or top, weave.at) for weave in children]
     nested = threads if config_type != "thread" else []
     return [
-        *execution_scope_diagnostics(defaults_by_scope, threads),
+        *execution_scope_diagnostics(defaults_by_scope, [data for data, _, _ in threads]),
         *telemetry_scope_diagnostics(weaves, nested),
     ]
 

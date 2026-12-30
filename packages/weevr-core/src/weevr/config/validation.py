@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from weevr.config.project import split_reserved_blocks
 from weevr.diagnostics import Diagnostic, Severity, diagnostic
-from weevr.diagnostics.positions import json_pointer, pointed
+from weevr.diagnostics.positions import Segments, json_pointer, place_all, pointed
 from weevr.diagnostics.pydantic import from_validation_error
 from weevr.diagnostics.removed_keys import removed_key_diagnostics
 from weevr.errors import ConfigSchemaError
@@ -1263,8 +1263,12 @@ RUN_WIDE_TELEMETRY = frozenset(
 """The ``telemetry:`` keys only the run's root config applies, once for the whole run."""
 
 
+PlacedScope = tuple[dict[str, Any], str, Segments]
+"""A config's dict, the file it is written in, and its position there."""
+
+
 def telemetry_scope_diagnostics(
-    weaves: Sequence[dict[str, Any]], threads: Sequence[dict[str, Any]]
+    weaves: Sequence[PlacedScope], threads: Sequence[PlacedScope]
 ) -> list[Diagnostic]:
     """Warn (``C494``) for telemetry settings declared below the scope that applies them.
 
@@ -1278,28 +1282,32 @@ def telemetry_scope_diagnostics(
     (``resolved_path`` ``/telemetry/sinks``, the sink names in ``expected``).
 
     Args:
-        weaves: A loom's weave dicts *before* the cascade; empty for a weave
-            or thread root.
-        threads: The thread dicts a weave or loom pulls in, *before* the
-            cascade; empty for a thread root.
+        weaves: A loom's weaves, their dicts *before* the cascade; empty for a
+            weave or thread root.
+        threads: The threads a weave or loom pulls in, their dicts *before*
+            the cascade; empty for a thread root.
 
     Returns:
         Per weave or thread, one warning for the settings it declares that do
-        not apply and one for the sinks it declares.
+        not apply and one for the sinks it declares, each where it is written.
     """
     found: list[Diagnostic] = []
+
+    def add(warning: Diagnostic, scope: dict[str, Any], file: str, at: Segments) -> None:
+        found.extend(place_all([replace(warning, file=file)], file, scope, at))
+
     for kind, scopes, ignored in (
         ("weave", weaves, RUN_WIDE_TELEMETRY),
         ("thread", threads, THREAD_IGNORED_TELEMETRY),
     ):
-        for i, scope in enumerate(scopes):
+        for i, (scope, file, at) in enumerate(scopes):
             telemetry = scope.get("telemetry")
             keys = sorted(ignored & set(telemetry)) if isinstance(telemetry, dict) else []
             if not keys:
                 continue
             name = scope.get("name") or f"#{i}"
             where = "a thread inside a weave" if kind == "thread" else "a weave inside a loom"
-            found.append(
+            add(
                 diagnostic(
                     "C494",
                     f"{kind} '{name}' sets telemetry {', '.join(keys)}, which {where} does "
@@ -1309,17 +1317,20 @@ def telemetry_scope_diagnostics(
                     resolved_path="/telemetry",
                     expected=keys,
                     hint="Move the settings to the telemetry block of the config you run.",
-                )
+                ),
+                scope,
+                file,
+                at,
             )
     for kind, scopes in (("weave", weaves), ("thread", threads)):
-        for i, scope in enumerate(scopes):
+        for i, (scope, file, at) in enumerate(scopes):
             telemetry = scope.get("telemetry")
             sinks = telemetry.get("sinks") if isinstance(telemetry, dict) else None
             if not isinstance(sinks, dict) or not sinks:
                 continue
             names = sorted(sinks)
             name = scope.get("name") or f"#{i}"
-            found.append(
+            add(
                 diagnostic(
                     "C494",
                     f"{kind} '{name}' declares telemetry sinks {', '.join(names)}, which are "
@@ -1329,7 +1340,10 @@ def telemetry_scope_diagnostics(
                     expected=names,
                     hint="Declare the sinks in the telemetry block of the config you run "
                     "or of the project.",
-                )
+                ),
+                scope,
+                file,
+                at,
             )
     return found
 
