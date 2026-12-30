@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyspark.sql import Column, DataFrame
@@ -124,18 +124,19 @@ def apply_explode(df: DataFrame, params: ExplodeParams, place: StepPlace) -> Dat
     made = [item, params.position] if params.position else [item]
     require_new_names(place, made, (name for name in df.columns if name != field.name))
 
+    df, own_names = _told_apart(df, [field.name])
     array = F.col(quote_identifier(field.name))
     if params.position:
         items = F.posexplode_outer(array) if params.outer else F.posexplode(array)
         items = items.alias(params.position, item)
     else:
         items = (F.explode_outer(array) if params.outer else F.explode(array)).alias(item)
-    rows = df.select(*_replacing(df, {field.name: [items]}))
     if not params.position:
-        return rows
+        return df.select(*_replacing(df, {field.name: [items]}, own_names))
+    rows = df.select(*_replacing(df, {field.name: [items]}))
     # Spark puts the position first.
-    order = _replacing(df, {field.name: [F.col(quote_identifier(name)) for name in made]})
-    return rows.select(*order)
+    order = {field.name: [F.col(quote_identifier(name)) for name in made]}
+    return rows.select(*_replacing(df, order, own_names))
 
 
 def apply_flatten(df: DataFrame, params: FlattenParams, place: StepPlace) -> DataFrame:
@@ -179,9 +180,9 @@ def apply_flatten(df: DataFrame, params: FlattenParams, place: StepPlace) -> Dat
     # In the frame's order, so a clash is reported on the later column.
     new_names = [new for name in df.columns for new, _ in made.get(name, [])]
     require_new_names(place, new_names, (name for name in df.columns if name not in made))
-    return df.select(
-        *_replacing(df, {name: [c.alias(new) for new, c in found] for name, found in made.items()})
-    )
+    df, own_names = _told_apart(df, made)
+    fields = {name: [c.alias(new) for new, c in found] for name, found in made.items()}
+    return df.select(*_replacing(df, fields, own_names))
 
 
 def _fields(
@@ -199,9 +200,44 @@ def _fields(
     return found
 
 
-def _replacing(df: DataFrame, new: Mapping[str, Sequence[Column]]) -> list[Column]:
-    """The frame's columns in order, with the ``new`` ones in place of those they are keyed by."""
+def _told_apart(df: DataFrame, used: Collection[str]) -> tuple[DataFrame, dict[str, str]]:
+    """The frame with a name of its own for each column that shares one, and their names.
+
+    A join can leave two columns of one name, which can't be selected by it. The
+    columns a step uses keep theirs, so Spark reports it when one is ambiguous.
+    """
+    names = [name.lower() for name in df.columns]
+    kept = {name.lower() for name in used}
+    own_names = {
+        f"__weevr_column_{at}": df.columns[at]
+        for at, name in enumerate(names)
+        if names.count(name) > 1 and name not in kept
+    }
+    if not own_names:
+        return df, {}
+    renamed = [
+        f"__weevr_column_{at}" if f"__weevr_column_{at}" in own_names else name
+        for at, name in enumerate(df.columns)
+    ]
+    return df.toDF(*renamed), own_names
+
+
+def _replacing(
+    df: DataFrame, new: Mapping[str, Sequence[Column]], own_names: Mapping[str, str] | None = None
+) -> list[Column]:
+    """The frame's columns in order, with the ``new`` ones in place of those they are keyed by.
+
+    Args:
+        df: The frame.
+        new: The columns to put in, by the name of the column they replace.
+        own_names: Names to give back, from :func:`_told_apart`.
+    """
     chosen: list[Column] = []
     for name in df.columns:
-        chosen += new.get(name) or [F.col(quote_identifier(name))]
+        if name in new:
+            chosen += new[name]
+        else:
+            column = F.col(quote_identifier(name))
+            own = (own_names or {}).get(name)
+            chosen.append(column if own is None else column.alias(own))
     return chosen

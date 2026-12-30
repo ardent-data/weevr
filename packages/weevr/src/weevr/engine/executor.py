@@ -2872,7 +2872,7 @@ def _apply_warp_and_drift(
             warp_only_columns=[c.name for c in warp_only],
         )
     if table is not None:
-        # Ahead of the widening, the first change this makes to the table.
+        # Ahead of the widening and the write. Settings changed by storage.reconcile stay.
         _require_variants_allowed(thread, df, ctx)
     if table is not None and thread.target.drift.data_type == "widen":
         table = _widen_columns(spark, thread, df, table, drift_report, ctx, all_engine)

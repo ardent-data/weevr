@@ -213,6 +213,19 @@ class TestRefuses:
         (problem,) = caught.value.diagnostics
         assert (problem.code, problem.expected) == ("E141", (taken,))
 
+    @pytest.mark.parametrize("where", ["frame", "field"])
+    def test_the_name_the_step_works_with(self, spark: SparkSession, where: str) -> None:
+        df = _source(spark, "{}")
+        params: dict[str, Any] = {}
+        if where == "frame":
+            df = df.withColumn("__weevr_document", F.lit(1))
+        else:
+            params = {"fields": {"__weevr_document": {"path": "$.a", "type": "int"}}}
+        with pytest.raises(ExecutionError) as caught:
+            _run(df, **params)
+        (problem,) = caught.value.diagnostics
+        assert (problem.code, problem.expected) == ("E141", ("__weevr_document",))
+
     def test_a_failing_multi_word_step_is_named_as_written(self, spark: SparkSession) -> None:
         with pytest.raises(ExecutionError) as caught:
             _run(_source(spark, "{}"), column="nope")

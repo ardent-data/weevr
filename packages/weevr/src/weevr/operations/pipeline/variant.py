@@ -58,7 +58,10 @@ def apply_variant_extract(
             [params.column],
             hint=hint,
         )
-    require_new_names(place, [*params.fields, *([params.keep] if params.keep else [])], df.columns)
+    made = [*params.fields, *([params.keep] if params.keep else [])]
+    if any(name.lower() == _DOCUMENT for name in df.columns):
+        made.append(_DOCUMENT)
+    require_new_names(place, made, [*df.columns, _DOCUMENT])
 
     text = F.col(quote_identifier(source.name))
     document = F.col(_DOCUMENT)

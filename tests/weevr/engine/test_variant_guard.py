@@ -136,6 +136,21 @@ class TestWarning:
         (problem,) = _warnings(_run(spark, tmp_path, "append", steps, **target))
         assert problem.expected == columns
 
+    def test_a_column_of_the_source(self, spark: SparkSession, tmp_path: Path) -> None:
+        feed = tmp_path / "feed"
+        _run(spark, feed, "append", [KEEP])
+        thread = Thread.model_validate(
+            {
+                "name": "orders",
+                "config_version": "2.0",
+                "sources": {"main": {"type": "delta", "alias": str(feed / "target")}},
+                "target": {"path": str(tmp_path / "target")},
+                "write": {"mode": "append"},
+            }
+        )
+        (problem,) = _warnings(execute_thread(spark, thread))
+        assert problem.expected == ("doc",)
+
     def test_a_dropped_column_is_not_written(self, spark: SparkSession, tmp_path: Path) -> None:
         result = _run(spark, tmp_path, "append", [KEEP, {"drop": {"columns": ["doc"]}}])
         assert _warnings(result) == []
@@ -223,15 +238,32 @@ class TestStop:
         _run(spark, tmp_path, route, [KEEP])
         assert len(_warnings(_run(spark, tmp_path, route, [KEEP], run=2))) == 1
 
-    def test_nothing_is_widened_or_seeded_first(self, spark: SparkSession, tmp_path: Path) -> None:
+    def test_nothing_is_widened_first(self, spark: SparkSession, tmp_path: Path) -> None:
         drift: dict[str, Any] = {"drift": {"columns": "add", "data_type": "widen"}}
         storage: dict[str, Any] = {"storage": {"properties": {"delta.enableTypeWidening": "true"}}}
         _run(spark, tmp_path, "append", [], **drift, **storage)
         before = _table_state(spark, tmp_path)
         wider = {"derive": {"columns": {"id": "id + 5000000000"}}}
-        seed: dict[str, Any] = {"seed": {"on": "first_write", "rows": [{"id": 0}]}}
         with pytest.raises(ExecutionError) as caught:
-            _run(spark, tmp_path, "append", [wider, KEEP], run=2, **drift, **storage, **seed)
+            _run(spark, tmp_path, "append", [wider, KEEP], run=2, **drift, **storage)
+        assert caught.value.diagnostics[0].code == "E143"
+        assert _table_state(spark, tmp_path) == before
+
+    @pytest.mark.parametrize("steps", [[], [KEEP]])
+    def test_an_empty_table_is_not_seeded_first(
+        self, spark: SparkSession, tmp_path: Path, steps: list[Any]
+    ) -> None:
+        _run(spark, tmp_path, "append", [{"filter": {"expr": "id < 0"}}])
+        before = _table_state(spark, tmp_path)
+        seed = {"seed": {"on": "empty", "rows": [{"id": 0}]}}
+        if not steps:
+            # The seed does run on such a table, when nothing stops the thread.
+            _run(spark, tmp_path, "append", steps, run=2, **ADD, **seed)
+            loaded = spark.read.format("delta").load(str(tmp_path / "target"))
+            assert {row["id"] for row in loaded.collect()} == {0, 2}
+            return
+        with pytest.raises(ExecutionError) as caught:
+            _run(spark, tmp_path, "append", steps, run=2, **ADD, **seed)
         assert caught.value.diagnostics[0].code == "E143"
         assert _table_state(spark, tmp_path) == before
 
@@ -316,9 +348,12 @@ class TestWarpAndDrift:
         assert result.status == "success"
         assert not result.warp_findings
 
-    def test_a_column_only_the_warp_has_is_null(self, spark: SparkSession, tmp_path: Path) -> None:
+    def test_a_column_only_the_warp_has_is_null_and_warns(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
         columns = [{"name": "id", "type": "int"}, self.DOC]
-        _warped(spark, tmp_path, columns, [])
+        result = _warped(spark, tmp_path, columns, [], allow_variant=False)
+        assert [problem.expected for problem in _warnings(result)] == [("doc",)]
         (row,) = spark.read.format("delta").load(str(tmp_path / "target")).collect()
         assert row["doc"] is None
 

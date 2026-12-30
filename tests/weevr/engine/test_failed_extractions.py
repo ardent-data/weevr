@@ -137,6 +137,44 @@ def test_the_extraction_is_the_error_wherever_it_is_read(
     assert not delta_table_exists(spark, str(tmp_path / "target"))
 
 
+def test_the_step_that_failed_is_the_one_named(spark: SparkSession, tmp_path: Path) -> None:
+    fits = {"column": "body", "fields": {"text": {"path": "$.amount", "type": "string"}}}
+    body = {**ROUTES["append"], "steps": [{"variant_extract": EXTRACT}]}
+    with pytest.raises(ExecutionError) as caught:
+        _run(spark, tmp_path, UNFIT, body, **fits)
+    assert caught.value.step_index == 1
+    assert "'orders', step 1:" in caught.value.message
+    assert caught.value.diagnostics[0].expected == ("amount",)
+
+
+def test_a_with_block_is_named(spark: SparkSession, tmp_path: Path) -> None:
+    """The main pipeline has the same extraction, of a field that fits, at the same index."""
+    fits = {"column": "body", "fields": {"amount": {"path": "$.amount", "type": "string"}}}
+    typed = {
+        "from": "main",
+        "steps": [
+            {"variant_extract": EXTRACT},
+            {"rename": {"columns": {"amount": "typed"}}},
+            {"select": {"columns": ["id", "typed"]}},
+        ],
+    }
+    thread = Thread.model_validate(
+        {
+            "name": "orders",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": _source(spark, tmp_path, UNFIT)}},
+            "with": {"typed": typed},
+            "steps": [{"variant_extract": fits}, {"join": {"source": "typed", "on": ["id"]}}],
+            "target": {"path": str(tmp_path / "target")},
+            "write": {"mode": "append"},
+        }
+    )
+    with pytest.raises(ExecutionError) as caught:
+        execute_thread(spark, thread)
+    assert caught.value.diagnostics[0].code == "E139"
+    assert "step 0 of with block 'typed'" in caught.value.message
+
+
 def test_a_field_nothing_reads_is_not_checked(spark: SparkSession, tmp_path: Path) -> None:
     body = {**ROUTES["append"], "steps": [{"drop": {"columns": ["amount"]}}]}
     assert _run(spark, tmp_path, UNFIT, body).status == "success"

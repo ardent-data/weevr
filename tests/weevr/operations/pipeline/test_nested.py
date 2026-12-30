@@ -215,6 +215,38 @@ class TestFlattenRefuses:
         assert "variant_extract" in (problem.hint or "")
 
 
+@pytest.mark.parametrize(
+    ("step", "columns", "row"),
+    [
+        pytest.param(
+            {"explode": {"column": "xs", "as": "x", "position": "at", "outer": False}},
+            ["note", "x", "at", "st", "NOTE"],
+            ("l", 7, 0, (1,), "r"),
+            id="explode",
+        ),
+        pytest.param(
+            {"flatten": {"columns": ["st"]}},
+            ["note", "xs", "st_p", "NOTE"],
+            ("l", [7], 1, "r"),
+            id="flatten",
+        ),
+    ],
+)
+def test_other_columns_may_share_a_name(
+    spark: SparkSession, step: dict[str, Any], columns: list[str], row: tuple
+) -> None:
+    """A join can leave two columns of one name, for a later step to drop."""
+    df = spark.sql("SELECT 'l' AS note, array(7) AS xs, struct(1 AS p) AS st, 'r' AS NOTE")
+    out = _run(df, step)
+    assert out.columns == columns
+    assert _rows(out) == [row]
+
+
+def test_a_struct_without_fields_leaves_nothing(spark: SparkSession) -> None:
+    df = spark.createDataFrame([(1, ())], "id int, empty struct<>")
+    assert _run(df, {"flatten": {"columns": ["empty"]}}).columns == ["id"]
+
+
 def test_both_steps_in_a_with_block_and_a_preview(spark: SparkSession, tmp_path: Path) -> None:
     root = tmp_path / "p.weevr"
     write_project(root)
