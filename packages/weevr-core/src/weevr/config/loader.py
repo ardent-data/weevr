@@ -17,7 +17,13 @@ from typing import Any, NamedTuple
 
 from pydantic import TypeAdapter, ValidationError
 
-from weevr.config.attribution import attribute_errors, attribute_to_defaults
+from weevr.config.attribution import (
+    AuthoredNode,
+    AuthoredPlaces,
+    TreePath,
+    attribute_errors,
+    attribute_to_defaults,
+)
 from weevr.config.collect import collecting, diagnostics_of, errors_recorded, raise_or_record
 from weevr.config.connection_bindings import AuthoredIndex, connection_bindings
 from weevr.config.connection_references import (
@@ -125,6 +131,8 @@ class ResolvedConfig:
             config sees is declared, the project's included.
         tiers: For a thread, the cascade tiers it was cascaded under,
             outermost first; empty otherwise.
+        own_threads: Each thread's resolved dict before the cascade, by its
+            path in the document tree.
     """
 
     location: ConfigSource
@@ -142,6 +150,7 @@ class ResolvedConfig:
     project_telemetry: TelemetryConfig | None = None
     declarations: Mapping[str, Mapping[str, RegistryDeclaration]] = field(default_factory=dict)
     tiers: tuple[CascadeTier, ...] = ()
+    own_threads: Mapping[TreePath, dict[str, Any]] = field(default_factory=dict)
 
 
 def resolve_project_root(
@@ -286,7 +295,9 @@ def resolve_config(
         walk_complete = errors_recorded() == errors_before
         warnings.extend(param_use_diagnostics(walk, walk_complete=walk_complete))
         warnings.extend(
-            collect_execution_warnings(config_type, data, children, project_tier=project_tier)
+            collect_execution_warnings(
+                config_type, data, children, location, project_tier=project_tier
+            )
         )
     # Dimension override rules apply to what each thread declares itself, so
     # they also run before the cascade adds loom/weave write and keys defaults.
@@ -297,6 +308,7 @@ def resolve_config(
     declarations = _record_declarations(
         config_type, data, children, str(location), project_declarations
     )
+    own_threads = _own_threads(config_type, data, children)
     data, tiers = _apply_cascade(config_type, data, children, project_tier, str(location))
     if config_type in COMPONENT_TYPES:
         check_target_settings(config_type, data, children, tiers, declarations, location)
@@ -351,7 +363,31 @@ def resolve_config(
         project_telemetry=project_telemetry,
         declarations=declarations,
         tiers=tiers,
+        own_threads=own_threads,
     )
+
+
+def _own_threads(
+    config_type: str, data: dict[str, Any], children: list[ResolvedChild]
+) -> dict[TreePath, dict[str, Any]]:
+    """Each thread's dict by its path in the document tree; the cascade leaves these as they are."""
+    if config_type == "thread":
+        return {(): data}
+    if config_type == "weave":
+        return {(child_name(thread),): thread.data for thread in children}
+    return {
+        (name, child_name(thread)): thread.data
+        for name, weave in _kept_weaves(children).items()
+        for thread in weave.children
+    }
+
+
+def _kept_weaves(children: list[ResolvedChild]) -> dict[str, ResolvedChild]:
+    """A loom's weaves by name; of two with one name hydration keeps the first (``C350``)."""
+    kept: dict[str, ResolvedChild] = {}
+    for weave in children:
+        kept.setdefault(child_name(weave), weave)
+    return kept
 
 
 def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[Diagnostic]]:
@@ -428,15 +464,41 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
     document = replace(
         document, connection_bindings=connection_bindings(document, _authored_connections(resolved))
     )
+    places = _authored_places(resolved)
     warnings.extend(
         raise_or_record(
-            undefined_connection_diagnostics(document) + mixed_form_diagnostics(document),
+            undefined_connection_diagnostics(document, places)
+            + mixed_form_diagnostics(document, places),
             file=str(resolved.location),
         )
     )
-    warnings.extend(fuse_write_diagnostics(document))
+    warnings.extend(fuse_write_diagnostics(document, places))
     check_incremental(resolved, document, warnings)
     return document, warnings
+
+
+def _authored_places(resolved: ResolvedConfig) -> AuthoredPlaces:
+    """Where every config of the tree is written, by its path in the document tree."""
+    top = str(resolved.location)
+    own = resolved.own_threads
+    nodes: dict[TreePath, AuthoredNode] = {
+        (): AuthoredNode(top, (), resolved.data, own.get(()), resolved.tiers)
+    }
+
+    def add(name: str, child: ResolvedChild, outer: TreePath, enclosing: str) -> None:
+        path, file = (*outer, name), child.source_path or enclosing
+        nodes[path] = AuthoredNode(file, child.at, child.data, own.get(path), child.tiers)
+        # Of two threads with one name, the tree keeps the last.
+        for inner in child.children:
+            add(child_name(inner), inner, path, file)
+
+    if resolved.config_type == "loom":
+        for name, weave in _kept_weaves(resolved.children).items():
+            add(name, weave, (), top)
+    else:
+        for thread in resolved.children:
+            add(child_name(thread), thread, (), top)
+    return AuthoredPlaces(nodes)
 
 
 def _authored_connections(resolved: ResolvedConfig) -> AuthoredIndex:
@@ -504,7 +566,7 @@ def _threads_with_authored(
     if document.kind == "weave":
         weaves = [(document, resolved.children)]
     else:
-        weave_nodes = {child_name(node): node for node in resolved.children}
+        weave_nodes = _kept_weaves(resolved.children)
         weaves = [
             (weave, weave_nodes[name].children)
             for name, weave in document.children.items()
@@ -562,7 +624,7 @@ def _assemble_document(
             model, threads.get(resolved.config_name, {}), resolved.children, top_file
         )
     elif isinstance(model, Loom):
-        weave_nodes = {child_name(node): node for node in resolved.children}
+        weave_nodes = _kept_weaves(resolved.children)
         for entry in model.weaves:
             name = entry.effective_name
             weave, node = weaves.get(name), weave_nodes.get(name)
@@ -1129,6 +1191,7 @@ def collect_execution_warnings(
     config_type: str,
     resolved: dict[str, Any],
     children: list[ResolvedChild],
+    location: ConfigSource,
     *,
     project_tier: CascadeTier | None = None,
 ) -> list[Diagnostic]:
@@ -1151,11 +1214,14 @@ def collect_execution_warnings(
         weave_label = f"weave '{resolved.get('name') or '(unnamed)'}'"
         defaults_by_scope.append((weave_label, resolved.get("defaults")))
 
-    threads = [thread for thread, _, _ in _thread_dicts(config_type, resolved, children, "")]
-    weaves = [weave.data for weave in children] if config_type == "loom" else []
+    top = str(location)
+    threads = _thread_dicts(config_type, resolved, children, top)
+    weaves = []
+    if config_type == "loom":
+        weaves = [(weave.data, weave.source_path or top, weave.at) for weave in children]
     nested = threads if config_type != "thread" else []
     return [
-        *execution_scope_diagnostics(defaults_by_scope, threads),
+        *execution_scope_diagnostics(defaults_by_scope, [data for data, _, _ in threads]),
         *telemetry_scope_diagnostics(weaves, nested),
     ]
 

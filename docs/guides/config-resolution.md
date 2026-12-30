@@ -206,9 +206,11 @@ the authored `file`, a JSON `pointer`, and the `line` and `column`.
 
 A value a thread inherits from a `defaults:` block (in `weevr.yaml`, a
 loom or a weave) is reported where that block wrote it: that file, a
-pointer under `/defaults/`, and its line. When several threads in one load
-inherit the same bad value, it is reported once. `resolved_path` still
-names the place in the thread that received it.
+pointer under `/defaults/`, and its line. `resolved_path` still names the
+place in the thread that received it. When several threads inherit the same
+bad value, the error a load raises lists it once. An undefined connection
+(`R201`), a load warning, and a `validate` result can list it once per
+thread, each time at the same location.
 
 `location_fallback` marks a diagnostic whose `file` and `pointer` can't
 name the exact place the value was written: a value that came from a
@@ -399,6 +401,7 @@ everything it pulls in, as a frozen tree. Each node has:
 | `source_ref` | The file it is written in: its own, or the file holding it inline |
 | `effective` | The `lookups`, `column_sets`, and `variables` it sees, merged over every enclosing scope, the project's included |
 | `declared` | The ones it declares itself |
+| `connection_bindings` | Every connection the tree references: the tier and file that declare it, and how each field gets its value. Set on the loaded file's node only. See [Where values come from](connections.md#checks-and-where-values-come-from) |
 
 ```python
 loom = loaded.document

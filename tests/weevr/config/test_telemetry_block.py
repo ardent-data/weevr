@@ -10,7 +10,7 @@ value-block rule: the nearest tier that sets a key wins.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from pydantic import ValidationError
@@ -21,6 +21,7 @@ from weevr.config.param_provenance import RegistryDeclaration
 from weevr.config.root import read_project
 from weevr.config.sources import LocalSource
 from weevr.config.validation import trace_composition_diagnostics
+from weevr.diagnostics.positions import PositionMap, build_position_map, read_position_map
 from weevr.errors import ConfigError
 from weevr.model import Loom, Project, Thread, Weave
 from weevr.model.execution import ExecutionConfig, LogLevel
@@ -483,3 +484,68 @@ class TestSettingsThatDoNotApply:
     def test_a_standalone_weave_is_its_own_root(self, tmp_path: Path) -> None:
         _tree(tmp_path, weave={"redact": False})
         assert with_code(load_at(tmp_path / "w.weave").diagnostics, "C494") == []
+
+
+class TestWhereSettingsThatDoNotApplyAreWritten:
+    """``C494`` names the file, pointer, line and column of the ignored block."""
+
+    SETTINGS: ClassVar[dict[str, Any]] = {"redact": False, "sinks": {"j": {"type": "stdout"}}}
+
+    @staticmethod
+    def _assert_at(path: Path, file: Path, at: str) -> None:
+        """Loading ``path`` warns once per kind of setting, both placed under ``at``."""
+        found = with_code(load_at(path).diagnostics, "C494")
+        positions = build_position_map(file.read_text()).positions
+        assert [(d.file, d.pointer, d.line, d.column) for d in found] == [
+            (str(file), pointer, *positions[pointer])
+            for pointer in (f"{at}/telemetry", f"{at}/telemetry/sinks")
+        ]
+        assert [d.resolved_path for d in found] == ["/telemetry", "/telemetry/sinks"]
+
+    @pytest.mark.parametrize("root", ["l.loom", "w.weave"])
+    def test_a_thread_file(self, tmp_path: Path, root: str) -> None:
+        _tree(tmp_path, thread=self.SETTINGS)
+        self._assert_at(tmp_path / root, tmp_path / "t.thread", "")
+
+    def test_a_weave_file(self, tmp_path: Path) -> None:
+        loom = _tree(tmp_path, weave=self.SETTINGS)
+        self._assert_at(loom, tmp_path / "w.weave", "")
+
+    @pytest.mark.parametrize("root", ["l.loom", "w.weave"])
+    def test_a_thread_inline_in_a_weave_file(self, tmp_path: Path, root: str) -> None:
+        write_project(tmp_path)
+        threads = [
+            {"name": "ok", **thread_body("out.ok")},
+            {"name": "t", **thread_body(telemetry=self.SETTINGS)},
+        ]
+        weave = write_named(tmp_path, "w.weave", weave_body(threads))
+        write_named(tmp_path, "l.loom", loom_body([{"ref": "w.weave"}]))
+        self._assert_at(tmp_path / root, weave, "/threads/1")
+
+    @pytest.mark.parametrize("kind", ["weave", "thread"])
+    def test_inline_in_a_loom(self, tmp_path: Path, kind: str) -> None:
+        write_project(tmp_path)
+        ignored: dict[str, Any] = {"telemetry": self.SETTINGS}
+        none: dict[str, Any] = {}
+        thread = {"name": "t", **thread_body(**(ignored if kind == "thread" else none))}
+        weave = {"name": "w", **weave_body([thread], **(ignored if kind == "weave" else none))}
+        loom = write_named(tmp_path, "l.loom", loom_body([weave]))
+        self._assert_at(loom, loom, "/weaves/0" + ("/threads/0" if kind == "thread" else ""))
+
+    def test_a_file_is_read_once_for_all_its_warnings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_project(tmp_path)
+        threads = [
+            {"name": n, **thread_body(f"out.{n}", telemetry=self.SETTINGS)} for n in ("a", "b")
+        ]
+        weave = write_named(tmp_path, "w.weave", weave_body(threads))
+        read: list[str] = []
+
+        def counting(file: str) -> PositionMap | None:
+            read.append(file)
+            return read_position_map(file)
+
+        monkeypatch.setattr("weevr.config.validation.read_position_map", counting, raising=False)
+        assert len(with_code(load_at(weave).diagnostics, "C494")) == 4
+        assert read == [str(weave)]
