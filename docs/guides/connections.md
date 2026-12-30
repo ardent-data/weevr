@@ -282,10 +282,35 @@ and without a Spark session:
 | `R206` | A target or export path is a `/lakehouse/` mount path (warning). |
 | `R207` | A connection's workspace and lakehouse mix a name and a GUID. |
 
+The load's own checks (all but `R203` and `R205`) give the file, pointer and
+line to fix. `R201`, `R202` and `R206` point at the reference or path; one that
+came from a `defaults:` block is reported in that block. `R207` points at the
+connection's declaration, and its message names the first place that uses it.
+
 `validate` and `plan` results list each connection the config uses: the tier
 and file that declare it, and for each field whether its value is a literal,
 a param (with the param's source), `${fabric.*}`, or the session's.
 `result.summary()` prints it, and the plan view shows it as a table.
+
+To read the same list without Spark, load the config and use the document's
+`connection_bindings`:
+
+```python
+from pathlib import Path
+
+from weevr.config import load_resolved
+
+project = Path("project.weevr")
+loaded = load_resolved(project / "nightly.loom", project_root=project)
+
+for binding in loaded.document.connection_bindings:
+    print(binding.name, binding.tier, binding.file)
+    for field, bound in binding.fields.items():
+        print("  ", field, bound.kind, bound.params, bound.value)
+```
+
+`kind` is `literal`, `param`, `fabric` or `session`. A value that only a
+session supplies is `None`.
 
 ## Platform notes
 
