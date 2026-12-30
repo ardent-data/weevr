@@ -49,8 +49,9 @@ the text first.
 | A value that doesn't fit, also inside an array, map or struct | The thread stops | Null in its place |
 | Text that isn't valid JSON, empty text, or an object that repeats a key | The thread stops | Every field is null |
 
-A thread that stops reports [`E139`](../reference/diagnostics.md#e139) with the field,
-its path and the number of rows, and writes none of the batch. As with
+A thread that stops reports [`E139`](../reference/diagnostics.md#e139) with the field and
+its path, or the source column when the text can't be read, and the number of rows. It
+writes none of the batch. As with
 [`cast`](../reference/yaml-schema/thread.md#cast), only values the thread uses are
 checked. With `set_null`, the step's `failed` statistic counts what was lost.
 
@@ -151,13 +152,23 @@ Power BI Direct Lake can't.
 that dropping the column or restoring an older version doesn't take away, and a reader
 without that feature can't read any of the table. So weevr is careful with it:
 
-| The target | What happens |
-|------------|--------------|
-| Doesn't exist, or has the feature | The thread writes and warns with [`E142`](../reference/diagnostics.md#e142) |
-| Exists without it | The thread stops with [`E143`](../reference/diagnostics.md#e143) before it writes any rows |
-| Sets `allow_variant: true` | The thread writes without a warning |
+| A variant column would go into | What happens |
+|--------------------------------|--------------|
+| A new table, or one that has the feature | The thread writes it and warns with [`E142`](../reference/diagnostics.md#e142) |
+| An existing table without the feature | The thread stops with [`E143`](../reference/diagnostics.md#e143) before it writes any rows |
+| A target with `allow_variant: true` | The thread writes it without a warning |
+
+[`drift.columns`](schema-drift.md) comes first when the table doesn't have the column yet.
+By default (`discard`) the column is left out, so the table doesn't change and none of
+this applies. `add` puts it in the table, by the rules above. `abort` stops the thread
+with `E127`.
+
+When a thread stops with `E143`, rows it had already
+[quarantined](../how-to/add-validation-rules.md) and settings changed by
+`storage.reconcile` stay. Seeds, wider columns and the batch are not written.
 
 The same rules hold whatever made the column: a `keep`, a `derive`, a source or a warp.
+[Exports](exports.md) are not checked: keep variant columns out of a table others read.
 A [warp](warps.md) that declares one warns at load with
 [`C495`](../reference/diagnostics.md#c495).
 
@@ -178,8 +189,10 @@ target:
   allow_variant: true
 ```
 
-`allow_variant` also works under `defaults.target` in a weave or a loom. It then allows
-the permanent change on **every** target below it, so set it there only when none of them
+To add `document` to a table that exists without it, also set `drift: {columns: add}`.
+
+`allow_variant` also works under `defaults.target` in `weevr.yaml`, a loom or a weave. It
+then allows the permanent change on **every** target below it, so set it there only when none of them
 has readers outside Spark.
 
 To go back, write the data without the column to a new table and point its readers there.

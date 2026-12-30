@@ -264,8 +264,10 @@ read such a table, so the load warns with [`C495`](../reference/diagnostics.md#c
 unless the target sets `allow_variant: true`. See
 [Variant columns in a table](semi-structured-data.md#variant-columns-in-a-table).
 
-A table that `warp_init` creates in a run counts as new for that run. If the run then
-fails, the empty table stays, and the next run treats it as an existing one.
+With `warp_init` and `drift.columns: add`, a `variant` column that the output has and the
+warp doesn't list is added to the table the run has just created. If that run fails, the
+empty table stays, and the next run stops with
+[`E143`](../reference/diagnostics.md#e143) as for any existing table.
 
 ## Configuration reference
 

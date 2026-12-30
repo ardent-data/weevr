@@ -979,7 +979,9 @@ Each `VariantField` has:
       amount: {path: "$.total", type: "decimal(18,2)", on_error: set_null}
 ```
 
-A path the document doesn't have, and a JSON `null`, load null under either option. A new
+A path the document doesn't have, and a JSON `null`, load null under either option. A
+`column` that holds neither text nor variants stops the thread
+([`E140`](../diagnostics.md#e140)). A new
 name that another column has stops the thread ([`E141`](../diagnostics.md#e141)). The result
 is the same whatever the session's
 [ANSI mode](../../guides/fabric-runtime.md#ansi-mode-and-the-native-execution-engine).
@@ -1040,7 +1042,7 @@ Defines where the thread writes its output.
 | `warp_mode` | `"auto" \| null` | no | `null` | Warp generation mode. `"auto"` updates the warp the thread loaded, or writes `<target name>.warp` beside the thread file, after each successful run. Only local project folders are written to: in a project loaded from a remote source (such as OneLake) or from memory, it fails the load with `C493`. See [Warps](../../guides/warps.md#auto-generation). |
 | `warp_init` | `bool` | no | `false` | When `true` and a warp exists, create the Delta table from the effective warp before the first pipeline run. |
 | `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | no | `"warn"` | What happens when the output breaks its warp. `"abort"` stops the thread; `"warn"` reports the findings; `"ignore"` skips the check. |
-| `allow_variant` | `boolean` | no | `false` | Whether the target may have `variant` columns, which only Spark can read in Fabric. `false` warns when the thread writes one ([`E142`](../diagnostics.md#e142)) and stops it before the first one reaches an existing table ([`E143`](../diagnostics.md#e143)). See [Variant columns](../../guides/semi-structured-data.md#variant-columns-in-a-table). |
+| `allow_variant` | `boolean` | no | `false` | Whether the target may have `variant` columns, which only Spark can read in Fabric. `false` warns when the thread writes one ([`E142`](../diagnostics.md#e142)) and stops it before `drift.columns: add` puts the first one in an existing table ([`E143`](../diagnostics.md#e143)). See [Variant columns](../../guides/semi-structured-data.md#variant-columns-in-a-table). |
 | `drift.tables` | `"create" \| "abort"` | no | `"create"` | What happens when the target table doesn't exist: create it, or stop the thread with `E127`. |
 | `drift.columns` | `"discard" \| "add" \| "abort"` | no | `"discard"` | What happens to an output column the table doesn't have: leave it out with a warning, add it to the table, or stop. A table column the output lacks is written as null, or stops the thread under `"abort"`. |
 | `drift.data_type` | `"abort" \| "widen" \| "set_null" \| "quarantine" \| "discard_row"` | no | `"abort"` | What happens when the table column can't hold an output type without loss: stop, [widen the column](../../guides/schema-drift.md#widening), write the values that don't fit as null, keep their rows in the Run Store, or leave their rows out. The last two can't be combined with `on_no_match_source: "hard_delete"` or `"soft_delete"`. See [Schema Drift](../../guides/schema-drift.md). |

@@ -269,6 +269,13 @@ target table, before anything is written:
 
 Each setting cascades on its own through `defaults.target.drift`.
 
+`target.allow_variant` (default `false`) says that `variant` columns are
+intended. In Fabric only Spark can read a table with one, and the first one
+changes a table for good. Without it, writing one warns (`E142`), a warp
+that declares one warns at load (`C495`), and adding the first one to an
+existing table stops the thread (`E143`). It cascades through
+`defaults.target`. Text and `variant` never fit each other (`E127`).
+
 `target.storage` declares settings of the Delta table. Unset means the
 platform default:
 
