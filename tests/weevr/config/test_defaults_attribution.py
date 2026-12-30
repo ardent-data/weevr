@@ -248,3 +248,14 @@ def test_the_snapshot_holds_only_what_a_tier_could_have_supplied() -> None:
     # naming lands in the target; sources were never a tier's.
     assert snapshot == {"target": {"alias": "out.t"}, "write": {"mode": "merge"}}
     assert snapshot["write"] is not data["write"]
+
+
+def test_an_unquoted_numeric_key_is_placed_in_the_defaults_block(tmp_path: Path) -> None:
+    lookups = {1: {"source": {"type": "delta", "alias": "raw.d"}}}
+    write_project(tmp_path, defaults={"lookups": lookups})
+    thread = write_named(tmp_path, "a.thread", thread_body("out.a"))
+
+    [found] = with_code(load_failure(thread).diagnostics, "C102")
+
+    assert (found.file, found.pointer) == (str(tmp_path / "weevr.yaml"), "/defaults/lookups/1")
+    assert found.line == _line_of(tmp_path / "weevr.yaml", "1:")

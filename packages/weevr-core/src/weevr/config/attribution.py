@@ -136,12 +136,16 @@ def attribute_to_defaults(
 
 
 def _keys_in(data: Any, pointer: str) -> Segments:
-    """Split ``pointer`` as ``data`` is keyed: a digit segment is an index only into a list."""
+    """Split ``pointer`` as ``data`` is keyed: digits are a string key where there is one.
+
+    Otherwise they are a list index, or a key YAML read as a number (an unquoted ``1:``).
+    """
     segments: list[str | int] = []
     node = data
     for part in pointer.split("/")[1:]:
         text = part.replace("~1", "/").replace("~0", "~")
-        segment = parse_pointer(f"/{part}")[0] if isinstance(node, list) else text
+        keyed = isinstance(node, Mapping) and text in node
+        segment = text if keyed else parse_pointer(f"/{part}")[0]
         segments.append(segment)
         node = value_at(node, (segment,))
     return tuple(segments)

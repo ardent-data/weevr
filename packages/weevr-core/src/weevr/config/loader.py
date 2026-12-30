@@ -566,7 +566,7 @@ def _threads_with_authored(
     if document.kind == "weave":
         weaves = [(document, resolved.children)]
     else:
-        weave_nodes = {child_name(node): node for node in resolved.children}
+        weave_nodes = _kept_weaves(resolved.children)
         weaves = [
             (weave, weave_nodes[name].children)
             for name, weave in document.children.items()
@@ -624,7 +624,7 @@ def _assemble_document(
             model, threads.get(resolved.config_name, {}), resolved.children, top_file
         )
     elif isinstance(model, Loom):
-        weave_nodes = {child_name(node): node for node in resolved.children}
+        weave_nodes = _kept_weaves(resolved.children)
         for entry in model.weaves:
             name = entry.effective_name
             weave, node = weaves.get(name), weave_nodes.get(name)

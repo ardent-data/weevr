@@ -558,6 +558,20 @@ class TestMixedFormLocations:
         for file in (own, weave):
             _assert_at(found[str(file)], file, "/connections/lake")
 
+    def test_of_two_weaves_with_one_name_the_kept_one_is_named(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+
+        def weave(connection: dict[str, Any]) -> dict[str, Any]:
+            body = thread_body(**USES_LAKE, connections={"lake": connection})
+            return {"name": "w", **weave_body([{"name": "t", **body}])}
+
+        loom = write_named(
+            tmp_path, "l.loom", loom_body([weave(MIXED), weave(lake_connection("ws"))])
+        )
+        assert len(_found(loom, "C350")) == 1
+        [found] = _found(loom, "R207")
+        _assert_at(found, loom, "/weaves/0/threads/0/connections/lake")
+
     def test_a_project_lookup_uses_the_project_connection(self, tmp_path: Path) -> None:
         lookups = {"d": {"source": {"connection": "lake", "table": "d"}}}
         write_project(tmp_path, connections={"lake": MIXED}, lookups=lookups)
