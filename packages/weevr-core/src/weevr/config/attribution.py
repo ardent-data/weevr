@@ -135,10 +135,22 @@ def attribute_to_defaults(
     return [_attribute_one(d, tiers, received) for d in diagnostics]
 
 
+def _keys_in(data: Any, pointer: str) -> Segments:
+    """Split ``pointer`` as ``data`` is keyed: a digit segment is an index only into a list."""
+    segments: list[str | int] = []
+    node = data
+    for part in pointer.split("/")[1:]:
+        text = part.replace("~1", "/").replace("~0", "~")
+        segment = parse_pointer(f"/{part}")[0] if isinstance(node, list) else text
+        segments.append(segment)
+        node = value_at(node, (segment,))
+    return tuple(segments)
+
+
 def _attribute_one(d: Diagnostic, tiers: Sequence[CascadeTier], received: Any) -> Diagnostic:
     if not d.location_fallback or d.resolved_path is None:
         return d
-    path = parse_pointer(d.resolved_path)
+    path = _keys_in(received, d.resolved_path)
     value = value_at(received, path)
     if value is ABSENT:
         return d

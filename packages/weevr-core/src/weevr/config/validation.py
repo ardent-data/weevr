@@ -25,7 +25,14 @@ from pydantic import BaseModel, Field, ValidationError
 
 from weevr.config.project import split_reserved_blocks
 from weevr.diagnostics import Diagnostic, Severity, diagnostic
-from weevr.diagnostics.positions import Segments, json_pointer, place_all, pointed
+from weevr.diagnostics.positions import (
+    PositionMap,
+    Segments,
+    json_pointer,
+    place,
+    pointed,
+    read_position_map,
+)
 from weevr.diagnostics.pydantic import from_validation_error
 from weevr.diagnostics.removed_keys import removed_key_diagnostics
 from weevr.errors import ConfigSchemaError
@@ -1292,9 +1299,12 @@ def telemetry_scope_diagnostics(
         not apply and one for the sinks it declares, each where it is written.
     """
     found: list[Diagnostic] = []
+    positions: dict[str, PositionMap | None] = {}
 
     def add(warning: Diagnostic, scope: dict[str, Any], file: str, at: Segments) -> None:
-        found.extend(place_all([replace(warning, file=file)], file, scope, at))
+        if file not in positions:
+            positions[file] = read_position_map(file)
+        found.append(place(replace(warning, file=file), positions[file], scope, at))
 
     for kind, scopes, ignored in (
         ("weave", weaves, RUN_WIDE_TELEMETRY),

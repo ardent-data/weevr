@@ -21,7 +21,7 @@ from weevr.config.param_provenance import RegistryDeclaration
 from weevr.config.root import read_project
 from weevr.config.sources import LocalSource
 from weevr.config.validation import trace_composition_diagnostics
-from weevr.diagnostics.positions import build_position_map
+from weevr.diagnostics.positions import PositionMap, build_position_map, read_position_map
 from weevr.errors import ConfigError
 from weevr.model import Loom, Project, Thread, Weave
 from weevr.model.execution import ExecutionConfig, LogLevel
@@ -531,3 +531,21 @@ class TestWhereSettingsThatDoNotApplyAreWritten:
         weave = {"name": "w", **weave_body([thread], **(ignored if kind == "weave" else none))}
         loom = write_named(tmp_path, "l.loom", loom_body([weave]))
         self._assert_at(loom, loom, "/weaves/0" + ("/threads/0" if kind == "thread" else ""))
+
+    def test_a_file_is_read_once_for_all_its_warnings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_project(tmp_path)
+        threads = [
+            {"name": n, **thread_body(f"out.{n}", telemetry=self.SETTINGS)} for n in ("a", "b")
+        ]
+        weave = write_named(tmp_path, "w.weave", weave_body(threads))
+        read: list[str] = []
+
+        def counting(file: str) -> PositionMap | None:
+            read.append(file)
+            return read_position_map(file)
+
+        monkeypatch.setattr("weevr.config.validation.read_position_map", counting, raising=False)
+        assert len(with_code(load_at(weave).diagnostics, "C494")) == 4
+        assert read == [str(weave)]

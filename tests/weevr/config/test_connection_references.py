@@ -304,6 +304,20 @@ class TestReferenceLocations:
         _assert_at(one, first, "/threads/0/sources/raw/connection")
         _assert_at(two, second, "/threads/1/sources/raw/connection")
 
+    @pytest.mark.parametrize("root", ["w.weave", "l.loom"])
+    def test_two_threads_of_one_effective_name(self, tmp_path: Path, root: str) -> None:
+        """The tree keeps the last of them, so that is the file named."""
+        write_project(tmp_path)
+        for folder in ("x", "y"):
+            (tmp_path / folder).mkdir()
+        write_named(tmp_path, "x/a.thread", {**thread_body("out.x"), "name": "b"})
+        kept = write_named(tmp_path, "y/a.thread", thread_body(sources={"raw": NOPE}))
+        refs = [{"ref": "x/a.thread"}, {"ref": "y/a.thread"}]
+        write_named(tmp_path, "w.weave", weave_body(refs))
+        write_named(tmp_path, "l.loom", loom_body([{"ref": "w.weave"}]))
+        [found] = _found(tmp_path / root)
+        _assert_at(found, kept, "/sources/raw/connection")
+
     def test_a_name_from_a_param_is_placed_at_the_reference(self, tmp_path: Path) -> None:
         write_project(tmp_path)
         body = thread_body(
@@ -397,6 +411,33 @@ class TestInheritedReferenceLocations:
         [found] = _found(thread, code)
         _assert_at(found, tmp_path / "weevr.yaml", f"/defaults/exports/2/{key}")
         assert found.resolved_path == f"/exports/1/{key}"
+
+    @pytest.mark.parametrize("tier", ["loom", "weave", "inline-weave"])
+    def test_an_inherited_export_of_each_tier(self, tmp_path: Path, tier: str) -> None:
+        exports = [_export("ok"), _export("bad", connection="nope")]
+        bad: dict[str, Any] = {"defaults": {"exports": exports}}
+        none: dict[str, Any] = {}
+        write_project(tmp_path)
+        write_named(tmp_path, "t.thread", thread_body())
+        body = weave_body([{"ref": "t.thread"}], **(bad if "weave" in tier else none))
+        weave = write_named(tmp_path, "w.weave", body)
+        entry = {"name": "w", **body} if tier == "inline-weave" else {"ref": "w.weave"}
+        loom = write_named(
+            tmp_path, "l.loom", loom_body([entry], **(bad if tier == "loom" else none))
+        )
+        prefix = "/weaves/0" if tier == "inline-weave" else ""
+        [found] = _found(loom)
+        _assert_at(
+            found, weave if tier == "weave" else loom, f"{prefix}/defaults/exports/1/connection"
+        )
+
+    @pytest.mark.parametrize("name", ["1", "007"])
+    def test_a_default_with_a_numeric_name(self, tmp_path: Path, name: str) -> None:
+        defaults: dict[str, Any] = {"lookups": {name: {"source": NOPE}}}
+        write_project(tmp_path, defaults=defaults)
+        thread = write_named(tmp_path, "t.thread", thread_body())
+        [found] = _found(thread, "R202")
+        _assert_at(found, tmp_path / "weevr.yaml", f"/defaults/lookups/{name}/source/connection")
 
     def test_an_own_export_the_merge_moved(self, tmp_path: Path) -> None:
         write_project(tmp_path, defaults={"exports": [_export("a")]})

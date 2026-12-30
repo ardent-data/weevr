@@ -375,11 +375,19 @@ def _own_threads(
         return {(): data}
     if config_type == "weave":
         return {(child_name(thread),): thread.data for thread in children}
-    found: dict[TreePath, dict[str, Any]] = {}
+    return {
+        (name, child_name(thread)): thread.data
+        for name, weave in _kept_weaves(children).items()
+        for thread in weave.children
+    }
+
+
+def _kept_weaves(children: list[ResolvedChild]) -> dict[str, ResolvedChild]:
+    """A loom's weaves by name; of two with one name hydration keeps the first (``C350``)."""
+    kept: dict[str, ResolvedChild] = {}
     for weave in children:
-        for thread in weave.children:
-            found.setdefault((child_name(weave), child_name(thread)), thread.data)
-    return found
+        kept.setdefault(child_name(weave), weave)
+    return kept
 
 
 def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[Diagnostic]]:
@@ -477,16 +485,19 @@ def _authored_places(resolved: ResolvedConfig) -> AuthoredPlaces:
         (): AuthoredNode(top, (), resolved.data, own.get(()), resolved.tiers)
     }
 
-    def walk(children: list[ResolvedChild], outer: TreePath, enclosing: str) -> None:
-        for child in children:
-            path, file = (*outer, child_name(child)), child.source_path or enclosing
-            # Of two weaves with one name, hydration keeps the first (C350).
-            nodes.setdefault(
-                path, AuthoredNode(file, child.at, child.data, own.get(path), child.tiers)
-            )
-            walk(child.children, path, file)
+    def add(name: str, child: ResolvedChild, outer: TreePath, enclosing: str) -> None:
+        path, file = (*outer, name), child.source_path or enclosing
+        nodes[path] = AuthoredNode(file, child.at, child.data, own.get(path), child.tiers)
+        # Of two threads with one name, the tree keeps the last.
+        for inner in child.children:
+            add(child_name(inner), inner, path, file)
 
-    walk(resolved.children, (), top)
+    if resolved.config_type == "loom":
+        for name, weave in _kept_weaves(resolved.children).items():
+            add(name, weave, (), top)
+    else:
+        for thread in resolved.children:
+            add(child_name(thread), thread, (), top)
     return AuthoredPlaces(nodes)
 
 
