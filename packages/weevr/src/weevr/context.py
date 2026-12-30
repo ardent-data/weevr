@@ -2073,6 +2073,7 @@ class Context:
         )
         from weevr.operations.pipeline.value_mapping import unmapped_value_warnings
         from weevr.operations.readers import read_sources
+        from weevr.operations.safe_cast import CastChecks
         from weevr.operations.validation import validate_dataframe
         from weevr.operations.writers import apply_target_mapping
 
@@ -2093,6 +2094,7 @@ class Context:
         reader = ObservationReader()
 
         for thread_name, thread in all_threads.items():
+            casts = CastChecks()
             try:
                 # Resolve steps get full lookup frames: matching sampled rows
                 # against a sampled lookup would miss most valid keys.
@@ -2139,6 +2141,7 @@ class Context:
                         sources_map,
                         observations=obs_registry,
                         lookups=resolve_lookups or None,
+                        casts=casts,
                     )
 
                 df = next(iter(sources_map.values()))
@@ -2148,6 +2151,7 @@ class Context:
                     sources_map,
                     lookups=resolve_lookups or None,
                     observations=obs_registry,
+                    casts=casts,
                 )
 
                 if thread.validations:
@@ -2160,7 +2164,7 @@ class Context:
 
                 if thread.keys is not None:
                     baseline = self._preview_baseline(thread)
-                    inputs = key_inputs(df, thread, baseline)
+                    inputs = key_inputs(df, thread, baseline, casts)
                     table_types = {f.name.lower(): f.dataType for f in baseline.table or ()}
                     df = compute_keys(df, thread.keys, inputs, table_types)
 
@@ -2169,6 +2173,7 @@ class Context:
                     thread.target,
                     self._spark,
                     location=self._target_location(thread),
+                    casts=casts,
                 )
 
                 preview_data[thread_name] = df
@@ -2180,6 +2185,9 @@ class Context:
                 try:
                     meta["samples"] = {"output": df.limit(10).toPandas().to_dict("records")}
                 except Exception as exc:
+                    if (failed_cast := casts.failure_behind(exc, thread_name)) is not None:
+                        # The thread would fail when run, so it fails here.
+                        raise failed_cast from exc
                     run_problems.append(_preview_capture_failed(thread_name, "sample", exc))
                 # Harvest the steps after the sampling action fulfilled the
                 # observations. Sample-scoped by construction (no write in
@@ -2220,10 +2228,20 @@ class Context:
                 try:
                     meta["row_count"] = df.count()
                 except Exception as exc:
+                    if (failed_cast := casts.failure_behind(exc, thread_name)) is not None:
+                        raise failed_cast from exc
                     run_problems.append(_preview_capture_failed(thread_name, "row count", exc))
                 preview_metadata[thread_name] = meta
             except Exception as exc:
                 failed = True
+                preview_data.pop(thread_name, None)
+                coded = isinstance(exc, ExecutionError) and any(
+                    d.code == "E137" for d in exc.diagnostics
+                )
+                failed_cast: Any = exc if coded else casts.failure_behind(exc, thread_name)
+                if failed_cast is not None:
+                    run_problems += [replace(d, node=thread_name) for d in failed_cast.diagnostics]
+                    continue
                 run_problems.append(
                     diagnostic(
                         "E118",

@@ -505,6 +505,9 @@ Base exception for runtime execution failures. Carries optional context:
 - Rows to quarantine and no Run Store to keep them in (`E134`), or a Run Store that can't be
   written (`E135`)
 - A table whose stored keys were made from another type than its columns have (`E136`)
+- A value that can't be cast by a `cast` step or a `type:` in `target.columns` (`E137`)
+- A fill value, pivot value, warp default or CDC operation value that can't be cast to its column's
+  type (`E138`)
 
 **Resolution:**
 
@@ -517,6 +520,9 @@ Base exception for runtime execution failures. Carries optional context:
    `quarantine` table
 6. For `E136`, keep the stored keys or rebuild the table, as
    [the guide shows](../../guides/dimension-modeling.md#when-stored-keys-came-from-another-type)
+7. For `E137`, find the values with `try_cast(<column> as <type>) IS NULL AND <column> IS NOT NULL`
+   on the step's input, then correct them, or set
+   [`on_error: set_null`](../yaml-schema/thread.md#cast)
 
 **Example:**
 

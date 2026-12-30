@@ -37,7 +37,7 @@ def apply_concat(df: DataFrame, params: ConcatParams) -> StepResult:
         # Step 1: auto-cast non-string columns
         field = next((f for f in df.schema.fields if f.name == col_name), None)
         if field is not None and not isinstance(field.dataType, StringType):
-            col = col.cast("string")
+            col = col.try_cast("string")
 
         # Step 2: trim inputs
         if params.trim:

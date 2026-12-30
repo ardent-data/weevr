@@ -308,6 +308,16 @@
             },
             "title": "Columns",
             "type": "object"
+          },
+          "on_error": {
+            "default": "abort",
+            "description": "What happens to a value that can't be cast to its column's type: 'abort' fails the thread before any of its rows are written, 'set_null' loads the value as null.",
+            "enum": [
+              "abort",
+              "set_null"
+            ],
+            "title": "On Error",
+            "type": "string"
           }
         },
         "required": [
@@ -608,7 +618,7 @@
         "type": "object"
       },
       "ColumnMapping": {
-        "description": "Mapping specification for a single target column.\n\nCross-field validation:\n- ``expr`` and ``discard=True`` are mutually exclusive.",
+        "description": "Mapping specification for a single target column.\n\nCross-field validation:\n- ``expr`` and ``discard=True`` are mutually exclusive.\n- ``on_error`` needs a ``type``.",
         "properties": {
           "expr": {
             "anyOf": [
@@ -635,6 +645,16 @@
             "default": null,
             "description": "Target data type to cast to (e.g. 'string', 'decimal(18,2)').",
             "title": "Type"
+          },
+          "on_error": {
+            "default": "abort",
+            "description": "What happens to a value that can't be cast to 'type': 'abort' fails the thread before any of its rows are written, 'set_null' makes the value null, which 'default' then replaces.",
+            "enum": [
+              "abort",
+              "set_null"
+            ],
+            "title": "On Error",
+            "type": "string"
           },
           "default": {
             "default": null,

@@ -805,6 +805,22 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "The target's stored keys were made from another type than its columns have, so stored "
         "rows would no longer match; no rows were written to the target.",
     ),
+    # E137 — values a cast can't take (`on_error: abort`)
+    _platform(
+        "E137",
+        "cast-failed",
+        "Values can't be cast to the type a cast step or a target column mapping gives them, and "
+        "its `on_error` is `abort`; none of the thread's rows were written. The column is in "
+        "`expected`.",
+    ),
+    # E138 — values from the config that don't fit their column
+    _platform(
+        "E138",
+        "setting-does-not-fit-column",
+        "A fill value, a pivot value, a CDC operation value or a warp column's default can't be "
+        "cast to its column's type; none of the thread's rows were written. The column is in "
+        "`expected`.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

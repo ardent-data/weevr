@@ -1083,10 +1083,11 @@ class TestTypedWatermarkCol:
         assert "to_timestamp(" in rendered
         assert "AEDATTM" in rendered
 
-    def test_wraps_in_to_date_for_date_type(self, spark: SparkSession) -> None:
+    def test_parses_to_a_date_for_date_type(self, spark: SparkSession) -> None:
         col = typed_watermark_col("event_date", "date", "yyyyMMdd")
         rendered = str(col)
-        assert "to_date(" in rendered
+        assert "try_to_timestamp(" in rendered
+        assert "AS DATE" in rendered
         assert "event_date" in rendered
 
     @pytest.mark.parametrize("bad_type", ["int", "long", None, "datetime"])

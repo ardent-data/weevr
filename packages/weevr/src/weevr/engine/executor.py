@@ -117,6 +117,7 @@ from weevr.operations.readers import (
     read_source,
     read_source_incremental,
 )
+from weevr.operations.safe_cast import CastChecks
 from weevr.operations.seeding import build_system_member_rows, execute_seeds
 from weevr.operations.stored_keys import check_stored_keys
 from weevr.operations.table_storage import TableLayout, check_storage, widen_column
@@ -131,12 +132,14 @@ from weevr.operations.value_fit import (
 from weevr.operations.warp import (
     append_warp_only_columns,
     auto_generate_warp,
+    check_warp_defaults,
     enforce_warp,
     pre_initialize_table,
 )
 from weevr.operations.writers import (
     CDC_REPLACE_COL,
     apply_target_mapping,
+    check_cdc_operations,
     execute_cdc_merge,
     existing_target_schema,
     narrow_to_target,
@@ -486,6 +489,7 @@ def execute_thread(
         )
 
         # --- Core execution pipeline ---
+        casts = CastChecks()
         try:
             # Resolve target path early (needed for watermark store resolution)
             target_path = resolve_target_path(thread, registry, spark)
@@ -563,11 +567,16 @@ def execute_thread(
                 column_set_defs=resources.column_set_defs,
                 resolve_lookups=source_read.resolve_lookups,
                 resolve_meta=source_read.resolve_meta,
+                casts=casts,
                 collector=collector,
                 span_builder=span_builder,
             )
             if dispatch is not None and thread_span_id is not None:
                 dispatch.steps_planned(thread_span_id, obs_registry.planned_steps())
+
+            if load_mode == "cdc" and thread.load is not None and thread.load.cdc is not None:
+                # The merge compares the column as the steps leave it.
+                check_cdc_operations(transformed.df, thread.load.cdc)
 
             # Steps 7-9b — validation and quarantine, naming, keys, SCD columns,
             # fact schema check
@@ -583,6 +592,7 @@ def execute_thread(
                 quarantine_store=quarantine_store,
                 target_handle=target_handle,
                 resolved_warp=resolved_warp,
+                casts=casts,
                 collector=collector,
                 parent_span_id=thread_span_id,
             )
@@ -621,6 +631,7 @@ def execute_thread(
                 quarantine_store=quarantine_store,
                 layout=TableLayout.of_thread(thread),
                 key_inputs=shaped.key_inputs,
+                casts=casts,
             )
             # The route and its writer are decided together, so the span's route
             # attribute always names the branch taken.
@@ -851,47 +862,51 @@ def execute_thread(
                 warp_findings=written.warp_findings or None,
             )
 
-        except DataValidationError as exc:
-            _finish_error_span(span_builder, collector, failure_reason(exc))
-            raise
-
-        except (WarpEnforcementError, SchemaDriftError) as exc:
-            _finish_error_span(span_builder, collector, failure_reason(exc))
-            if exc.thread_name is None:
-                exc.thread_name = thread.name
-            raise
-
-        except ExecutionError as exc:
-            _finish_error_span(span_builder, collector, failure_reason(exc))
-            if exc.thread_name is None:
-                raise ExecutionError(
-                    exc.message,
-                    cause=exc.cause,
-                    thread_name=thread.name,
-                    step_index=exc.step_index,
-                    step_type=exc.step_type,
-                    source_name=exc.source_name,
-                    diagnostics=exc.diagnostics,
-                ) from exc
-            raise
         except Exception as exc:
-            _finish_error_span(span_builder, collector, failure_reason(exc))
-            message = f"Thread '{thread.name}' failed unexpectedly"
-            # The diagnostic stands alone: it names the underlying reason, not just the failure.
-            reason = failure_reason(exc)
-            raise ExecutionError(
-                message,
-                cause=exc,
-                thread_name=thread.name,
-                diagnostics=[
-                    diagnostic("E103", f"{message}: {reason}", expected=[type(exc).__name__])
-                ],
-            ) from exc
+            # A failed cast surfaces wherever Spark first reads the column, behind
+            # whatever error that place raises; the cast is what to report.
+            found = casts.failure_behind(exc, thread.name) or exc
+            _finish_error_span(span_builder, collector, failure_reason(found))
+            error = _thread_error(thread, found)
+            if error is exc:
+                raise
+            raise error from exc
 
     finally:
         # Thread-level resources only; weave-level cleanup is the caller's job
         cleanup.release()
         _restore_job_description(spark, previous_description)
+
+
+def _thread_error(thread: Thread, exc: Exception) -> Exception:
+    """``exc`` as the thread raises it: naming the thread, and with a code if it has no type."""
+    if isinstance(exc, DataValidationError):
+        return exc
+    if isinstance(exc, WarpEnforcementError | SchemaDriftError):
+        if exc.thread_name is None:
+            exc.thread_name = thread.name
+        return exc
+    if isinstance(exc, ExecutionError):
+        if exc.thread_name is not None:
+            return exc
+        return ExecutionError(
+            exc.message,
+            cause=exc.cause,
+            thread_name=thread.name,
+            step_index=exc.step_index,
+            step_type=exc.step_type,
+            source_name=exc.source_name,
+            diagnostics=exc.diagnostics,
+        )
+    message = f"Thread '{thread.name}' failed unexpectedly"
+    # The diagnostic stands alone: it names the underlying reason, not just the failure.
+    reason = failure_reason(exc)
+    return ExecutionError(
+        message,
+        cause=exc,
+        thread_name=thread.name,
+        diagnostics=[diagnostic("E103", f"{message}: {reason}", expected=[type(exc).__name__])],
+    )
 
 
 _JOB_DESCRIPTION = "spark.job.description"
@@ -1000,6 +1015,8 @@ class _WriteContext:
     layout: TableLayout = field(default_factory=TableLayout)
     # How the target stores the columns the keys were made from.
     key_inputs: KeyInputs = field(default_factory=dict)
+    # The casts that stop the thread when a value can't be cast.
+    casts: CastChecks = field(default_factory=CastChecks)
 
     def seed_stamp(self) -> CommitStamp:
         """The stamp for seed rows: without the watermark, which only the data write reaches."""
@@ -1176,6 +1193,9 @@ def _resolve_warp(
             config_root=config_root,
             target_alias=thread.target.alias,
         )
+
+    if resolved_warp is not None:
+        check_warp_defaults(spark, resolved_warp)
 
     # --- Warp pre-initialization ---
     # Note: SCD and soft-delete columns are not yet known at this
@@ -1492,6 +1512,7 @@ def _run_transforms(
     column_set_defs: dict[str, ColumnSet] | None,
     resolve_lookups: dict[str, Any],
     resolve_meta: dict[str, LookupMeta] | None,
+    casts: CastChecks,
     collector: SpanCollector | None,
     span_builder: SpanBuilder | None,
 ) -> _Transformed:
@@ -1506,6 +1527,7 @@ def _run_transforms(
             observations=obs_registry,
             lookup_meta=resolve_meta,
             lookups=resolve_lookups or None,
+            casts=casts,
         )
 
     # Step 5 — primary DataFrame is the first declared source
@@ -1528,6 +1550,7 @@ def _run_transforms(
         lookups=resolve_lookups or None,
         observations=obs_registry,
         lookup_meta=resolve_meta,
+        casts=casts,
     )
 
     # Intermediate row count for waterfall visualization. On
@@ -1585,6 +1608,7 @@ def _validate_and_key(
     quarantine_store: QuarantineStore | None,
     target_handle: TargetHandle,
     resolved_warp: WarpConfig | None,
+    casts: CastChecks,
     collector: SpanCollector | None = None,
     parent_span_id: str | None = None,
 ) -> _Shaped:
@@ -1688,7 +1712,7 @@ def _validate_and_key(
     if dim_config is not None or thread.keys is not None:
         # Keys are read as the target stores their inputs, which are mapped and cast later.
         baseline = _drift_baseline(spark, target_path, target_handle, resolved_warp)
-        inputs = key_inputs(df, thread, baseline)
+        inputs = key_inputs(df, thread, baseline, casts)
         table_types = {f.name.lower(): f.dataType for f in baseline.table or ()}
         if baseline.table is not None:
             stored = partial(read_delta, spark, target_path)
@@ -2296,6 +2320,7 @@ def resolve_with_block(
     observations: ObservationRegistry | None = None,
     lookup_meta: dict[str, LookupMeta] | None = None,
     lookups: dict[str, Any] | None = None,
+    casts: CastChecks | None = None,
 ) -> dict[str, Any]:
     """Resolve with: block CTEs, registering each result in the source registry.
 
@@ -2318,6 +2343,7 @@ def resolve_with_block(
             under its own scope and merge in for plan-wide unique names.
         lookup_meta: Materialization-time lookup facts for resolve steps.
         lookups: Lookup DataFrames visible to resolve steps, by name.
+        casts: The thread's casts, to trace a Spark error to the one behind it.
 
     Returns:
         An enriched copy of ``sources_map`` with each CTE result registered
@@ -2350,6 +2376,8 @@ def resolve_with_block(
                 lookups=lookups,
                 observations=cte_registry,
                 lookup_meta=lookup_meta,
+                casts=casts,
+                scope=cte_name,
             )
             if observations is not None and cte_registry is not None:
                 observations.merge(cte_registry)
@@ -2676,7 +2704,9 @@ def _shape_for_target(
     """
     # One read of the existing table's schema serves drift and narrowing
     table = existing_target_schema(spark, target_path, target_handle)
-    df = apply_target_mapping(df, thread.target, spark, handle=target_handle, narrow=False)
+    df = apply_target_mapping(
+        df, thread.target, spark, handle=target_handle, narrow=False, casts=ctx.casts
+    )
     mapped_cols = set(df.columns)
     audit_applied: list[str] = []
     if audit_columns and audit_ctx is not None:

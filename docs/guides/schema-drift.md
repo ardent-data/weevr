@@ -115,6 +115,12 @@ target:
       type: int
 ```
 
+A value that can't be cast to that type stops the thread
+([`E137`](../reference/diagnostics.md#e137)). To load it as null instead, set
+`on_error: set_null` beside `type`. Both a `cast` step and `target.columns` take
+[`on_error`](../reference/yaml-schema/thread.md#cast), and it applies whatever
+`drift.data_type` says: that setting only judges types that don't fit the table.
+
 A CDC thread doesn't apply `target.columns`; use a `cast` step there.
 
 ### Widening

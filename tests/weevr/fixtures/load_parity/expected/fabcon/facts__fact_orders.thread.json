@@ -135,7 +135,8 @@
           "columns": {
             "order_total": "decimal(12,2)",
             "unit_price": "decimal(10,2)"
-          }
+          },
+          "on_error": "abort"
         }
       }
     ],

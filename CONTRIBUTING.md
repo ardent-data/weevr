@@ -112,6 +112,9 @@ are excluded from the default run:
 uv run pytest -m spark -n 2
 ```
 
+CI runs them twice, with ANSI mode off and on, because weevr's own operations must give the same
+results in both. Set `WEEVR_TEST_ANSI=true` to run them with it on.
+
 Runtime 1.3 is tested on the `1.x` branch.
 
 CI doesn't test the same inputs twice. The Spark Tests workflow keys the suite on every file a test

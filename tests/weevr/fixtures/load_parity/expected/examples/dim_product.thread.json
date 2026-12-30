@@ -64,7 +64,8 @@
         "cast": {
           "columns": {
             "unit_price": "decimal(12,2)"
-          }
+          },
+          "on_error": "abort"
         }
       }
     ],

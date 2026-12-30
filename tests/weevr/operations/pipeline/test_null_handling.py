@@ -551,7 +551,6 @@ class TestFillNullWherePreservesTypes:
             ("amt", 1.5),
             ("f", 2),
             ("n", 2.7),
-            ("n", "x"),
             ("s", 5),
         ],
     )

@@ -77,7 +77,8 @@
         "cast": {
           "columns": {
             "amount": "decimal(12,2)"
-          }
+          },
+          "on_error": "abort"
         }
       }
     ],

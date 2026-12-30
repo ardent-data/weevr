@@ -31,6 +31,15 @@ def spark(tmp_path_factory: pytest.TempPathFactory) -> Generator[SparkSession, N
     session.stop()
 
 
+@pytest.fixture(params=["false", "true"], ids=["ansi-off", "ansi-on"])
+def ansi(request: pytest.FixtureRequest, spark: SparkSession) -> Generator[str, None, None]:
+    """Run the test with ANSI mode off, then on."""
+    before = spark.conf.get("spark.sql.ansi.enabled") or "false"
+    spark.conf.set("spark.sql.ansi.enabled", request.param)
+    yield request.param
+    spark.conf.set("spark.sql.ansi.enabled", before)
+
+
 @pytest.fixture()
 def spark_action_counter(monkeypatch) -> dict[str, int]:
     """Count Spark actions triggered through DataFrame methods.

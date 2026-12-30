@@ -11,9 +11,11 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import DateType, DecimalType, StructField, TimestampType
 
 from weevr.model.pipeline import CoalesceParams, FillNullParams
+from weevr.operations.mixed_types import one_type, types_of
 from weevr.operations.pipeline._batch_safety import references_any_column
 from weevr.operations.pipeline._result import StepResult
 from weevr.operations.pipeline.type_defaults import resolve_type_defaults
+from weevr.operations.safe_cast import check_setting
 
 
 def _fill_literal(field: StructField, value: Any) -> Column:
@@ -55,7 +57,7 @@ def _fill_literal(field: StructField, value: Any) -> Column:
                 f"Decimal fill value for field {field.name!r} of type "
                 f"{type(dt).__name__} requires DecimalType"
             )
-        return F.lit(str(value)).cast(dt)
+        return F.lit(str(value)).try_cast(dt)
     return F.lit(value)
 
 
@@ -80,6 +82,10 @@ def apply_fill_null(df: DataFrame, params: FillNullParams) -> StepResult:
     Returns:
         StepResult with nulls replaced and metadata listing filled
         columns when using type_defaults mode.
+
+    Raises:
+        ExecutionError: With ``E138`` when a fill value from the config can't
+            be cast to its column's type.
     """
     result = df
     metadata: dict[str, Any] = {}
@@ -98,6 +104,10 @@ def apply_fill_null(df: DataFrame, params: FillNullParams) -> StepResult:
         if params.columns:
             for col_name in params.columns:
                 fill_dict.pop(col_name, None)
+        types = {f.name: f.dataType for f in result.schema.fields}
+        for col_name, fill_value in (params.overrides or {}).items():
+            if col_name in fill_dict and col_name in types:
+                check_setting(result, fill_value, types[col_name], col_name, "The fill value")
         if fill_dict:
             if params.where is not None:
                 # Conditional fill. The shared user `where` may itself name a
@@ -111,7 +121,7 @@ def apply_fill_null(df: DataFrame, params: FillNullParams) -> StepResult:
                 fill_exprs = {
                     col_name: F.when(
                         condition & F.col(col_name).isNull(),
-                        _fill_literal(where_fields[col_name], fill_value).cast(
+                        _fill_literal(where_fields[col_name], fill_value).try_cast(
                             where_fields[col_name].dataType
                         ),
                     ).otherwise(F.col(col_name))
@@ -150,6 +160,11 @@ def apply_fill_null(df: DataFrame, params: FillNullParams) -> StepResult:
 
     # Phase 2: explicit columns (applied on top of type_defaults)
     if params.columns is not None and params.columns:
+        kinds = {f.name.lower(): f.dataType for f in result.schema.fields}
+        for col_name, fill_value in params.columns.items():
+            if col_name.lower() in kinds:
+                kind = kinds[col_name.lower()]
+                check_setting(result, fill_value, kind, col_name, "The fill value")
         result = result.fillna(params.columns)
 
     return StepResult(result, metadata)
@@ -170,5 +185,8 @@ def apply_coalesce(df: DataFrame, params: CoalesceParams) -> StepResult:
     """
     result = df
     for output_col, source_cols in params.columns.items():
-        result = result.withColumn(output_col, F.coalesce(*[F.col(c) for c in source_cols]))
+        sources = [F.col(c) for c in source_cols]
+        kinds = types_of(result, *sources)
+        values = one_type(list(zip(sources, kinds, strict=True)))
+        result = result.withColumn(output_col, F.coalesce(*values))
     return StepResult(result)

@@ -12,6 +12,7 @@ from weevr.delta import read_delta
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import failure_reason
 from weevr.model.validation import Assertion
+from weevr.operations.mixed_types import equal
 from weevr.telemetry.results import AssertionResult, AssertionStatus
 
 
@@ -329,7 +330,7 @@ def _eval_fk_sentinel_rate(
             checks.append(_SentinelCheck(col_name, group_name, group.value, threshold))
 
     agg_exprs = [F.count(F.lit(1)).alias("__total")] + [
-        F.count(F.when(df[check.col] == check.sentinel, 1)).alias(f"__sentinel_{i}")
+        F.count(F.when(equal(df, df[check.col], F.lit(check.sentinel)), 1)).alias(f"__sentinel_{i}")
         for i, check in enumerate(checks)
     ]
     agg_row = df.agg(*agg_exprs).first()

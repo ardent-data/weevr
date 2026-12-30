@@ -76,7 +76,8 @@ def _build_date_expr(col: Column, pattern: str, source_type: Any, strict_types: 
             raise ExecutionError(
                 f"strict_types=True but source column is {source_type}, expected date/timestamp"
             )
-        col = col.cast("timestamp")
+        # Null what isn't a timestamp, with ANSI mode on too.
+        col = col.try_cast("timestamp")
 
     return F.when(col.isNull(), F.lit(None).cast("string")).otherwise(F.date_format(col, pattern))
 
@@ -108,7 +109,7 @@ def apply_format(df: DataFrame, params: FormatParams) -> StepResult:
 
         if spec.pattern is not None:
             if not isinstance(source_type, StringType):
-                source_col = source_col.cast("string")
+                source_col = source_col.try_cast("string")
             col_exprs[target_name] = _build_pattern_expr(source_col, spec.pattern, spec.on_short)
 
         elif spec.number is not None:
@@ -129,7 +130,7 @@ def apply_format(df: DataFrame, params: FormatParams) -> StepResult:
                         f"{source_type}, expected numeric"
                     )
                 cast_col_name = f"__fmt_cast_{target_name}"
-                cast_cols[cast_col_name] = source_col.cast("double")
+                cast_cols[cast_col_name] = source_col.try_cast("double")
             else:
                 cast_col_name = f"__fmt_cast_{target_name}"
                 cast_cols[cast_col_name] = source_col

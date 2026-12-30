@@ -4,8 +4,8 @@ Timestamp HWMs are stored as UTC ISO-8601 instants with microseconds and a
 ``Z`` suffix (``2024-01-01T17:00:00.000000Z``). The instant is taken inside
 Spark (``unix_micros``) and read back with ``timestamp_micros``, so neither
 the driver's nor the session's time zone takes part. ``TimestampNTZ``
-columns have no zone and keep their wall-clock text; dates and numbers are
-stored as before.
+columns have no zone and keep their wall-clock text, and a text column its own
+text; dates and numbers are stored as before.
 
 A stored timestamp without ``Z`` predates this format: it is ``str()`` of a
 datetime PySpark collected in the driver's zone, so it is read in that zone
@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
-from pyspark.sql.types import DataType, TimestampNTZType, TimestampType
+from pyspark.sql.types import DataType, StringType, TimestampNTZType, TimestampType
 
 from weevr.errors.exceptions import StateError
 
@@ -65,6 +65,11 @@ def _driver_tz() -> tzinfo:
     return local if local is not None else UTC
 
 
+def is_text(df: DataFrame, column: Column) -> bool:
+    """Whether a column of ``df`` is text."""
+    return isinstance(_column_type(df, column), StringType)
+
+
 def max_hwm(df: DataFrame, typed: Column) -> str | None:
     """Return the serialized maximum of a watermark column, or None when empty.
 
@@ -90,12 +95,30 @@ def max_hwm(df: DataFrame, typed: Column) -> str | None:
     return None
 
 
+def max_text_hwm(df: DataFrame, text: Column, typed: Column) -> str | None:
+    """The source's own text of the latest timestamp in a text column, or None.
+
+    Text without an offset is a time in the session's zone, whichever that is
+    when it is read. Kept as text, the mark moves with the column when the
+    session's zone changes; as an instant it would skip or repeat rows.
+
+    Args:
+        df: The (filtered) watermark window.
+        text: The text column.
+        typed: The column cast to a timestamp; null where the text isn't one.
+    """
+    row = df.agg(F.max_by(text, typed).alias("hwm")).collect()
+    return row[0]["hwm"] if row else None
+
+
 def hwm_literal(
     df: DataFrame,
     typed: Column,
     watermark_type: str,
     last_value: str,
     thread_name: str | None = None,
+    *,
+    from_text: bool = False,
 ) -> Column:
     """Return the stored HWM as a literal comparable with the watermark column.
 
@@ -105,6 +128,8 @@ def hwm_literal(
         watermark_type: One of ``timestamp``, ``date``, ``int``, ``long``.
         last_value: The stored HWM text.
         thread_name: The thread the HWM belongs to, for error context.
+        from_text: The source column is text, so a timestamp mark is in the source's
+            own form (:func:`max_text_hwm`) and read as the column is.
 
     Returns:
         A literal Column of the column's type.
@@ -113,7 +138,7 @@ def hwm_literal(
         StateError: If the stored text can't be parsed for the watermark type.
     """
     try:
-        return _parsed_literal(df, typed, watermark_type, last_value)
+        return _parsed_literal(df, typed, watermark_type, last_value, from_text)
     except ValueError as exc:
         remedy = "seed or reset the watermark"
         if watermark_type in ("timestamp", "date"):
@@ -125,11 +150,13 @@ def hwm_literal(
         ) from exc
 
 
-def _parsed_literal(df: DataFrame, typed: Column, watermark_type: str, last_value: str) -> Column:
+def _parsed_literal(
+    df: DataFrame, typed: Column, watermark_type: str, last_value: str, from_text: bool
+) -> Column:
     """Build the literal for ``hwm_literal``; a ValueError means unparseable text."""
     if watermark_type == "timestamp":
         column_type = _column_type(df, typed)
-        if isinstance(column_type, TimestampType):
+        if isinstance(column_type, TimestampType) and not from_text:
             return F.expr(f"timestamp_micros({parse_timestamp_hwm(last_value)})")
         if isinstance(column_type, TimestampNTZType):
             return _checked_cast(df, last_value, "timestamp_ntz")

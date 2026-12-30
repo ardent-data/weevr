@@ -11,7 +11,9 @@ import pytest
 from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
 
+from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
+from weevr.errors import ExecutionError
 from weevr.model.thread import Thread
 from weevr.state.metadata_table import MetadataTableStore
 from weevr.state.table_properties import TablePropertiesStore
@@ -490,17 +492,14 @@ class TestCorruptStoredWatermark:
         _append(spark, src, "select 2 as id, date'2024-02-01' as d")
         assert execute_thread(spark, thread).rows_written == 1
 
-    def test_string_column_spark_cannot_cast_fails_on_the_next_run(
+    def test_string_column_spark_cannot_cast_fails_the_first_run(
         self, spark: SparkSession, tmp_path
     ):
-        from weevr.errors import StateError
-
         src, tgt, store = (str(tmp_path / n) for n in ("src", "tgt", "wm"))
         _append(spark, src, "select 1 as id, '01/02/2024' as ts")
-        thread = _thread(src, tgt, store)
-        assert execute_thread(spark, thread).status == "success"
-        with pytest.raises(StateError, match="watermark_format"):
-            execute_thread(spark, thread)
+        with pytest.raises(ExecutionError, match="watermark_format"):
+            execute_thread(spark, _thread(src, tgt, store))
+        assert not delta_table_exists(spark, tgt)
 
     @pytest.mark.parametrize(
         "wm_col, column_sql, new_sql, wm_type, stored",

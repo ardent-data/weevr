@@ -382,13 +382,37 @@ Change column data types.
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `columns` | `dict[string, string]` | yes | -- | Map of column name to Spark data type |
+| `on_error` | `string` | no | `"abort"` | What happens to a value that can't be cast: `"abort"` stops the thread ([`E137`](../diagnostics.md#e137)), `"set_null"` loads it as null |
 
 ```yaml
 - cast:
     columns:
       amount: decimal(18,2)
       order_date: date
+
+- cast:
+    on_error: set_null
+    columns:
+      legacy_code: int
 ```
+
+A value can't be cast when it isn't a value of the type (`n/a` or `1.5` for an `int`,
+`2026-13-45` for a `date`) or is out of its range. The same goes for a value inside an
+array, struct or map. A number with a fraction casts to an integer type and loses the
+fraction; text with a fraction doesn't cast. The result is the same whatever the
+session's [ANSI mode](../../guides/fabric-runtime.md#ansi-mode-and-the-native-execution-engine).
+
+With `abort`:
+
+- None of the batch's rows are written. The error names the step, the column, the type
+  and how many values couldn't be cast, but not the values, which can be business data.
+- Only values the thread uses are checked. A bad value in a column or row that a later
+  step drops may never be cast, and then doesn't stop the thread.
+- Seed rows, a widened column and changed table settings come before the batch, so they
+  stay when the cast fails.
+
+With `set_null`, the step's `failed` statistic counts the values of each column that
+became null (see [Observability](../../guides/observability.md#thread-telemetry-fields)).
 
 ### dedup
 
@@ -438,6 +462,8 @@ Union the current DataFrame with one or more other sources.
     mode: by_name
     allow_missing: true
 ```
+
+If a column is text in one source and not in another, it is text in the result.
 
 ### aggregate
 
@@ -508,6 +534,9 @@ Pivot rows into columns.
     aggregate: "sum(revenue)"
 ```
 
+A value that can't be cast to the pivot column's type stops the thread
+([`E138`](../diagnostics.md#e138)).
+
 ### unpivot
 
 Unpivot columns into rows.
@@ -577,6 +606,9 @@ At least one of `columns` or `mode` must be set. The `code`, `include`,
 supplying any of them in the explicit-columns-only form raises a
 `ConfigSchemaError`.
 
+A value in `columns` or `overrides` that can't be cast to its column's type, such as
+`"n/a"` for an `int`, stops the thread ([`E138`](../diagnostics.md#e138)).
+
 **Explicit columns:**
 
 ```yaml
@@ -645,6 +677,8 @@ Return the first non-null value from an ordered list of source columns.
       phone: [mobile, home_phone]
 ```
 
+If one source column is text and another isn't, the output column is text.
+
 ### string_ops
 
 Apply a Spark SQL expression template across selected string columns.
@@ -694,7 +728,8 @@ Null handling, separator, and trimming are configurable.
 | `trim` | `boolean` | no | `false` | Trim whitespace from inputs and result |
 | `collapse_separators` | `boolean` | no | `true` | Collapse adjacent separators. Only applies when `null_mode` is `"skip"`. |
 
-Non-string columns are auto-cast to string before concatenation.
+Non-string columns are auto-cast to string before concatenation; a decimal is
+written in plain digits (`0.0000000001`).
 When all input columns are null or blank, the result is `NULL`.
 
 ```yaml
@@ -974,6 +1009,7 @@ instead of a path.
 |-----|------|----------|---------|-------------|
 | `expr` | `SparkExpr` | no | `null` | Spark SQL expression for the column value. Mutually exclusive with `discard`. |
 | `type` | `string` | no | `null` | Target data type (cast applied on write). A generated key made from the column of this name uses this type too; on a column that renames another (`expr`), it doesn't affect keys. |
+| `on_error` | `string` | no | `"abort"` | What happens to a value that can't be cast to `type`, as for a [`cast` step](#cast): `"abort"` stops the thread, `"set_null"` makes it null, which `default` then replaces. Only valid with `type`. |
 | `default` | `any` | no | `null` | Default value when the source column is null |
 | `discard` | `bool` | no | `false` | Leave this column out of what is loaded into the target. Mutually exclusive with `expr`. |
 

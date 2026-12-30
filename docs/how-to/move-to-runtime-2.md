@@ -93,8 +93,9 @@ Pay attention to anything that weevr passes to Spark unchanged:
   and the Spark
   [SQL migration guide](https://spark.apache.org/docs/latest/sql-migration-guide.html).
 - **ANSI mode.** Fabric runs with `spark.sql.ansi.enabled` off on both
-  runtimes, and weevr doesn't change it. If you turn it on, a cast that fails
-  raises an error instead of returning `NULL`.
+  runtimes, and weevr doesn't change it. Your own SQL follows the setting; what
+  weevr does itself doesn't. See
+  [ANSI mode and the Native Execution Engine](../guides/fabric-runtime.md#ansi-mode-and-the-native-execution-engine).
 - **Python code in your notebooks.** Code around the `ctx.run()` call runs on
   Python 3.13, with Runtime 2.0's library versions.
 

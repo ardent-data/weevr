@@ -3,6 +3,7 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from weevr.diagnostics.pydantic import from_validation_error
 from weevr.model.pipeline import (
     AggregateParams,
     AggregateStep,
@@ -1367,6 +1368,19 @@ class TestCastParamsNonEmpty:
         """Empty columns dict raises ValidationError."""
         with pytest.raises(ValidationError, match="columns must not be empty"):
             CastParams(columns={})
+
+    def test_on_error_aborts_by_default(self):
+        """A value that can't be cast stops the thread unless the step says otherwise."""
+        assert CastParams(columns={"a": "int"}).on_error == "abort"
+        assert CastParams(columns={"a": "int"}, on_error="set_null").on_error == "set_null"
+
+    @pytest.mark.parametrize("value", ["fail", "null", None])
+    def test_another_on_error_is_refused(self, value):
+        """Only the two options are accepted; the load reports C103."""
+        data = {"columns": {"a": "int"}, "on_error": value}
+        with pytest.raises(ValidationError) as caught:
+            CastParams.model_validate(data)
+        assert [d.code for d in from_validation_error(caught.value, data)] == ["C103"]
 
 
 class TestDeriveParamsNonEmpty:

@@ -174,7 +174,9 @@ Timestamp watermarks are stored as UTC instants in ISO-8601 form with
 microseconds, such as `2024-03-15T17:00:00.000000Z`, so a watermark means
 the same moment whatever the driver's or the Spark session's time zone.
 `timestamp_ntz` columns, which carry no zone, are stored as their wall-clock
-value. Date watermarks are stored as `2024-03-15` and integer watermarks as
+value. A text column without a `watermark_format` keeps the source's own text for a
+timestamp, which is read in the session's time zone, as the column is. Date watermarks
+are stored as `2024-03-15` and integer watermarks as
 digits.
 
 Watermarks written by earlier weevr versions (timestamps without the `Z`)
@@ -185,7 +187,8 @@ run that advances the watermark.
 ### Deduplication and watermarks
 
 A `dedup` on the primary (first) source must keep the latest row per key by
-the watermark column — `order_by: "<watermark_column> DESC"`. The watermark
+the watermark column — `order_by: "<watermark_column> DESC"`, compared as its
+`watermark_type` even when it is text. The watermark
 advances to the newest value read, so a dedup that keeps an older row per
 key would drop that key's later changes for good. Any other `order_by`, or
 none, fails the config load with the required value.
@@ -219,9 +222,9 @@ store. Use the same value form weevr stores (see [Stored values](#stored-values)
 
 A stored value that can't be parsed for the `watermark_type` fails the run
 with a `StateError` rather than being ignored; seed or reset it to continue.
-This includes a string `watermark_column` holding timestamps or dates in a
-format Spark can't cast, which fails on the run after its watermark is
-stored. For that column, set `load.watermark_format`.
+A string `watermark_column` holding timestamps or dates in a format Spark can't
+cast fails its first run, before anything is stored. For that column, set
+`load.watermark_format`.
 
 **`metadata_table` store** — upsert a row for the thread into the table at
 `watermark_store.table_path`:

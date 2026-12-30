@@ -1,6 +1,7 @@
 """Fact target validation operations."""
 
 import logging
+from functools import reduce
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
@@ -8,6 +9,7 @@ from pyspark.sql import functions as F
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import failure_reason
 from weevr.model.fact import FactConfig
+from weevr.operations.mixed_types import equal
 
 logger = logging.getLogger(__name__)
 
@@ -89,11 +91,13 @@ def check_fact_sentinels(df: DataFrame, fact_config: FactConfig) -> list[Diagnos
         len(fact_config.foreign_keys) - len(present_fks),
     )
     try:
-        # max(isin) yields True when any sentinel exists, False when none
-        # do, and NULL for all-null or empty columns — only True clears
-        # the advisory.
+        # The max is True when any sentinel exists, False when none do, and
+        # NULL for all-null or empty columns — only True clears the advisory.
         exprs = [
-            F.max(F.col(fk).isin(*sentinel_vals)).alias(fk) for fk in dict.fromkeys(present_fks)
+            F.max(
+                reduce(lambda a, b: a | b, [equal(df, F.col(fk), F.lit(v)) for v in sentinel_vals])
+            ).alias(fk)
+            for fk in dict.fromkeys(present_fks)
         ]
         sentinel_row = df.agg(*exprs).collect()[0]
         for fk_col in present_fks:
