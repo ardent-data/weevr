@@ -457,7 +457,8 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
     places = _authored_places(resolved)
     warnings.extend(
         raise_or_record(
-            undefined_connection_diagnostics(document, places) + mixed_form_diagnostics(document),
+            undefined_connection_diagnostics(document, places)
+            + mixed_form_diagnostics(document, places),
             file=str(resolved.location),
         )
     )

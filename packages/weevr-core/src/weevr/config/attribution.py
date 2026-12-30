@@ -12,6 +12,7 @@ from typing import Any
 
 from weevr.config.collect import recorded
 from weevr.config.inheritance import CascadeTier
+from weevr.config.param_provenance import RegistryDeclaration
 from weevr.config.sources import ConfigSource
 from weevr.diagnostics import Diagnostic
 from weevr.diagnostics.positions import (
@@ -208,9 +209,10 @@ class AuthoredPlaces:
         A value a ``defaults:`` block supplied to a thread is placed in that block.
 
         Args:
-            path: The config that holds it; ``None`` for the project, whose
-                document is the diagnostic's own file.
-            found: The problem, its ``resolved_path`` relative to that config.
+            path: The config that holds it; ``None`` when the diagnostic already
+                names its file, as the project's do.
+            found: The problem, its ``resolved_path`` relative to that config; a
+                ``pointer`` it already has is kept.
 
         Returns:
             The placed diagnostic.
@@ -228,6 +230,35 @@ class AuthoredPlaces:
             return placed
         inherited = replace(placed, location_fallback=True)
         return attribute_to_defaults([inherited], node.tiers, node.data)[0]
+
+    def declaration(
+        self, path: TreePath | None, name: str, recorded: RegistryDeclaration | None
+    ) -> RegistryDeclaration | None:
+        """Where the connection ``name`` that a config uses is declared.
+
+        A thread that has no ``connections:`` of its own takes the nearest tier's
+        ``defaults.connections`` block, whose entries win over every tier's top-level
+        ``connections:``. Provenance records only the latter.
+
+        Args:
+            path: The config that uses it; ``None`` for the project.
+            name: The connection.
+            recorded: Its declaration by the config's provenance.
+
+        Returns:
+            The declaration; ``None`` when unknown.
+        """
+        node = None if path is None else self._nodes[path]
+        if node is None or node.own is None or "connections" in node.own:
+            return recorded
+        for tier in reversed(node.tiers):
+            if "connections" not in (tier.defaults or {}):
+                continue
+            at = (*tier.at, "defaults", "connections", name)
+            if value_at(tier.defaults, ("connections", name)) is ABSENT:
+                return recorded
+            return RegistryDeclaration(tier.level, tier.file, json_pointer(at))
+        return recorded
 
     def _at(self, found: Diagnostic, data: Any, at: Segments) -> Diagnostic:
         """Place ``found`` in its file, reading that file's position map once."""

@@ -27,6 +27,7 @@ from weevr.config.attribution import AuthoredPlaces, TreePath
 from weevr.config.connection_registry import ConnectionRegistry, SessionSeed
 from weevr.config.document import ResolvedDocument
 from weevr.config.onelake import check_same_form
+from weevr.config.param_provenance import RegistryDeclaration
 from weevr.config.root import PROJECT_FILE
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.diagnostics.positions import json_pointer
@@ -55,6 +56,8 @@ class ConnectionReference:
             a weave or loom that declares the name can't be seen.
         path: Where the config holding the reference sits in the tree;
             ``None`` for the project.
+        declaration: Where the name is declared, by the provenance of the
+            config holding the reference; ``None`` when it records none.
     """
 
     name: str
@@ -65,6 +68,7 @@ class ConnectionReference:
     scope: tuple[str, ...]
     standalone: bool = False
     path: TreePath | None = None
+    declaration: RegistryDeclaration | None = None
 
 
 def _named(model: Any, attr: str) -> Iterator[tuple[str, Any]]:
@@ -76,7 +80,13 @@ def _named(model: Any, attr: str) -> Iterator[tuple[str, Any]]:
 
 
 def _registry_references(
-    model: Any, node: str, file: str, view: Connections, scope: tuple[str, ...], **kw: Any
+    model: Any,
+    node: str,
+    file: str,
+    view: Connections,
+    scope: tuple[str, ...],
+    declared: Mapping[str, RegistryDeclaration],
+    **kw: Any,
 ) -> Iterator[ConnectionReference]:
     """References from ``model``'s own lookups and column sets."""
     for attr in ("lookups", "column_sets"):
@@ -89,6 +99,7 @@ def _registry_references(
                     json_pointer((attr, name, "source", "connection")),
                     dict(view or {}),
                     scope,
+                    declaration=declared.get(source.connection),
                     **kw,
                 )
 
@@ -101,6 +112,7 @@ def _thread_references(
     assert isinstance(thread, Thread)
     view = dict(thread.connections or {})
     trail = (f"thread '{document.name}'", *scope)
+    declared = document.provenance.connections
 
     def ref(name: str, *segments: str | int) -> ConnectionReference:
         return ConnectionReference(
@@ -112,6 +124,7 @@ def _thread_references(
             trail,
             standalone=standalone,
             path=path,
+            declaration=declared.get(name),
         )
 
     for alias, source in sorted(thread.sources.items()):
@@ -123,7 +136,14 @@ def _thread_references(
         if export.connection is not None:
             yield ref(export.connection, "exports", index, "connection")
     yield from _registry_references(
-        thread, document.name, document.source_ref, view, trail, standalone=standalone, path=path
+        thread,
+        document.name,
+        document.source_ref,
+        view,
+        trail,
+        declared,
+        standalone=standalone,
+        path=path,
     )
 
 
@@ -143,8 +163,15 @@ def connection_references(document: ResolvedDocument) -> list[ConnectionReferenc
     if project is not None:
         root = document.project_root
         project_file = f"{root.rstrip('/')}/{PROJECT_FILE}" if root else ""
+        # The project's own: the loaded file's provenance may name one that shadows it.
+        declared = {
+            name: RegistryDeclaration("project", project_file, json_pointer(("connections", name)))
+            for name in project_view
+        }
         found.extend(
-            _registry_references(project, "project", project_file, project_view, ("project",))
+            _registry_references(
+                project, "project", project_file, project_view, ("project",), declared
+            )
         )
 
     model = document.model
@@ -159,7 +186,13 @@ def connection_references(document: ResolvedDocument) -> list[ConnectionReferenc
         loom_view = document.effective.connections
         found.extend(
             _registry_references(
-                model, document.name, document.source_ref, loom_view, loom_scope, path=()
+                model,
+                document.name,
+                document.source_ref,
+                loom_view,
+                loom_scope,
+                document.provenance.connections,
+                path=(),
             )
         )
         weaves = [
@@ -171,7 +204,13 @@ def connection_references(document: ResolvedDocument) -> list[ConnectionReferenc
         view = weave_doc.effective.connections
         found.extend(
             _registry_references(
-                weave, weave_doc.name, weave_doc.source_ref, view, scope, path=path
+                weave,
+                weave_doc.name,
+                weave_doc.source_ref,
+                view,
+                scope,
+                weave_doc.provenance.connections,
+                path=path,
             )
         )
         for name, thread_doc in weave_doc.children.items():
@@ -227,7 +266,7 @@ def undefined_connection_diagnostics(
     ]
 
 
-def mixed_form_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
+def mixed_form_diagnostics(document: ResolvedDocument, places: AuthoredPlaces) -> list[Diagnostic]:
     """``R207`` (error) per connection a reference uses whose values mix names and GUIDs.
 
     OneLake rejects such a path, so the load does instead, once per
@@ -235,32 +274,35 @@ def mixed_form_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
 
     Args:
         document: The loaded config tree.
+        places: Where the tree's configs are written.
 
     Returns:
-        One ``R207`` per such connection.
+        One ``R207`` per such connection, at its declaration.
     """
     found: list[Diagnostic] = []
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str | None, ...]] = set()
     for ref in connection_references(document):
         connection = ref.view.get(ref.name)
         if connection is None:
             continue
-        key = (ref.name, connection.workspace, connection.lakehouse)
+        declared = places.declaration(ref.path, ref.name, ref.declaration)
+        at = (declared.file, declared.pointer) if declared is not None else (None, None)
+        key = (ref.name, connection.workspace, connection.lakehouse, *at)
         if key in seen:
             continue
         seen.add(key)
         try:
             check_same_form(connection.workspace, connection.lakehouse)
         except ConfigLocationError as exc:
-            found.append(
-                diagnostic(
-                    "R207",
-                    f"connection '{ref.name}' (used at '{ref.pointer}'): {exc}",
-                    node=ref.node,
-                    file=ref.file or None,
-                    resolved_path=ref.pointer,
-                )
+            mixed = diagnostic(
+                "R207",
+                f"connection '{ref.name}' (used at '{ref.pointer}'): {exc}",
+                node=ref.node,
+                file=at[0] or ref.file or None,
+                pointer=at[1],
+                resolved_path=ref.pointer,
             )
+            found.append(places.place(None if declared is not None else ref.path, mixed))
     return found
 
 

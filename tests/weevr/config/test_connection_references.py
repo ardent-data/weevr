@@ -459,3 +459,102 @@ class TestInheritedReferenceLocations:
         assert [d.node for d in found] == ["a", "b"]
         for each in found:
             _assert_at(each, tmp_path / "weevr.yaml", "/defaults/lookups/d/source/connection")
+
+
+MIXED = lake_connection("ws", "11111111-1111-1111-1111-111111111111")
+USES_LAKE: dict[str, Any] = {"sources": {"raw": {"connection": "lake", "table": "t"}}}
+
+
+class TestMixedFormLocations:
+    """``R207`` is placed at the declaration of the connection, not at a reference to it."""
+
+    @pytest.mark.parametrize("tier", ["project", "loom", "weave", "inline-weave", "thread"])
+    def test_each_declaring_tier(self, tmp_path: Path, tier: str) -> None:
+        bad: dict[str, Any] = {"connections": {"lake": MIXED}}
+        none: dict[str, Any] = {}
+        write_project(tmp_path, **(bad if tier == "project" else none))
+        extra = bad if tier == "thread" else none
+        thread = write_named(tmp_path, "t.thread", thread_body(**USES_LAKE, **extra))
+        body = weave_body([{"ref": "t.thread"}], **(bad if "weave" in tier else none))
+        weave = write_named(tmp_path, "w.weave", body)
+        entry = {"name": "w", **body} if tier == "inline-weave" else {"ref": "w.weave"}
+        extra = bad if tier == "loom" else none
+        loom = write_named(tmp_path, "l.loom", loom_body([entry], **extra))
+        files = {"project": tmp_path / "weevr.yaml", "weave": weave, "thread": thread}
+        prefix = "/weaves/0" if tier == "inline-weave" else ""
+        [found] = _found(loom, "R207")
+        _assert_at(found, files.get(tier, loom), f"{prefix}/connections/lake")
+        assert (found.node, found.resolved_path) == ("t", "/sources/raw/connection")
+        assert "'/sources/raw/connection'" in found.message
+
+    def test_an_inline_thread_that_declares_it(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        body = thread_body(**USES_LAKE, connections={"lake": MIXED})
+        weave = write_named(tmp_path, "w.weave", weave_body([{"name": "t", **body}]))
+        [found] = _found(weave, "R207")
+        _assert_at(found, weave, "/threads/0/connections/lake")
+
+    def test_one_declaration_used_twice_is_reported_once(self, tmp_path: Path) -> None:
+        write_project(tmp_path, connections={"lake": MIXED})
+        lookups = {"d": {"source": {"connection": "lake", "table": "d"}}}
+        threads = [{"name": n, **thread_body(f"out.{n}", **USES_LAKE)} for n in ("a", "b")]
+        weave = write_named(tmp_path, "w.weave", weave_body(threads, lookups=lookups))
+        assert len(_found(weave, "R207")) == 1
+
+    def test_two_declarations_alike_are_both_reported(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        write_named(tmp_path, "a.thread", thread_body("out.a", **USES_LAKE))
+        own = write_named(
+            tmp_path, "b.thread", thread_body("out.b", **USES_LAKE, connections={"lake": MIXED})
+        )
+        weave = write_named(
+            tmp_path,
+            "w.weave",
+            weave_body([{"ref": "a.thread"}, {"ref": "b.thread"}], connections={"lake": MIXED}),
+        )
+        found = {d.file: d for d in _found(weave, "R207")}
+        assert set(found) == {str(own), str(weave)}
+        for file in (own, weave):
+            _assert_at(found[str(file)], file, "/connections/lake")
+
+    def test_a_project_lookup_uses_the_project_connection(self, tmp_path: Path) -> None:
+        lookups = {"d": {"source": {"connection": "lake", "table": "d"}}}
+        write_project(tmp_path, connections={"lake": MIXED}, lookups=lookups)
+        valid = {"lake": lake_connection("ws")}
+        thread = write_named(tmp_path, "t.thread", thread_body(**USES_LAKE, connections=valid))
+        [found] = _found(thread, "R207")
+        _assert_at(found, tmp_path / "weevr.yaml", "/connections/lake")
+        assert found.node == "project"
+
+    @pytest.mark.parametrize("shadowed", [False, True])
+    def test_a_connection_from_defaults(self, tmp_path: Path, shadowed: bool) -> None:
+        write_project(tmp_path)
+        write_named(tmp_path, "t.thread", thread_body(**USES_LAKE))
+        valid: dict[str, Any] = {"connections": {"lake": lake_connection("ws")}}
+        weave = write_named(
+            tmp_path,
+            "w.weave",
+            weave_body(
+                [{"ref": "t.thread"}],
+                defaults={"connections": {"lake": MIXED}},
+                **(valid if shadowed else {}),
+            ),
+        )
+        [found] = _found(weave, "R207")
+        _assert_at(found, weave, "/defaults/connections/lake")
+
+    def test_a_thread_with_its_own_block_ignores_defaults(self, tmp_path: Path) -> None:
+        write_project(tmp_path)
+        own = {"other": lake_connection("ws")}
+        write_named(tmp_path, "t.thread", thread_body(**USES_LAKE, connections=own))
+        weave = write_named(
+            tmp_path,
+            "w.weave",
+            weave_body(
+                [{"ref": "t.thread"}],
+                connections={"lake": MIXED},
+                defaults={"connections": {"lake": lake_connection("ws")}},
+            ),
+        )
+        [found] = _found(weave, "R207")
+        _assert_at(found, weave, "/connections/lake")
