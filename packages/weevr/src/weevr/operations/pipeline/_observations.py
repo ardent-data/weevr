@@ -15,13 +15,13 @@ import contextlib
 import logging
 import queue
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any
 
 import pyspark.sql.functions as F
-from pyspark.sql import DataFrame, Observation
+from pyspark.sql import Column, DataFrame, Observation
 
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.telemetry.tree import StepRecord
@@ -546,3 +546,46 @@ def _reader_for(
     so its timeouts land in the caller's own ``timed_out`` for its E113.
     """
     return ObservationReader() if reader is None else contextlib.nullcontext(reader)
+
+
+def count_failed(
+    df: DataFrame, failed: Mapping[str, Column], observations: ObservationRegistry, step: str
+) -> DataFrame:
+    """Count the values a step is about to null because they are bad.
+
+    The counts become the step's ``failed`` statistic when the thread's write
+    runs, at no extra Spark action. With Fabric's native engine a Delta write
+    can leave every observed metric at 0, the row total among them; the counts
+    are then None, since 0 would say the data was clean.
+
+    Args:
+        df: The frame the values are read from.
+        failed: Whether a row's value is bad, by the name to count it under.
+        observations: The thread's step observations; the step has begun.
+        step: The step's key in the config.
+
+    Returns:
+        ``df`` with the counting attached.
+    """
+    names = list(failed)
+    native = _native_engine(df)
+
+    def counts(seen: dict[str, Any]) -> dict[str, Any]:
+        if native and not seen.get("rows"):
+            return dict.fromkeys(names)
+        return {name: int(seen.get(f"failed_{i}") or 0) for i, name in enumerate(names)}
+
+    metrics = [
+        F.count(F.when(bad, 1)).alias(f"failed_{i}") for i, bad in enumerate(failed.values())
+    ]
+    observation = observations.create(step=step, name="failed", derive=counts)
+    return df.observe(observation, F.count(F.lit(1)).alias("rows"), *metrics)
+
+
+def _native_engine(df: DataFrame) -> bool:
+    """Whether Fabric's native engine is on in the session."""
+    try:
+        return (df.sparkSession.conf.get("spark.native.enabled", "false") or "").lower() == "true"
+    except Exception:
+        logger.debug("Could not read whether the native engine is on", exc_info=True)
+        return False

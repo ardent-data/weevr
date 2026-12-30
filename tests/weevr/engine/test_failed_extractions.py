@@ -16,7 +16,10 @@ from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
 from weevr.errors import ExecutionError
+from weevr.model.pipeline import VariantExtractParams
 from weevr.model.thread import Thread
+from weevr.operations.pipeline import ObservationRegistry, variant
+from weevr.operations.pipeline.nested import StepPlace
 
 pytestmark = pytest.mark.spark
 
@@ -186,3 +189,80 @@ def test_a_step_record_is_labelled_by_its_fields(spark: SparkSession, tmp_path: 
     assert result.telemetry is not None
     (step,) = result.telemetry.steps
     assert (step.type, step.label) == ("variant_extract", "amount")
+
+
+def _failed_counts(result: ThreadResult) -> Any:
+    assert result.telemetry is not None
+    return result.telemetry.steps[0].extras.get("failed")
+
+
+MIXED = [*UNFIT, (5, "{bad"), (6, "{}"), (7, '{"amount": null}')]
+
+
+@pytest.mark.parametrize("route", ["append", "merge"])
+def test_nulled_values_are_counted(spark: SparkSession, tmp_path: Path, route: str) -> None:
+    first = _run(spark, tmp_path, CLEAN, ROUTES[route], on_error="set_null")
+    second = _run(spark, tmp_path, MIXED, ROUTES[route], on_error="set_null")
+    assert _failed_counts(first) == {"body": 0, "amount": 0}
+    assert _failed_counts(second) == {"body": 1, "amount": 2}
+
+
+def test_only_what_is_nulled_is_counted(spark: SparkSession, tmp_path: Path) -> None:
+    fields = {
+        "amount": {"path": "$.amount", "type": "int", "on_error": "set_null"},
+        "raw": {"path": "$.amount", "type": "string"},
+    }
+    result = _run(spark, tmp_path, UNFIT, ROUTES["append"], fields=fields)
+    assert _failed_counts(result) == {"amount": 2}
+
+
+def test_an_aborting_step_counts_nothing(spark: SparkSession, tmp_path: Path) -> None:
+    assert _failed_counts(_run(spark, tmp_path, CLEAN, ROUTES["append"])) is None
+
+
+def test_counting_leaves_a_field_nothing_reads_unchecked(
+    spark: SparkSession, tmp_path: Path
+) -> None:
+    fields = {
+        "amount": {"path": "$.amount", "type": "int"},
+        "other": {"path": "$.amount", "type": "date", "on_error": "set_null"},
+    }
+    body = {**ROUTES["append"], "steps": [{"drop": {"columns": ["amount", "other"]}}]}
+    result = _run(spark, tmp_path, [*UNFIT, (5, "{bad")], body, fields=fields)
+    assert result.status == "success"
+
+
+def test_counting_costs_no_extra_job(
+    spark: SparkSession, tmp_path: Path, job_counter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = []
+    for name in ("counted", "uncounted"):
+        if name == "uncounted":
+            monkeypatch.setattr(variant, "count_failed", lambda df, *_: df)
+        with job_counter() as counted:
+            _run(spark, tmp_path / name, MIXED, ROUTES["append"], on_error="set_null")
+        jobs.append(counted.jobs)
+    assert jobs[0] == jobs[1]
+
+
+@pytest.mark.parametrize(("native", "expected"), [("true", None), ("false", 0)])
+def test_counts_the_native_engine_lost_are_unknown(
+    spark: SparkSession, native: str, expected: int | None
+) -> None:
+    before = spark.conf.get("spark.native.enabled", None)
+    spark.conf.set("spark.native.enabled", native)
+    try:
+        registry = ObservationRegistry()
+        params = VariantExtractParams.model_validate({**EXTRACT, "on_error": "set_null"})
+        place = StepPlace(0, "variant_extract")
+        variant.apply_variant_extract(
+            spark.sql("SELECT '{}' AS body"), params, place, observations=registry
+        )
+        (entry,) = registry._entries
+        assert entry.derive is not None
+        assert entry.derive({"rows": 0}) == {"body": expected, "amount": expected}
+    finally:
+        if before is None:
+            spark.conf.unset("spark.native.enabled")
+        else:
+            spark.conf.set("spark.native.enabled", before)

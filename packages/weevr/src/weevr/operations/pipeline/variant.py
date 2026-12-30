@@ -9,6 +9,7 @@ from pyspark.sql import types as T
 from weevr.delta import quote_identifier
 from weevr.model.pipeline import VariantExtractParams, VariantField
 from weevr.operations.mixed_types import types_of
+from weevr.operations.pipeline._observations import ObservationRegistry, count_failed
 from weevr.operations.pipeline.nested import StepPlace, input_field, require_new_names
 from weevr.operations.safe_cast import CastChecks
 
@@ -17,7 +18,11 @@ _DOCUMENT = "__weevr_document"
 
 
 def apply_variant_extract(
-    df: DataFrame, params: VariantExtractParams, place: StepPlace, checks: CastChecks | None = None
+    df: DataFrame,
+    params: VariantExtractParams,
+    place: StepPlace,
+    checks: CastChecks | None = None,
+    observations: ObservationRegistry | None = None,
 ) -> DataFrame:
     """Add typed columns read from a document, alike with ANSI mode on or off.
 
@@ -30,6 +35,8 @@ def apply_variant_extract(
         params: Extraction parameters.
         place: The step, for its errors.
         checks: The thread's casts, to trace a Spark error to the field behind it.
+        observations: The thread's step observations, for the number of values
+            nulled with ``on_error: set_null``.
 
     Returns:
         ``df`` with the fields added last, then ``keep``.
@@ -58,10 +65,22 @@ def apply_variant_extract(
     parsed = df.withColumn(
         _DOCUMENT, F.try_parse_json(text.try_cast("string")) if is_text else text
     )
+    # Values are counted here, where an unreadable document is only a null.
+    unreadable = text.isNotNull() & document.isNull()
+    aborts = {
+        name: (field.on_error or params.on_error) == "abort"
+        for name, field in params.fields.items()
+    }
+    bad = {name: unfit(parsed, document, field) for name, field in params.fields.items()}
+    nulled = {name: failed for name, failed in bad.items() if not aborts[name]}
+    if is_text and params.on_error == "set_null":
+        nulled = {source.name: unreadable, **nulled}
+
     checked = parsed
+    if observations is not None and nulled:
+        checked = count_failed(parsed, nulled, observations, place.type)
     if is_text and params.on_error == "abort":
-        unreadable = text.isNotNull() & document.isNull()
-        checked = parsed.withColumn(
+        checked = checked.withColumn(
             _DOCUMENT,
             checks.extracted(
                 parsed,
@@ -77,12 +96,11 @@ def apply_variant_extract(
     added: dict[str, Column] = {}
     for name, field in params.fields.items():
         value = F.try_variant_get(document, field.path, field.type)
-        if (field.on_error or params.on_error) == "abort":
+        if aborts[name]:
             value = checks.extracted(
-                # Rows are counted where an unreadable document is only a null.
                 parsed,
                 value,
-                unfit(parsed, document, field),
+                bad[name],
                 name,
                 mark=f"field '{name}'",
                 problem=f"at {field.path} for field '{name}' don't fit {field.type}",

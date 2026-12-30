@@ -290,7 +290,9 @@ def run_pipeline(
                 result = apply_flatten(result, step.flatten, StepPlace(i, _step_key(step), scope))
             elif isinstance(step, VariantExtractStep):
                 place = StepPlace(i, _step_key(step), scope)
-                result = apply_variant_extract(result, step.variant_extract, place, casts)
+                result = apply_variant_extract(
+                    result, step.variant_extract, place, casts, observations
+                )
             elif isinstance(step, MapStep):
                 step_result = apply_map(result, step.map, observations=observations)
                 result = step_result.df
