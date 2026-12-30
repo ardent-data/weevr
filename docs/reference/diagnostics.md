@@ -500,6 +500,13 @@ a thread's level, spans, redact, user_identity, spark_conf, spark_conf_dump, def
 a weave's redact, user_identity, spark_conf, spark_conf_dump, defaults or step_rows under a loom, or
 sinks on either: a run builds its sinks from its root config only.
 
+### C495
+
+`variant-in-warp` · warning · stable
+
+A warp declares a variant column, so in Fabric only Spark can read the target.
+`target.allow_variant: true` says that this is intended. The columns are in `expected`.
+
 ## D1xx — Plan and dependencies
 
 ### D100

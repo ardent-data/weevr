@@ -83,7 +83,7 @@ from weevr.config.validation import (
     telemetry_scope_diagnostics,
     trace_composition_diagnostics,
 )
-from weevr.config.warp import discover_warp, find_warp
+from weevr.config.warp import discover_warp, find_warp, variant_warp_diagnostics
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.diagnostics.positions import fill_lines, json_pointer, parse_pointer, place_all
 from weevr.diagnostics.pydantic import from_validation_error
@@ -473,6 +473,7 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
         )
     )
     warnings.extend(fuse_write_diagnostics(document, places))
+    warnings.extend(variant_warp_diagnostics(document))
     check_incremental(resolved, document, warnings)
     return document, warnings
 

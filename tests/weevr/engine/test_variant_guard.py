@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pyspark.sql import SparkSession
 
 from documents import write_document, write_project
@@ -15,7 +16,7 @@ from weevr.context import Context
 from weevr.diagnostics import Diagnostic
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
-from weevr.errors import ExecutionError
+from weevr.errors import ExecutionError, SchemaDriftError
 from weevr.model.thread import Thread, WarpBinding
 from weevr.model.warp import WarpConfig
 from weevr.operations.target_handle import TargetHandle
@@ -276,3 +277,92 @@ class TestStop:
         old.drop("doc").write.format("delta").save(str(fresh / "target"))
         assert "variantType" in _table_state(spark, tmp_path)[2]
         assert "variantType" not in _table_state(spark, fresh)[2]
+
+
+def _warped(
+    spark: SparkSession, root: Path, columns: list[dict[str, Any]], steps: list[Any], **target: Any
+) -> ThreadResult:
+    thread = Thread.model_validate(
+        {
+            "name": "orders",
+            "config_version": "2.0",
+            "sources": {"main": {"type": "delta", "alias": _source(spark, root)}},
+            "steps": steps,
+            "target": {"path": str(root / "target"), "allow_variant": True, **target},
+            "write": {"mode": "append"},
+        }
+    )
+    warp = WarpConfig.model_validate({"config_version": "2.0", "columns": columns})
+    file = str(root / "orders.warp")
+    thread.bind_warp(WarpBinding(warp=warp, warp_file=file, thread_dir=str(root), writable=True))
+    return execute_thread(spark, thread)
+
+
+class TestWarpAndDrift:
+    """A warp and drift take ``variant`` like any other type."""
+
+    BASE = [{"name": n, "type": t} for n, t in [("id", "int"), ("body", "string"), ("n", "int")]]
+    REST = [{"name": "op", "type": "string"}, {"name": "seq", "type": "bigint"}]
+    DOC = {"name": "doc", "type": "variant"}
+
+    @pytest.mark.parametrize("init", [False, True])
+    def test_a_declared_column_passes_the_warp_check(
+        self, spark: SparkSession, tmp_path: Path, init: bool
+    ) -> None:
+        columns = [*self.BASE, *self.REST, self.DOC]
+        result = _warped(
+            spark, tmp_path, columns, [KEEP], warp_init=init, on_warp_violation="abort"
+        )
+        assert result.status == "success"
+        assert not result.warp_findings
+
+    def test_a_column_only_the_warp_has_is_null(self, spark: SparkSession, tmp_path: Path) -> None:
+        columns = [{"name": "id", "type": "int"}, self.DOC]
+        _warped(spark, tmp_path, columns, [])
+        (row,) = spark.read.format("delta").load(str(tmp_path / "target")).collect()
+        assert row["doc"] is None
+
+    def test_a_column_only_the_warp_has_counts_as_the_first(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        _run(spark, tmp_path, "append", [])
+        columns = [{"name": "id", "type": "int"}, self.DOC]
+        with pytest.raises(ExecutionError) as caught:
+            _warped(spark, tmp_path, columns, [], allow_variant=False, **ADD)
+        assert caught.value.diagnostics[0].code == "E143"
+
+    def test_a_new_column_is_marked_discovered(self, spark: SparkSession, tmp_path: Path) -> None:
+        _run(spark, tmp_path, "append", [])
+        columns = [*self.BASE[:2], *self.REST]
+        _warped(spark, tmp_path, columns, [KEEP], warp_mode="auto", **ADD)
+        written = yaml.safe_load((tmp_path / "orders.warp").read_text())
+        found = {c["name"]: (c["type"], c.get("discovered")) for c in written["columns"]}
+        assert found["doc"] == ("variant", True)
+
+    def test_abort_stops_on_a_new_column(self, spark: SparkSession, tmp_path: Path) -> None:
+        _run(spark, tmp_path, "append", [])
+        with pytest.raises(SchemaDriftError) as caught:
+            _run(spark, tmp_path, "append", [KEEP], run=2, drift={"columns": "abort"})
+        assert caught.value.diagnostics[0].code == "E127"
+
+    @pytest.mark.parametrize("option", ["abort", "widen", "set_null", "quarantine", "discard_row"])
+    @pytest.mark.parametrize("stored", ["string", "variant"])
+    def test_text_and_variant_never_fit_each_other(
+        self, spark: SparkSession, tmp_path: Path, option: str, stored: str
+    ) -> None:
+        incoming = "variant" if stored == "string" else "string"
+        make = {"string": "body", "variant": "parse_json(body)"}
+        first = [{"derive": {"columns": {"v": make[stored]}}}]
+        _run(spark, tmp_path, "append", first, allow_variant=True)
+        then = [{"derive": {"columns": {"v": make[incoming]}}}]
+        with pytest.raises(SchemaDriftError) as caught:
+            _run(
+                spark,
+                tmp_path,
+                "append",
+                then,
+                run=2,
+                allow_variant=True,
+                drift={"data_type": option},
+            )
+        assert caught.value.diagnostics[0].code == "E127"

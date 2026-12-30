@@ -459,6 +459,12 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "spark_conf_dump, defaults or step_rows under a loom, or sinks on either: a run "
         "builds its sinks from its root config only.",
     ),
+    _config_warning(
+        "C495",
+        "variant-in-warp",
+        "A warp declares a variant column, so in Fabric only Spark can read the target. "
+        "`target.allow_variant: true` says that this is intended. The columns are in `expected`.",
+    ),
     # P101–P149 — variables and parameters (config/resolver.py)
     _config(
         "P101",

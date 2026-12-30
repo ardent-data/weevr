@@ -742,6 +742,16 @@
       "docs_anchor": "c494"
     },
     {
+      "code": "C495",
+      "name": "variant-in-warp",
+      "category": "config",
+      "severity": "warning",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A warp declares a variant column, so in Fabric only Spark can read the target. `target.allow_variant: true` says that this is intended. The columns are in `expected`.",
+      "docs_anchor": "c495"
+    },
+    {
       "code": "D100",
       "name": "plan-failed",
       "category": "config",

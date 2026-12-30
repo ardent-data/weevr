@@ -3,21 +3,29 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from weevr.config.document_load import load_document
 from weevr.config.sources import ConfigSource, LocalSource
-from weevr.diagnostics import diagnostic
+from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.diagnostics.positions import place, read_position_map
 from weevr.errors import ConfigError
 from weevr.model.target import Target
 from weevr.model.warp import EffectiveWarp, WarpColumn, WarpConfig
 
 if TYPE_CHECKING:
+    from weevr.config.document import ResolvedDocument
     from weevr.model.thread import Thread
 
 logger = logging.getLogger(__name__)
+
+_QUOTED_NAME = re.compile(r"`(?:[^`]|``)*`")
+_VARIANT_TYPE = re.compile(
+    r"(?:^|[<,:\s])variant\s*(?:$|[,>]|(?<=\s)(?:not\s+null|comment)\b)", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -435,3 +443,55 @@ def get_drift_baseline(
             return None
 
     return None
+
+
+def is_variant_type(kind: str) -> bool:
+    """Whether a Spark SQL type is ``variant``, or holds one in a struct, an array or a map.
+
+    A struct field that is only named ``variant`` doesn't count.
+    """
+    return _VARIANT_TYPE.search(_QUOTED_NAME.sub("_", kind)) is not None
+
+
+def variant_warp_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
+    """Find the threads whose warp declares variant columns the target doesn't allow.
+
+    Args:
+        document: The loaded tree, its warps bound.
+
+    Returns:
+        One ``C495`` warning per thread, in the warp's file at the first such column.
+    """
+    from weevr.model.thread import Thread
+
+    found: list[Diagnostic] = []
+    pending = [document]
+    while pending:
+        node = pending.pop(0)
+        pending += node.children.values()
+        thread = node.model
+        if not isinstance(thread, Thread) or thread.target.allow_variant:
+            continue
+        binding = thread.warp_binding
+        if binding is None or binding.warp is None:
+            continue
+        at = [i for i, c in enumerate(binding.warp.columns) if is_variant_type(c.type)]
+        if not at:
+            continue
+        names = [binding.warp.columns[i].name for i in at]
+        problem = diagnostic(
+            "C495",
+            f"thread '{node.name}': its warp declares variant columns "
+            f"{', '.join(repr(name) for name in names)}, so in Fabric only Spark can read the "
+            f"target",
+            file=binding.warp_file,
+            pointer=f"/columns/{at[0]}/type",
+            node=node.name,
+            expected=names,
+            hint="Declare typed columns, or set target.allow_variant: true when only Spark reads "
+            "the table.",
+            origin=__name__,
+        )
+        positions = read_position_map(binding.warp_file) if binding.warp_file else None
+        found.append(place(problem, positions))
+    return found
