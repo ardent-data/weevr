@@ -195,7 +195,8 @@ class Target(FrozenBase):
         default=False,
         description=(
             "Whether the target may have variant columns, which only Spark can read in Fabric. "
-            "When false, writing one is reported as a warning."
+            "When false, writing one is reported as a warning, and a thread that would add the "
+            "first one to an existing table stops."
         ),
     )
 

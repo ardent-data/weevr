@@ -855,6 +855,14 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A thread writes a variant column, so in Fabric only Spark can read the target. "
         "`target.allow_variant: true` says that this is intended. The columns are in `expected`.",
     ),
+    # E143 — the first variant column of an existing table
+    _platform(
+        "E143",
+        "variant-upgrade-blocked",
+        "A thread would add the first variant column to an existing table. That changes the table "
+        "for good: readers without variant support can't read any of it. Set "
+        "`target.allow_variant: true` to allow it. The columns are in `expected`.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

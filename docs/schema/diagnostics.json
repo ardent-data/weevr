@@ -1162,6 +1162,16 @@
       "docs_anchor": "e142"
     },
     {
+      "code": "E143",
+      "name": "variant-upgrade-blocked",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A thread would add the first variant column to an existing table. That changes the table for good: readers without variant support can't read any of it. Set `target.allow_variant: true` to allow it. The columns are in `expected`.",
+      "docs_anchor": "e143"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",
