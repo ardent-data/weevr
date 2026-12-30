@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,12 +21,15 @@ from weevr.delta import delta_table_exists
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
 from weevr.engine.runner import failed_thread_node
-from weevr.errors import ExecutionError, SchemaDriftError
+from weevr.errors import ExecutionError, SchemaDriftError, WeevError
+from weevr.model.pipeline import CastParams, CastStep
 from weevr.model.thread import Thread
 from weevr.model.warp import WarpBinding, WarpConfig
 from weevr.operations.quarantine import QuarantineStore
+from weevr.operations.writers import write_target
 from weevr.telemetry.collector import SpanCollector
 from weevr.telemetry.span import generate_trace_id
+from weevr.telemetry.tree import ThreadNode
 
 pytestmark = pytest.mark.spark
 
@@ -131,6 +135,98 @@ def codes(result: ThreadResult) -> list[str]:
 
 BASE = "id long, name string"
 WIDE = "id long, name string, email string"
+
+
+ADD = {"columns": "add"}
+
+
+class TestAddedColumnsAreReportedOnceWritten:
+    """``E133`` says that a column was added, so a thread that wrote nothing doesn't say it."""
+
+    @staticmethod
+    def _fails(route: Route, columns: str, row: tuple, thread: Thread) -> ThreadNode:
+        """The node of a thread over ``row`` that fails."""
+        frame = route.spark.createDataFrame([row], columns)
+        writer = frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
+        writer.save(str(route.root / "source"))
+        collector = SpanCollector(generate_trace_id())
+        with pytest.raises(WeevError) as caught:
+            execute_thread(route.spark, thread, collector=collector, quarantine_store=route.store)
+        report = getattr(caught.value, "drift_report", None)
+        assert "E133" not in [d.code for d in (report.diagnostics if report else ())]
+        node = failed_thread_node(collector, None, list(caught.value.diagnostics))
+        assert node is not None
+        return node
+
+    @pytest.mark.parametrize("name", list(ROUTES))
+    def test_a_write_that_fails(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        route = Route(spark, tmp_path, name)
+        route.run(BASE, (1, "a"))
+
+        def fail(*args: Any, **kwargs: Any) -> int:
+            raise RuntimeError("disk full")
+
+        for writer in ("write_target", "execute_cdc_merge", "execute_dimension_merge"):
+            monkeypatch.setattr(f"weevr.engine.executor.{writer}", fail)
+        columns, row = WIDE, (2, "b", "x")
+        if name == "cdc":
+            columns, row = f"{WIDE}, op string, seq long", (2, "b", "x", "U", 5)
+        node = self._fails(route, columns, row, route.thread(ADD))
+        assert "E133" not in [d.code for d in node.diagnostics]
+        assert "email" not in route.columns()
+
+    def test_a_cast_that_fails(self, spark: SparkSession, tmp_path: Path) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run(BASE, (1, "a"))
+        cast = CastStep(cast=CastParams(columns={"email": "int"}))
+        thread = route.thread(ADD).model_copy(update={"steps": [cast]})
+        node = self._fails(route, "id long, email string", (2, "x"), thread)
+        assert [d.code for d in node.diagnostics] == ["E137", "E129"]
+
+    @pytest.mark.parametrize("option", ["abort", "widen"])
+    def test_a_type_that_stops_the_thread(
+        self, spark: SparkSession, tmp_path: Path, option: str
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run(BASE, (1, "a"))
+        thread = route.thread({**ADD, "data_type": option})
+        node = self._fails(route, "id string, email string", ("x", "y"), thread)
+        found = {d.code for d in node.diagnostics}
+        assert {"E127", "E129"} <= found
+        assert "E133" not in found
+
+    def test_a_failure_after_the_write_does_say_it(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run(BASE, (1, "a"))
+
+        def fail(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("no more")
+
+        monkeypatch.setattr("weevr.engine.executor._run_post_write_checks", fail)
+        node = self._fails(route, WIDE, (2, "b", "x"), route.thread(ADD))
+        assert [d.code for d in node.diagnostics if d.code == "E133"] == ["E133"]
+        assert "email" in route.columns()
+
+    def test_it_is_logged_after_the_write(
+        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any
+    ) -> None:
+        route = Route(spark, tmp_path, "append")
+        route.run(BASE, (1, "a"))
+        logged: list[bool] = []
+
+        def write(*args: Any, **kwargs: Any) -> int | None:
+            logged.append("added column" in caplog.text)
+            return write_target(*args, **kwargs)
+
+        monkeypatch.setattr("weevr.engine.executor.write_target", write)
+        with caplog.at_level(logging.INFO, logger="weevr"):
+            route.run(WIDE, (2, "b", "x"), drift=ADD)
+        assert logged == [False]
+        assert caplog.text.count("added column") == 1
 
 
 class TestNewColumn:

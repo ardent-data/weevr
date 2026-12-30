@@ -72,6 +72,7 @@ from weevr.operations.drift import (
     missing_table_error,
     new_columns,
     plan_widening,
+    record_added_columns,
     record_widening,
     retyped_columns,
     silently_widened,
@@ -701,6 +702,12 @@ def execute_thread(
                 written = write_route()
                 if write_span is not None and written.rows_written is not None:
                     write_span.set_attribute("weevr.rows.written", written.rows_written)
+            # A route that raises after its own commit leaves an added column unreported;
+            # the next run finds it in the table.
+            if written.drift_report is not None and (
+                added := record_added_columns(written.drift_report)
+            ):
+                _keep_for_failure(thread, write_ctx, [added])
 
             # Diagnostics raised while the thread runs land on its node.
             node_path = thread.qualified_key or thread.name
