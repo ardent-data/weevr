@@ -325,3 +325,137 @@ class TestReferenceLocations:
             load_resolved(source.join("w.weave"), project_root=source)
         [found] = with_code(info.value.diagnostics, "R201")
         assert (found.pointer, found.line) == ("/threads/0/target/connection", None)
+
+
+def _export(name: str, **extra: Any) -> dict[str, Any]:
+    """A delta export ``name``, valid unless ``extra`` says otherwise."""
+    return {"name": name, "type": "delta", "table": "t", **extra}
+
+
+class TestInheritedReferenceLocations:
+    """A reference a ``defaults:`` block supplied is placed where that block wrote it."""
+
+    @pytest.mark.parametrize("tier", ["project", "loom", "weave", "inline-weave"])
+    @pytest.mark.parametrize(
+        ("block", "source"),
+        [("lookups", NOPE), ("column_sets", {"type": "delta", **NOPE})],
+        ids=["lookups", "column-sets"],
+    )
+    def test_a_registry_default(
+        self, tmp_path: Path, block: str, source: dict[str, Any], tier: str
+    ) -> None:
+        bad: dict[str, Any] = {"defaults": {block: {"d": {"source": source}}}}
+        none: dict[str, Any] = {}
+        write_project(tmp_path, **(bad if tier == "project" else none))
+        write_named(tmp_path, "t.thread", thread_body())
+        body = weave_body([{"ref": "t.thread"}], **(bad if "weave" in tier else none))
+        weave = write_named(tmp_path, "w.weave", body)
+        entry = {"name": "w", **body} if tier == "inline-weave" else {"ref": "w.weave"}
+        extra = bad if tier == "loom" else none
+        loom = write_named(tmp_path, "l.loom", loom_body([entry], **extra))
+        file = {"project": tmp_path / "weevr.yaml", "weave": weave}.get(tier, loom)
+        prefix = "/weaves/0" if tier == "inline-weave" else ""
+        [found] = _found(loom)
+        _assert_at(found, file, f"{prefix}/defaults/{block}/d/source/connection")
+        assert found.resolved_path == f"/{block}/d/source/connection"
+
+    @pytest.mark.parametrize(
+        ("block", "value", "code", "path"),
+        [
+            ("sources", {"raw": NOPE}, "R201", "/sources/raw/connection"),
+            ("target", NOPE, "R201", "/target/connection"),
+            ("target", {"path": "/lakehouse/default/Tables/x"}, "R206", "/target/path"),
+        ],
+        ids=["sources", "target", "target-path"],
+    )
+    def test_an_inline_thread_without_the_block(
+        self, tmp_path: Path, block: str, value: dict[str, Any], code: str, path: str
+    ) -> None:
+        defaults: dict[str, Any] = {block: value}
+        write_project(tmp_path, defaults=defaults)
+        body = {key: each for key, each in thread_body().items() if key != block}
+        weave = write_named(tmp_path, "w.weave", weave_body([{"name": "t", **body}]))
+        [found] = _found(weave, code)
+        _assert_at(found, tmp_path / "weevr.yaml", f"/defaults{path}")
+        assert found.resolved_path == path
+
+    @pytest.mark.parametrize(
+        ("bad", "code", "key"),
+        [
+            ({"connection": "nope"}, "R202", "connection"),
+            ({"table": None, "path": "/lakehouse/default/Tables/x"}, "R206", "path"),
+        ],
+        ids=["connection", "path"],
+    )
+    def test_an_inherited_export(
+        self, tmp_path: Path, bad: dict[str, Any], code: str, key: str
+    ) -> None:
+        fields = {k: v for k, v in _export("bad", **bad).items() if v is not None}
+        exports = [_export("off", enabled=False), _export("ok"), fields]
+        write_project(tmp_path, defaults={"exports": exports})
+        thread = write_named(tmp_path, "t.thread", thread_body(exports=[_export("own")]))
+        [found] = _found(thread, code)
+        _assert_at(found, tmp_path / "weevr.yaml", f"/defaults/exports/2/{key}")
+        assert found.resolved_path == f"/exports/1/{key}"
+
+    def test_an_own_export_the_merge_moved(self, tmp_path: Path) -> None:
+        write_project(tmp_path, defaults={"exports": [_export("a")]})
+        exports = [_export("b"), _export("a", connection="nope")]
+        thread = write_named(tmp_path, "t.thread", thread_body(exports=exports))
+        [found] = _found(thread, "R202")
+        assert found.resolved_path == "/exports/0/connection"
+        _assert_at(found, thread, "/exports/1/connection")
+
+    def test_an_own_export_shifted_by_inherited_ones(self, tmp_path: Path) -> None:
+        write_project(tmp_path, defaults={"exports": [_export("a")]})
+        body = {"name": "t", **thread_body(exports=[_export("b", connection="nope")])}
+        weave = write_named(tmp_path, "w.weave", weave_body([body]))
+        [found] = _found(weave)
+        _assert_at(found, weave, "/threads/0/exports/0/connection")
+
+    def test_an_own_export_named_by_a_param(self, tmp_path: Path) -> None:
+        inherited = [_export("a", connection="nope")]
+        write_project(tmp_path, defaults={"exports": inherited})
+        body = thread_body(
+            params=string_specs(n={"default": "a"}),
+            exports=[_export("b"), _export("${param.n}", connection="nope")],
+        )
+        thread = write_named(tmp_path, "t.thread", body)
+        [found] = _found(thread, "R202")
+        _assert_at(found, thread, "/exports/1/connection")
+
+    def test_the_nearest_tier_and_last_entry_of_a_name_win(self, tmp_path: Path) -> None:
+        bad = _export("a", connection="nope")
+        write_project(tmp_path, defaults={"exports": [bad]})
+        write_named(tmp_path, "t.thread", thread_body())
+        weave = write_named(
+            tmp_path,
+            "w.weave",
+            weave_body([{"ref": "t.thread"}], defaults={"exports": [bad, _export("b"), bad]}),
+        )
+        [found] = _found(weave)
+        _assert_at(found, weave, "/defaults/exports/2/connection")
+
+    def test_a_param_reference_equal_to_a_default_stays_in_the_thread(self, tmp_path: Path) -> None:
+        defaults: dict[str, Any] = {"lookups": {"d": {"source": NOPE}}}
+        write_project(tmp_path, defaults=defaults)
+        body = thread_body(
+            params=string_specs(c={"default": "nope"}),
+            lookups={"d": {"source": {"connection": "${param.c}", "table": "t"}}},
+        )
+        thread = write_named(tmp_path, "t.thread", body)
+        [found] = _found(thread, "R202")
+        assert (found.file, found.location_fallback) == (str(thread), True)
+
+    def test_threads_sharing_a_default_agree_on_its_place(self, tmp_path: Path) -> None:
+        defaults: dict[str, Any] = {"lookups": {"d": {"source": NOPE}}}
+        write_project(tmp_path, defaults=defaults)
+        write_named(tmp_path, "a.thread", thread_body("out.a"))
+        write_named(tmp_path, "b.thread", thread_body("out.b"))
+        weave = write_named(
+            tmp_path, "w.weave", weave_body([{"ref": "a.thread"}, {"ref": "b.thread"}])
+        )
+        found = _found(weave)
+        assert [d.node for d in found] == ["a", "b"]
+        for each in found:
+            _assert_at(each, tmp_path / "weevr.yaml", "/defaults/lookups/d/source/connection")

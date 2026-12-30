@@ -131,6 +131,8 @@ class ResolvedConfig:
             config sees is declared, the project's included.
         tiers: For a thread, the cascade tiers it was cascaded under,
             outermost first; empty otherwise.
+        own_threads: Each thread's resolved dict before the cascade, by its
+            path in the document tree.
     """
 
     location: ConfigSource
@@ -148,6 +150,7 @@ class ResolvedConfig:
     project_telemetry: TelemetryConfig | None = None
     declarations: Mapping[str, Mapping[str, RegistryDeclaration]] = field(default_factory=dict)
     tiers: tuple[CascadeTier, ...] = ()
+    own_threads: Mapping[TreePath, dict[str, Any]] = field(default_factory=dict)
 
 
 def resolve_project_root(
@@ -303,6 +306,7 @@ def resolve_config(
     declarations = _record_declarations(
         config_type, data, children, str(location), project_declarations
     )
+    own_threads = _own_threads(config_type, data, children)
     data, tiers = _apply_cascade(config_type, data, children, project_tier, str(location))
     if config_type in COMPONENT_TYPES:
         check_target_settings(config_type, data, children, tiers, declarations, location)
@@ -357,7 +361,23 @@ def resolve_config(
         project_telemetry=project_telemetry,
         declarations=declarations,
         tiers=tiers,
+        own_threads=own_threads,
     )
+
+
+def _own_threads(
+    config_type: str, data: dict[str, Any], children: list[ResolvedChild]
+) -> dict[TreePath, dict[str, Any]]:
+    """Each thread's dict by its path in the document tree; the cascade leaves these as they are."""
+    if config_type == "thread":
+        return {(): data}
+    if config_type == "weave":
+        return {(child_name(thread),): thread.data for thread in children}
+    found: dict[TreePath, dict[str, Any]] = {}
+    for weave in children:
+        for thread in weave.children:
+            found.setdefault((child_name(weave), child_name(thread)), thread.data)
+    return found
 
 
 def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[Diagnostic]]:
@@ -449,13 +469,18 @@ def hydrate_resolved(resolved: ResolvedConfig) -> tuple[ResolvedDocument, list[D
 def _authored_places(resolved: ResolvedConfig) -> AuthoredPlaces:
     """Where every config of the tree is written, by its path in the document tree."""
     top = str(resolved.location)
-    nodes: dict[TreePath, AuthoredNode] = {(): AuthoredNode(top, (), resolved.data)}
+    own = resolved.own_threads
+    nodes: dict[TreePath, AuthoredNode] = {
+        (): AuthoredNode(top, (), resolved.data, own.get(()), resolved.tiers)
+    }
 
     def walk(children: list[ResolvedChild], outer: TreePath, enclosing: str) -> None:
         for child in children:
             path, file = (*outer, child_name(child)), child.source_path or enclosing
             # Of two weaves with one name, hydration keeps the first (C350).
-            nodes.setdefault(path, AuthoredNode(file, child.at, child.data))
+            nodes.setdefault(
+                path, AuthoredNode(file, child.at, child.data, own.get(path), child.tiers)
+            )
             walk(child.children, path, file)
 
     walk(resolved.children, (), top)
