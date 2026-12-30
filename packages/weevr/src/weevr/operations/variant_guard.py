@@ -14,9 +14,6 @@ from pyspark.sql import types as T
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import ExecutionError
 
-VARIANT_FEATURE = "variantType"
-"""The Delta table feature a table gets with its first VARIANT column, and keeps."""
-
 
 def variant_columns(schema: T.StructType) -> list[str]:
     """The columns that are VARIANT, or hold one inside a struct, an array or a map."""
