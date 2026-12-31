@@ -72,6 +72,7 @@ from weevr.operations.drift import (
     missing_table_error,
     new_columns,
     plan_widening,
+    record_added_columns,
     record_widening,
     retyped_columns,
     silently_widened,
@@ -130,7 +131,6 @@ from weevr.operations.value_fit import (
     reject_unfit_rows,
 )
 from weevr.operations.variant_guard import (
-    VARIANT_FEATURE,
     variant_columns,
     variant_in_target,
     variant_upgrade_blocked,
@@ -701,6 +701,12 @@ def execute_thread(
                 written = write_route()
                 if write_span is not None and written.rows_written is not None:
                     write_span.set_attribute("weevr.rows.written", written.rows_written)
+            # A route that raises after its own commit leaves an added column unreported;
+            # the next run finds it in the table.
+            if written.drift_report is not None and (
+                added := record_added_columns(written.drift_report)
+            ):
+                _keep_for_failure(thread, write_ctx, [added])
 
             # Diagnostics raised while the thread runs land on its node.
             node_path = thread.qualified_key or thread.name
@@ -2873,7 +2879,7 @@ def _apply_warp_and_drift(
         )
     if table is not None:
         # Ahead of the widening and the write. Settings changed by storage.reconcile stay.
-        _require_variants_allowed(thread, df, ctx)
+        _require_variants_allowed(thread, df, table, ctx)
     if table is not None and thread.target.drift.data_type == "widen":
         table = _widen_columns(spark, thread, df, table, drift_report, ctx, all_engine)
     elif (
@@ -2887,19 +2893,22 @@ def _apply_warp_and_drift(
     return conform_types(df, table, skip), warp_findings, drift_report
 
 
-def _require_variants_allowed(thread: Thread, df: Any, ctx: _WriteContext) -> None:
+def _require_variants_allowed(
+    thread: Thread, df: Any, table: StructType, ctx: _WriteContext
+) -> None:
     """Stop before the output gives an existing table its first VARIANT column.
 
-    A table whose features can't be read counts as having none.
+    The table's columns decide, not its Delta features: a table keeps the
+    feature after its last such column is gone, and is read by everyone again.
 
     Raises:
-        ExecutionError: ``E143``, unless the target allows it, the table can
-            hold such columns already, or this run created it.
+        ExecutionError: ``E143``, unless the target allows it, the table has
+            such a column already, or this run created it.
     """
     variants = variant_columns(df.schema)
     if not variants or thread.target.allow_variant or ctx.table_created:
         return
-    if not ctx.target_handle.has_feature(VARIANT_FEATURE):
+    if not variant_columns(table):
         raise variant_upgrade_blocked(thread.name, ctx.target_path, variants)
 
 

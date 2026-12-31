@@ -194,7 +194,8 @@ class Target(FrozenBase):
     allow_variant: bool = Field(
         default=False,
         description=(
-            "Whether the target may have variant columns, which only Spark can read in Fabric. "
+            "Whether the target may have variant columns. In Fabric, Direct Lake can't load a "
+            "table with one, and the SQL analytics endpoint leaves the column out. "
             "When false, writing one is reported as a warning, and a thread that would add the "
             "first one to an existing table stops."
         ),

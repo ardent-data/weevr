@@ -462,7 +462,8 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _config_warning(
         "C495",
         "variant-in-warp",
-        "A warp declares a variant column, so in Fabric only Spark can read the target. "
+        "A warp declares a variant column. In Fabric, Direct Lake can't load a table with one, and "
+        "the SQL analytics endpoint leaves the column out. "
         "`target.allow_variant: true` says that this is intended. The columns are in `expected`.",
     ),
     # P101–P149 — variables and parameters (config/resolver.py)
@@ -858,15 +859,16 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform_warning(
         "E142",
         "variant-in-target",
-        "A thread writes a variant column, so in Fabric only Spark can read the target. "
+        "A thread writes a variant column. In Fabric, Direct Lake can't load a table with one, and "
+        "the SQL analytics endpoint leaves the column out. "
         "`target.allow_variant: true` says that this is intended. The columns are in `expected`.",
     ),
     # E143 — the first variant column of an existing table
     _platform(
         "E143",
         "variant-upgrade-blocked",
-        "A thread would add the first variant column to an existing table. That changes the table "
-        "for good: readers without variant support can't read any of it. Set "
+        "A thread would add the first variant column to an existing table. In Fabric, Direct Lake "
+        "models on the table would stop refreshing and keep their old rows. Set "
         "`target.allow_variant: true` to allow it. The columns are in `expected`.",
     ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run

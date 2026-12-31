@@ -16,14 +16,20 @@ from weevr.context import Context
 from weevr.diagnostics import Diagnostic
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
+from weevr.engine.runner import failed_thread_node
 from weevr.errors import ExecutionError, SchemaDriftError
 from weevr.model.thread import Thread, WarpBinding
 from weevr.model.warp import WarpConfig
-from weevr.operations.target_handle import TargetHandle
+from weevr.telemetry.collector import SpanCollector
+from weevr.telemetry.span import generate_trace_id
 
 pytestmark = pytest.mark.spark
 
 MERGE: dict[str, Any] = {"mode": "merge", "match_keys": ["id"]}
+READERS = (
+    "Direct Lake can't load a table with one",
+    "the SQL analytics endpoint leaves the column out",
+)
 ROUTES: dict[str, dict[str, Any]] = {
     "append": {"write": {"mode": "append"}},
     "overwrite": {"write": {"mode": "overwrite"}},
@@ -63,7 +69,13 @@ def _source(spark: SparkSession, root: Path, run: int = 1) -> str:
 
 
 def _run(
-    spark: SparkSession, root: Path, route: str, steps: list[Any], run: int = 1, **target: Any
+    spark: SparkSession,
+    root: Path,
+    route: str,
+    steps: list[Any],
+    run: int = 1,
+    collector: SpanCollector | None = None,
+    **target: Any,
 ) -> ThreadResult:
     body = ROUTES[route]
     thread = Thread.model_validate(
@@ -76,7 +88,8 @@ def _run(
             "target": {"path": str(root / "target"), **body.get("target", {}), **target},
         }
     )
-    return execute_thread(spark, thread, quarantine_store=local_store(root))
+    store = local_store(root)
+    return execute_thread(spark, thread, collector=collector, quarantine_store=store)
 
 
 def _warnings(result: ThreadResult) -> list[Diagnostic]:
@@ -85,7 +98,7 @@ def _warnings(result: ThreadResult) -> list[Diagnostic]:
 
 
 class TestWarning:
-    """A new table with a VARIANT column can be read only by Spark."""
+    """Direct Lake can't load a table with a VARIANT column."""
 
     @pytest.mark.parametrize("route", list(ROUTES))
     def test_every_route_warns_once(self, spark: SparkSession, tmp_path: Path, route: str) -> None:
@@ -94,9 +107,9 @@ class TestWarning:
         assert problem.expected == ("doc",)
         assert not problem.is_error
         assert problem.node == "orders"
-        for part in ("'orders'", str(tmp_path / "target"), "SQL analytics endpoint", "Direct Lake"):
+        for part in ("'orders'", str(tmp_path / "target"), *READERS):
             assert part in problem.message
-        assert "allow_variant" in (problem.hint or "")
+        assert "when no Direct Lake model reads the table" in (problem.hint or "")
         assert result.telemetry is not None
         assert result.telemetry.variant_columns == ["doc"]
         assert result.telemetry.variant_allowed is False
@@ -199,11 +212,18 @@ def _table_state(spark: SparkSession, root: Path) -> tuple[int, list[str], list[
     return version, columns, sorted(detail["tableFeatures"])
 
 
+def _overwrite_without(spark: SparkSession, root: Path, column: str) -> None:
+    """Rewrite the target in Spark without one column, which a run can't do."""
+    path = str(root / "target")
+    kept = spark.read.format("delta").load(path).drop(column)
+    kept.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(path)
+
+
 ADD: dict[str, Any] = {"drift": {"columns": "add"}}
 
 
 class TestStop:
-    """An existing table isn't changed for good unless the config says so."""
+    """An existing table gets its first VARIANT column only when the config says so."""
 
     @pytest.mark.parametrize("route", list(ROUTES))
     def test_the_first_variant_column_stops_the_thread(
@@ -211,13 +231,18 @@ class TestStop:
     ) -> None:
         _run(spark, tmp_path, route, [], **ADD)
         before = _table_state(spark, tmp_path)
+        collector = SpanCollector(generate_trace_id())
         with pytest.raises(ExecutionError) as caught:
-            _run(spark, tmp_path, route, [KEEP], run=2, **ADD)
+            _run(spark, tmp_path, route, [KEEP], run=2, collector=collector, **ADD)
+        node = failed_thread_node(collector, None, list(caught.value.diagnostics))
+        assert node is not None
+        assert "E133" not in [d.code for d in node.diagnostics]
         (problem,) = caught.value.diagnostics
         assert (problem.code, problem.expected) == ("E143", ("doc",))
-        for part in ("'orders'", str(tmp_path / "target"), "permanent"):
+        stale = "would stop refreshing and keep their old rows"
+        for part in ("'orders'", str(tmp_path / "target"), READERS[1], stale):
             assert part in problem.message
-        assert "allow_variant: true" in (problem.hint or "")
+        assert "when no Direct Lake model reads the table" in (problem.hint or "")
         assert _table_state(spark, tmp_path) == before
 
     @pytest.mark.parametrize("route", list(ROUTES))
@@ -255,7 +280,7 @@ class TestStop:
     ) -> None:
         _run(spark, tmp_path, "append", [{"filter": {"expr": "id < 0"}}])
         before = _table_state(spark, tmp_path)
-        seed = {"seed": {"on": "empty", "rows": [{"id": 0}]}}
+        seed: dict[str, Any] = {"seed": {"on": "empty", "rows": [{"id": 0}]}}
         if not steps:
             # The seed does run on such a table, when nothing stops the thread.
             _run(spark, tmp_path, "append", steps, run=2, **ADD, **seed)
@@ -267,18 +292,27 @@ class TestStop:
         assert caught.value.diagnostics[0].code == "E143"
         assert _table_state(spark, tmp_path) == before
 
-    def test_a_table_whose_features_cannot_be_read_stops(
-        self, spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_a_table_that_no_longer_has_one_stops_again(
+        self, spark: SparkSession, tmp_path: Path
     ) -> None:
+        """The table keeps the feature, which harms nobody; the column is what does."""
         _run(spark, tmp_path, "append", [KEEP])
-
-        def unread(self: TargetHandle) -> Any:
-            raise RuntimeError("no access")
-
-        monkeypatch.setattr(TargetHandle, "state", unread)
+        _overwrite_without(spark, tmp_path, "doc")
+        before = _table_state(spark, tmp_path)
+        assert "variantType" in before[2]
         with pytest.raises(ExecutionError) as caught:
-            _run(spark, tmp_path, "append", [KEEP], run=2)
+            _run(spark, tmp_path, "append", [KEEP], run=2, **ADD)
         assert caught.value.diagnostics[0].code == "E143"
+        assert _table_state(spark, tmp_path) == before
+
+    @pytest.mark.parametrize("made", ["parse_json(body)", "struct(array(parse_json(body)) AS a)"])
+    def test_a_second_variant_column_only_warns(
+        self, spark: SparkSession, tmp_path: Path, made: str
+    ) -> None:
+        first = {"derive": {"columns": {"v": made}}}
+        _run(spark, tmp_path, "append", [first])
+        (problem,) = _warnings(_run(spark, tmp_path, "append", [first, KEEP], run=2, **ADD))
+        assert problem.expected == ("v", "doc")
 
     def test_a_table_the_run_created_from_its_warp_is_new(
         self, spark: SparkSession, tmp_path: Path
@@ -301,14 +335,33 @@ class TestStop:
         assert len(_warnings(execute_thread(spark, thread))) == 1
 
     def test_the_documented_way_back(self, spark: SparkSession, tmp_path: Path) -> None:
-        """The table keeps the feature; a new one made without the column doesn't have it."""
+        """A new table, or an overwrite of the old one, has no variant and loads as before."""
         _run(spark, tmp_path, "append", [KEEP])
         fresh = tmp_path / "fresh"
         fresh.mkdir()
         old = spark.read.format("delta").load(str(tmp_path / "target"))
         old.drop("doc").write.format("delta").save(str(fresh / "target"))
-        assert "variantType" in _table_state(spark, tmp_path)[2]
-        assert "variantType" not in _table_state(spark, fresh)[2]
+        _overwrite_without(spark, tmp_path, "doc")
+        for root in (tmp_path, fresh):
+            result = _run(spark, root, "append", [KEEP, {"drop": {"columns": ["doc"]}}], run=2)
+            assert _warnings(result) == []
+            loaded = spark.read.format("delta").load(str(root / "target"))
+            assert {(row["id"], row["n"]) for row in loaded.collect()} == {(1, 1), (2, 1)}
+            assert "doc" not in loaded.columns
+
+    def test_the_way_back_of_a_dimension(self, spark: SparkSession, tmp_path: Path) -> None:
+        """Its history stays. Automatic change detection covered the column, so all rows change."""
+        detect = {"all": {"columns": "auto", "on_change": "version"}}
+        dimension = {**ROUTES["scd2"]["target"]["dimension"], "change_detection": detect}
+        _run(spark, tmp_path, "scd2", [KEEP], dimension=dimension)
+        _run(spark, tmp_path, "scd2", [KEEP], dimension=dimension)
+        history = spark.read.format("delta").load(str(tmp_path / "target")).drop("doc").collect()
+        _overwrite_without(spark, tmp_path, "doc")
+        assert spark.read.format("delta").load(str(tmp_path / "target")).collect() == history
+        assert len(history) == 1
+        without = [KEEP, {"drop": {"columns": ["doc"]}}]
+        _run(spark, tmp_path, "scd2", without, dimension=dimension)
+        assert spark.read.format("delta").load(str(tmp_path / "target")).count() == 2
 
 
 def _warped(
@@ -365,6 +418,27 @@ class TestWarpAndDrift:
         with pytest.raises(ExecutionError) as caught:
             _warped(spark, tmp_path, columns, [], allow_variant=False, **ADD)
         assert caught.value.diagnostics[0].code == "E143"
+
+    @pytest.mark.parametrize("allowed", [True, False])
+    def test_the_way_back_needs_the_warp_changed_too(
+        self, spark: SparkSession, tmp_path: Path, allowed: bool
+    ) -> None:
+        """A column the warp still lists is put back, or stops the thread."""
+        plain = [*self.BASE, *self.REST]
+        without = [KEEP, {"drop": {"columns": ["doc"]}}]
+        target: dict[str, Any] = {**ADD, "warp_mode": "auto"}
+        _warped(spark, tmp_path, [*plain, self.DOC], [KEEP], **target)
+        _overwrite_without(spark, tmp_path, "doc")
+        target["allow_variant"] = allowed
+        _warped(spark, tmp_path, plain, without, **target)
+        assert "doc" not in _table_state(spark, tmp_path)[1]
+        if allowed:
+            _warped(spark, tmp_path, [*plain, self.DOC], without, **target)
+            assert "doc" in _table_state(spark, tmp_path)[1]
+        else:
+            with pytest.raises(ExecutionError) as caught:
+                _warped(spark, tmp_path, [*plain, self.DOC], without, **target)
+            assert caught.value.diagnostics[0].code == "E143"
 
     def test_a_new_column_is_marked_discovered(self, spark: SparkSession, tmp_path: Path) -> None:
         _run(spark, tmp_path, "append", [])

@@ -367,9 +367,17 @@ def _handle_columns(
         raise _aborted(report)
 
     if extra:
+        # What is meant to happen. A thread that fails before the write adds nothing.
         report.outcomes.append(_columns_outcome(drift, drift.columns, extra))
-        report.diagnostics.append(_new_columns_diagnostic(extra, drift))
         if drift.columns == "discard":
+            report.diagnostics.append(
+                diagnostic(
+                    "E128",
+                    f"the target doesn't have {_listed(extra)}; left out of the load. Set "
+                    f"drift.columns: add to add new columns",
+                    expected=extra,
+                )
+            )
             df = df.drop(*extra)
     if missing:
         report.outcomes.append(_columns_outcome(drift, "set_null", missing))
@@ -384,9 +392,7 @@ def _handle_columns(
         if absent:
             df = df.withColumns({f.name: F.lit(None).cast(f.dataType) for f in absent})
     for problem in report.diagnostics:
-        logger.log(
-            logging.WARNING if problem.code != "E133" else logging.INFO, "%s", problem.message
-        )
+        logger.warning("%s", problem.message)
     return df, report
 
 
@@ -471,15 +477,23 @@ def _columns_outcome(drift: DriftConfig, action: str, columns: list[str]) -> Dri
     return DriftOutcome(kind="columns", setting=drift.columns, action=action, columns=columns)
 
 
-def _new_columns_diagnostic(extra: list[str], drift: DriftConfig) -> Diagnostic:
-    if drift.columns == "add":
-        return diagnostic("E133", f"added {_listed(extra)} to the target", expected=extra)
-    return diagnostic(
-        "E128",
-        f"the target doesn't have {_listed(extra)}; left out of the load. Set "
-        f"drift.columns: add to add new columns",
-        expected=extra,
-    )
+def record_added_columns(report: DriftReport) -> Diagnostic | None:
+    """Note in the report that the write added columns, and return the ``E133``; None without any.
+
+    Call it once the write is done: until then nothing was added.
+    """
+    added = [
+        name
+        for outcome in report.outcomes
+        if outcome.kind == "columns" and outcome.action == "add"
+        for name in outcome.columns
+    ]
+    if not added:
+        return None
+    problem = diagnostic("E133", f"added {_listed(added)} to the target", expected=added)
+    report.diagnostics.insert(0, problem)
+    logger.info("%s", problem.message)
+    return problem
 
 
 def _aborted(report: DriftReport) -> SchemaDriftError:

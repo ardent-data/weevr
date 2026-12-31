@@ -329,7 +329,7 @@ Write destination with column mapping and partitioning.
 | `warp_mode` | `"auto" \| null` | `null` | Auto-generate warp after write |
 | `warp_init` | `bool` | `false` | Pre-initialize table from warp |
 | `on_warp_violation` | `"abort" \| "warn" \| "ignore"` | `"warn"` | What happens when the output breaks its warp |
-| `allow_variant` | `bool` | `false` | Whether the target may have `variant` columns, which only Spark can read in Fabric. See [Variant columns](../guides/semi-structured-data.md#variant-columns-in-a-table) |
+| `allow_variant` | `bool` | `false` | Whether the target may have `variant` columns. In Fabric, Direct Lake can't load a table with one. See [Variant columns](../guides/semi-structured-data.md#variant-columns-in-a-table) |
 | `drift.tables` | `"create" \| "abort"` | `"create"` | What happens when the target table doesn't exist. See [Schema Drift](../guides/schema-drift.md) |
 | `drift.columns` | `"discard" \| "add" \| "abort"` | `"discard"` | What happens to a new output column |
 | `drift.data_type` | `"abort" \| "widen" \| "set_null" \| "quarantine" \| "discard_row"` | `"abort"` | What happens to a type the target column can't hold without loss |

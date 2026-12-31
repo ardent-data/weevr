@@ -757,8 +757,8 @@ every v1 field to its new home.
   Whether the output differed from the target table, and its new and
   missing columns
 - **variant_columns**, **variant_allowed** -- The output columns that
-  are `variant` or hold one, which in Fabric only Spark can read, and
-  the target's `allow_variant` (`None` without such columns)
+  are `variant` or hold one, and the target's `allow_variant` (`None`
+  without such columns)
 - **drift** -- One entry per kind of drift met (`columns`,
   `data_type`): the setting in force, what was done, the columns, and
   the rows with values that didn't fit; see the
