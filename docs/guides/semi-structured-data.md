@@ -156,7 +156,11 @@ table it affects who can read it. In Fabric Runtime 2.0 (tested in December 2026
 !!! warning "Existing reports show old data"
     When a table that a Direct Lake model already reads gets a `variant` column, the
     model stops refreshing. Its reports keep answering with the rows they had, without
-    an error.
+    an error, whether or not the model may fall back to DirectQuery.
+
+A Direct Lake model on the SQL analytics endpoint that never loaded the table can answer
+through the endpoint instead, when it may fall back to DirectQuery (the default). Its
+refresh still fails.
 
 So weevr stops before the first one reaches a table that others may already read:
 
@@ -208,7 +212,9 @@ any of them.
 A run can't remove it: weevr keeps a table's columns, and writes null to one the output
 lacks, in `overwrite` mode too.
 
-1. Drop the column in the thread, with a `drop` step or by taking `keep` out.
+1. Drop the column in the thread, with a `drop` step or by taking `keep` out. Take it out
+   of the target's [warp](warps.md) too, also one that `warp_mode: auto` wrote: a column the
+   warp lists is added to the output, and the next run would put it back.
 2. Overwrite the table without it, in Spark. Give its partitioning or clustering again, as
    an overwrite doesn't keep it:
 
