@@ -1,8 +1,9 @@
 """What to say about a VARIANT column that reaches a target.
 
-In Fabric only Spark reads a table that has one: the SQL analytics endpoint and Power BI
-Direct Lake can't. Writing the first such column to an existing table is a permanent
-change of the table, so that is stopped unless the config allows it.
+In Fabric, Power BI Direct Lake can't load a table that has one, even for a model that
+doesn't use it, and the SQL analytics endpoint leaves the column out. A model that had
+loaded the table before keeps answering with its old rows, so the first such column of an
+existing table is stopped unless the config allows it.
 """
 
 from __future__ import annotations
@@ -13,6 +14,11 @@ from pyspark.sql import types as T
 
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.errors import ExecutionError
+
+_HINT = (
+    "Extract typed columns with variant_extract and drop the variant, or set "
+    "target.allow_variant: true when no Direct Lake model reads the table."
+)
 
 
 def variant_columns(schema: T.StructType) -> list[str]:
@@ -43,17 +49,17 @@ def variant_in_target(thread: str, target: str, columns: Sequence[str], node: st
     noun = "column" if len(columns) == 1 else "columns"
     return diagnostic(
         "E142",
-        f"Thread '{thread}': target '{target}' gets the variant {noun} {listed}; the SQL "
-        f"analytics endpoint and Direct Lake can't read a table with one",
+        f"Thread '{thread}': target '{target}' gets the variant {noun} {listed}. In "
+        f"Fabric, Direct Lake can't load a table with one, and the SQL analytics endpoint leaves "
+        f"the column out",
         node=node,
         expected=list(columns),
-        hint="Extract typed columns with variant_extract and drop the variant, or set "
-        "target.allow_variant: true when only Spark reads the table.",
+        hint=_HINT,
     )
 
 
 def variant_upgrade_blocked(thread: str, target: str, columns: Sequence[str]) -> ExecutionError:
-    """The ``E143`` error for a thread that would change an existing table for good.
+    """The ``E143`` error for a thread that would give an existing table its first one.
 
     Args:
         thread: The thread's name.
@@ -63,9 +69,9 @@ def variant_upgrade_blocked(thread: str, target: str, columns: Sequence[str]) ->
     listed = ", ".join(f"'{name}'" for name in columns)
     message = (
         f"Thread '{thread}': target '{target}' exists without variant columns, and writing "
-        f"{listed} would add the first. That is permanent, and readers without variant support, "
-        f"such as the SQL analytics endpoint and Direct Lake, could no longer read the table; "
-        f"none of the thread's rows were written"
+        f"{listed} would add the first. In Fabric, Direct Lake models on it would stop refreshing "
+        f"and keep their old rows, and the SQL analytics endpoint leaves the column out; none of "
+        f"the thread's rows were written"
     )
     return ExecutionError(
         message,
@@ -75,8 +81,7 @@ def variant_upgrade_blocked(thread: str, target: str, columns: Sequence[str]) ->
                 "E143",
                 message,
                 expected=list(columns),
-                hint="Extract typed columns with variant_extract and drop the variant, or set "
-                "target.allow_variant: true when only Spark reads the table.",
+                hint=_HINT,
             )
         ],
     )

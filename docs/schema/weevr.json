@@ -5095,7 +5095,7 @@
           },
           "allow_variant": {
             "default": false,
-            "description": "Whether the target may have variant columns, which only Spark can read in Fabric. When false, writing one is reported as a warning, and a thread that would add the first one to an existing table stops.",
+            "description": "Whether the target may have variant columns. In Fabric, Direct Lake can't load a table with one, and the SQL analytics endpoint leaves the column out. When false, writing one is reported as a warning, and a thread that would add the first one to an existing table stops.",
             "title": "Allow Variant",
             "type": "boolean"
           }

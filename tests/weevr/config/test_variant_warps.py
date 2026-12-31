@@ -1,4 +1,4 @@
-"""A warp that declares a variant column warns at load: only Spark can read its table."""
+"""A warp that declares a variant column warns at load: Direct Lake can't load its table."""
 
 import logging
 from pathlib import Path
@@ -56,7 +56,9 @@ def test_the_thread_the_warp_and_the_columns_are_named(
     assert (problem.node, problem.expected) == ("sales", ("doc", "docs"))
     assert problem.file == str(project / "sales.warp")
     assert (problem.pointer, problem.line) == ("/columns/1/type", 7)
-    assert "allow_variant" in (problem.hint or "")
+    assert "Direct Lake can't load the target" in problem.message
+    assert "the SQL analytics endpoint leaves the column out" in problem.message
+    assert "when no Direct Lake model reads the table" in (problem.hint or "")
 
 
 @pytest.mark.parametrize("target", [{"allow_variant": True}, {"warp": False}])

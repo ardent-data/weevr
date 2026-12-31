@@ -23,6 +23,10 @@ from weevr.model.warp import WarpConfig
 pytestmark = pytest.mark.spark
 
 MERGE: dict[str, Any] = {"mode": "merge", "match_keys": ["id"]}
+READERS = (
+    "Direct Lake can't load a table with one",
+    "the SQL analytics endpoint leaves the column out",
+)
 ROUTES: dict[str, dict[str, Any]] = {
     "append": {"write": {"mode": "append"}},
     "overwrite": {"write": {"mode": "overwrite"}},
@@ -84,7 +88,7 @@ def _warnings(result: ThreadResult) -> list[Diagnostic]:
 
 
 class TestWarning:
-    """A new table with a VARIANT column can be read only by Spark."""
+    """Direct Lake can't load a table with a VARIANT column."""
 
     @pytest.mark.parametrize("route", list(ROUTES))
     def test_every_route_warns_once(self, spark: SparkSession, tmp_path: Path, route: str) -> None:
@@ -93,9 +97,9 @@ class TestWarning:
         assert problem.expected == ("doc",)
         assert not problem.is_error
         assert problem.node == "orders"
-        for part in ("'orders'", str(tmp_path / "target"), "SQL analytics endpoint", "Direct Lake"):
+        for part in ("'orders'", str(tmp_path / "target"), *READERS):
             assert part in problem.message
-        assert "allow_variant" in (problem.hint or "")
+        assert "when no Direct Lake model reads the table" in (problem.hint or "")
         assert result.telemetry is not None
         assert result.telemetry.variant_columns == ["doc"]
         assert result.telemetry.variant_allowed is False
@@ -209,7 +213,7 @@ ADD: dict[str, Any] = {"drift": {"columns": "add"}}
 
 
 class TestStop:
-    """An existing table isn't changed for good unless the config says so."""
+    """An existing table gets its first VARIANT column only when the config says so."""
 
     @pytest.mark.parametrize("route", list(ROUTES))
     def test_the_first_variant_column_stops_the_thread(
@@ -221,9 +225,10 @@ class TestStop:
             _run(spark, tmp_path, route, [KEEP], run=2, **ADD)
         (problem,) = caught.value.diagnostics
         assert (problem.code, problem.expected) == ("E143", ("doc",))
-        for part in ("'orders'", str(tmp_path / "target"), "permanent"):
+        stale = "would stop refreshing and keep their old rows"
+        for part in ("'orders'", str(tmp_path / "target"), READERS[1], stale):
             assert part in problem.message
-        assert "allow_variant: true" in (problem.hint or "")
+        assert "when no Direct Lake model reads the table" in (problem.hint or "")
         assert _table_state(spark, tmp_path) == before
 
     @pytest.mark.parametrize("route", list(ROUTES))

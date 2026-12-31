@@ -482,14 +482,14 @@ def variant_warp_diagnostics(document: ResolvedDocument) -> list[Diagnostic]:
         problem = diagnostic(
             "C495",
             f"thread '{node.name}': its warp declares variant columns "
-            f"{', '.join(repr(name) for name in names)}, so in Fabric only Spark can read the "
-            f"target",
+            f"{', '.join(repr(name) for name in names)}, so in Fabric Direct Lake can't load "
+            f"the target, and the SQL analytics endpoint leaves the column out",
             file=binding.warp_file,
             pointer=f"/columns/{at[0]}/type",
             node=node.name,
             expected=names,
-            hint="Declare typed columns, or set target.allow_variant: true when only Spark reads "
-            "the table.",
+            hint="Declare typed columns, or set target.allow_variant: true when no Direct "
+            "Lake model reads the table.",
             origin=__name__,
         )
         positions = read_position_map(binding.warp_file) if binding.warp_file else None
