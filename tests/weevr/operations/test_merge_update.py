@@ -16,6 +16,7 @@ from weevr.errors.exceptions import ExecutionError
 from weevr.model.target import Target
 from weevr.model.write import WriteConfig
 from weevr.operations import writers
+from weevr.operations.target_handle import TargetHandle
 from weevr.operations.writers import MergeCounts, write_target
 
 pytestmark = pytest.mark.spark
@@ -253,6 +254,27 @@ class TestCounts:
 
         monkeypatch.setattr(writers, "_execute_merge", interleaved)
         assert table.merge(batch_of(spark, "(1, 'z')")) == MergeCounts(written=None, unchanged=None)
+
+    def test_a_failed_version_read_after_the_merge_leaves_its_counts(
+        self, spark: SparkSession, table: MergeTable, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original, merged = writers._execute_merge, []
+
+        def merge(*args: Any, **kwargs: Any) -> None:
+            original(*args, **kwargs)
+            merged.append(True)
+
+        read = TargetHandle.current_version
+
+        def version(handle: TargetHandle) -> int | None:
+            if merged:
+                handle._version_read_failed = True
+                return None
+            return read(handle)
+
+        monkeypatch.setattr(writers, "_execute_merge", merge)
+        monkeypatch.setattr(TargetHandle, "current_version", version)
+        assert table.merge(batch_of(spark, "(1, 'z')")) == MergeCounts(written=1, unchanged=0)
 
     def test_the_input_is_not_counted(
         self, spark: SparkSession, table: MergeTable, monkeypatch: pytest.MonkeyPatch

@@ -98,6 +98,17 @@ class TestSoftDelete:
         self._apply(flagged, _changes(spark, "('U', 0, 1, 'z')"), active)
         assert (flagged.rows()[1]["v"], flagged.rows()[1]["gone"]) == ("z", False)
 
+    @pytest.mark.parametrize("follows", [False, True], ids=["insert", "insert and update"])
+    def test_a_feed_without_a_delete_value_restores_a_deleted_row(
+        self, spark: SparkSession, flagged: MergeTable, active: bool | None, follows: bool
+    ) -> None:
+        window = ["('I', 1, 2, 'x')", *(["('U', 2, 2, 'y')"] if follows else [])]
+        cdc = {"operation_column": "op", "insert_value": "I", "update_value": "U"}
+        load = {"cdc": {**cdc, "on_delete": "soft_delete"}}
+        self._apply(flagged, _changes(spark, *window), active, load=load)
+        row = flagged.rows()[2]
+        assert (row["v"], row["gone"]) == ("y" if follows else "x", active)
+
     def test_a_replayed_delete_and_return_changes_nothing(
         self, spark: SparkSession, flagged: MergeTable, active: bool | None
     ) -> None:

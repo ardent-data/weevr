@@ -106,7 +106,7 @@ def check_merge(
     roles: ColumnRoles,
     *,
     added: StructType | None = None,
-    evolve: bool = False,
+    stored: Collection[str] | None = None,
 ) -> None:
     """Stop before anything is written when a merge can't follow ``write``.
 
@@ -116,7 +116,8 @@ def check_merge(
         target: The target table's schema, or ``None`` before it exists.
         roles: The columns with a role of their own.
         added: Columns that the write adds to the output, such as a warp's.
-        evolve: Whether the merge adds new columns to the table.
+        stored: The columns the table will have after the write; by default the
+            table's own, or all of the above before it exists.
 
     Raises:
         ExecutionError: ``E144`` when a rule names a column that neither the
@@ -164,7 +165,8 @@ def check_merge(
             unordered,
         )
     if roles.stored_hash is not None:
-        held = folded(kinds) if target is None or evolve else folded(target.names)
+        known = kinds if target is None else target.names
+        held = folded(known if stored is None else stored)
         if absent := [name for name in roles.stored_hash.columns if name.lower() not in held]:
             raise _stopped(
                 "E147",
@@ -269,12 +271,11 @@ def matched_updates(
     flagged = [change for name, change in changes.items() if name.lower() == flag]
     flagged += [F.expr(engine.differs) for engine in decided.values()]
     if write.update_when == "hash_differs":
-        if refreshed is None or roles.change_hash is None:
+        if refreshed is None:
             raise ExecutionError("update_when 'hash_differs' needs the change hash's column")
-        unhashed = F.col(f"target.{quote_identifier(roles.change_hash)}").isNull()
-        # A row that never got a hash is judged by its columns.
-        by_columns = [unhashed & _any(changed)] if changed else []
-        conditions = [*flagged, ~unhashed & refreshed.differs, *by_columns]
+        # Another hash for the same data is only missing or outdated.
+        by_hash = [refreshed.differs & _any(changed)] if changed else []
+        conditions = [*flagged, *by_hash]
     else:
         conditions = [*changed, *flagged]
     updates = [MatchedUpdate(quoted, _any(conditions))] if conditions else []

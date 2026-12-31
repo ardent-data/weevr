@@ -329,6 +329,50 @@ class TestChangeHash:
         )
         assert again.rows_written == 0
 
+    @pytest.mark.parametrize("replaced", [False, True], ids=["update", "replacement"])
+    def test_a_change_feed_fills_in_a_missing_hash_too(
+        self, spark: SparkSession, tmp_path: Path, replaced: bool
+    ) -> None:
+        table = MergeTable.at(spark, str(tmp_path / "target"))
+        load = {**CDC, "watermark_inclusive": True}
+        window = [(1, "open", 10, "U", 1)]
+        if replaced:
+            window = [(1, "open", 10, "D", 1), (1, "open", 10, "I", 1)]
+        filled = None
+        for run in ("first", "second"):
+            source = str(tmp_path / run)
+            shape = f"{self.SHAPE}, op string, seq long"
+            spark.createDataFrame(window, shape).write.format("delta").save(source)
+            result = table.run_thread(source, load=load, **self._audited(self._blocks(), run))
+            if run == "first":
+                filled = table.rows()[1]["h"]
+                spark.sql(f"UPDATE delta.`{table.path}` SET h = NULL")
+        assert result.rows_written == 1
+        assert (table.rows()[1]["h"], table.rows()[1]["seen"]) == (filled, "first")
+
+    @pytest.mark.parametrize("when", ["columns_differ", "hash_differs"])
+    def test_a_hash_of_other_columns_than_before_is_only_corrected(
+        self, spark: SparkSession, tmp_path: Path, when: str
+    ) -> None:
+        feed = Feed(spark, tmp_path, cdc=False)
+        blocks = self._blocks(when=when)
+        feed.run(self.SHAPE, (1, "open", 10), **self._audited(blocks, "first"))
+        before = feed.row()["h"]
+        blocks["keys"]["change_detection"]["columns"] = ["price"]
+        feed.run(self.SHAPE, (1, "open", 10), **self._audited(blocks, "second"))
+        assert feed.row()["h"] != before
+        assert feed.row()["seen"] == "first"
+
+    def test_a_hashed_column_the_warp_leaves_out_stops_a_first_write(self, feed: Feed) -> None:
+        warp = [{"name": "id", "type": "bigint"}, {"name": "price", "type": "int"}]
+        with pytest.raises(ExecutionError) as caught:
+            feed.run(self.SHAPE, (1, "open", 10), warp=warp, **self._blocks())
+        assert [(d.code, d.expected) for d in caught.value.diagnostics] == [("E147", ("status",))]
+        assert not (Path(feed.table.path) / "_delta_log").exists()
+        added = {"drift": {"columns": "add"}}
+        feed.run(self.SHAPE, (1, "open", 10), warp=warp, target=added, **self._blocks())
+        assert feed.row()["status"] == "open"
+
     def test_a_default_counts_as_the_stored_value(
         self, spark: SparkSession, tmp_path: Path
     ) -> None:

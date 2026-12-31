@@ -589,9 +589,9 @@ def _reduce_to_latest_per_key(
     by_key = Window.partitionBy(*match_keys)
     replaces: Column = F.lit(False)
     inserted: Column = F.lit(False)
-    if insert_value is not None and delete_value is not None:
+    if insert_value is not None:
         is_insert = F.col(op_col) == insert_value
-        is_delete = F.col(op_col) == delete_value
+        is_delete = F.lit(False) if delete_value is None else F.col(op_col) == delete_value
         df = _with_delete_positions(df, by_key, ordering_cols, is_delete, is_insert)
         # An insert that shares the key's latest position with a delete
         # outranks every other operation there.

@@ -2614,14 +2614,15 @@ def _check_merge(
     added = None
     if resolved_warp is not None:
         added = warp_table_schema(build_effective_warp(resolved_warp.columns, [], []))
-    check_merge(
-        write,
-        output,
-        table,
-        _column_roles(thread, ctx.key_inputs),
-        added=added,
-        evolve=thread.target.drift.columns == "add",
-    )
+    stored = None
+    if thread.target.drift.columns == "add":
+        stored = [name for schema in (output, table, added) if schema for name in schema.names]
+    elif table is None and added is not None:
+        # The warp says which columns a new table gets; drift handling drops the others.
+        own = [*_writer_managed_columns(thread, None), *(thread.target.audit_columns or ())]
+        stored = [*added.names, *own]
+    roles = _column_roles(thread, ctx.key_inputs)
+    check_merge(write, output, table, roles, added=added, stored=stored)
 
 
 def _ruled_columns(thread: Thread, table: StructType | None) -> list[str]:
