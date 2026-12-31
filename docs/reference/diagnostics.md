@@ -785,6 +785,14 @@ A thread would add the first variant column to an existing table. In Fabric, Dir
 the table would stop refreshing and keep their old rows. Set `target.allow_variant: true` to allow
 it. The columns are in `expected`.
 
+### E146
+
+`change-hash-not-stored` · error · stable
+
+`write.update_when` is `hash_differs`, and the target table has no column for the change-detection
+hash, so there is nothing to compare; nothing was written. Add the column to the table, or use
+`columns_differ`. The column is in `expected`.
+
 ## P1xx — Variables and parameters
 
 ### P101

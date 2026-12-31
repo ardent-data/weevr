@@ -12,6 +12,7 @@ from pyspark.sql import functions as F
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.target import Target
 from weevr.model.write import WriteConfig
+from weevr.operations.merge_update import ColumnRoles
 from weevr.operations.writers import MergeCounts, execute_cdc_merge, write_target
 
 AUDIT = ("loaded_at",)
@@ -31,13 +32,28 @@ class MergeTable:
         }
         first.write.format("delta").options(**properties).save(path)
 
-    def merge(self, df: DataFrame, *, drift: str = "discard", **write: Any) -> MergeCounts:
+    @classmethod
+    def at(cls, spark: SparkSession, path: str) -> MergeTable:
+        """The table at ``path``, which a thread creates or has created."""
+        found = cls.__new__(cls)
+        found.spark, found.path = spark, path
+        return found
+
+    def merge(
+        self, df: DataFrame, *, drift: str = "discard", change_hash: str | None = None, **write: Any
+    ) -> MergeCounts:
         """Merge ``df``, and return what was counted."""
         config = WriteConfig(**{"mode": "merge", "match_keys": ["id"], **write})
         target = Target.model_validate({"path": self.path, "drift": {"columns": drift}})
         counts = MergeCounts()
         counts.written = write_target(
-            self.spark, df, target, config, self.path, audit_columns=AUDIT, counts=counts
+            self.spark,
+            df,
+            target,
+            config,
+            self.path,
+            roles=ColumnRoles(audit=AUDIT, change_hash=change_hash),
+            counts=counts,
         )
         return counts
 
@@ -73,19 +89,20 @@ class MergeTable:
             config.cdc,
             load_config=config,
             evolve=drift == "add",
-            audit_columns=AUDIT,
+            roles=ColumnRoles(audit=AUDIT),
         )
 
     @property
     def version(self) -> int:
-        return self._last("version")
+        return self._history().collect()[0]["version"]
 
     def updated(self) -> int:
-        """The rows the last commit updated."""
-        return int(self._last("operationMetrics")["numTargetRowsUpdated"])
+        """The rows the last merge that made a commit updated."""
+        merges = self._history().filter("operation = 'MERGE'").orderBy(F.desc("version"))
+        return int(merges.collect()[0]["operationMetrics"]["numTargetRowsUpdated"])
 
-    def _last(self, column: str) -> Any:
-        return DeltaTable.forPath(self.spark, self.path).history(1).collect()[0][column]
+    def _history(self) -> DataFrame:
+        return DeltaTable.forPath(self.spark, self.path).history()
 
     def rows(self) -> dict[int, dict[str, Any]]:
         rows = self.spark.read.format("delta").load(self.path).collect()

@@ -1182,6 +1182,16 @@
       "docs_anchor": "e143"
     },
     {
+      "code": "E146",
+      "name": "change-hash-not-stored",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "`write.update_when` is `hash_differs`, and the target table has no column for the change-detection hash, so there is nothing to compare; nothing was written. Add the column to the table, or use `columns_differ`. The column is in `expected`.",
+      "docs_anchor": "e146"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

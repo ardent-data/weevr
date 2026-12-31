@@ -10,6 +10,8 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import StructType
 
 from weevr.delta import quote_identifier
+from weevr.diagnostics import diagnostic
+from weevr.errors.exceptions import ExecutionError
 from weevr.model.write import WriteConfig
 from weevr.operations.drift import folded
 from weevr.operations.null_safe import same_sql
@@ -33,6 +35,24 @@ class MatchedUpdate:
 
 
 @dataclass(frozen=True)
+class ColumnRoles:
+    """Columns a merge treats by what they are, not by its settings.
+
+    Attributes:
+        audit: The audit columns. They are written with their row, and a change
+            in them alone doesn't update it.
+        change_hash: The column of the change-detection hash, which
+            ``update_when: hash_differs`` compares.
+    """
+
+    audit: Collection[str] = ()
+    change_hash: str | None = None
+
+
+NO_ROLES = ColumnRoles()
+
+
+@dataclass(frozen=True)
 class EngineValue:
     """A column whose value the merge decides, whatever the source holds.
 
@@ -45,12 +65,38 @@ class EngineValue:
     differs: str
 
 
+def check_merge(write: WriteConfig, target: StructType | None, roles: ColumnRoles) -> None:
+    """Stop before anything is written when a merge can't follow ``write``.
+
+    Args:
+        write: The write settings of a merge.
+        target: The target table's schema, or ``None`` before it exists.
+        roles: The columns with a role of their own.
+
+    Raises:
+        ExecutionError: ``E146`` when a change hash decides and the table has no
+            column for it.
+    """
+    change_hash = roles.change_hash
+    if write.update_when != "hash_differs" or change_hash is None or target is None:
+        return
+    if change_hash.lower() not in folded(target.names):
+        message = (
+            f"write.update_when is hash_differs, but the target has no column "
+            f"'{change_hash}' to compare the hash with. Add it to the table (ALTER TABLE ... ADD "
+            f"COLUMN), and the next run fills it; or use update_when: columns_differ"
+        )
+        raise ExecutionError(
+            message, diagnostics=[diagnostic("E146", message, expected=[change_hash])]
+        )
+
+
 def matched_update(
     source: StructType,
     target: StructType,
     write: WriteConfig,
     *,
-    audit_columns: Collection[str] = (),
+    roles: ColumnRoles = NO_ROLES,
     evolve: bool = False,
     engine_values: Mapping[str, EngineValue] | None = None,
 ) -> MatchedUpdate | None:
@@ -65,7 +111,7 @@ def matched_update(
         source: The schema of the merge's source.
         target: The target table's schema.
         write: The write settings.
-        audit_columns: The names of the target's audit columns.
+        roles: The columns with a role of their own.
         evolve: Whether the merge adds new source columns to the table.
         engine_values: Columns the merge sets itself, by name, such as a
             soft-delete flag; they replace a source column of that name.
@@ -76,7 +122,7 @@ def matched_update(
     stored = folded(target.names)
     decided = engine_values or {}
     not_sent = folded([*(write.match_keys or ()), *decided])
-    audit = folded(audit_columns)
+    audit = folded(roles.audit)
     written = [
         name
         for name in source.names
@@ -88,6 +134,24 @@ def matched_update(
     values |= {name: engine.value for name, engine in decided.items()}
     if write.update_when == "always":
         return MatchedUpdate(values, None) if values else None
+    if write.update_when == "hash_differs":
+        change_hash = roles.change_hash
+        if change_hash is None:
+            raise ExecutionError(
+                "update_when 'hash_differs' needs the change-detection hash column"
+            )
+        stored_hash = f"target.{quote_identifier(change_hash)}"
+        # A row that never got a hash can't be known to be unchanged.
+        differing = [
+            f"NOT ({same_sql(change_hash, source, target)})",
+            f"{stored_hash} IS NULL",
+        ]
+        flag = folded([write.soft_delete_column] if write.soft_delete_column else [])
+        differing += [
+            f"NOT ({same_sql(name, source, target)})" for name in written if name.lower() in flag
+        ]
+        differing += [engine.differs for engine in decided.values()]
+        return MatchedUpdate(values, " OR ".join(differing))
     differing = [
         f"NOT ({same_sql(name, source, target)})"
         if name.lower() in stored

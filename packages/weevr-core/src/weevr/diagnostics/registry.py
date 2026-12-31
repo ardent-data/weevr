@@ -871,6 +871,14 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "models on the table would stop refreshing and keep their old rows. Set "
         "`target.allow_variant: true` to allow it. The columns are in `expected`.",
     ),
+    # E146 — merges that update rows by rule (`write.update_when`, `write.update_rules`)
+    _platform(
+        "E146",
+        "change-hash-not-stored",
+        "`write.update_when` is `hash_differs`, and the target table has no column for the "
+        "change-detection hash, so there is nothing to compare; nothing was written. Add the "
+        "column to the table, or use `columns_differ`. The column is in `expected`.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

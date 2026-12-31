@@ -98,6 +98,7 @@ from weevr.operations.key_types import (
     source_column,
     with_key_inputs,
 )
+from weevr.operations.merge_update import ColumnRoles, check_merge
 from weevr.operations.naming import normalize_columns
 from weevr.operations.pipeline import LookupMeta, ObservationRegistry, run_pipeline
 from weevr.operations.pipeline._observations import (
@@ -1954,6 +1955,7 @@ def _write_cdc(
     # Warp enforcement, drift detection, warp-only append
     engine_col_names = audit_columns_applied + _writer_managed_columns(thread, None)
     table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
+    _check_merge(thread, table)
     df, warp_findings, drift_report = _apply_warp_and_drift(
         spark, df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
     )
@@ -2005,7 +2007,7 @@ def _write_cdc(
         settle=settle,
         layout=ctx.layout,
         stamp=ctx.commit_stamp,
-        audit_columns=audit_columns_applied,
+        roles=_column_roles(thread),
     )
     return _WriteOutcome(
         df=output,
@@ -2067,7 +2069,7 @@ def _write_standard(
         stamp=ctx.commit_stamp,
         keys_checked=keys_checked,
         layout=ctx.layout,
-        audit_columns=audit_columns_applied,
+        roles=_column_roles(thread),
         counts=counts,
     )
     return _WriteOutcome(
@@ -2552,6 +2554,22 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
     return managed
 
 
+def _column_roles(thread: Thread) -> ColumnRoles:
+    """The columns a merge treats by what they are."""
+    detection = thread.keys.change_detection if thread.keys is not None else None
+    return ColumnRoles(
+        audit=tuple(thread.target.audit_columns or ()),
+        change_hash=detection.name if detection is not None else None,
+    )
+
+
+def _check_merge(thread: Thread, table: StructType | None) -> None:
+    """Stop a merge that can't follow its ``write`` settings, before drift handling saves rows."""
+    write = thread.write
+    if write is not None and write.mode == "merge" and thread.target.dimension is None:
+        check_merge(write, table, _column_roles(thread))
+
+
 def _unsent_columns(columns: list[str], drift_report: DriftReport) -> list[str]:
     """The columns the output lacked, in whole or in part.
 
@@ -2752,6 +2770,7 @@ def _shape_for_target(
     if audit_columns and audit_ctx is not None:
         df = inject_audit_columns(df, audit_columns, audit_ctx)
         audit_applied = list(audit_columns)
+    _check_merge(thread, table)
 
     # Warp enforcement, drift detection, warp-only append
     df, warp_findings, drift_report = _apply_warp_and_drift(

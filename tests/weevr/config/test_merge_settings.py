@@ -85,6 +85,29 @@ def test_a_setting_about_updates_needs_a_merge_that_updates(setting: str) -> Non
     assert found.expected == ("on_match: update",)
 
 
+def test_a_hash_has_to_be_declared_to_decide() -> None:
+    write = {**MERGE, "update_when": "hash_differs"}
+    [found] = merge_setting_diagnostics({"write": write})
+    assert (found.code, found.resolved_path) == ("C403", "/write/update_when")
+    assert found.expected == ("keys.change_detection",)
+    keys = {"change_detection": {"name": "h", "columns": ["v"]}}
+    assert merge_setting_diagnostics({"write": write, "keys": keys}) == []
+
+
+def test_a_thread_built_in_code_needs_the_hash_too() -> None:
+    config = {
+        "name": "t",
+        "config_version": "2.0",
+        "sources": {"s": {"type": "delta", "alias": "a.b"}},
+        "target": {"alias": "a.c"},
+        "write": {**MERGE, "update_when": "hash_differs"},
+    }
+    [found] = merge_setting_thread_diagnostics(Thread.model_validate(config))
+    assert found.code == "C403"
+    keys = {"change_detection": {"name": "h", "columns": ["v"]}}
+    assert merge_setting_thread_diagnostics(Thread.model_validate({**config, "keys": keys})) == []
+
+
 def test_every_misplaced_setting_is_reported_at_its_line(tmp_path: Path) -> None:
     write_project(tmp_path)
     thread = write_named(

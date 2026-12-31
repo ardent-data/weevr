@@ -563,7 +563,8 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
 
     Returns:
         One diagnostic per misplaced setting, at ``/write/<setting>``; a setting
-        given its default value, or null, counts.
+        given its default value, or null, counts. Also ``C403`` when a change hash
+        should decide and none is declared.
     """
     target = thread_config.get("target")
     write = thread_config.get("write")
@@ -572,7 +573,7 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
     mode = write.get("mode")
     if mode == "merge":
         if write.get("on_match") != "ignore":
-            return []
+            return _undeclared_hash_diagnostics(write, thread_config.get("keys"))
         return [
             diagnostic(
                 "C404",
@@ -598,6 +599,23 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
         )
         for field in _MERGE_ONLY_WRITE_FIELDS
         if field in write
+    ]
+
+
+def _undeclared_hash_diagnostics(write: dict[str, Any], keys: Any) -> list[Diagnostic]:
+    """``update_when: hash_differs`` without a hash to compare (``C403``)."""
+    if write.get("update_when") != "hash_differs":
+        return []
+    if isinstance(keys, dict) and keys.get("change_detection"):
+        return []
+    return [
+        diagnostic(
+            "C403",
+            "write.update_when: hash_differs compares the hash of keys.change_detection, which "
+            "is not set; declare it, or use columns_differ",
+            resolved_path="/write/update_when",
+            expected=["keys.change_detection"],
+        )
     ]
 
 
@@ -826,6 +844,7 @@ def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
     target, write = thread.target, thread.write
     config = {
         "write": None if write is None else write.model_dump(exclude_unset=True),
+        "keys": thread.keys and thread.keys.model_dump(exclude_none=True),
         "validations": [rule.model_dump(exclude_unset=True) for rule in thread.validations or []],
         "target": {
             "drift": target.drift.model_dump(),

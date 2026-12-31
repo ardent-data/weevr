@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from pyspark.sql import Column, DataFrame, SparkSession
@@ -29,7 +29,7 @@ from weevr.operations.batch_keys import (
     require_non_null_keys,
     require_unique_keys,
 )
-from weevr.operations.merge_update import EngineValue, matched_update
+from weevr.operations.merge_update import NO_ROLES, ColumnRoles, EngineValue, matched_update
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.safe_cast import CastChecks, check_setting
 from weevr.operations.seeding import execute_seeds
@@ -260,7 +260,7 @@ def write_target(
     stamp: CommitStamp | None = None,
     keys_checked: bool = False,
     layout: TableLayout | None = None,
-    audit_columns: Collection[str] = (),
+    roles: ColumnRoles = NO_ROLES,
     counts: MergeCounts | None = None,
 ) -> int | None:
     """Write a DataFrame to a Delta table.
@@ -283,8 +283,8 @@ def write_target(
             (per-write userMetadata is not honored there).
         keys_checked: The caller already ran the merge key checks on ``df``.
         layout: What a new table is created with; ``target``'s own by default.
-        audit_columns: The names of the audit columns in ``df``. A merge doesn't
-            update a row for a change in them alone.
+        roles: The columns of ``df`` a merge treats by what they are, such as
+            its audit columns.
         counts: Filled in with a merge's counts, when given.
 
     Returns:
@@ -384,7 +384,12 @@ def write_target(
             if write_config.match_keys is None:
                 raise ExecutionError("merge mode requires 'match_keys' to be set")
             _execute_merge(
-                spark, df, write_config, target_path, evolve=evolve, audit_columns=audit_columns
+                spark,
+                df,
+                write_config,
+                target_path,
+                evolve=evolve,
+                roles=roles,
             )
             merged = _count_merge(_merge_metrics(handle, pre_version), write_config)
 
@@ -425,7 +430,7 @@ def _execute_merge(
     write_config: WriteConfig,
     target_path: str,
     evolve: bool = False,
-    audit_columns: Collection[str] = (),
+    roles: ColumnRoles = NO_ROLES,
 ) -> None:
     """Execute a Delta merge operation against an existing table.
 
@@ -458,7 +463,11 @@ def _execute_merge(
     if write_config.on_match == "update":
         stored = delta_table.toDF().schema
         update = matched_update(
-            df.schema, stored, write_config, audit_columns=audit_columns, evolve=evolve
+            df.schema,
+            stored,
+            write_config,
+            roles=roles,
+            evolve=evolve,
         )
         if update is not None:
             merger = merger.whenMatchedUpdate(condition=update.condition, set=update.values)
@@ -796,7 +805,7 @@ def execute_cdc_merge(
     settle: Callable[[DataFrame, Column | None], DataFrame] | None = None,
     layout: TableLayout | None = None,
     stamp: CommitStamp | None = None,
-    audit_columns: Collection[str] = (),
+    roles: ColumnRoles = NO_ROLES,
 ) -> dict[str, int]:
     """Execute a CDC merge operation, routing rows by operation type.
 
@@ -844,8 +853,8 @@ def execute_cdc_merge(
             leaves the key as it is, instead of an older one winning.
         layout: What a new table is created with.
         stamp: Lineage stamp for the commit that creates it; merges aren't stamped.
-        audit_columns: The names of the audit columns in ``df``. A row isn't
-            updated for a change in them alone.
+        roles: The columns of ``df`` the merge treats by what they are, such as
+            its audit columns.
 
     Returns:
         Dict with counts: ``{"inserts": N, "updates": N, "deletes": N}`` —
@@ -1013,7 +1022,7 @@ def execute_cdc_merge(
             StructType([df.schema[name] for name in data_cols]),
             delta_table.toDF().schema,
             write_config,
-            audit_columns=audit_columns,
+            roles=roles,
             evolve=evolve,
             engine_values=flags,
         )

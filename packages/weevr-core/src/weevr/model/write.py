@@ -30,11 +30,13 @@ class WriteConfig(FrozenBase):
         default="update",
         description="Action for matched rows in merge mode.",
     )
-    update_when: Literal["columns_differ", "always"] = Field(
+    update_when: Literal["columns_differ", "hash_differs", "always"] = Field(
         default="columns_differ",
         description=(
             "When a merge updates a matched row. 'columns_differ' updates it when a column "
-            "other than an audit column would change; 'always' updates every matched row."
+            "other than an audit column would change; 'hash_differs' when its "
+            "keys.change_detection hash differs from the stored one, so a change in a "
+            "column the hash doesn't list is not loaded; 'always' updates every matched row."
         ),
     )
     on_no_match_target: Literal["insert", "ignore"] = Field(

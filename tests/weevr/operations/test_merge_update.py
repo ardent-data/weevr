@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from pyspark.sql import functions as F
 from merge_table import MergeTable, batch_of
 from spark_helpers import dataframe_class
 from weevr.engine.executor import execute_thread
+from weevr.errors.exceptions import ExecutionError
 from weevr.model.target import Target
 from weevr.model.thread import Thread
 from weevr.model.write import WriteConfig
@@ -251,3 +253,95 @@ def test_a_thread_reports_its_unchangedbatch_of(
     batch_of(spark, "(1, 'a')", "(2, 'z')").write.format("delta").save(source)
     result = _run_thread(spark, table, source)
     assert (result.rows_written, result.telemetry.rows_unchanged) == (1, 1)
+
+
+class TestDeclaredHash:
+    """``update_when: hash_differs``, on a table loaded by the thread itself."""
+
+    KEYS = {"change_detection": {"name": "h", "columns": ["v"]}}
+    WRITE = {"update_when": "hash_differs"}
+    LOAD = {
+        "mode": "cdc",
+        "cdc": {"operation_column": "op", "insert_value": "I", "update_value": "U"},
+        "watermark_column": "ts",
+        "watermark_type": "int",
+    }
+
+    @pytest.fixture(params=[False, True], ids=["merge", "change feed"])
+    def run(self, request: pytest.FixtureRequest, spark: SparkSession, tmp_path: Any) -> Any:
+        """Run a thread over ``(id, v, unlisted)`` rows, and return its table."""
+        cdc, runs = request.param, itertools.count(1)
+
+        def run(*values: str, table: str = "t", **blocks: Any) -> MergeTable:
+            number = next(runs)
+            df = spark.sql(f"SELECT * FROM VALUES {', '.join(values)} AS t(id, v, unlisted)")
+            if cdc:
+                df = df.withColumns({"op": F.lit("U"), "ts": F.lit(number)})
+            source = str(tmp_path / f"source{number}")
+            df.write.format("delta").save(source)
+            found = MergeTable.at(spark, str(tmp_path / table))
+            load = {"load": self.LOAD} if cdc else {}
+            _run_thread(spark, found, source, **load, **blocks)
+            return found
+
+        return run
+
+    def test_only_a_change_of_the_hash_updates_a_row(self, run: Any) -> None:
+        run("(1, 'a', 'x')", "(2, 'b', 'x')", keys=self.KEYS, write=self.WRITE)
+        table = run("(1, 'a', 'y')", "(2, 'z', 'y')", keys=self.KEYS, write=self.WRITE)
+        assert table.updated() == 1
+        rows = table.rows()
+        assert (rows[1]["v"], rows[1]["unlisted"]) == ("a", "x")
+        assert (rows[2]["v"], rows[2]["unlisted"]) == ("z", "y")
+        assert rows[2]["h"] not in (None, rows[1]["h"])
+
+    @pytest.mark.parametrize("drift", ["discard", "add"])
+    def test_a_table_without_the_hash_stops_the_thread(self, run: Any, drift: str) -> None:
+        table = run("(1, 'a', 'x')")
+        version = table.version
+        with pytest.raises(ExecutionError) as caught:
+            run(
+                "(1, 'b', 'x')",
+                "(2, 'c', 'x')",
+                keys=self.KEYS,
+                write=self.WRITE,
+                target={"drift": {"columns": drift}},
+            )
+        [found] = caught.value.diagnostics
+        assert (found.code, found.expected) == ("E146", ("h",))
+        assert table.version == version
+
+    def test_a_hash_column_added_by_hand_is_filled_once(
+        self, spark: SparkSession, run: Any
+    ) -> None:
+        table = run("(1, 'a', 'x')", "(2, NULL, 'x')")
+        spark.sql(f"ALTER TABLE delta.`{table.path}` ADD COLUMN h STRING")
+        rows = ("(1, 'a', 'x')", "(2, NULL, 'x')")
+        run(*rows, keys=self.KEYS, write=self.WRITE)
+        assert table.updated() == 2
+        assert all(row["h"] is not None for row in table.rows().values())
+        run(*rows, keys=self.KEYS, write=self.WRITE)
+        assert table.updated() == 0
+
+
+@pytest.mark.parametrize("returning", ["(3, NULL)", "(3, 'c')"])
+def test_a_returning_row_is_unflagged_whatever_its_hash(
+    spark: SparkSession, tmp_delta_path, returning: str
+) -> None:
+    def hashed(df: DataFrame) -> DataFrame:
+        return df.withColumn("h", F.md5(F.coalesce("v", F.lit(""))))
+
+    first = hashed(batch_of(spark, "(1, 'a')", "(3, NULL)"))
+    table = MergeTable(
+        spark, tmp_delta_path("soft"), first.withColumn("gone", F.expr("if(id = 3, true, null)"))
+    )
+    batch = hashed(batch_of(spark, "(1, 'a')", returning, run=2))
+    table.merge(
+        batch,
+        change_hash="h",
+        update_when="hash_differs",
+        on_no_match_source="soft_delete",
+        soft_delete_column="gone",
+    )
+    assert table.updated() == 1
+    assert table.rows()[3]["gone"] is None
