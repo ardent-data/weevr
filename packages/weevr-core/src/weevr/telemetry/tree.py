@@ -304,7 +304,12 @@ class ThreadNode(_Node):
             stopped it.
         rows_read: Total rows read from sources.
         rows_written: Rows written to the target, or ``None`` when a
-            successful write's count could not be attributed (unknown).
+            successful write's count could not be attributed (unknown). A
+            merge writes the rows it inserts, updates and deletes; a
+            dimension reports its input rows.
+        rows_unchanged: Matched rows a merge left as they were, or ``None``
+            when unknown: for other writes, change feeds, dimensions, a merge
+            that ignores matched or new rows, and one that made no commit.
         rows_quarantined: Source rows kept in the Run Store because a rule
             rejected them or a value didn't fit its column's type, each
             counted once: the sum of ``rows`` over the lines this run of the
@@ -377,6 +382,7 @@ class ThreadNode(_Node):
     hook_results: list[HookResult] = []
     rows_read: int = 0
     rows_written: int | None = 0
+    rows_unchanged: int | None = None
     rows_quarantined: int = 0
     rows_after_transforms: int = 0
     load_mode: str | None = None

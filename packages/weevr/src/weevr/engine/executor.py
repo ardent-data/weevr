@@ -144,6 +144,7 @@ from weevr.operations.warp import (
 )
 from weevr.operations.writers import (
     CDC_REPLACE_COL,
+    MergeCounts,
     apply_target_mapping,
     check_cdc_operations,
     execute_cdc_merge,
@@ -850,6 +851,7 @@ def execute_thread(
                 watermark_persisted=watermark_persisted,
                 watermark_first_run=watermark_store is not None and prior_state is None,
                 cdc_counts=written.cdc_counts,
+                rows_unchanged=written.rows_unchanged,
                 rows_after_transforms=rows_after_transforms,
                 resolved_params=resolved_params,
                 audit_columns_applied=written.audit_columns_applied,
@@ -1060,6 +1062,7 @@ class _WriteOutcome:
     output_schema: list[tuple[str, str]]
     output_sample: list[dict[str, Any]] | None
     cdc_counts: dict[str, int] | None = None
+    rows_unchanged: int | None = None
 
 
 def _prepare_thread_resources(
@@ -2052,6 +2055,7 @@ def _write_standard(
         )
         ctx.target_handle.refresh()
 
+    counts = MergeCounts()
     rows_written = write_target(
         spark,
         df,
@@ -2063,10 +2067,12 @@ def _write_standard(
         keys_checked=keys_checked,
         layout=ctx.layout,
         audit_columns=audit_columns_applied,
+        counts=counts,
     )
     return _WriteOutcome(
         df=df,
         rows_written=rows_written,
+        rows_unchanged=counts.unchanged,
         warp_findings=warp_findings,
         drift_report=drift_report,
         audit_columns_applied=audit_columns_applied,
@@ -2225,6 +2231,9 @@ def _write_exports(
             carries the code: ``R201``, ``R203``, ``R207``, ``C403``) or an
             export aborts on failure.
     """
+    # What a merge changed in the target isn't what an export holds; it counts its own rows.
+    merges = thread.target.dimension is None and thread.write and thread.write.mode == "merge"
+    row_count = None if merges else written.rows_written
     export_results: list[ExportResult] = []
     for export in resolve_exports(thread.exports or [], audit_ctx):
         with action_span(
@@ -2249,7 +2258,7 @@ def _write_exports(
                 exp = export.model_copy(update={"path": path})
             elif export.path:
                 exp = export.model_copy(update={"path": resolve_fuse_path(export.path, spark)})
-            result = write_export(spark, written.df, exp, row_count=written.rows_written)
+            result = write_export(spark, written.df, exp, row_count=row_count)
             export_results.append(result)
             if export_span is not None:
                 export_span.set_attribute("weevr.export.status", result.status)
@@ -3228,6 +3237,7 @@ def _build_telemetry(
     watermark_persisted: bool = False,
     watermark_first_run: bool = False,
     cdc_counts: dict[str, int] | None = None,
+    rows_unchanged: int | None = None,
     rows_after_transforms: int = 0,
     resolved_params: dict[str, Any] | None = None,
     audit_columns_applied: list[str] | None = None,
@@ -3281,6 +3291,7 @@ def _build_telemetry(
         hook_results=hook_results or [],
         rows_read=rows_read,
         rows_written=rows_written,
+        rows_unchanged=rows_unchanged,
         rows_quarantined=rows_quarantined,
         rows_after_transforms=rows_after_transforms,
         load_mode=load_mode,

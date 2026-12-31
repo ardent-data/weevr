@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Collection
+from dataclasses import dataclass
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -199,6 +200,56 @@ def existing_target_columns(
     return None if schema is None else schema.names
 
 
+@dataclass
+class MergeCounts:
+    """What a merge did to the rows, filled in by :func:`write_target`.
+
+    Attributes:
+        written: Rows inserted, updated and deleted; ``None`` when unknown.
+        unchanged: Matched rows left as they were; ``None`` when unknown, which
+            includes a merge that made no commit.
+    """
+
+    written: int | None = None
+    unchanged: int | None = None
+
+
+def _merge_metrics(handle: TargetHandle, pre_version: int | None) -> dict[str, str] | None:
+    """The metrics of the merge that followed ``pre_version``.
+
+    Delta may write no commit for a merge that changes nothing.
+
+    Returns:
+        The commit's metrics; empty when the merge made no commit, and ``None``
+        when its commit can't be told from another writer's.
+    """
+    # The version comes first: looking for a commit that isn't there logs a warning.
+    if pre_version is not None and handle.current_version() == pre_version:
+        return {}
+    return handle.commit_metrics_after(pre_version)
+
+
+def _count_merge(metrics: dict[str, str] | None, write_config: WriteConfig) -> MergeCounts:
+    """Count a plain merge's rows from its commit (:func:`_merge_metrics`)."""
+    if metrics == {}:
+        return MergeCounts(written=0)
+    if metrics is None or "numTargetRowsUpdated" not in metrics:
+        return MergeCounts()
+    counted = {name: int(n) for name, n in metrics.items() if n.isdigit()}
+    inserted = counted.get("numTargetRowsInserted", 0)
+    updated, deleted = counted["numTargetRowsUpdated"], counted.get("numTargetRowsDeleted", 0)
+    unchanged = None
+    source, matched = counted.get("numSourceRows"), counted.get("numTargetRowsMatchedUpdated")
+    if (
+        source is not None
+        and matched is not None
+        and (write_config.on_match, write_config.on_no_match_target) == ("update", "insert")
+    ):
+        # Every source row was inserted, updated its row, or left it as it was.
+        unchanged = max(source - inserted - matched, 0)
+    return MergeCounts(written=inserted + updated + deleted, unchanged=unchanged)
+
+
 def write_target(
     spark: SparkSession,
     df: DataFrame,
@@ -210,6 +261,7 @@ def write_target(
     keys_checked: bool = False,
     layout: TableLayout | None = None,
     audit_columns: Collection[str] = (),
+    counts: MergeCounts | None = None,
 ) -> int | None:
     """Write a DataFrame to a Delta table.
 
@@ -233,11 +285,12 @@ def write_target(
         layout: What a new table is created with; ``target``'s own by default.
         audit_columns: The names of the audit columns in ``df``. A merge doesn't
             update a row for a change in them alone.
+        counts: Filled in with a merge's counts, when given.
 
     Returns:
-        Number of rows written (input rows for merge), or ``None`` when a
-        successful single-pass write's count could not be attributed to
-        the engine's own commit — unknown, never a false 0.
+        Number of rows written (for a merge, the rows it inserted, updated
+        and deleted), or ``None`` when a successful write's count could not
+        be attributed to the engine's own commit — unknown, never a false 0.
 
     Raises:
         ExecutionError: If a merge batch has a null or repeated match key (nothing
@@ -266,12 +319,9 @@ def write_target(
         require_merge_keys(df, write_config.match_keys, "match key")
 
     try:
-        # Merge keeps an eager input count — merge metrics express outcome
-        # rows, not the input-rows semantic this function returns, and the
-        # merge action cannot fulfill observations (it zero-fires them).
-        # Single-pass modes count from the write's own commit metrics.
-        row_count: int | None = df.count() if mode == "merge" and target_exists else -1
-        pre_version = handle.current_version() if row_count == -1 and target_exists else None
+        # Every mode counts from its own commit's metrics.
+        pre_version = handle.current_version() if target_exists else None
+        merged: MergeCounts | None = None
 
         if (
             not target_exists
@@ -336,11 +386,16 @@ def write_target(
             _execute_merge(
                 spark, df, write_config, target_path, evolve=evolve, audit_columns=audit_columns
             )
+            merged = _count_merge(_merge_metrics(handle, pre_version), write_config)
 
-        if row_count == -1:
+        row_count: int | None = None
+        if merged is not None:
+            row_count = merged.written
+            if counts is not None:
+                counts.written, counts.unchanged = merged.written, merged.unchanged
+        else:
             # Single-pass write: the commit's own numOutputRows — found by
             # its stamp when one was written, version-guarded otherwise.
-            # Absent-with-warning on any miss.
             metrics = (
                 handle.commit_metrics_after(pre_version, stamp=stamp)
                 if target_exists
@@ -348,12 +403,10 @@ def write_target(
             )
             if metrics is not None and "numOutputRows" in metrics:
                 row_count = int(metrics["numOutputRows"])
-            else:
-                logger.warning(
-                    "Rows-written count unavailable for '%s'; reporting unknown",
-                    target_path,
-                )
-                row_count = None
+        if row_count is None:
+            logger.warning(
+                "Rows-written count unavailable for '%s'; reporting unknown", target_path
+            )
         handle.mark_exists()
         return row_count
 
@@ -1046,15 +1099,9 @@ def execute_cdc_merge(
         pre_version = handle.current_version()
         merger.execute()
         handle.mark_exists()
-        metrics = handle.commit_metrics_after(pre_version)
-        if metrics is None and pre_version is not None:
-            # Delta writes no commit for a merge that changes nothing (a
-            # delete for a key the target doesn't hold). Read after the
-            # metrics lookup: a version read resets the handle's
-            # read-failure flag, which that lookup checks.
-            post_version = handle.current_version()
-            if post_version is not None and post_version == pre_version:
-                return {"inserts": 0, "updates": 0, "deletes": 0}
+        metrics = _merge_metrics(handle, pre_version)
+        if metrics == {}:
+            return {"inserts": 0, "updates": 0, "deletes": 0}
         return _cdc_merge_counts(metrics, soft_deleted, fallback=counts)
 
     except ExecutionError:

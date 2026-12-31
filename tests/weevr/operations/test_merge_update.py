@@ -9,11 +9,13 @@ from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
+from spark_helpers import dataframe_class
 from weevr.engine.executor import execute_thread
 from weevr.model.target import Target
 from weevr.model.thread import Thread
 from weevr.model.write import WriteConfig
-from weevr.operations.writers import write_target
+from weevr.operations import writers
+from weevr.operations.writers import MergeCounts, write_target
 
 pytestmark = pytest.mark.spark
 
@@ -23,15 +25,25 @@ AUDIT = ("loaded_at",)
 class MergeTable:
     """A Delta table and the merges run on it."""
 
-    def __init__(self, spark: SparkSession, path: str, first: DataFrame) -> None:
+    def __init__(
+        self, spark: SparkSession, path: str, first: DataFrame, *, deletion_vectors: bool = True
+    ) -> None:
         self.spark, self.path = spark, path
-        properties = {"delta.enableDeletionVectors": "true", "delta.enableChangeDataFeed": "true"}
+        properties = {
+            "delta.enableDeletionVectors": str(deletion_vectors).lower(),
+            "delta.enableChangeDataFeed": "true",
+        }
         first.write.format("delta").options(**properties).save(path)
 
-    def merge(self, df: DataFrame, *, drift: str = "discard", **write: Any) -> None:
+    def merge(self, df: DataFrame, *, drift: str = "discard", **write: Any) -> MergeCounts:
+        """Merge ``df``, and return what was counted."""
         config = WriteConfig(**{"mode": "merge", "match_keys": ["id"], **write})
         target = Target.model_validate({"path": self.path, "drift": {"columns": drift}})
-        write_target(self.spark, df, target, config, self.path, audit_columns=AUDIT)
+        counts = MergeCounts()
+        counts.written = write_target(
+            self.spark, df, target, config, self.path, audit_columns=AUDIT, counts=counts
+        )
+        return counts
 
     @property
     def version(self) -> int:
@@ -140,6 +152,60 @@ class TestColumnsTheTableLacks:
         assert table.rows()[1]["v"] == "z"
 
 
+class TestCounts:
+    @pytest.mark.parametrize("deletion_vectors", [True, False])
+    def test_a_rerun_writes_nothing(
+        self, spark: SparkSession, tmp_delta_path, deletion_vectors: bool, caplog: Any
+    ) -> None:
+        first = _rows(spark, "(1, 'a')", "(2, 'b')")
+        path = tmp_delta_path("rerun")
+        table = MergeTable(spark, path, first, deletion_vectors=deletion_vectors)
+        counts = table.merge(first)
+        # Without a commit there are no metrics to say how many rows were looked at.
+        assert counts == MergeCounts(written=0, unchanged=None if deletion_vectors else 2)
+        assert "Commit metrics" not in caplog.text
+
+    def test_changed_and_unchanged_rows(self, spark: SparkSession, table: MergeTable) -> None:
+        counts = table.merge(_rows(spark, "(1, 'a')", "(2, 'z')", "(4, 'd')", "(5, 'e')"))
+        assert counts == MergeCounts(written=3, unchanged=1)
+
+    def test_deleted_rows_are_written(self, spark: SparkSession, table: MergeTable) -> None:
+        counts = table.merge(_rows(spark, "(1, 'a')"), on_no_match_source="hard_delete")
+        assert counts == MergeCounts(written=2, unchanged=1)
+
+    @pytest.mark.parametrize("ignored", ["on_match", "on_no_match_target"])
+    def test_ignored_rows_leave_the_unchanged_ones_unknown(
+        self, spark: SparkSession, table: MergeTable, ignored: str
+    ) -> None:
+        counts = table.merge(_rows(spark, "(1, 'z')", "(4, 'd')"), **{ignored: "ignore"})
+        assert counts == MergeCounts(written=1, unchanged=None)
+
+    def test_a_commit_of_another_writer_leaves_the_counts_unknown(
+        self, spark: SparkSession, table: MergeTable, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = writers._execute_merge
+
+        def interleaved(*args: Any, **kwargs: Any) -> None:
+            original(*args, **kwargs)
+            _rows(spark, "(9, 'x')").write.format("delta").mode("append").save(table.path)
+
+        monkeypatch.setattr(writers, "_execute_merge", interleaved)
+        assert table.merge(_rows(spark, "(1, 'z')")) == MergeCounts(written=None, unchanged=None)
+
+    def test_the_input_is_not_counted(
+        self, spark: SparkSession, table: MergeTable, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fail(_: DataFrame) -> int:
+            raise AssertionError("the merge's input was counted")
+
+        batch = _rows(spark, "(1, 'z')")
+        monkeypatch.setattr(dataframe_class(), "count", fail)
+        config = WriteConfig(mode="merge", match_keys=["id"])
+        target = Target(path=table.path)
+        written = write_target(spark, batch, target, config, table.path, keys_checked=True)
+        assert written == 1
+
+
 class TestSoftDelete:
     @pytest.fixture()
     def table(self, spark: SparkSession, tmp_delta_path) -> MergeTable:
@@ -149,9 +215,9 @@ class TestSoftDelete:
 
     @pytest.fixture()
     def merge(self, spark: SparkSession, table: MergeTable) -> Any:
-        def run(*values: str, **write: Any) -> None:
+        def run(*values: str, **write: Any) -> MergeCounts:
             soft = {"on_no_match_source": "soft_delete", "soft_delete_column": "gone"}
-            table.merge(_rows(spark, *values, run=9), **soft, **write)
+            return table.merge(_rows(spark, *values, run=9), **soft, **write)
 
         return run
 
@@ -167,9 +233,9 @@ class TestSoftDelete:
         assert table.rows()[3] == {"v": None, "loaded_at": 9, "gone": active}
 
     def test_a_flagged_row_is_not_flagged_again(self, table: MergeTable, merge: Any) -> None:
-        merge("(1, 'a')", "(2, 'b')")
+        assert merge("(1, 'a')", "(2, 'b')").written == 1
         version = table.version
-        merge("(1, 'a')", "(2, 'b')")
+        assert merge("(1, 'a')", "(2, 'b')").written == 0
         assert table.version == version
 
     def test_nor_when_every_matched_row_is_updated(self, table: MergeTable, merge: Any) -> None:
@@ -201,3 +267,36 @@ def test_a_threads_audit_columns_do_not_make_a_row_differ(
     batch.write.format("delta").save(source)
     _run_thread(spark, table, source, target={"audit_columns": {"loaded_at": "7"}})
     assert {key: row["loaded_at"] for key, row in table.rows().items()} == {1: 1, 2: 7, 3: 1}
+
+
+@pytest.mark.parametrize("cdc", [False, True], ids=["merge", "change feed"])
+def test_a_thread_reports_what_changed_and_an_export_what_it_holds(
+    spark: SparkSession, table: MergeTable, tmp_path: Any, cdc: bool
+) -> None:
+    source, exported = str(tmp_path / "source"), str(tmp_path / "exported")
+    batch = _rows(spark, "(1, 'a')", "(2, 'b')")
+    if cdc:
+        batch = batch.withColumn("op", F.lit("I"))
+    batch.write.format("delta").save(source)
+    load = {"mode": "cdc", "cdc": {"operation_column": "op", "insert_value": "I"}}
+    result = _run_thread(
+        spark,
+        table,
+        source,
+        exports=[{"name": "copy", "type": "parquet", "path": exported}],
+        **({"load": load} if cdc else {}),
+    )
+    assert result.rows_written == 0
+    assert result.telemetry.rows_unchanged is None
+    assert [export.rows_written for export in result.telemetry.export_results] == [2]
+    assert spark.read.parquet(exported).count() == 2
+    assert not [d for d in result.telemetry.diagnostics if d.code == "E119"]
+
+
+def test_a_thread_reports_its_unchanged_rows(
+    spark: SparkSession, table: MergeTable, tmp_path: Any
+) -> None:
+    source = str(tmp_path / "source")
+    _rows(spark, "(1, 'a')", "(2, 'z')").write.format("delta").save(source)
+    result = _run_thread(spark, table, source)
+    assert (result.rows_written, result.telemetry.rows_unchanged) == (1, 1)
