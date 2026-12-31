@@ -144,18 +144,26 @@ instead.
 
 ## Variant columns in a table
 
-Spark's `variant` type stores a parsed document. It is useful between steps, but in
-Fabric only Spark can read a table that has one. The SQL analytics endpoint and
-Power BI Direct Lake can't.
+Spark's `variant` type stores a parsed document. It is useful between steps, but in a
+table it affects who can read it. In Fabric Runtime 2.0 (tested in December 2026):
 
-**The change is permanent.** The first variant column adds a feature to the Delta table
-that dropping the column or restoring an older version doesn't take away, and a reader
-without that feature can't read any of the table. So weevr is careful with it:
+| Reader | A table with a `variant` column |
+|--------|---------------------------------|
+| Spark | Reads it |
+| SQL analytics endpoint | Reads the table and leaves the column out |
+| Power BI Direct Lake | Can't load the table, even for a model that doesn't use the column |
+
+!!! warning "Existing reports show old data"
+    When a table that a Direct Lake model already reads gets a `variant` column, the
+    model stops refreshing. Its reports keep answering with the rows they had, without
+    an error.
+
+So weevr stops before the first one reaches a table that others may already read:
 
 | A variant column would go into | What happens |
 |--------------------------------|--------------|
-| A new table, or one that has the feature | The thread writes it and warns with [`E142`](../reference/diagnostics.md#e142) |
-| An existing table without the feature | The thread stops with [`E143`](../reference/diagnostics.md#e143) before it writes any rows |
+| A new table, or one that has a `variant` column | The thread writes it and warns with [`E142`](../reference/diagnostics.md#e142) |
+| An existing table without one | The thread stops with [`E143`](../reference/diagnostics.md#e143) before it writes any rows |
 | A target with `allow_variant: true` | The thread writes it without a warning |
 
 [`drift.columns`](schema-drift.md) comes first when the table doesn't have the column yet.
@@ -172,7 +180,7 @@ The same rules hold whatever made the column: a `keep`, a `derive`, a source or 
 A [warp](warps.md) that declares one warns at load with
 [`C495`](../reference/diagnostics.md#c495).
 
-For a table that only Spark reads, say so, and keep the document with `keep`:
+When no Direct Lake model reads the table, say so, and keep the document with `keep`:
 
 ```yaml
 steps:
@@ -192,10 +200,39 @@ target:
 To add `document` to a table that exists without it, also set `drift: {columns: add}`.
 
 `allow_variant` also works under `defaults.target` in `weevr.yaml`, a loom or a weave. It
-then allows the permanent change on **every** target below it, so set it there only when none of them
-has readers outside Spark.
+then covers **every** target below it, so set it there only when no Direct Lake model reads
+any of them.
 
-To go back, write the data without the column to a new table and point its readers there.
+### Remove a variant column
+
+A run can't remove it: weevr keeps a table's columns, and writes null to one the output
+lacks, in `overwrite` mode too.
+
+1. Drop the column in the thread, with a `drop` step or by taking `keep` out.
+2. Overwrite the table without it, in Spark. Give its partitioning or clustering again, as
+   an overwrite doesn't keep it:
+
+    ```python
+    table = "silver.events"
+    (
+        spark.read.table(table)
+        .drop("document")
+        .write.mode("overwrite")
+        .option("overwriteSchema", "true")
+        .partitionBy("event_date")
+        .saveAsTable(table)
+    )
+    ```
+
+3. Refresh the Direct Lake models.
+
+This rewrites every row; the rows and a dimension's history stay as they are. A dimension
+whose `change_detection` uses `columns: auto` covered the column, so its next run sees
+every row as changed: with `on_change: version` it opens a new version of each. To avoid
+rewriting a table in place, write a new one instead and point its readers there.
+
+The table keeps Delta's `variantType` feature after that. This did no harm to the readers
+above, but a reader outside Fabric may refuse a table with a feature it doesn't know.
 
 Fabric can store variant columns *shredded*, with common fields in columns of their own,
 which makes reading those fields much faster. That is a property of the table; see

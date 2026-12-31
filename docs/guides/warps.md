@@ -259,8 +259,8 @@ them in the warp if using `warp_init` with dimension targets.
 
 ## Variant columns
 
-A warp can declare a column as `variant`, like any other type. In Fabric only Spark can
-read such a table, so the load warns with [`C495`](../reference/diagnostics.md#c495)
+A warp can declare a column as `variant`, like any other type. In Fabric, Direct Lake
+can't load such a table, so the load warns with [`C495`](../reference/diagnostics.md#c495)
 unless the target sets `allow_variant: true`. See
 [Variant columns in a table](semi-structured-data.md#variant-columns-in-a-table).
 

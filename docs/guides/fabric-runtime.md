@@ -44,8 +44,8 @@ see [Compatibility](../reference/compatibility.md#support-window-for-weevr-1x).
   with "No module found".
 - **Storage and languages.** Runtime 2.0 deprecates WASB paths (`wasb://`) and
   SparkR. weevr needs neither; use `abfss://` paths.
-- **Variant columns.** Runtime 2.0 can store `variant` columns, but only Spark reads
-  them, and the first one changes a table for good. See
+- **Variant columns.** Runtime 2.0 can store `variant` columns, but Direct Lake can't
+  load a table with one, and the SQL analytics endpoint leaves the column out. See
   [Variant columns in a table](semi-structured-data.md#variant-columns-in-a-table).
 - **ORC and map keys.** Spark 4 compresses ORC files with zstd by default, and
   treats a map key of `-0.0` as `0.0`. This matters only to SQL and exports of your
