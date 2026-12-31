@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from pyspark.sql.types import ArrayType, DataType, MapType, StructField, StructType
+from pyspark.sql.types import (
+    ArrayType,
+    DataType,
+    MapType,
+    StructField,
+    StructType,
+    VariantType,
+)
 
 from weevr.delta import quote_identifier
 
@@ -10,10 +17,10 @@ from weevr.delta import quote_identifier
 def same_sql(column: str, source: StructType, target: StructType) -> str:
     """SQL that is true when ``source.<column>`` and ``target.<column>`` hold the same value.
 
-    Two nulls are the same. Spark can't compare maps, nor structs with different
-    fields, so a column that has either is compared in a common form: a map by its
-    entries in key order, and a struct field by field, matched by name, where one
-    that only one side has is null on the other.
+    Two nulls are the same. Spark can't compare maps or variants, nor structs with
+    different fields, so a column that has one is compared in a common form: a map by its
+    entries in key order, a variant by its JSON text, and a struct field by field, matched
+    by name, where one that only one side has is null on the other.
 
     Args:
         column: The column; matched without regard to case.
@@ -25,7 +32,7 @@ def same_sql(column: str, source: StructType, target: StructType) -> str:
     """
     name = quote_identifier(column)
     left, right = _type_of(column, source), _type_of(column, target)
-    if not _holds_map(left) and _same_fields(left, right):
+    if not _incomparable(left) and _same_fields(left, right):
         return f"source.{name} <=> target.{name}"
     both = _union(left, right)
     return f"{_common(f'source.{name}', left, both)} <=> {_common(f'target.{name}', right, both)}"
@@ -35,11 +42,12 @@ def _type_of(column: str, schema: StructType) -> DataType:
     return next(f.dataType for f in schema.fields if f.name.lower() == column.lower())
 
 
-def _holds_map(kind: DataType) -> bool:
+def _incomparable(kind: DataType) -> bool:
+    """Whether a type is, or holds, one that Spark can't compare."""
     if isinstance(kind, StructType):
-        return any(_holds_map(field.dataType) for field in kind.fields)
-    return isinstance(kind, MapType) or (
-        isinstance(kind, ArrayType) and _holds_map(kind.elementType)
+        return any(_incomparable(field.dataType) for field in kind.fields)
+    return isinstance(kind, MapType | VariantType) or (
+        isinstance(kind, ArrayType) and _incomparable(kind.elementType)
     )
 
 
@@ -76,6 +84,9 @@ def _union(left: DataType, right: DataType) -> DataType:
 def _common(value: str, kind: DataType, both: DataType, depth: int = 0) -> str:
     """``value``, of type ``kind``, in the common form of ``both`` (:func:`_common_type`)."""
     item = f"x{depth}"
+    if isinstance(kind, VariantType):
+        # Spark writes an object's keys in order and a number without trailing zeros.
+        return f"to_json({value})"
     if isinstance(kind, MapType) and isinstance(both, MapType):
         key = _common(f"{item}.key", kind.keyType, both.keyType, depth + 1)
         entry = _common(f"{item}.value", kind.valueType, both.valueType, depth + 1)
@@ -100,7 +111,7 @@ def _common(value: str, kind: DataType, both: DataType, depth: int = 0) -> str:
 
 
 def _common_type(kind: DataType) -> str:
-    """The SQL type of the common form: positional struct fields, maps as arrays of entries."""
+    """The SQL type of the common form: positional fields, maps as entries, variants as text."""
     if isinstance(kind, MapType):
         key, value = _common_type(kind.keyType), _common_type(kind.valueType)
         return f"array<struct<key: {key}, value: {value}>>"
@@ -109,4 +120,4 @@ def _common_type(kind: DataType) -> str:
     if isinstance(kind, StructType):
         fields = (f"c{at}: {_common_type(f.dataType)}" for at, f in enumerate(kind.fields))
         return f"struct<{', '.join(fields)}>"
-    return kind.simpleString()
+    return "string" if isinstance(kind, VariantType) else kind.simpleString()
