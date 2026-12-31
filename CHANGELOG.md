@@ -1,5 +1,46 @@
 # Changelog
 
+## [2.0.0-alpha.5](https://github.com/ardent-data/weevr/compare/weevr-v2.0.0-alpha.4...weevr-v2.0.0-alpha.5) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **operations:** update merged rows only when they change ([#396](https://github.com/ardent-data/weevr/issues/396))
+* **operations:** fail loudly on dirty casts in any Spark session ([#392](https://github.com/ardent-data/weevr/issues/392))
+* **engine:** compute keys from the target's column types ([#391](https://github.com/ardent-data/weevr/issues/391))
+* **config:** reject quarantine rules on merges that delete rows ([#389](https://github.com/ardent-data/weevr/issues/389))
+* **engine:** keep every run's quarantined rows in the run store ([#387](https://github.com/ardent-data/weevr/issues/387))
+* **config:** reject unknown target keys and fix dimension merges ([#384](https://github.com/ardent-data/weevr/issues/384))
+* **model:** replace schema_drift with drift settings per kind ([#383](https://github.com/ardent-data/weevr/issues/383))
+* **engine:** reject null merge keys and unused merge settings ([#382](https://github.com/ardent-data/weevr/issues/382))
+* **model:** use one vocabulary for config options and keys ([#381](https://github.com/ardent-data/weevr/issues/381))
+* **model:** type quality gates per check and add severity ([#379](https://github.com/ardent-data/weevr/issues/379))
+* **model:** add key strategies and a collision-free hash encoding ([#377](https://github.com/ardent-data/weevr/issues/377))
+
+### Features
+
+* **config:** reject unknown target keys and fix dimension merges ([#384](https://github.com/ardent-data/weevr/issues/384)) ([504d0e1](https://github.com/ardent-data/weevr/commit/504d0e1885ed20a8fdc90c09a24680f90a61194e))
+* **engine:** keep every run's quarantined rows in the run store ([#387](https://github.com/ardent-data/weevr/issues/387)) ([4e23713](https://github.com/ardent-data/weevr/commit/4e2371322b04e97ab5c72377d4c713e7529e2c22))
+* **engine:** reject null merge keys and unused merge settings ([#382](https://github.com/ardent-data/weevr/issues/382)) ([fd5aa4d](https://github.com/ardent-data/weevr/commit/fd5aa4def1ab5b04c3c8269b22636c3631cb19a4))
+* **engine:** widen column types when drift allows it ([#386](https://github.com/ardent-data/weevr/issues/386)) ([fd85b55](https://github.com/ardent-data/weevr/commit/fd85b55b906509f921976c149c54db92eeaf8973))
+* **model:** add key strategies and a collision-free hash encoding ([#377](https://github.com/ardent-data/weevr/issues/377)) ([04e6a8f](https://github.com/ardent-data/weevr/commit/04e6a8fb0925d88e636c45f9d23d6e7cba133bc8))
+* **model:** declare table storage settings on targets ([#385](https://github.com/ardent-data/weevr/issues/385)) ([0e50aa2](https://github.com/ardent-data/weevr/commit/0e50aa2bd42a3f54e0ab9dcbc1f87ffea630afb9))
+* **model:** replace schema_drift with drift settings per kind ([#383](https://github.com/ardent-data/weevr/issues/383)) ([58731eb](https://github.com/ardent-data/weevr/commit/58731eb5be89aa53088f3adef22bcf645d19d1b8))
+* **model:** type quality gates per check and add severity ([#379](https://github.com/ardent-data/weevr/issues/379)) ([d6306f6](https://github.com/ardent-data/weevr/commit/d6306f6f2ddba4033427e1a322762a7caa0428cc))
+* **model:** use one vocabulary for config options and keys ([#381](https://github.com/ardent-data/weevr/issues/381)) ([8b1e420](https://github.com/ardent-data/weevr/commit/8b1e42082ad33a413704e26f1cd2a8573808c6df))
+* **operations:** add flatten, explode and variant_extract steps ([#394](https://github.com/ardent-data/weevr/issues/394)) ([a17fa38](https://github.com/ardent-data/weevr/commit/a17fa3836ecce44a55961ae63e6381d1eb161dd2))
+* **operations:** fail loudly on dirty casts in any Spark session ([#392](https://github.com/ardent-data/weevr/issues/392)) ([3888185](https://github.com/ardent-data/weevr/commit/38881858ee214d3c27d045809e656bcc87c53076))
+* **operations:** update merged rows only when they change ([#396](https://github.com/ardent-data/weevr/issues/396)) ([cabe3d1](https://github.com/ardent-data/weevr/commit/cabe3d156f36f06a6be75a944e59866dfa2b173e))
+* **telemetry:** keep every check result in the run store ([#380](https://github.com/ardent-data/weevr/issues/380)) ([7b8fd98](https://github.com/ardent-data/weevr/commit/7b8fd987bbf904d971698b69d3a5eb1fc5aac099))
+
+
+### Bug Fixes
+
+* **config:** locate connection and telemetry-setting diagnostics ([#393](https://github.com/ardent-data/weevr/issues/393)) ([4808a64](https://github.com/ardent-data/weevr/commit/4808a64693908fc6c3b3e74abd0d585fbe262cd9))
+* **config:** reject quarantine rules on merges that delete rows ([#389](https://github.com/ardent-data/weevr/issues/389)) ([9808cef](https://github.com/ardent-data/weevr/commit/9808cefea887ed3b6cd0409061d939e33c40879c))
+* **engine:** compute keys from the target's column types ([#391](https://github.com/ardent-data/weevr/issues/391)) ([ad3defc](https://github.com/ardent-data/weevr/commit/ad3defc85bc75767f8525cc52cc10f397d48183f))
+* **engine:** correct variant messages and false added-column reports ([#395](https://github.com/ardent-data/weevr/issues/395)) ([2a71cd1](https://github.com/ardent-data/weevr/commit/2a71cd1d23b513983a98303f371e0f1d0cf496ec))
+
 ## [2.0.0-alpha.4](https://github.com/ardent-data/weevr/compare/weevr-v2.0.0-alpha.3...weevr-v2.0.0-alpha.4) (2026-12-21)
 
 
