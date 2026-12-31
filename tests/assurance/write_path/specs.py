@@ -6,12 +6,16 @@ checks built on it.
 
 **Budget.** A run costs 2.3-4.6 s locally; the ``ci`` profile has 8 minutes of test time on
 the CI runner (4 vCPUs, four workers) for every family, so the job ends before the suite
-job beside it. Measured: 395 s on the runner; on 4 pinned local CPUs 262 s with four
-workers, 314 s with two (the runs are CPU-bound, so more workers help little).
+job beside it. Measured: 395 s on the runner, before the two rules families, which add ~70 s
+shared by the workers; on 4 pinned local CPUs 262 s with four workers, 314 s with two (the
+runs are CPU-bound, so more workers help little).
 Runs per family under ``ci``:
 
 - merge: ``MERGE``'s pairwise array, 10 sequences of 4 runs plus 1 per empty batch (44),
-  a rerun check (3) and a lane alone (4): 51 runs, 126 s of test time (measured locally).
+  a rerun check with and without deletion vectors (6) and a lane alone (4): 54 runs, ~130 s
+  of test time (measured locally).
+- merge-rules: ``MERGE_RULES``'s pairwise array, 4 sequences of 4 runs: 16 runs, ~40 s.
+- cdc-rules: ``CDC_RULES``'s pairwise array, 2 sequences of 4 runs: 8 runs, ~29 s.
 - rejected input (all families): 8 cases of 2 runs, 1 of 1, 1 accepted: ~33 s.
 - type-1: ``TYPE_1``'s pairwise array, 7 sequences of 4 runs plus 1 per empty batch, and a
   rerun check (3): 34 runs, ~73 s.
@@ -71,6 +75,26 @@ MERGE = Spec(
         {"on_no_match_source": "ignore", "active_value": False},
         {"on_no_match_source": "hard_delete", "active_value": False},
         *SOURCE_FLAG_NEEDS_SOFT_DELETE,
+    ),
+    start=("absent", "new"),
+    then=KEY_STEPS,
+    runs=4,
+)
+
+# Update rules, ``update_when`` and audit columns. "all" gives a copy of ``v`` to each rule
+# beside the plain columns; "only" leaves no column without a rule, so a rule alone decides
+# whether a row is updated. An audit column names the run that last updated each row. Deletes
+# are soft, so that rows come back; a hard delete leaves no row for a rule to act on.
+MERGE_RULES = Spec(
+    family="merge-rules",
+    factors=(
+        Factor("rules", ("all", "only")),
+        Factor("update_when", ("columns_differ", "hash_differs", "always")),
+    ),
+    # With a rule on every column, comparing columns is the case the rules decide alone.
+    forbidden=(
+        {"rules": "only", "update_when": "hash_differs"},
+        {"rules": "only", "update_when": "always"},
     ),
     start=("absent", "new"),
     then=KEY_STEPS,
@@ -146,6 +170,17 @@ CDC = Spec(
         Factor("empty_batch", (False, True)),
     ),
     forbidden=({"on_delete": "hard_delete", "active_value": False},),
+    start=("absent", "insert", "update_new", "delete_new"),
+    then=CDC_STEPS,
+    runs=4,
+)
+
+CDC_RULES = Spec(
+    family="cdc-rules",
+    factors=(
+        Factor("rules", ("all", "only")),
+        Factor("update_when", ("columns_differ",)),
+    ),
     start=("absent", "insert", "update_new", "delete_new"),
     then=CDC_STEPS,
     runs=4,

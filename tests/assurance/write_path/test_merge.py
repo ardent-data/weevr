@@ -18,7 +18,7 @@ from assurance.write_path.sequences import (
     run_sequence,
     selected_lanes,
 )
-from assurance.write_path.specs import MERGE
+from assurance.write_path.specs import MERGE, MERGE_RULES
 
 pytestmark = pytest.mark.differential
 
@@ -43,17 +43,41 @@ def test_merge_follows_the_documented_rules(
 
 
 @pytest.mark.guarantee(
-    "merge.rerun-changes-nothing",
-    control="match no target row, so a rerun inserts every row again",
+    "merge.options-decide-each-outcome",
+    control="let set_once take the new value over a stored one",
 )
+@pytest.mark.parametrize("case_id", case_ids(MERGE_RULES))
+def test_a_merge_updates_rows_by_the_documented_rules(
+    spark: SparkSession,
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    campaign_seed: str | None,
+    case_id: str,
+    record_property,
+) -> None:
+    case = case_for(MERGE_RULES, case_id, campaign_seed)
+    replay = replay_line(request.node.nodeid, campaign_seed)
+    summary = run_sequence(spark, tmp_path, case, replay=replay, only=selected_lanes())
+    record_property("write_path", {"family": "merge-rules", **asdict(summary)})
+
+
+@pytest.mark.guarantee(
+    "merge.rerun-changes-nothing",
+    control="update every matched row, whether it would change or not",
+)
+@pytest.mark.parametrize("deletion_vectors", [False, True])
 def test_a_rerun_over_an_unchanged_source_changes_no_row(
-    spark: SparkSession, tmp_path: Path
+    spark: SparkSession, tmp_path: Path, deletion_vectors: bool
 ) -> None:
     case = case_for(MERGE, "c0-f0", None)
     config = {**case.config, "on_no_match_source": "soft_delete", "active_value": False}
     options = merge_options(config)
     runs = lanes_.batches(lanes_.pack(case.histories), flag=False, seed="rerun")
-    project = ThreadProject(spark, tmp_path, write=options.write_block())
+    target = {
+        "storage": {"deletion_vectors": deletion_vectors},
+        "audit_columns": {"run": "'${run.id}'"},
+    }
+    project = ThreadProject(spark, tmp_path, target=target, write=options.write_block())
     for batch in runs[:2]:
         project.write_source(batch, lanes_.schema(False))
         outcome = project.run()
@@ -62,7 +86,11 @@ def test_a_rerun_over_an_unchanged_source_changes_no_row(
     version = project.target_version()
     outcome = project.run()
     assert outcome.ok, outcome.error
-    assert project.target_version() > version
+    if deletion_vectors:
+        assert project.target_version() == version
+    else:
+        assert project.target_version() > version
+        assert project.rows_updated() == 0
     assert sorted(project.target_rows(), key=repr) == sorted(before, key=repr)
 
 

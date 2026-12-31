@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/merge_update.py b/packages/weevr/src/weevr/operations/merge_update.py
+index fe9007d..f49e887 100644
+--- a/packages/weevr/src/weevr/operations/merge_update.py
++++ b/packages/weevr/src/weevr/operations/merge_update.py
+@@ -252,7 +252,7 @@ def matched_update(
+         ]
+     if not differing:
+         return None
+-    return MatchedUpdate(values, " OR ".join(f"({differs})" for differs in differing))
++    return MatchedUpdate(values, None)
+ 
+ 
+ def _by_rule(

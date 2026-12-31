@@ -95,6 +95,16 @@ mutants:
     guarantee: merge.options-decide-each-outcome
     risk_class: data-integrity
     provenance: concern-directed
+  - id: merge-unchanged-rows-updated
+    patch: patches/merge-unchanged-rows-updated.patch
+    guarantee: merge.rerun-changes-nothing
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: merge-set-once-takes-new-value
+    patch: patches/merge-set-once-takes-new-value.patch
+    guarantee: merge.options-decide-each-outcome
+    risk_class: data-integrity
+    provenance: concern-directed
   - id: validation-row-passing-any-error-rule-kept
     patch: patches/validation-row-passing-any-error-rule-kept.patch
     guarantee: validation.error-rows-quarantined

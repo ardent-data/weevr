@@ -8,7 +8,7 @@ a rule. Where the engine is known to differ, the rule applies the entry from
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from assurance.write_path.divergences import (
@@ -19,6 +19,94 @@ from assurance.write_path.divergences import (
 
 Row = dict[str, Any]
 Rows = list[Row]
+
+
+CREATED_BY, UPDATED_BY = "created_by", "updated_by"
+"""Audit columns that name a run: the first is kept, the second moves with its row."""
+HASHED = "#hashed"
+"""Hidden in the model's rows: the source values the stored change hash was made from."""
+
+
+@dataclass(frozen=True)
+class UpdateOptions:
+    """When a matched row is updated, and how its columns change.
+
+    docs/concepts/execution-modes.md § When a matched row is updated, § Rules for single
+    columns; docs/guides/audit-templates.md § Keeping the first value.
+    """
+
+    when: str = "columns_differ"
+    rules: Mapping[str, tuple[str, ...] | str] = field(default_factory=dict)
+    hashed: tuple[str, ...] = ()
+    audited: bool = False
+
+    def write_block(self) -> dict[str, Any]:
+        """The ``write`` settings for these options."""
+        block: dict[str, Any] = {}
+        if self.when != "columns_differ":
+            block["update_when"] = self.when
+        if self.rules:
+            block["update_rules"] = {
+                rule: columns if columns == "*" else list(columns)
+                for rule, columns in self.rules.items()
+            }
+        return block
+
+    def rule_of(self, column: str) -> str | None:
+        """The rule for a column: the one that names it, else the one for ``*``."""
+        for rule, columns in self.rules.items():
+            if columns != "*" and column in columns:
+                return rule
+        return next((rule for rule, columns in self.rules.items() if columns == "*"), None)
+
+    def new_row(self, row: Mapping[str, Any], run: int) -> Row:
+        """A source row as it is stored when it is new: every value from the source."""
+        stored = dict(row)
+        if self.audited:
+            stored |= {CREATED_BY: run, UPDATED_BY: run}
+        if self.hashed:
+            stored[HASHED] = tuple(row[name] for name in self.hashed)
+        return stored
+
+    def updated(
+        self, old: Mapping[str, Any], new: Mapping[str, Any], *, fixed: Collection[str], run: int
+    ) -> Row:
+        """A stored row after a source row matched it; ``fixed`` columns take no rule."""
+        fresh = self.new_row(new, run)
+        own = {CREATED_BY, UPDATED_BY, HASHED}
+        after = {
+            name: value
+            if name in fixed or (rule := self.rule_of(name)) is None
+            else _ruled(rule, old.get(name), value)
+            for name, value in fresh.items()
+            if name not in own
+        }
+        flags = [name for name in fixed if name in after]
+        differs = {
+            "always": True,
+            "hash_differs": fresh.get(HASHED) != old.get(HASHED)
+            or any(after[name] != old.get(name) for name in flags),
+            "columns_differ": any(after[name] != old.get(name) for name in after),
+        }[self.when]
+        if not differs:
+            return dict(old)
+        # An audit column with on_update: keep holds its first value.
+        kept = {CREATED_BY: old[CREATED_BY]} if self.audited else {}
+        return {**fresh, **after, **kept}
+
+
+def _ruled(rule: str, old: Any, new: Any) -> Any:
+    """§ Rules for single columns: what an updated row gets."""
+    if rule == "never":
+        return old
+    if rule == "set_once":
+        return new if old is None else old
+    if rule == "ignore_nulls":
+        return old if new is None else new
+    known = [value for value in (old, new) if value is not None]
+    if not known:
+        return None
+    return max(known) if rule == "max" else min(known)
 
 
 @dataclass(frozen=True)
@@ -32,6 +120,7 @@ class MergeOptions:
     soft_delete_column: str | None = None
     soft_delete_value: bool = True
     soft_delete_active_value: bool | None = None
+    updates: UpdateOptions = UpdateOptions()
 
     @property
     def flag(self) -> str | None:
@@ -52,7 +141,7 @@ class MergeOptions:
             block["soft_delete_value"] = self.soft_delete_value
         if self.soft_delete_active_value is not None:
             block["soft_delete_active_value"] = self.soft_delete_active_value
-        return block
+        return block | self.updates.write_block()
 
 
 def merge(
@@ -60,8 +149,9 @@ def merge(
     batch: Sequence[Mapping[str, Any]],
     options: MergeOptions,
     divergences: Collection[str] = (),
+    run: int = 0,
 ) -> Rows:
-    """The target after one merge run; ``target`` is None before the first write.
+    """The target after merge run ``run``; ``target`` is None before the first write.
 
     Raises:
         ValueError: when a row has a null in a match key, which the merge rejects.
@@ -70,7 +160,12 @@ def merge(
     if target is None:
         # docs/guides/observability.md § Commit lineage stamps: "a first write executes
         # as an overwrite regardless" of the merge options.
-        return [_written(row, options, first=True, divergences=divergences) for row in batch]
+        return [
+            options.updates.new_row(
+                _written(row, options, first=True, divergences=divergences), run
+            )
+            for row in batch
+        ]
     rows = [dict(row) for row in target]
     position = {_key(row, options.match_keys): i for i, row in enumerate(rows)}
     matched: set[int] = set()
@@ -81,13 +176,16 @@ def merge(
         at = position.get(key)
         if at is None:
             if options.on_no_match_target == "insert":
-                inserted.append(_written(row, options, first=False, divergences=divergences))
+                written = _written(row, options, first=False, divergences=divergences)
+                inserted.append(options.updates.new_row(written, run))
             continue
         matched.add(at)
         if options.on_match == "update":
             written = _written(row, options, first=False, divergences=divergences)
             # schema-drift.md: a column the batch lacks is written as null.
-            rows[at] = {**dict.fromkeys(rows[at]), **written}
+            sent = {**{name: None for name in rows[at] if name not in _OWN}, **written}
+            fixed = [*options.match_keys, *([options.flag] if options.flag else [])]
+            rows[at] = options.updates.updated(rows[at], sent, fixed=fixed, run=run)
     kept: Rows = []
     for i, row in enumerate(rows):
         if i in matched or options.on_no_match_source == "ignore":
@@ -97,6 +195,9 @@ def merge(
             kept.append({**row, options.flag: options.soft_delete_value})
         # on_no_match_source: hard_delete drops the row.
     return kept + inserted
+
+
+_OWN = (CREATED_BY, UPDATED_BY, HASHED)
 
 
 def _key(row: Mapping[str, Any], names: Sequence[str]) -> tuple[Any, ...]:
@@ -395,6 +496,7 @@ class CdcOptions:
     soft_delete_value: bool = True
     soft_delete_active_value: bool | None = None
     ordering: str = "timestamp"
+    updates: UpdateOptions = UpdateOptions()
 
     @property
     def flag(self) -> str | None:
@@ -409,7 +511,7 @@ class CdcOptions:
             block["soft_delete_value"] = self.soft_delete_value
         if self.soft_delete_active_value is not None:
             block["soft_delete_active_value"] = self.soft_delete_active_value
-        return block
+        return block | self.updates.write_block()
 
     def load_block(self, string_format: str) -> dict[str, Any]:
         """The thread's ``load`` block; a string ordering column declares its format."""
@@ -435,43 +537,50 @@ def cdc(
     window: Sequence[Mapping[str, Any]],
     options: CdcOptions,
     divergences: Collection[str] = (),
+    run: int = 0,
 ) -> Rows:
-    """The target after merging one change window; ``target`` is None before it exists."""
+    """The target after run ``run`` merged a change window; ``target`` is None before it exists."""
     rows = [dict(row) for row in target or []]
     flag = options.flag
     by_key: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
     for change in window:
         by_key.setdefault(tuple(change[k] for k in options.match_keys), []).append(change)
     for key, changes in by_key.items():
-        deleted_before = False
-        for op, change in _resolved(changes):
-            at = next((i for i, row in enumerate(rows) if _match(row, key, options)), None)
-            held = rows[at] if at is not None else None
-            live = held is not None and not (flag and held.get(flag) == options.soft_delete_value)
-            if op == "D":
-                deleted_before = True
-                # § CDC: "A delete for a key the target doesn't hold changes nothing", and
-                # one "for a row that is already soft-deleted leaves it as it is".
-                if live and at is not None:
-                    if flag:
-                        rows[at] = {**rows[at], flag: options.soft_delete_value}
-                    else:
-                        del rows[at]
-                continue
-            if op == "I" and live and not deleted_before:
-                # § CDC: nothing for "an insert for a key whose row is live when no delete
-                # comes before it in the window".
-                continue
-            # § CDC: an insert or update for a key not held inserts; one for a soft-deleted
-            # key "writes the change's values and clears the flag"; a delete then an insert
-            # is a replacement.
-            written = {k: v for k, v in change.items() if k != OPERATION}
-            if flag:
-                written[flag] = options.soft_delete_active_value
-            if at is None:
-                rows.append(written)
-            else:
-                rows[at] = written
+        # § CDC: "Before merging, weevr reduces each change window to the latest state per
+        # key", and only that change is applied.
+        resolved = _resolved(changes)
+        op, change = resolved[-1]
+        deleted_before = any(earlier == "D" for earlier, _ in resolved[:-1])
+        at = next((i for i, row in enumerate(rows) if _match(row, key, options)), None)
+        held = rows[at] if at is not None else None
+        live = held is not None and not (flag and held.get(flag) == options.soft_delete_value)
+        if op == "D":
+            # § CDC: "A delete for a key the target doesn't hold changes nothing", and
+            # one "for a row that is already soft-deleted leaves it as it is".
+            if live and at is not None:
+                if flag:
+                    rows[at] = {**rows[at], flag: options.soft_delete_value}
+                else:
+                    del rows[at]
+            continue
+        if op == "I" and live and not deleted_before:
+            # § CDC: nothing for "an insert for a key whose row is live when no delete
+            # comes before it in the window".
+            continue
+        written = {k: v for k, v in change.items() if k != OPERATION}
+        if flag:
+            written[flag] = options.soft_delete_active_value
+        if at is None or held is None:
+            # § CDC: an insert or update for a key not held inserts.
+            rows.append(options.updates.new_row(written, run))
+        elif op == "I":
+            # § CDC: "An insert after a delete, or for a soft-deleted key, is a new row. It
+            # takes every value from the source, whatever the rules".
+            rows[at] = options.updates.new_row(written, run)
+        else:
+            # § CDC: an update of a soft-deleted key "follows the rules and clears the flag".
+            fixed = [*options.match_keys, *([flag] if flag else [])]
+            rows[at] = options.updates.updated(held, written, fixed=fixed, run=run)
     return rows
 
 

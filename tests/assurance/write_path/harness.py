@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,8 +46,8 @@ class Outcome:
 class ThreadProject:
     """A project holding one thread: one Delta source, one Delta target.
 
-    ``target``, ``write`` and ``load`` are the thread's YAML blocks; the source and target
-    locations are filled in here.
+    ``target``, ``write``, ``load``, ``keys`` and ``steps`` are the thread's YAML blocks;
+    the source and target locations are filled in here.
     """
 
     def __init__(
@@ -58,6 +58,8 @@ class ThreadProject:
         target: Mapping[str, Any] | None = None,
         write: Mapping[str, Any] | None = None,
         load: Mapping[str, Any] | None = None,
+        keys: Mapping[str, Any] | None = None,
+        steps: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         """Write the project files under ``root``."""
         self.spark = spark
@@ -76,6 +78,10 @@ class ThreadProject:
             thread["write"] = dict(write)
         if load:
             thread["load"] = dict(load)
+        if keys:
+            thread["keys"] = dict(keys)
+        if steps:
+            thread["steps"] = [dict(step) for step in steps]
         project = {
             "kind": "project",
             "config_version": CONFIG_VERSION,
@@ -135,6 +141,13 @@ class ThreadProject:
             return {}
         frame = self.spark.read.format("delta").load(self.target_path)
         return {field.name: field.dataType.simpleString() for field in frame.schema.fields}
+
+    def rows_updated(self) -> int:
+        """Return the rows the target's latest commit updated, which must be a merge's."""
+        history = self.spark.sql(f"DESCRIBE HISTORY delta.`{self.target_path}` LIMIT 1")
+        commit = history.collect()[0]
+        assert commit["operation"] == "MERGE", f"the last commit is a {commit['operation']}"
+        return int(commit["operationMetrics"]["numTargetRowsUpdated"])
 
     def target_version(self) -> int:
         """Return the target's latest Delta version, or -1 before the first write."""
