@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from pyspark.sql import Column
@@ -27,6 +27,23 @@ class MatchedUpdate:
     values: dict[str, str | Column]
     condition: str | None
 
+    def when(self, case: str) -> str:
+        """The condition for a row that is also in ``case``, a SQL condition."""
+        return case if self.condition is None else f"({case}) AND ({self.condition})"
+
+
+@dataclass(frozen=True)
+class EngineValue:
+    """A column whose value the merge decides, whatever the source holds.
+
+    Attributes:
+        value: The value a matched row gets.
+        differs: SQL that is true when that isn't what the row has.
+    """
+
+    value: Column
+    differs: str
+
 
 def matched_update(
     source: StructType,
@@ -35,6 +52,7 @@ def matched_update(
     *,
     audit_columns: Collection[str] = (),
     evolve: bool = False,
+    engine_values: Mapping[str, EngineValue] | None = None,
 ) -> MatchedUpdate | None:
     """The update ``write`` asks for on rows whose match keys are in the target.
 
@@ -49,21 +67,25 @@ def matched_update(
         write: The write settings.
         audit_columns: The names of the target's audit columns.
         evolve: Whether the merge adds new source columns to the table.
+        engine_values: Columns the merge sets itself, by name, such as a
+            soft-delete flag; they replace a source column of that name.
 
     Returns:
         The update, or ``None`` when no matched row can need one.
     """
     stored = folded(target.names)
-    keys = folded(write.match_keys or ())
+    decided = engine_values or {}
+    not_sent = folded([*(write.match_keys or ()), *decided])
     audit = folded(audit_columns)
     written = [
         name
         for name in source.names
-        if name.lower() not in keys and (evolve or name.lower() in stored)
+        if name.lower() not in not_sent and (evolve or name.lower() in stored)
     ]
     values: dict[str, str | Column] = {
         name: F.col(f"source.{quote_identifier(name)}") for name in written
     }
+    values |= {name: engine.value for name, engine in decided.items()}
     if write.update_when == "always":
         return MatchedUpdate(values, None) if values else None
     differing = [
@@ -74,4 +96,5 @@ def matched_update(
         for name in written
         if name.lower() not in audit
     ]
+    differing += [engine.differs for engine in decided.values()]
     return MatchedUpdate(values, " OR ".join(differing)) if differing else None

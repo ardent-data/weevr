@@ -29,7 +29,7 @@ from weevr.operations.batch_keys import (
     require_non_null_keys,
     require_unique_keys,
 )
-from weevr.operations.merge_update import matched_update
+from weevr.operations.merge_update import EngineValue, matched_update
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.safe_cast import CastChecks, check_setting
 from weevr.operations.seeding import execute_seeds
@@ -796,6 +796,7 @@ def execute_cdc_merge(
     settle: Callable[[DataFrame, Column | None], DataFrame] | None = None,
     layout: TableLayout | None = None,
     stamp: CommitStamp | None = None,
+    audit_columns: Collection[str] = (),
 ) -> dict[str, int]:
     """Execute a CDC merge operation, routing rows by operation type.
 
@@ -818,7 +819,8 @@ def execute_cdc_merge(
     by an insert for one key — in the same commit, as a Delta overwrite
     emits them, or later in the window — replaces the row with the insert's
     values. Any other matched insert, and an unmatched delete, change
-    nothing.
+    nothing. ``update_when`` decides which of the rows to update are, so a
+    replayed window updates none by default.
 
     Args:
         spark: Active SparkSession.
@@ -842,6 +844,8 @@ def execute_cdc_merge(
             leaves the key as it is, instead of an older one winning.
         layout: What a new table is created with.
         stamp: Lineage stamp for the commit that creates it; merges aren't stamped.
+        audit_columns: The names of the audit columns in ``df``. A row isn't
+            updated for a change in them alone.
 
     Returns:
         Dict with counts: ``{"inserts": N, "updates": N, "deletes": N}`` —
@@ -982,56 +986,62 @@ def execute_cdc_merge(
         # Route by operation type
         quoted_op = quote_identifier(op_col)
 
-        update_set: dict[str, str | Column] = {
-            c: F.col(f"source.{quote_identifier(c)}")
-            for c in data_cols
-            if c not in write_config.match_keys
-        }
-        # When soft_delete_active_value is set, reset the flag on re-appearing rows.
-        if write_config.soft_delete_column and write_config.soft_delete_active_value is not None:
-            update_set[write_config.soft_delete_column] = F.lit(
-                write_config.soft_delete_active_value
-            )
-
         # On a soft-delete target, a deleted row is still there: a change that
         # brings its key back must clear the flag, not only write new values.
         soft_col = (
             write_config.soft_delete_column if cdc_config.on_delete == "soft_delete" else None
         )
         soft_deleted_sql = ""
+        flags: dict[str, EngineValue] = {}
         if soft_col:
             soft_value = "true" if write_config.soft_delete_value else "false"
             soft_deleted_sql = f"target.{quote_identifier(soft_col)} <=> {soft_value}"
-            if write_config.soft_delete_active_value is None:
-                # No active value: clear the flag of a deleted row to null and
-                # leave a live row's flag as it is.
-                target_flag = F.col(f"target.{quote_identifier(soft_col)}")
-                update_set[soft_col] = F.when(
-                    F.expr(soft_deleted_sql), F.lit(None).cast("boolean")
-                ).otherwise(target_flag)
+            # No active value: clear the flag of a deleted row to null and
+            # leave a live row's flag as it is.
+            cleared = F.when(F.expr(soft_deleted_sql), F.lit(None).cast("boolean"))
+            target_flag = F.col(f"target.{quote_identifier(soft_col)}")
+            flags[soft_col] = EngineValue(cleared.otherwise(target_flag), soft_deleted_sql)
+        if write_config.soft_delete_column and write_config.soft_delete_active_value is not None:
+            # An active value is written to every row a change brings or updates.
+            active = write_config.soft_delete_active_value
+            flag = f"target.{quote_identifier(write_config.soft_delete_column)}"
+            flags[write_config.soft_delete_column] = EngineValue(
+                F.lit(active), f"NOT ({flag} <=> {str(active).lower()})"
+            )
 
-        # A replacement (an insert after a delete for the key) overwrites a
-        # held row; it is evaluated before the other matched clauses.
-        merger = merger.whenMatchedUpdate(
-            condition=f"source.{quote_identifier(CDC_REPLACE_COL)}",
-            set=update_set,
+        update = matched_update(
+            StructType([df.schema[name] for name in data_cols]),
+            delta_table.toDF().schema,
+            write_config,
+            audit_columns=audit_columns,
+            evolve=evolve,
+            engine_values=flags,
         )
-
-        # An insert for a soft-deleted key restores the row. Any other matched
-        # insert (a live key) is left unchanged, so replaying a window is a no-op.
-        if soft_col and insert_val:
-            escaped_ins = insert_val.replace("'", "''")
+        if update is not None:
+            # A replacement (an insert after a delete for the key) overwrites a
+            # held row; it is evaluated before the other matched clauses.
             merger = merger.whenMatchedUpdate(
-                condition=f"source.{quoted_op} = '{escaped_ins}' AND {soft_deleted_sql}",
-                set=update_set,
+                condition=update.when(f"source.{quote_identifier(CDC_REPLACE_COL)}"),
+                set=update.values,
             )
 
-        if update_val:
-            escaped_val = update_val.replace("'", "''")
-            merger = merger.whenMatchedUpdate(
-                condition=f"source.{quoted_op} = '{escaped_val}'",
-                set=update_set,
-            )
+            # An insert for a soft-deleted key restores the row. Any other matched
+            # insert (a live key) is left unchanged, so replaying a window is a no-op.
+            if soft_col and insert_val:
+                escaped_ins = insert_val.replace("'", "''")
+                merger = merger.whenMatchedUpdate(
+                    condition=update.when(
+                        f"source.{quoted_op} = '{escaped_ins}' AND {soft_deleted_sql}"
+                    ),
+                    set=update.values,
+                )
+
+            if update_val:
+                escaped_val = update_val.replace("'", "''")
+                merger = merger.whenMatchedUpdate(
+                    condition=update.when(f"source.{quoted_op} = '{escaped_val}'"),
+                    set=update.values,
+                )
 
         if delete_val:
             escaped_del = delete_val.replace("'", "''")

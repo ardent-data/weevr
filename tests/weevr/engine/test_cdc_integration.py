@@ -753,7 +753,8 @@ class TestCdcMultiChangeWindowCdf:
         result = spark.read.format("delta").load(tgt)
         assert {r["id"]: r["name"] for r in result.collect()} == {1: "Alice", 2: "Bea"}
         assert result.columns == ["id", "name"]
-        assert counts == {"inserts": 0, "updates": 2, "deletes": 0}
+        # The row that was replaced by its own values is left as it is.
+        assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
 
     def test_same_commit_delete_and_insert_of_unheld_key_inserts(
         self, spark: SparkSession, tmp_delta_path
@@ -809,7 +810,8 @@ class TestCdcMultiChangeWindowCdf:
 
         result = spark.read.format("delta").load(tgt)
         assert {r["id"]: r["name"] for r in result.collect()} == {1: "A", 2: "B2"}
-        assert counts == {"inserts": 0, "updates": 2, "deletes": 0}
+        # The row that was replaced by its own values is left as it is.
+        assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
 
     def test_same_commit_replacement_on_first_write(
         self, spark: SparkSession, tmp_delta_path

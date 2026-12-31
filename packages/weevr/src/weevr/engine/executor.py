@@ -2005,6 +2005,7 @@ def _write_cdc(
         settle=settle,
         layout=ctx.layout,
         stamp=ctx.commit_stamp,
+        audit_columns=audit_columns_applied,
     )
     return _WriteOutcome(
         df=output,
