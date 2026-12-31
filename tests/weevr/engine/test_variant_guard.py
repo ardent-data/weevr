@@ -16,9 +16,12 @@ from weevr.context import Context
 from weevr.diagnostics import Diagnostic
 from weevr.engine.executor import execute_thread
 from weevr.engine.result import ThreadResult
+from weevr.engine.runner import failed_thread_node
 from weevr.errors import ExecutionError, SchemaDriftError
 from weevr.model.thread import Thread, WarpBinding
 from weevr.model.warp import WarpConfig
+from weevr.telemetry.collector import SpanCollector
+from weevr.telemetry.span import generate_trace_id
 
 pytestmark = pytest.mark.spark
 
@@ -66,7 +69,13 @@ def _source(spark: SparkSession, root: Path, run: int = 1) -> str:
 
 
 def _run(
-    spark: SparkSession, root: Path, route: str, steps: list[Any], run: int = 1, **target: Any
+    spark: SparkSession,
+    root: Path,
+    route: str,
+    steps: list[Any],
+    run: int = 1,
+    collector: SpanCollector | None = None,
+    **target: Any,
 ) -> ThreadResult:
     body = ROUTES[route]
     thread = Thread.model_validate(
@@ -79,7 +88,8 @@ def _run(
             "target": {"path": str(root / "target"), **body.get("target", {}), **target},
         }
     )
-    return execute_thread(spark, thread, quarantine_store=local_store(root))
+    store = local_store(root)
+    return execute_thread(spark, thread, collector=collector, quarantine_store=store)
 
 
 def _warnings(result: ThreadResult) -> list[Diagnostic]:
@@ -221,8 +231,12 @@ class TestStop:
     ) -> None:
         _run(spark, tmp_path, route, [], **ADD)
         before = _table_state(spark, tmp_path)
+        collector = SpanCollector(generate_trace_id())
         with pytest.raises(ExecutionError) as caught:
-            _run(spark, tmp_path, route, [KEEP], run=2, **ADD)
+            _run(spark, tmp_path, route, [KEEP], run=2, collector=collector, **ADD)
+        node = failed_thread_node(collector, None, list(caught.value.diagnostics))
+        assert node is not None
+        assert "E133" not in [d.code for d in node.diagnostics]
         (problem,) = caught.value.diagnostics
         assert (problem.code, problem.expected) == ("E143", ("doc",))
         stale = "would stop refreshing and keep their old rows"
@@ -266,7 +280,7 @@ class TestStop:
     ) -> None:
         _run(spark, tmp_path, "append", [{"filter": {"expr": "id < 0"}}])
         before = _table_state(spark, tmp_path)
-        seed = {"seed": {"on": "empty", "rows": [{"id": 0}]}}
+        seed: dict[str, Any] = {"seed": {"on": "empty", "rows": [{"id": 0}]}}
         if not steps:
             # The seed does run on such a table, when nothing stops the thread.
             _run(spark, tmp_path, "append", steps, run=2, **ADD, **seed)
@@ -404,6 +418,27 @@ class TestWarpAndDrift:
         with pytest.raises(ExecutionError) as caught:
             _warped(spark, tmp_path, columns, [], allow_variant=False, **ADD)
         assert caught.value.diagnostics[0].code == "E143"
+
+    @pytest.mark.parametrize("allowed", [True, False])
+    def test_the_way_back_needs_the_warp_changed_too(
+        self, spark: SparkSession, tmp_path: Path, allowed: bool
+    ) -> None:
+        """A column the warp still lists is put back, or stops the thread."""
+        plain = [*self.BASE, *self.REST]
+        without = [KEEP, {"drop": {"columns": ["doc"]}}]
+        target: dict[str, Any] = {**ADD, "warp_mode": "auto"}
+        _warped(spark, tmp_path, [*plain, self.DOC], [KEEP], **target)
+        _overwrite_without(spark, tmp_path, "doc")
+        target["allow_variant"] = allowed
+        _warped(spark, tmp_path, plain, without, **target)
+        assert "doc" not in _table_state(spark, tmp_path)[1]
+        if allowed:
+            _warped(spark, tmp_path, [*plain, self.DOC], without, **target)
+            assert "doc" in _table_state(spark, tmp_path)[1]
+        else:
+            with pytest.raises(ExecutionError) as caught:
+                _warped(spark, tmp_path, [*plain, self.DOC], without, **target)
+            assert caught.value.diagnostics[0].code == "E143"
 
     def test_a_new_column_is_marked_discovered(self, spark: SparkSession, tmp_path: Path) -> None:
         _run(spark, tmp_path, "append", [])

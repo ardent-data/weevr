@@ -367,6 +367,7 @@ def _handle_columns(
         raise _aborted(report)
 
     if extra:
+        # What is meant to happen. A thread that fails before the write adds nothing.
         report.outcomes.append(_columns_outcome(drift, drift.columns, extra))
         if drift.columns == "discard":
             report.diagnostics.append(
