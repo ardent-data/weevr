@@ -212,6 +212,9 @@ any of them.
 A run can't remove it: weevr keeps a table's columns, and writes null to one the output
 lacks, in `overwrite` mode too.
 
+Pause the thread's schedule until step 2 is done. A run in between fills the column with
+null, and `warp_mode: auto` writes it back into the warp.
+
 1. Drop the column in the thread, with a `drop` step or by taking `keep` out. Take it out
    of the target's [warp](warps.md) too, also one that `warp_mode: auto` wrote: a column the
    warp lists is added to the output, and the next run would put it back.
