@@ -262,12 +262,15 @@ feed. `update_when` decides what counts as a change:
 | `update_when` | A matched row is updated when |
 |---|---|
 | `columns_differ` (default) | a column other than an audit column would get another value |
-| `hash_differs` | its [`keys.change_detection`](../reference/yaml-schema/thread.md#keys) hash differs from the stored one, or the stored one is null |
+| `hash_differs` | its [`keys.change_detection`](../reference/yaml-schema/thread.md#keys) hash would get another value. A row whose stored hash is null is judged by its columns |
 | `always` | always |
 
 - Two nulls are the same. Maps, structs and variants are compared by their content.
 - A soft-deleted row that is in the source again is updated even when its values are the same,
   which clears its flag.
+- The stored hash always describes the row as it is stored. If only the hash is missing or out of
+  date, for example because the hash column is new, the merge brings it up to date and leaves the
+  audit columns as they are.
 - A column whose expression gives another value on every run, such as `current_timestamp()` in
   a `derive` step, makes every row change. Make it an [audit column](../guides/audit-templates.md).
 - `hash_differs` doesn't see a change in a column the hash doesn't list: that change is **not
@@ -314,6 +317,12 @@ write:
   to become null out of the rule.
 - A column that the output doesn't have at all keeps its stored value under any rule, even when a
   warp gives it a default. Without a rule it is written as null, or as that default.
+- What counts is the row that results. A smaller value under `max` changes nothing, so the row
+  isn't updated.
+- When a rule covers a column of the `keys.change_detection` hash, the hash is made from the
+  resulting row and not from the source's values. The table then has to store every column of the
+  hash, or the thread stops with [`E147`](../reference/diagnostics.md#e147). Other generated keys are
+  still made from the source's values, so don't put a rule on a column they are made from.
 - A rule that names a column neither the output nor the table has stops the thread
   ([`E144`](../reference/diagnostics.md#e144)), and so does `max` or `min` on a type without an
   order, such as a map ([`E145`](../reference/diagnostics.md#e145)).
@@ -598,7 +607,8 @@ nothing else is different.
 columns that changed, and null for the others, use `ignore_nulls: "*"`. Two things to
 know about such a feed:
 
-- An insert after a delete, or for a soft-deleted key, is a new row. It takes every value from
+- An insert after a delete, or for a soft-deleted key, is a new row, also when an update follows it
+  in the same window. It takes every value from
   the source, whatever the rules, and it doesn't matter whether both changes come in one
   window. An *update* of a soft-deleted key follows the rules and clears the flag.
 - When one key changes more than once in a window, only its latest change is applied. The

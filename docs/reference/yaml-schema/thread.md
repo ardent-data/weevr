@@ -40,7 +40,7 @@ Threads can be used as **parameterized templates** via `as` and `params` on
 | `lookups` | `dict[string, Lookup]` | no | `null` | Thread-level lookup definitions. Merged with weave-level lookups (thread wins on name collision). |
 | `column_sets` | `dict[string, ColumnSet]` | no | `null` | Thread-level column set definitions for rename steps. Merged with weave-level column sets (thread wins). |
 | `variables` | `dict[string, VariableSpec]` | no | `null` | Thread-level variable declarations. Resolved before `pre_steps` execution. |
-| `audit_templates` | `dict[string, AuditTemplate]` | no | `null` | Named audit column templates available to targets in this thread. Merged with parent-level definitions (thread wins on name collision). A flat `dict[string, string]` shorthand is also accepted. |
+| `audit_templates` | `dict[string, AuditTemplate]` | no | `null` | Named audit column templates available to targets in this thread. Merged with parent-level definitions (thread wins on name collision). The flat shorthand, without `columns`, is also accepted. An entry is an expression or a block with `expr` and `on_update` ([Keeping the first value](../../guides/audit-templates.md#keeping-the-first-value)). |
 | `pre_steps` | `list[HookStep]` | no | `null` | Hook steps to run before thread core execution. Not cascaded from weave — each level runs its own list. |
 | `post_steps` | `list[HookStep]` | no | `null` | Hook steps to run after thread core execution. Not cascaded from weave. |
 | `connections` | `dict[string, OneLakeConnection]` | no | `null` | Named OneLake connection declarations. Merged with weave/loom-level connections (thread wins on name collision). See [Connections guide](../../guides/connections.md). |

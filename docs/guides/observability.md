@@ -689,9 +689,11 @@ every v1 field to its new home.
   recorded on the thread's node (`diagnostics`) and listed in
   `RunResult.warnings`.
   For a merge or a CDC load, `rows_written` is the number of rows inserted,
-  updated and deleted, from the merge's own commit: 0 when nothing changed. A
-  merge commit has no stamp, so a plain merge reports `None` when another writer
-  commits right after it. A dimension reports its input rows. An export
+  updated and deleted, from the merge's own commit: 0 when nothing changed. A row
+  that only gets its change hash brought up to date counts too. A merge commit has
+  no stamp, so a plain merge reports `None` when another writer commits right after
+  it. If a merge makes no commit and another writer's merge lands before weevr looks,
+  that merge's counts are reported. A dimension reports its input rows. An export
   counts the rows it writes itself.
 - **rows_unchanged** -- Matched rows a merge left as they were. `None` when it
   isn't known: for other writes, CDC loads and dimensions, for a merge that
