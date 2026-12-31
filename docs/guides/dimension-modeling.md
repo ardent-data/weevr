@@ -502,6 +502,8 @@ Forbidden fields when `dimension:` is present:
 
 - `write.match_keys` — derived from `business_key`
 - `write.on_match` — derived from change detection
+- `write.update_when` and `write.update_rules` — the change-detection groups decide when a row
+  is updated and what happens to each column
 - `write.mode` — dimension targets always merge
 - `keys.business_key` — declared in `dimension:`
 - `keys.surrogate_key` — declared in `dimension:`

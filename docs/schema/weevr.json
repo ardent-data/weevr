@@ -205,15 +205,48 @@
         "title": "Assertion",
         "type": "object"
       },
+      "AuditColumn": {
+        "additionalProperties": false,
+        "description": "An audit column written as a block, to say what an update does to it.",
+        "properties": {
+          "expr": {
+            "description": "Spark SQL expression that gives the column's value.",
+            "title": "Expr",
+            "type": "string"
+          },
+          "on_update": {
+            "default": "update",
+            "description": "What happens to the column when its row is updated. 'update' evaluates the expression again; 'keep' leaves the stored value, so it holds the first one.",
+            "enum": [
+              "update",
+              "keep"
+            ],
+            "title": "On Update",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expr"
+        ],
+        "title": "AuditColumn",
+        "type": "object"
+      },
       "AuditTemplate": {
         "anyOf": [
           {
             "properties": {
               "columns": {
                 "additionalProperties": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/AuditColumn"
+                    }
+                  ]
                 },
-                "description": "Mapping of column names to Spark SQL expressions. Each entry defines a column that will be appended to the output dataset.",
+                "description": "Mapping of column names to Spark SQL expressions, or to blocks with 'expr' and 'on_update'. Each entry defines a column that will be appended to the output dataset.",
                 "title": "Columns",
                 "type": "object"
               }
@@ -225,12 +258,19 @@
           },
           {
             "additionalProperties": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/AuditColumn"
+                }
+              ]
             },
             "type": "object"
           }
         ],
-        "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to expressions. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions. Each entry\n        defines a column that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
+        "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to entries. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions, or to blocks\n        that hold one (:class:`AuditColumn`). Each entry defines a column\n        that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
         "title": "AuditTemplate"
       },
       "CaseWhenBranch": {
@@ -4926,7 +4966,14 @@
             "anyOf": [
               {
                 "additionalProperties": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/AuditColumn"
+                    }
+                  ]
                 },
                 "type": "object"
               },
@@ -4935,7 +4982,7 @@
               }
             ],
             "default": null,
-            "description": "Inline audit columns as name-to-expression pairs, appended after user columns.",
+            "description": "Inline audit columns, appended after user columns: each name with its Spark SQL expression, or with a block of 'expr' and 'on_update'.",
             "title": "Audit Columns"
           },
           "audit_template": {
@@ -5291,6 +5338,114 @@
           "unpivot"
         ],
         "title": "UnpivotStep",
+        "type": "object"
+      },
+      "UpdateRules": {
+        "additionalProperties": false,
+        "description": "How a merge changes single columns of the rows it updates, by rule.",
+        "properties": {
+          "never": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Columns that keep their stored value.",
+            "title": "Never"
+          },
+          "set_once": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Columns that take a new value only while the stored one is null.",
+            "title": "Set Once"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Columns that keep the greater value; a null never wins.",
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Columns that keep the smaller value; a null never wins.",
+            "title": "Min"
+          },
+          "ignore_nulls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Columns that keep their stored value when the new one is null, so a null can't clear a value. '*' stands for every column no other rule names, except match keys, audit columns, the soft-delete column and the change-detection hash. One rule at most may use it.",
+            "title": "Ignore Nulls"
+          }
+        },
+        "title": "UpdateRules",
         "type": "object"
       },
       "ValidationRule": {
@@ -5649,6 +5804,29 @@
             ],
             "title": "On Match",
             "type": "string"
+          },
+          "update_when": {
+            "default": "columns_differ",
+            "description": "When a merge updates a matched row. 'columns_differ' updates it when a column other than an audit column would change; 'hash_differs' when its keys.change_detection hash differs from the stored one, so a change in a column the hash doesn't list is not loaded; 'always' updates every matched row.",
+            "enum": [
+              "columns_differ",
+              "hash_differs",
+              "always"
+            ],
+            "title": "Update When",
+            "type": "string"
+          },
+          "update_rules": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/UpdateRules"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How a merge changes single columns of the rows it updates: each rule lists its columns. A column without a rule takes the new value."
           },
           "on_no_match_target": {
             "default": "insert",
@@ -6248,15 +6426,48 @@
   },
   "weave": {
     "$defs": {
+      "AuditColumn": {
+        "additionalProperties": false,
+        "description": "An audit column written as a block, to say what an update does to it.",
+        "properties": {
+          "expr": {
+            "description": "Spark SQL expression that gives the column's value.",
+            "title": "Expr",
+            "type": "string"
+          },
+          "on_update": {
+            "default": "update",
+            "description": "What happens to the column when its row is updated. 'update' evaluates the expression again; 'keep' leaves the stored value, so it holds the first one.",
+            "enum": [
+              "update",
+              "keep"
+            ],
+            "title": "On Update",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expr"
+        ],
+        "title": "AuditColumn",
+        "type": "object"
+      },
       "AuditTemplate": {
         "anyOf": [
           {
             "properties": {
               "columns": {
                 "additionalProperties": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/AuditColumn"
+                    }
+                  ]
                 },
-                "description": "Mapping of column names to Spark SQL expressions. Each entry defines a column that will be appended to the output dataset.",
+                "description": "Mapping of column names to Spark SQL expressions, or to blocks with 'expr' and 'on_update'. Each entry defines a column that will be appended to the output dataset.",
                 "title": "Columns",
                 "type": "object"
               }
@@ -6268,12 +6479,19 @@
           },
           {
             "additionalProperties": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/AuditColumn"
+                }
+              ]
             },
             "type": "object"
           }
         ],
-        "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to expressions. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions. Each entry\n        defines a column that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
+        "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to entries. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions, or to blocks\n        that hold one (:class:`AuditColumn`). Each entry defines a column\n        that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
         "title": "AuditTemplate"
       },
       "CellSinkDeclaration": {
@@ -8571,15 +8789,48 @@
   },
   "loom": {
     "$defs": {
+      "AuditColumn": {
+        "additionalProperties": false,
+        "description": "An audit column written as a block, to say what an update does to it.",
+        "properties": {
+          "expr": {
+            "description": "Spark SQL expression that gives the column's value.",
+            "title": "Expr",
+            "type": "string"
+          },
+          "on_update": {
+            "default": "update",
+            "description": "What happens to the column when its row is updated. 'update' evaluates the expression again; 'keep' leaves the stored value, so it holds the first one.",
+            "enum": [
+              "update",
+              "keep"
+            ],
+            "title": "On Update",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expr"
+        ],
+        "title": "AuditColumn",
+        "type": "object"
+      },
       "AuditTemplate": {
         "anyOf": [
           {
             "properties": {
               "columns": {
                 "additionalProperties": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/AuditColumn"
+                    }
+                  ]
                 },
-                "description": "Mapping of column names to Spark SQL expressions. Each entry defines a column that will be appended to the output dataset.",
+                "description": "Mapping of column names to Spark SQL expressions, or to blocks with 'expr' and 'on_update'. Each entry defines a column that will be appended to the output dataset.",
                 "title": "Columns",
                 "type": "object"
               }
@@ -8591,12 +8842,19 @@
           },
           {
             "additionalProperties": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/AuditColumn"
+                }
+              ]
             },
             "type": "object"
           }
         ],
-        "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to expressions. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions. Each entry\n        defines a column that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
+        "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to entries. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions, or to blocks\n        that hold one (:class:`AuditColumn`). Each entry defines a column\n        that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
         "title": "AuditTemplate"
       },
       "CellSinkDeclaration": {
@@ -11023,15 +11281,48 @@
   },
   "project": {
     "$defs": {
+      "AuditColumn": {
+        "additionalProperties": false,
+        "description": "An audit column written as a block, to say what an update does to it.",
+        "properties": {
+          "expr": {
+            "description": "Spark SQL expression that gives the column's value.",
+            "title": "Expr",
+            "type": "string"
+          },
+          "on_update": {
+            "default": "update",
+            "description": "What happens to the column when its row is updated. 'update' evaluates the expression again; 'keep' leaves the stored value, so it holds the first one.",
+            "enum": [
+              "update",
+              "keep"
+            ],
+            "title": "On Update",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expr"
+        ],
+        "title": "AuditColumn",
+        "type": "object"
+      },
       "AuditTemplate": {
         "anyOf": [
           {
             "properties": {
               "columns": {
                 "additionalProperties": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/AuditColumn"
+                    }
+                  ]
                 },
-                "description": "Mapping of column names to Spark SQL expressions. Each entry defines a column that will be appended to the output dataset.",
+                "description": "Mapping of column names to Spark SQL expressions, or to blocks with 'expr' and 'on_update'. Each entry defines a column that will be appended to the output dataset.",
                 "title": "Columns",
                 "type": "object"
               }
@@ -11043,12 +11334,19 @@
           },
           {
             "additionalProperties": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/AuditColumn"
+                }
+              ]
             },
             "type": "object"
           }
         ],
-        "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to expressions. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions. Each entry\n        defines a column that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
+        "description": "A named set of audit columns applied during data shaping.\n\nA template is written either nested under ``columns`` or as a flat mapping\nof column names to entries. A mapping with a ``columns`` key is read as\nthe nested form, so a flat template cannot define a column named\n``columns``.\n\nAttributes:\n    columns: Mapping of column names to Spark SQL expressions, or to blocks\n        that hold one (:class:`AuditColumn`). Each entry defines a column\n        that will be appended to the output dataset.\n\nExample:\n    >>> template = AuditTemplate(\n    ...     columns={\n    ...         \"created_at\": \"current_timestamp()\",\n    ...         \"created_by\": \"current_user()\",\n    ...     }\n    ... )\n    >>> AuditTemplate.model_validate({\"created_at\": \"current_timestamp()\"}).columns\n    {'created_at': 'current_timestamp()'}",
         "title": "AuditTemplate"
       },
       "CellSinkDeclaration": {

@@ -131,9 +131,11 @@ target:
 write:
   mode: merge
   match_keys: [order_id]
-keys:
-  business_key: [order_id]
-  change_detection:
-    name: _row_hash
-    columns: [status, ship_date, delivery_date]
+  update_rules:
+    set_once: [ship_date, delivery_date]
 ```
+
+Each order has one row, which later loads fill in. `set_once` keeps a milestone that is
+already set, whether the later row has no date or another one. Use `ignore_nulls`
+instead when a corrected date should replace the stored one. See
+[Rules for single columns](../concepts/execution-modes.md#rules-for-single-columns).

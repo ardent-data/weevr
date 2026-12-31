@@ -243,12 +243,12 @@ When an export is enabled, exactly one destination must be set: `path`,
 ## AuditTemplate
 
 A named set of audit columns defined under `audit_templates` at loom, weave,
-or thread level. Each template maps column names to Spark SQL expressions,
+or thread level. Each template maps column names to entries,
 written either flat or nested under `columns`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `columns` | `dict[str, str]` | required (nested form) | Column name to Spark SQL expression |
+| `columns` | `dict[str, str \| AuditColumn]` | required (nested form) | Column name to its entry |
 
 ```yaml
 audit_templates:
@@ -265,6 +265,13 @@ audit_templates:
 
 A template with a `columns` key is read as the nested form, so a flat template
 cannot define an audit column named `columns`; use the nested form for that.
+
+An entry is an expression, or an `AuditColumn` block:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `expr` | `str` | required | Spark SQL expression |
+| `on_update` | `"update" \| "keep"` | `"update"` | When the row is updated: evaluate again, or keep the stored value |
 
 Templates are referenced by name in `target.audit_template`. The built-in
 presets `fabric` and `minimal` do not require a declaration.
@@ -320,7 +327,7 @@ Write destination with column mapping and partitioning.
 | `mapping_mode` | `"auto" \| "explicit"` | `"auto"` | Column mapping strategy. `auto` passes every column to a new table and keeps an existing table's columns (`drift.columns: add` adds new ones) |
 | `columns` | `dict[str, ColumnMapping]` | `None` | Per-column mapping |
 | `partition_by` | `list[str]` | `None` | Partition columns |
-| `audit_columns` | `dict[str, str]` | `None` | Audit column definitions as name-expression pairs |
+| `audit_columns` | `dict[str, str \| AuditColumn]` | `None` | Audit columns: each name with its expression, or with a block of `expr` and `on_update` |
 | `audit_template` | `str \| list[str]` | `None` | Template name(s) to apply. Accepts built-in presets (`fabric`, `minimal`) or user-defined names. |
 | `audit_template_inherit` | `bool` | `True` | When `False`, suppresses inherited `audit_template` from parent levels |
 | `audit_columns_exclude` | `list[str]` | `None` | Column names or glob patterns excluded from the resolved template set |
@@ -367,9 +374,24 @@ Write mode and merge behavior for the target.
 | `on_match` | `"update" \| "ignore"` | `"update"` | Action when source row matches target |
 | `on_no_match_target` | `"insert" \| "ignore"` | `"insert"` | Action for new source rows |
 | `on_no_match_source` | `"hard_delete" \| "soft_delete" \| "ignore"` | `"ignore"` | Action for missing source rows. `hard_delete` and `soft_delete` need `load.mode: full` and [no rule that quarantines](../how-to/add-validation-rules.md#not-with-deletes) |
+| `update_when` | `"columns_differ" \| "hash_differs" \| "always"` | `"columns_differ"` | When a matched row is updated: a column other than an audit column would change, the `keys.change_detection` hash differs, or always. See [When a matched row is updated](../concepts/execution-modes.md#when-a-matched-row-is-updated) |
+| `update_rules` | `UpdateRules` | `None` | How single columns of an updated row change |
 | `soft_delete_column` | `str` | `None` | Column for soft delete flag (required for `soft_delete`) |
 | `soft_delete_value` | `bool` | `True` | Value written to the soft delete column when a row is soft-deleted |
 | `soft_delete_active_value` | `bool` | `None` | Value written to the soft delete column for active (non-deleted) rows |
+
+### UpdateRules
+
+Each field lists columns; one of them can be `"*"`, for every column no other rule
+names. See [Rules for single columns](../concepts/execution-modes.md#rules-for-single-columns).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `never` | `list[str] \| "*"` | `None` | Keep the stored value |
+| `set_once` | `list[str] \| "*"` | `None` | Take the new value only while the stored one is null |
+| `max` | `list[str] \| "*"` | `None` | Keep the greater value; a null never wins |
+| `min` | `list[str] \| "*"` | `None` | Keep the smaller value; a null never wins |
+| `ignore_nulls` | `list[str] \| "*"` | `None` | Keep the stored value when the new one is null |
 
 ---
 

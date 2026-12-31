@@ -687,7 +687,8 @@ Output columns the target table doesn't have were left out of the load.
 
 `drift-columns-missing` · warning · stable
 
-Target columns the output lacks were written as null.
+Target columns the output lacks were written as null, or, with an update rule, kept in the rows a
+merge updated.
 
 ### E130
 
@@ -784,6 +785,36 @@ The columns are in `expected`.
 A thread would add the first variant column to an existing table. In Fabric, Direct Lake models on
 the table would stop refreshing and keep their old rows. Set `target.allow_variant: true` to allow
 it. The columns are in `expected`.
+
+### E144
+
+`update-rule-column-missing` · error · stable
+
+`write.update_rules` names a column that neither the output nor the target table has, so the rule
+would do nothing; nothing was written. The columns are in `expected`.
+
+### E145
+
+`update-rule-needs-order` · error · stable
+
+A `max` or `min` rule of `write.update_rules` is on a column whose type has no order, such as a map
+or a variant; nothing was written. The columns are in `expected`.
+
+### E146
+
+`change-hash-not-stored` · error · stable
+
+`write.update_when` is `hash_differs`, and the target table has no column for the change-detection
+hash, so there is nothing to compare; nothing was written. Add the column to the table, or use
+`columns_differ`. The column is in `expected`.
+
+### E147
+
+`change-hash-input-not-stored` · error · stable
+
+An update rule covers a column of the change-detection hash, so the hash is made from the stored
+row, and the target doesn't store another column of the hash; nothing was written. The columns are
+in `expected`.
 
 ## P1xx — Variables and parameters
 

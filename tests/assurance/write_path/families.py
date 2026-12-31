@@ -8,7 +8,7 @@ manages (checked for stability, not compared by value).
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pyspark.sql.types import StructType
@@ -17,7 +17,9 @@ import assurance.write_path.changes as changes_
 import assurance.write_path.lanes as lanes_
 from assurance.covering import Config
 from assurance.write_path.model import (
+    CREATED_BY,
     IS_CURRENT,
+    UPDATED_BY,
     VALID_FROM,
     VALID_TO,
     CdcOptions,
@@ -25,12 +27,15 @@ from assurance.write_path.model import (
     Group,
     MergeOptions,
     Rows,
+    UpdateOptions,
     cdc,
     merge,
     scd2,
     type_1,
 )
 from assurance.write_path.specs import CDC_MIRROR_EXEMPT
+
+NO_UPDATE_OPTIONS = UpdateOptions()
 
 # (target, batch, divergences, run number) -> target
 Step = Callable[[Rows | None, Sequence[Mapping[str, Any]], Collection[str], int], Rows]
@@ -63,6 +68,7 @@ class Family:
     mirror_exempt: tuple[str, ...] | None = None
     match_keys: tuple[str, ...] = lanes_.KEYS
     flag: str | None = None
+    audit: tuple[str, ...] = ()
 
 
 def merge_options(config: Mapping[str, Any]) -> MergeOptions:
@@ -109,18 +115,18 @@ def _source_columns(flag: bool) -> dict[str, str]:
     return {f.name: f.dataType.simpleString() for f in lanes_.schema(flag).fields}
 
 
-def merge_family(config: Config) -> Family:
+def merge_family(config: Config, updates: UpdateOptions = NO_UPDATE_OPTIONS) -> Family:
     """The standard merge, bound to ``config``."""
-    options = merge_options(config)
+    options = replace(merge_options(config), updates=updates)
     flag = bool(config["flag_in_source"])
     columns = _source_columns(flag)
     if options.flag:
         columns[options.flag] = "boolean"
 
     def step(
-        target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], _: int
+        target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], run: int
     ) -> Rows:
-        return merge(target, batch, options, div)
+        return merge(target, batch, options, div, run)
 
     return Family(
         "merge",
@@ -190,18 +196,18 @@ def cdc_options(config: Mapping[str, Any]) -> CdcOptions:
     )
 
 
-def cdc_family(config: Config) -> Family:
+def cdc_family(config: Config, updates: UpdateOptions = NO_UPDATE_OPTIONS) -> Family:
     """An explicit CDC mapping over an append-only change log, bound to ``config``."""
-    options = cdc_options(config)
+    options = replace(cdc_options(config), updates=updates)
     log = changes_.schema(options.ordering)
     columns = {f.name: f.dataType.simpleString() for f in log.fields if f.name != changes_.OP}
     if options.flag:
         columns[options.flag] = "boolean"
 
     def step(
-        target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], _: int
+        target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], run: int
     ) -> Rows:
-        return cdc(target, batch, options, div)
+        return cdc(target, batch, options, div, run)
 
     def build(lanes: Sequence[lanes_.Lane], seed: str) -> list[list[lanes_.Row]]:
         return changes_.batches(lanes, ordering=options.ordering, seed=seed)
@@ -224,9 +230,99 @@ def cdc_family(config: Config) -> Family:
     )
 
 
+RULES: dict[str, dict[str, tuple[str, ...] | str]] = {
+    "all": {rule: (f"v_{rule}",) for rule in ("never", "set_once", "max", "min", "ignore_nulls")},
+    "only": {"set_once": ("v",), "ignore_nulls": "*"},
+}
+CHANGE_HASH = "row_hash"
+HASHES = {
+    # The plain columns aren't listed, so a change in them alone isn't loaded.
+    ("all", "hash_differs"): ("v_max", "v_ignore_nulls"),
+    # Every hashed column has a rule: the hash must not make a discarded change count.
+    ("only", "columns_differ"): ("v", "w"),
+}
+"""What the change hash covers, by rules and ``update_when``; no hash otherwise."""
+
+
+def update_options(config: Mapping[str, Any]) -> UpdateOptions:
+    """The update options a configuration of a rules spec stands for."""
+    when = config["update_when"]
+    return UpdateOptions(
+        when=when,
+        rules=RULES[config["rules"]],
+        hashed=HASHES.get((config["rules"], when), ()),
+        audited=True,
+    )
+
+
+def _with_rules(family: Family, config: Config, updates: UpdateOptions) -> Family:
+    """``family`` with a copy of ``v`` for each rule that names one, and audit columns."""
+    copies = [
+        column for columns in updates.rules.values() for column in columns if column[:2] == "v_"
+    ]
+    blocks = dict(family.blocks)
+    audit = "'${run.id}'"
+    blocks["target"] = {
+        **blocks.get("target", {}),
+        "audit_columns": {CREATED_BY: {"expr": audit, "on_update": "keep"}, UPDATED_BY: audit},
+    }
+    if copies:
+        blocks["steps"] = [{"derive": {"columns": dict.fromkeys(copies, "v")}}]
+    if updates.hashed:
+        detection = {"name": CHANGE_HASH, "columns": list(updates.hashed)}
+        blocks["keys"] = {"change_detection": detection}
+
+    def step(
+        target: Rows | None, batch: Sequence[Mapping[str, Any]], div: Collection[str], run: int
+    ) -> Rows:
+        derived = [{**row, **dict.fromkeys(copies, row["v"])} for row in batch]
+        return family.step(target, derived, div, run)
+
+    added = [*copies, CREATED_BY, UPDATED_BY, *([CHANGE_HASH] if updates.hashed else [])]
+    return replace(
+        family,
+        name=f"{family.name}-rules",
+        blocks=blocks,
+        step=step,
+        columns={**family.columns, **dict.fromkeys(added, "string")},
+        hashes=(CHANGE_HASH,) if updates.hashed else (),
+        # Rules make the target differ from upstream on purpose.
+        mirror_exempt=None,
+        audit=(CREATED_BY, UPDATED_BY),
+    )
+
+
+def merge_rules_family(config: Config) -> Family:
+    """The standard merge with update rules, bound to ``config``."""
+    updates = update_options(config)
+    plain = {
+        "on_match": "update",
+        "on_no_match_target": "insert",
+        "on_no_match_source": "soft_delete",
+        "active_value": None,
+        "flag_in_source": False,
+        **config,
+    }
+    return _with_rules(merge_family(plain, updates), config, updates)
+
+
+def cdc_rules_family(config: Config) -> Family:
+    """An explicit CDC mapping with update rules, bound to ``config``."""
+    updates = update_options(config)
+    plain = {
+        "on_delete": "soft_delete",
+        "active_value": None,
+        "ordering": "timestamp",
+        **config,
+    }
+    return _with_rules(cdc_family(plain, updates), config, updates)
+
+
 FAMILIES: dict[str, Callable[[Config], Family]] = {
     "merge": merge_family,
     "type-1": type_1_family,
     "scd2": scd2_family,
     "cdc": cdc_family,
+    "merge-rules": merge_rules_family,
+    "cdc-rules": cdc_rules_family,
 }

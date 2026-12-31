@@ -680,6 +680,21 @@ its file, and whether `mode` was missing: a missing `mode` means `overwrite`, wh
 replaces the target on every run, so the author may have meant `merge`. Dimension
 targets are exempt.
 
+**Merges update only rows that change.** v1 updated every matched row on every run.
+In v2 a merge, or a CDC load, leaves a row alone when no column other than an audit column
+would change. No rule rewrites this. Report each thread that merges and has audit columns,
+because two things read differently afterwards:
+
+- **Audit columns.** `_weevr_loaded_at` and the like mean "last changed", not "last seen by a
+  run". `write.update_when: always` on the thread restores v1's behavior.
+- **`rows_written`.** For a merge it is now the number of rows inserted, updated and deleted, and
+  0 when nothing changed. v1 reported the merge's input rows. An alert on "0 rows written" would
+  fire on a healthy rerun; use `rows_read`. An export of a CDC thread now reports the rows
+  it exported, not the changes made to the target.
+
+Dimension targets are exempt: they already skipped unchanged rows, and `update_when` fails the
+load there with [`C485`](diagnostics.md#c485).
+
 ### Quarantined rows
 
 No key changes, but rejected rows go somewhere else. v1 wrote them to

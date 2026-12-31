@@ -16,7 +16,8 @@ between runs, and no implicit state beyond what is explicitly declared.
     Idempotency applies to **business data**. Audit columns such as
     `_weevr_loaded_at` and `_weevr_run_id` will differ between reruns.
     Two runs with the same inputs produce the same business rows, but
-    timestamps and run identifiers reflect the actual execution.
+    timestamps and run identifiers reflect the actual execution. A merge
+    that finds nothing to change leaves them as they are.
 
 ## Idempotency by write mode
 
@@ -66,7 +67,7 @@ merge: Merge {
   run2: Run 2 (rerun) {
     source: Source\n3 rows
     target: Target\n3 rows
-    source -> target: match + update
+    source -> target: match, nothing to update
   }
   result: "Idempotent ✓\nSame 3 rows"
   result.style.font-color: "#2E7D32"
@@ -81,7 +82,7 @@ Each write mode has different rerun characteristics:
 |---|---|---|
 | `overwrite` | Yes | Target is fully replaced with the same data |
 | `append` | **No** | Duplicate rows are inserted |
-| `merge` | Yes | Match keys ensure the same upsert result |
+| `merge` | Yes | No matched row changes, so none is updated |
 
 **Overwrite** is naturally idempotent. The target table is replaced
 entirely, so rerunning produces identical business data regardless of
@@ -95,8 +96,9 @@ mode that prevents reprocessing the same source window. See
 
 **Merge** is idempotent by match key. The merge operation matches source
 rows to target rows using the declared `match_keys`. Rerunning with the
-same source data produces the same target state because matched rows are
-updated to the same values and unmatched rows are inserted identically
+same source data leaves the stored rows as they are, audit columns
+included, because a matched row is only updated when it
+[would change](execution-modes.md#when-a-matched-row-is-updated)
 ([guarantee](../reference/guarantees.md#merge-rerun-changes-nothing)).
 
 ## Watermarks and state

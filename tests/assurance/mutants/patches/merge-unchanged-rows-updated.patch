@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/merge_update.py b/packages/weevr/src/weevr/operations/merge_update.py
+index 91476d6..96159ad 100755
+--- a/packages/weevr/src/weevr/operations/merge_update.py
++++ b/packages/weevr/src/weevr/operations/merge_update.py
+@@ -278,7 +278,7 @@ def matched_updates(
+         conditions = [*flagged, *by_hash]
+     else:
+         conditions = [*changed, *flagged]
+-    updates = [MatchedUpdate(quoted, _any(conditions))] if conditions else []
++    updates = [MatchedUpdate(quoted, None)] if conditions else []
+     if refreshed is not None:
+         key = quote_identifier(refreshed.column)
+         updates.append(MatchedUpdate({key: quoted[key]}, refreshed.differs))

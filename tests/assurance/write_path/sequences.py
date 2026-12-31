@@ -34,6 +34,7 @@ from assurance.write_path.harness import THREAD_FILE, Outcome, ThreadProject
 from assurance.write_path.model import (
     DATES_MAX,
     DATES_MIN,
+    HASHED,
     IS_CURRENT,
     VALID_FROM,
     VALID_TO,
@@ -142,6 +143,7 @@ def run_sequence(
     keys: dict[tuple[Any, ...], Any] = {}
     windows: list[Outcome] = []
     stamps: dict[str, int] = {}
+    run_ids: dict[str, int] = {}
     summary = Summary(lanes=len(lanes), runs=len(plan))
     where = f"{case.family} {_config_id(case.config)}"
     managed = (*([family.surrogate_key] if family.surrogate_key else []), *family.hashes)
@@ -160,6 +162,8 @@ def run_sequence(
         if family.surrogate_key:
             _check_surrogate_keys(stored, family.surrogate_key, keys, at)
         rows = [{k: v for k, v in row.items() if k not in managed} for row in stored]
+        if family.audit:
+            rows = _named_runs(rows, family.audit, run_ids, run, at)
         if family.versioned:
             rows = _stamped(rows, stamps, windows, f"{at} (replay: {replay})")
             _check_versions(rows, f"{at} (replay: {replay})")
@@ -181,6 +185,17 @@ def run_sequence(
             f"{where}: lane {lane.index} declared {lane.history}, batches gave {history}"
         )
     return summary
+
+
+def _named_runs(rows: Rows, audit: Sequence[str], seen: dict[str, int], run: int, at: str) -> Rows:
+    """Rows with each run id in an audit column replaced by the number of its run.
+
+    An id belongs to the run after which it first appeared; a run has only one.
+    """
+    fresh = {row[column] for row in rows for column in audit} - set(seen)
+    assert len(fresh) <= 1, f"{at}: the run wrote several run ids: {sorted(map(str, fresh))}"
+    seen.update(dict.fromkeys(fresh, run))
+    return [{**row, **{column: seen[row[column]] for column in audit}} for row in rows]
 
 
 def _stamped(
@@ -285,7 +300,9 @@ def _check_config(project: ThreadProject, family: Family) -> None:
     """The thread file really holds the family's blocks."""
     thread = yaml.safe_load((project.root / THREAD_FILE).read_text())
     for name, block in family.blocks.items():
-        held = {k: v for k, v in thread[name].items() if not (name == "target" and k == "path")}
+        held = thread[name]
+        if name == "target":
+            held = {k: v for k, v in held.items() if k != "path"}
         assert held == block, f"{family.name}: the thread's {name} block differs"
 
 
@@ -304,7 +321,8 @@ def _check_surrogate_keys(
 def _rows_by_lane(rows: Sequence[Mapping[str, Any]]) -> dict[int, Counter[tuple]]:
     out: dict[int, Counter[tuple]] = {}
     for row in rows:
-        out.setdefault(row["lane"], Counter())[tuple(sorted(row.items()))] += 1
+        shown = {name: value for name, value in row.items() if name != HASHED}
+        out.setdefault(row["lane"], Counter())[tuple(sorted(shown.items()))] += 1
     return out
 
 

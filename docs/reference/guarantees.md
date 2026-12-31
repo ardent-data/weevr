@@ -42,15 +42,19 @@ its config loads, with [C488](diagnostics.md#c488), before any data is read.
 A merge handles each match outcome as its option says, independently of the
 other two: `on_match` updates or ignores matched rows, `on_no_match_target`
 inserts or ignores source rows with no match, and `on_no_match_source`
-deletes, soft deletes or keeps target rows missing from the batch.
+deletes, soft deletes or keeps target rows missing from the batch. An update
+follows `update_when` and `update_rules`.
 
 ### A merge rerun changes nothing {#merge-rerun-changes-nothing}
 
 `merge.rerun-changes-nothing`
 
-Merge is idempotent by match key: rerunning with the same source data
-produces the same target state, because matched rows are updated to the same
-values and unmatched rows are inserted identically.
+Merge is idempotent by match key: rerunning with the same source data leaves
+every stored row as it is. A matched row is updated only when a column other
+than an audit column would change, and unmatched rows are inserted once. On a
+table with deletion vectors, the rerun makes no commit. With
+`update_when: always`, matched rows are updated on every run, to the same
+values, and audit columns move.
 
 ### Overwrite replaces the target {#overwrite-replaces-the-target}
 

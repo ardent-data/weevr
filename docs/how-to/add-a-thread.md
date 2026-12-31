@@ -139,7 +139,8 @@ write:
 
 Available modes: `overwrite` (replace all data), `append` (add rows), and
 `merge` (upsert). Merge mode requires `match_keys` and supports `on_match`,
-`on_no_match_target`, and `on_no_match_source` options.
+`on_no_match_target`, and `on_no_match_source` options. It updates a matched row only
+when the row would change, and `update_rules` can protect single columns.
 
 ## Step 5 -- Add the thread to a weave
 

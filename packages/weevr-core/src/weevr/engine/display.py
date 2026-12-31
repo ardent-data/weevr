@@ -2994,6 +2994,12 @@ def _render_row_counts(telemetry: Any, rows_written: int | None = 0) -> str:
         f'<tr><td style="{_S_TD}">Rows written</td>'
         f'<td style="{_S_TD}">{_fmt_row_count(rows_written)}</td></tr>'
     )
+    rows_unchanged = getattr(telemetry, "rows_unchanged", None)
+    if rows_unchanged is not None:
+        parts.append(
+            f'<tr><td style="{_S_TD}">Rows unchanged</td>'
+            f'<td style="{_S_TD}">{rows_unchanged:,}</td></tr>'
+        )
     parts.append("</table>")
     return "\n".join(parts)
 

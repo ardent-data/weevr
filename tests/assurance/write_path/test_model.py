@@ -18,6 +18,7 @@ from assurance.write_path.model import (
     DimensionOptions,
     Group,
     MergeOptions,
+    UpdateOptions,
     cdc,
     merge,
     run_stamp,
@@ -301,3 +302,87 @@ def test_a_soft_deleted_key_comes_back_with_the_changes_values() -> None:
     assert cdc(deleted, [change("D", "1", 3)], SOFT_CDC) == deleted
     back = cdc(deleted, [change("I", "5", 4)], SOFT_CDC)
     assert back == [row("5", 4, is_deleted=None)]
+
+
+AUDITED = UpdateOptions(audited=True)
+
+
+def test_a_row_that_would_not_change_keeps_its_audit_columns() -> None:
+    # execution-modes.md § When a matched row is updated.
+    options = replace(UPSERT, updates=AUDITED)
+    target = merge(None, [{"k": "a", "v": 1}, {"k": "b", "v": 1}], options, run=1)
+    after = by_key(merge(target, [{"k": "a", "v": 1}, {"k": "b", "v": 2}], options, run=2))
+    assert after["a"] == {"k": "a", "v": 1, "created_by": 1, "updated_by": 1}
+    assert after["b"] == {"k": "b", "v": 2, "created_by": 1, "updated_by": 2}
+
+
+def test_a_hash_that_does_not_list_a_column_misses_its_change() -> None:
+    options = replace(UPSERT, updates=UpdateOptions(when="hash_differs", hashed=("v",)))
+    target = merge(None, [{"k": "a", "v": 1, "w": 1}], options)
+    [missed] = merge(target, [{"k": "a", "v": 1, "w": 2}], options)
+    assert missed["w"] == 1
+    [seen] = merge(target, [{"k": "a", "v": 2, "w": 2}], options)
+    assert (seen["v"], seen["w"]) == (2, 2)
+
+
+@pytest.mark.parametrize(
+    ("rule", "old", "new", "result"),
+    [
+        ("never", 1, 2, 1),
+        ("never", None, 2, None),
+        ("set_once", 1, 2, 1),
+        ("set_once", None, 2, 2),
+        ("max", 1, 2, 2),
+        ("max", 2, 1, 2),
+        ("max", 1, None, 1),
+        ("min", 1, 2, 1),
+        ("min", None, 2, 2),
+        ("ignore_nulls", 1, None, 1),
+        ("ignore_nulls", 1, 2, 2),
+    ],
+)
+def test_each_rule_gives_the_documented_value(rule: str, old: object, new: object, result) -> None:
+    # execution-modes.md § Rules for single columns.
+    options = replace(UPSERT, updates=UpdateOptions(rules={rule: "*"}))
+    target = merge(None, [{"k": "a", "v": old}], options)
+    assert merge(target, [{"k": "a", "v": new}], options) == [{"k": "a", "v": result}]
+
+
+def test_a_returning_change_is_a_new_row_as_an_insert_and_an_update_as_an_update() -> None:
+    # execution-modes.md § CDC: rules apply to updates, not to rows inserted again.
+    updates = UpdateOptions(rules={"ignore_nulls": "*"}, audited=True)
+    options = CdcOptions(KEYS, on_delete="soft_delete", soft_delete_column="gone", updates=updates)
+    first = cdc(None, [{"k": "a", "v": 1, "op": "I", "ts": 1}], options, run=1)
+    deleted = cdc(first, [{"k": "a", "v": 1, "op": "D", "ts": 2}], options, run=2)
+    assert deleted[0]["gone"] is True and deleted[0]["updated_by"] == 1
+    [inserted] = cdc(deleted, [{"k": "a", "v": None, "op": "I", "ts": 3}], options, run=3)
+    [updated] = cdc(deleted, [{"k": "a", "v": None, "op": "U", "ts": 3}], options, run=3)
+    assert (inserted["v"], inserted["created_by"], inserted["gone"]) == (None, 3, None)
+    assert (updated["v"], updated["created_by"], updated["gone"]) == (1, 1, None)
+
+
+def test_a_change_the_rules_discard_leaves_the_hash_and_the_row() -> None:
+    # execution-modes.md § When a matched row is updated: the resulting row is judged.
+    updates = UpdateOptions(rules={"max": "*"}, hashed=("v",), audited=True, when="hash_differs")
+    options = replace(UPSERT, updates=updates)
+    target = merge(None, [{"k": "a", "v": 10}], options, run=1)
+    assert merge(target, [{"k": "a", "v": 8}], options, run=2) == target
+    [higher] = merge(target, [{"k": "a", "v": 11}], options, run=2)
+    assert (higher["v"], higher["updated_by"]) == (11, 2)
+
+
+@pytest.mark.parametrize("soft", [False, True])
+def test_an_update_after_a_new_insert_does_not_bring_the_old_row_back(soft: bool) -> None:
+    options = CdcOptions(KEYS, updates=UpdateOptions(rules={"ignore_nulls": "*"}))
+    if soft:
+        options = replace(options, on_delete="soft_delete", soft_delete_column="gone")
+    first = cdc(None, [{"k": "a", "v": 1, "w": 1, "op": "I", "ts": 1}], options)
+    window = [
+        {"k": "a", "v": 1, "w": 1, "op": "D", "ts": 2},
+        {"k": "a", "v": None, "w": 2, "op": "I", "ts": 3},
+        {"k": "a", "v": None, "w": 3, "op": "U", "ts": 4},
+    ]
+    [row] = cdc(first, window, options)
+    assert (row["v"], row["w"]) == (None, 3)
+    deleted = cdc(first, window[:1], options)
+    assert cdc(deleted, window[1:], options) == [row]

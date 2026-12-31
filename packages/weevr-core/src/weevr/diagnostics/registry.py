@@ -776,7 +776,8 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform_warning(
         "E129",
         "drift-columns-missing",
-        "Target columns the output lacks were written as null.",
+        "Target columns the output lacks were written as null, or, with an update rule, kept in "
+        "the rows a merge updated.",
     ),
     _platform_warning(
         "E130",
@@ -870,6 +871,33 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "A thread would add the first variant column to an existing table. In Fabric, Direct Lake "
         "models on the table would stop refreshing and keep their old rows. Set "
         "`target.allow_variant: true` to allow it. The columns are in `expected`.",
+    ),
+    # E144–E147 — merges that update rows by rule (`write.update_when`, `write.update_rules`)
+    _platform(
+        "E144",
+        "update-rule-column-missing",
+        "`write.update_rules` names a column that neither the output nor the target table has, so "
+        "the rule would do nothing; nothing was written. The columns are in `expected`.",
+    ),
+    _platform(
+        "E145",
+        "update-rule-needs-order",
+        "A `max` or `min` rule of `write.update_rules` is on a column whose type has no order, "
+        "such as a map or a variant; nothing was written. The columns are in `expected`.",
+    ),
+    _platform(
+        "E146",
+        "change-hash-not-stored",
+        "`write.update_when` is `hash_differs`, and the target table has no column for the "
+        "change-detection hash, so there is nothing to compare; nothing was written. Add the "
+        "column to the table, or use `columns_differ`. The column is in `expected`.",
+    ),
+    _platform(
+        "E147",
+        "change-hash-input-not-stored",
+        "An update rule covers a column of the change-detection hash, so the hash is made from the "
+        "stored row, and the target doesn't store another column of the hash; nothing was "
+        "written. The columns are in `expected`.",
     ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(

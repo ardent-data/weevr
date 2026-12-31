@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from weevr.diagnostics.rules import rule_error
+from weevr.model.audit import AuditColumn, AuditEntry
 from weevr.model.base import FrozenBase
 from weevr.model.connection import table_means_default_connection
 from weevr.model.dimension import DimensionConfig
@@ -111,10 +112,11 @@ class Target(FrozenBase):
         default=None,
         description="Columns to partition the target table by.",
     )
-    audit_columns: dict[str, str] | None = Field(
+    audit_columns: dict[str, AuditEntry] | None = Field(
         default=None,
         description=(
-            "Inline audit columns as name-to-expression pairs, appended after user columns."
+            "Inline audit columns, appended after user columns: each name with its Spark SQL "
+            "expression, or with a block of 'expr' and 'on_update'."
         ),
     )
     audit_template: list[str] | None = Field(
@@ -213,6 +215,14 @@ class Target(FrozenBase):
         if isinstance(data, dict) and isinstance(data.get("audit_template"), str):
             data = {**data, "audit_template": [data["audit_template"]]}
         return data
+
+    def kept_audit_columns(self) -> list[str]:
+        """The audit columns that keep their first value when their row is updated."""
+        return [
+            name
+            for name, entry in (self.audit_columns or {}).items()
+            if isinstance(entry, AuditColumn) and entry.on_update == "keep"
+        ]
 
     @model_validator(mode="after")
     def _validate_exclude_patterns(self) -> "Target":

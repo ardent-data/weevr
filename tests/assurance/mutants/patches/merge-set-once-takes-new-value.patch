@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/merge_update.py b/packages/weevr/src/weevr/operations/merge_update.py
+index fa3cd44..0cbcf46 100755
+--- a/packages/weevr/src/weevr/operations/merge_update.py
++++ b/packages/weevr/src/weevr/operations/merge_update.py
+@@ -335,7 +335,7 @@ def _by_rule(
+     """A column's value after an update by ``rule``, and whether that is another one."""
+     new, old = f"source.{quote_identifier(column)}", stored_sql(column, source, target)
+     if rule == "set_once":
+-        return F.expr(f"coalesce({old}, {new})"), F.expr(f"{old} IS NULL AND {new} IS NOT NULL")
++        return F.expr(f"coalesce({new}, {old})"), F.expr(f"{old} IS NULL AND {new} IS NOT NULL")
+     if rule in ("max", "min"):
+         # Neither greatest nor least returns a null while the other value isn't one.
+         pick, wins = ("greatest", ">") if rule == "max" else ("least", "<")

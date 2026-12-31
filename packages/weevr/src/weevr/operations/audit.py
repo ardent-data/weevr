@@ -15,13 +15,14 @@ from pyspark.sql import functions as F
 
 from weevr.config.audit_templates import AuditContext, resolve_context_variables
 from weevr.errors.exceptions import ExecutionError
+from weevr.model.audit import AuditEntry
 
 __all__ = ["build_sources_json", "inject_audit_columns"]
 
 
 def inject_audit_columns(
     df: DataFrame,
-    audit_columns: dict[str, str],
+    audit_columns: Mapping[str, AuditEntry],
     context: AuditContext,
 ) -> DataFrame:
     """Resolve context variables, validate, and inject audit columns.
@@ -31,7 +32,8 @@ def inject_audit_columns(
 
     Args:
         df: Input DataFrame.
-        audit_columns: Audit column definitions as ``{name: expression}``.
+        audit_columns: Audit column definitions: each name with its expression, or
+            with a block that holds it.
         context: Execution context for variable resolution.
 
     Returns:
@@ -51,7 +53,8 @@ def inject_audit_columns(
         raise ExecutionError(f"Audit column name conflict with existing DataFrame columns: {names}")
 
     result = df
-    for col_name, expression in audit_columns.items():
+    for col_name, entry in audit_columns.items():
+        expression = entry if isinstance(entry, str) else entry.expr
         resolved = resolve_context_variables(expression, context)
         result = result.withColumn(col_name, F.expr(resolved))
 

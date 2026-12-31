@@ -2,12 +2,91 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterator
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
+
+UpdateRule = Literal["never", "set_once", "max", "min", "ignore_nulls"]
+"""How a merge changes one column of a row it updates."""
+
+RuleColumns = list[str] | Literal["*"]
+"""The columns of a rule; ``*`` is every column no other rule names."""
+
+
+class UpdateRules(FrozenBase):
+    """How a merge changes single columns of the rows it updates, by rule."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    never: RuleColumns | None = Field(
+        default=None, description="Columns that keep their stored value."
+    )
+    set_once: RuleColumns | None = Field(
+        default=None,
+        description="Columns that take a new value only while the stored one is null.",
+    )
+    max: RuleColumns | None = Field(
+        default=None, description="Columns that keep the greater value; a null never wins."
+    )
+    min: RuleColumns | None = Field(
+        default=None, description="Columns that keep the smaller value; a null never wins."
+    )
+    ignore_nulls: RuleColumns | None = Field(
+        default=None,
+        description=(
+            "Columns that keep their stored value when the new one is null, so a null can't "
+            "clear a value. '*' stands for every column no other rule names, except match keys, "
+            "audit columns, the soft-delete column and the change-detection hash. One rule at "
+            "most may use it."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _validate_columns(self) -> UpdateRules:
+        """Check that each rule has columns, and each column one rule."""
+        rules = dict(self.declared())
+        empty = [rule for rule, columns in rules.items() if not columns]
+        if empty or not rules:
+            what = f"rule '{empty[0]}'" if empty else "update_rules"
+            raise rule_error("C401", f"{what} must name at least one column")
+        stars = [rule for rule, columns in rules.items() if columns == "*"]
+        if len(stars) > 1:
+            raise rule_error("C402", f"only one rule can use '*': {', '.join(stars)}")
+        named = [
+            column.lower() for columns in rules.values() if columns != "*" for column in columns
+        ]
+        if "*" in named:
+            raise rule_error("C402", "'*' can't be listed with other columns; write it alone")
+        repeated = sorted(column for column, n in Counter(named).items() if n > 1)
+        if repeated:
+            raise rule_error("C444", f"columns with more than one rule: {', '.join(repeated)}")
+        return self
+
+    def declared(self) -> Iterator[tuple[UpdateRule, RuleColumns]]:
+        """Each rule that is set, with its columns."""
+        rules: dict[UpdateRule, RuleColumns | None] = {
+            "never": self.never,
+            "set_once": self.set_once,
+            "max": self.max,
+            "min": self.min,
+            "ignore_nulls": self.ignore_nulls,
+        }
+        return ((rule, columns) for rule, columns in rules.items() if columns is not None)
+
+    def rule_of(self, column: str) -> UpdateRule | None:
+        """The rule for a column, matched without regard to case; a named one goes first."""
+        star: UpdateRule | None = None
+        for rule, columns in self.declared():
+            if columns == "*":
+                star = rule
+            elif column.lower() in {name.lower() for name in columns}:
+                return rule
+        return star
 
 
 class WriteConfig(FrozenBase):
@@ -29,6 +108,22 @@ class WriteConfig(FrozenBase):
     on_match: Literal["update", "ignore"] = Field(
         default="update",
         description="Action for matched rows in merge mode.",
+    )
+    update_when: Literal["columns_differ", "hash_differs", "always"] = Field(
+        default="columns_differ",
+        description=(
+            "When a merge updates a matched row. 'columns_differ' updates it when a column "
+            "other than an audit column would change; 'hash_differs' when its "
+            "keys.change_detection hash differs from the stored one, so a change in a "
+            "column the hash doesn't list is not loaded; 'always' updates every matched row."
+        ),
+    )
+    update_rules: UpdateRules | None = Field(
+        default=None,
+        description=(
+            "How a merge changes single columns of the rows it updates: each rule lists its "
+            "columns. A column without a rule takes the new value."
+        ),
     )
     on_no_match_target: Literal["insert", "ignore"] = Field(
         default="insert",

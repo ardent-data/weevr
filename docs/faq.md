@@ -104,7 +104,8 @@ weevr supports three write modes:
 
 Merge mode is the most configurable, with separate controls for
 `on_match`, `on_no_match_target`, and `on_no_match_source` behaviors
-including soft delete support. See
+including soft delete support. It updates only the matched rows that would change, and
+`update_rules` says how single columns change. See
 [Execution Modes](concepts/execution-modes.md) for details.
 
 ---

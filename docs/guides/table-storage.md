@@ -121,6 +121,19 @@ weevr doesn't run `OPTIMIZE`. Decide who does for each lakehouse, and schedule i
 Lakehouse Maintenance activity in a pipeline, or a notebook that runs
 `OPTIMIZE gold.fact_orders`.
 
+## Deletion vectors and merges
+
+A merge updates only the rows that change (see
+[When a matched row is updated](../concepts/execution-modes.md#when-a-matched-row-is-updated)).
+What that saves depends on deletion vectors:
+
+| Deletion vectors | A few rows change | Nothing changes |
+|---|---|---|
+| On (the default in Runtime 2.0) | One small file with those rows | No commit |
+| Off | Every file with a matched row is rewritten | The files are rewritten all the same |
+
+Turn them on for a table that is merged into, unless a reader can't take them.
+
 ## Who can read the table
 
 Tables that Runtime 2.0 creates have deletion vectors on, which sets their Delta protocol to

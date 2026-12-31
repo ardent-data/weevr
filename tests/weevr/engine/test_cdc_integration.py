@@ -20,6 +20,7 @@ from weevr.model.write import WriteConfig
 from weevr.operations.readers import read_cdc_source
 from weevr.operations.target_handle import TargetHandle
 from weevr.operations.writers import (
+    CDC_MARKS,
     CDC_REPLACE_COL,
     _reduce_to_latest_per_key,
     execute_cdc_merge,
@@ -753,7 +754,8 @@ class TestCdcMultiChangeWindowCdf:
         result = spark.read.format("delta").load(tgt)
         assert {r["id"]: r["name"] for r in result.collect()} == {1: "Alice", 2: "Bea"}
         assert result.columns == ["id", "name"]
-        assert counts == {"inserts": 0, "updates": 2, "deletes": 0}
+        # The row that was replaced by its own values is left as it is.
+        assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
 
     def test_same_commit_delete_and_insert_of_unheld_key_inserts(
         self, spark: SparkSession, tmp_delta_path
@@ -809,7 +811,8 @@ class TestCdcMultiChangeWindowCdf:
 
         result = spark.read.format("delta").load(tgt)
         assert {r["id"]: r["name"] for r in result.collect()} == {1: "A", 2: "B2"}
-        assert counts == {"inserts": 0, "updates": 2, "deletes": 0}
+        # The row that was replaced by its own values is left as it is.
+        assert counts == {"inserts": 0, "updates": 1, "deletes": 0}
 
     def test_same_commit_replacement_on_first_write(
         self, spark: SparkSession, tmp_delta_path
@@ -2064,7 +2067,7 @@ class TestCdcDeleteThenInsert:
             3: ("D", "z", False),  # insert then a later delete
         }
         assert CDC_REPLACE_COL in reduced.columns
-        assert not [c for c in reduced.columns if c.startswith("__cdc_") and c != CDC_REPLACE_COL]
+        assert not [c for c in reduced.columns if c.startswith("__cdc_") and c not in CDC_MARKS]
 
     def test_fallback_counts_replacements_as_updates(
         self, spark: SparkSession, tmp_delta_path

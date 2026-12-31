@@ -538,6 +538,8 @@ def incremental_diagnostics(thread: Thread, authored: dict[str, Any] | None = No
 _MERGE_ONLY_WRITE_FIELDS = (
     "match_keys",
     "on_match",
+    "update_when",
+    "update_rules",
     "on_no_match_target",
     "on_no_match_source",
     "soft_delete_column",
@@ -545,12 +547,16 @@ _MERGE_ONLY_WRITE_FIELDS = (
     "soft_delete_active_value",
 )
 
+#: ``write`` settings about updated rows, which ``on_match: ignore`` leaves none of
+_UPDATE_WRITE_FIELDS = ("update_when", "update_rules")
+
 
 def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
     """Check that merge-only ``write`` settings come with ``mode: merge`` (``C404``).
 
     Another mode ignores them, and ``mode`` defaults to ``overwrite``: a thread
-    that lists match keys but not the mode would replace its target. Dimension
+    that lists match keys but not the mode would replace its target. Settings about
+    updated rows also need a merge that updates them. Dimension
     targets are exempt: they always merge (``C486`` rejects a ``mode`` there).
 
     Args:
@@ -558,7 +564,9 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
 
     Returns:
         One diagnostic per misplaced setting, at ``/write/<setting>``; a setting
-        given its default value, or null, counts.
+        given its default value, or null, counts. Also ``C403`` when a change hash
+        should decide and none is declared, and ``C402`` for a rule on a column
+        weevr decides itself.
     """
     target = thread_config.get("target")
     write = thread_config.get("write")
@@ -566,7 +574,22 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
         return []
     mode = write.get("mode")
     if mode == "merge":
-        return []
+        if write.get("on_match") != "ignore":
+            return [
+                *_undeclared_hash_diagnostics(write, thread_config.get("keys")),
+                *_decided_column_diagnostics(thread_config),
+            ]
+        return [
+            diagnostic(
+                "C404",
+                f"write.{field} only applies to rows a merge updates, but on_match is 'ignore'; "
+                f"set on_match: update, or remove {field}",
+                resolved_path=f"/write/{field}",
+                expected=["on_match: update"],
+            )
+            for field in _UPDATE_WRITE_FIELDS
+            if field in write
+        ]
     if mode is None:
         reason = "mode is not set, so it defaults to 'overwrite', which replaces the target"
     else:
@@ -581,6 +604,53 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
         )
         for field in _MERGE_ONLY_WRITE_FIELDS
         if field in write
+    ]
+
+
+def _undeclared_hash_diagnostics(write: dict[str, Any], keys: Any) -> list[Diagnostic]:
+    """``update_when: hash_differs`` without a hash to compare (``C403``)."""
+    if write.get("update_when") != "hash_differs":
+        return []
+    if isinstance(keys, dict) and keys.get("change_detection"):
+        return []
+    return [
+        diagnostic(
+            "C403",
+            "write.update_when: hash_differs compares the hash of keys.change_detection, which "
+            "is not set; declare it, or use columns_differ",
+            resolved_path="/write/update_when",
+            expected=["keys.change_detection"],
+        )
+    ]
+
+
+def _decided_column_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
+    """An update rule on a column whose value weevr decides (``C402``)."""
+
+    def block(owner: Any, name: str) -> dict[str, Any]:
+        found = owner.get(name) if isinstance(owner, dict) else None
+        return found if isinstance(found, dict) else {}
+
+    write = thread_config["write"]
+    detection = block(thread_config.get("keys"), "change_detection")
+    decided = {
+        **dict.fromkeys(block(thread_config.get("target"), "audit_columns"), "an audit column"),
+        detection.get("name"): "the change-detection hash",
+        write.get("soft_delete_column"): "the soft-delete column",
+        **dict.fromkeys(write.get("match_keys") or (), "a match key"),
+    }
+    roles = {str(name).lower(): role for name, role in decided.items() if name}
+    return [
+        diagnostic(
+            "C402",
+            f"write.update_rules.{rule} can't name '{column}': it is {roles[column.lower()]}, "
+            f"which weevr sets itself",
+            resolved_path=f"/write/update_rules/{rule}/{index}",
+        )
+        for rule, columns in block(write, "update_rules").items()
+        if isinstance(columns, list)
+        for index, column in enumerate(columns)
+        if isinstance(column, str) and column.lower() in roles
     ]
 
 
@@ -809,15 +879,25 @@ def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
     target, write = thread.target, thread.write
     config = {
         "write": None if write is None else write.model_dump(exclude_unset=True),
+        "keys": thread.keys and thread.keys.model_dump(exclude_none=True),
         "validations": [rule.model_dump(exclude_unset=True) for rule in thread.validations or []],
         "target": {
             "drift": target.drift.model_dump(),
             "dimension": target.dimension,
+            "audit_columns": target.audit_columns,
             "partition_by": target.partition_by,
             "storage": target.storage and target.storage.model_dump(exclude_none=True),
         },
     }
+    # The loader rejects a dimension's derived settings before the cascade; a thread built in
+    # code gets the check for the ones that would be ignored without a word.
+    ignored = [
+        found
+        for found in (dimension_override_diagnostics(config) if target.dimension else ())
+        if found.resolved_path in {f"/write/{name}" for name in _UPDATE_WRITE_FIELDS}
+    ]
     return [
+        *ignored,
         *merge_setting_diagnostics(config),
         *rejected_row_diagnostics(config),
         *storage_diagnostics(config),
@@ -829,7 +909,7 @@ def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
 # ---------------------------------------------------------------------------
 
 #: write fields that the engine derives automatically from the dimension block
-_DIMENSION_FORBIDDEN_WRITE_FIELDS = ("match_keys", "on_match")
+_DIMENSION_FORBIDDEN_WRITE_FIELDS = ("match_keys", "on_match", "update_when", "update_rules")
 
 #: keys fields declared inside the dimension block; forbidden at top level
 _DIMENSION_FORBIDDEN_KEYS_FIELDS = (
@@ -848,7 +928,8 @@ def dimension_override_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
 
     Rules (only applied when ``target.dimension`` is present):
 
-    - ``write.match_keys`` and ``write.on_match`` → ``C485`` (engine derives them)
+    - ``write.match_keys``, ``write.on_match``, ``write.update_when`` and
+      ``write.update_rules`` → ``C485`` (engine derives them)
     - ``write.mode`` → ``C486`` (dimension targets always merge)
     - ``keys.business_key``, ``keys.surrogate_key``, ``keys.change_detection``,
       ``keys.additional_keys`` and ``keys.hash_encoding`` → ``C487`` (declared

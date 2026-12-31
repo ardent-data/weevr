@@ -26,7 +26,7 @@ runtime settings.
 | `execution` | `ExecutionConfig` | no | `null` | Runtime settings: `max_parallel_threads`, `capture_samples`. Explicitly set fields override the loom's. See the [Execution Settings guide](../../guides/execution-settings.md). |
 | `telemetry` | `TelemetryConfig` | no | `null` | Telemetry settings: sinks, level, spans, redaction. See [telemetry](#telemetry-telemetryconfig). |
 | `naming` | `NamingConfig` | no | `null` | Naming normalization cascaded to threads |
-| `audit_templates` | `dict[string, AuditTemplate]` | no | `null` | Named audit column templates cascaded to all threads in this weave. Thread-level definitions override weave-level definitions with the same name. A flat `dict[string, string]` shorthand is also accepted. See [Audit Templates guide](../../guides/audit-templates.md). |
+| `audit_templates` | `dict[string, AuditTemplate]` | no | `null` | Named audit column templates cascaded to all threads in this weave. Thread-level definitions override weave-level definitions with the same name. The flat shorthand, without `columns`, is also accepted. An entry is an expression or a block with `expr` and `on_update` ([Keeping the first value](../../guides/audit-templates.md#keeping-the-first-value)). See [Audit Templates guide](../../guides/audit-templates.md). |
 | `connections` | `dict[string, OneLakeConnection]` | no | `null` | Named connection definitions cascaded to threads. Thread-level connections with the same name override weave-level. See [Connections guide](../../guides/connections.md). |
 
 ---

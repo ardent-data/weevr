@@ -319,7 +319,7 @@ if result.telemetry:
 The telemetry object contains `rows_quarantined`: the number of source rows
 diverted to quarantine, each counted once however many rules it failed. With
 `rows_written` for the main target, `rows_read` equals `rows_written` plus
-`rows_quarantined` for a plain write.
+`rows_quarantined` for an overwrite or an append.
 
 ### Results over time
 

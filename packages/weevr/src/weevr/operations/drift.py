@@ -93,6 +93,7 @@ def handle_drift(
     drift: DriftConfig,
     baseline: DriftBaseline,
     engine_columns: Collection[str] = (),
+    kept_columns: Collection[str] = (),
 ) -> tuple[DataFrame, DriftReport]:
     """Apply a target's ``drift`` settings to the output's columns and types.
 
@@ -114,6 +115,8 @@ def handle_drift(
         baseline: The table and warp to compare with.
         engine_columns: Columns weevr generates or a writer adds, which are
             never drift.
+        kept_columns: Table columns whose stored value an update keeps when the
+            output lacks them (``write.update_rules``).
 
     Returns:
         The frame to write and the report of what was found and done.
@@ -121,7 +124,7 @@ def handle_drift(
     Raises:
         SchemaDriftError: With ``E127``, when drift is found under ``abort``.
     """
-    df, report = _handle_columns(df, drift, baseline, engine_columns)
+    df, report = _handle_columns(df, drift, baseline, engine_columns, kept_columns)
     if baseline.table is not None:
         mismatches = _type_mismatches(df, baseline.table, drift, engine_columns)
         report.type_mismatches = [m.path for m in mismatches]
@@ -340,7 +343,11 @@ def retyped_columns(df: DataFrame, table: StructType, report: DriftReport) -> li
 
 
 def _handle_columns(
-    df: DataFrame, drift: DriftConfig, baseline: DriftBaseline, engine_columns: Collection[str]
+    df: DataFrame,
+    drift: DriftConfig,
+    baseline: DriftBaseline,
+    engine_columns: Collection[str],
+    kept_columns: Collection[str] = (),
 ) -> tuple[DataFrame, DriftReport]:
     """Apply ``drift.columns`` to new and missing columns."""
     extra = new_columns(df.columns, drift, baseline, engine_columns)
@@ -384,7 +391,7 @@ def _handle_columns(
         report.diagnostics.append(
             diagnostic(
                 "E129",
-                f"the output lacks {_listed(missing)}, which the target has; written as null",
+                "; ".join(_missing_effects(missing, folded(kept_columns))),
                 expected=missing,
             )
         )
@@ -394,6 +401,21 @@ def _handle_columns(
     for problem in report.diagnostics:
         logger.warning("%s", problem.message)
     return df, report
+
+
+def _missing_effects(missing: list[str], kept: set[str]) -> list[str]:
+    """What happens to table columns the output lacks, in words."""
+    nulled = [name for name in missing if name.lower() not in kept]
+    ruled = [name for name in missing if name.lower() in kept]
+    effects = []
+    if nulled:
+        effects.append(f"the output lacks {_listed(nulled)}, which the target has; written as null")
+    if ruled:
+        effects.append(
+            f"the output lacks {_listed(ruled)}, which the target has; an updated row keeps its "
+            f"value (write.update_rules), and a new row has none"
+        )
+    return effects
 
 
 def _payload(table: StructType, skip: Collection[str]) -> list[StructField]:

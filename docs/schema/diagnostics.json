@@ -1038,7 +1038,7 @@
       "severity": "warning",
       "stability": "stable",
       "removed_in": null,
-      "summary": "Target columns the output lacks were written as null.",
+      "summary": "Target columns the output lacks were written as null, or, with an update rule, kept in the rows a merge updated.",
       "docs_anchor": "e129"
     },
     {
@@ -1180,6 +1180,46 @@
       "removed_in": null,
       "summary": "A thread would add the first variant column to an existing table. In Fabric, Direct Lake models on the table would stop refreshing and keep their old rows. Set `target.allow_variant: true` to allow it. The columns are in `expected`.",
       "docs_anchor": "e143"
+    },
+    {
+      "code": "E144",
+      "name": "update-rule-column-missing",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "`write.update_rules` names a column that neither the output nor the target table has, so the rule would do nothing; nothing was written. The columns are in `expected`.",
+      "docs_anchor": "e144"
+    },
+    {
+      "code": "E145",
+      "name": "update-rule-needs-order",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A `max` or `min` rule of `write.update_rules` is on a column whose type has no order, such as a map or a variant; nothing was written. The columns are in `expected`.",
+      "docs_anchor": "e145"
+    },
+    {
+      "code": "E146",
+      "name": "change-hash-not-stored",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "`write.update_when` is `hash_differs`, and the target table has no column for the change-detection hash, so there is nothing to compare; nothing was written. Add the column to the table, or use `columns_differ`. The column is in `expected`.",
+      "docs_anchor": "e146"
+    },
+    {
+      "code": "E147",
+      "name": "change-hash-input-not-stored",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An update rule covers a column of the change-detection hash, so the hash is made from the stored row, and the target doesn't store another column of the hash; nothing was written. The columns are in `expected`.",
+      "docs_anchor": "e147"
     },
     {
       "code": "P101",

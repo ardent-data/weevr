@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -46,6 +46,7 @@ from weevr.errors.exceptions import (
     StateError,
     WarpEnforcementError,
 )
+from weevr.model.audit import AuditEntry
 from weevr.model.column_set import ColumnSet
 from weevr.model.drift import DriftOutcome
 from weevr.model.load import CdcConfig, LoadConfig
@@ -85,7 +86,7 @@ from weevr.operations.fact import (
     sentinel_check_failed,
     validate_fact_schema,
 )
-from weevr.operations.hashing import compute_dimension_keys, compute_keys
+from weevr.operations.hashing import StoredHash, compute_dimension_keys, compute_keys
 from weevr.operations.key_types import (
     KeyInput,
     KeyInputs,
@@ -98,6 +99,7 @@ from weevr.operations.key_types import (
     source_column,
     with_key_inputs,
 )
+from weevr.operations.merge_update import ColumnRoles, check_merge, rule_for
 from weevr.operations.naming import normalize_columns
 from weevr.operations.pipeline import LookupMeta, ObservationRegistry, run_pipeline
 from weevr.operations.pipeline._observations import (
@@ -141,9 +143,11 @@ from weevr.operations.warp import (
     check_warp_defaults,
     enforce_warp,
     pre_initialize_table,
+    warp_table_schema,
 )
 from weevr.operations.writers import (
-    CDC_REPLACE_COL,
+    CDC_MARKS,
+    MergeCounts,
     apply_target_mapping,
     check_cdc_operations,
     execute_cdc_merge,
@@ -850,6 +854,7 @@ def execute_thread(
                 watermark_persisted=watermark_persisted,
                 watermark_first_run=watermark_store is not None and prior_state is None,
                 cdc_counts=written.cdc_counts,
+                rows_unchanged=written.rows_unchanged,
                 rows_after_transforms=rows_after_transforms,
                 resolved_params=resolved_params,
                 audit_columns_applied=written.audit_columns_applied,
@@ -1017,7 +1022,7 @@ class _WriteContext:
     target_path: str
     target_handle: TargetHandle
     resolved_warp: WarpConfig | None
-    audit_columns: dict[str, str]
+    audit_columns: Mapping[str, AuditEntry]
     audit_ctx: AuditContext | None
     commit_stamp: CommitStamp
     run_timestamp: str
@@ -1060,6 +1065,7 @@ class _WriteOutcome:
     output_schema: list[tuple[str, str]]
     output_sample: list[dict[str, Any]] | None
     cdc_counts: dict[str, int] | None = None
+    rows_unchanged: int | None = None
 
 
 def _prepare_thread_resources(
@@ -1764,7 +1770,12 @@ def _validate_and_key(
     # Step 9b — inject SCD columns for versioned dimensions
     dim_builder: DimensionMergeBuilder | None = None
     if dim_config is not None:
-        dim_builder = DimensionMergeBuilder(dim_config, thread.write, audit_columns=audit_col_names)
+        dim_builder = DimensionMergeBuilder(
+            dim_config,
+            thread.write,
+            audit_columns=audit_col_names,
+            kept_audit_columns=thread.target.kept_audit_columns(),
+        )
         df = dim_builder.inject_scd_columns(df, run_timestamp)
 
     # Step 10b — validate fact target schema (if fact mode).
@@ -1951,6 +1962,7 @@ def _write_cdc(
     # Warp enforcement, drift detection, warp-only append
     engine_col_names = audit_columns_applied + _writer_managed_columns(thread, None)
     table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
+    _check_merge(thread, df, table, ctx.resolved_warp, ctx)
     df, warp_findings, drift_report = _apply_warp_and_drift(
         spark, df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
     )
@@ -2002,6 +2014,9 @@ def _write_cdc(
         settle=settle,
         layout=ctx.layout,
         stamp=ctx.commit_stamp,
+        roles=_column_roles(
+            thread, ctx.key_inputs, _whole_columns_unsent(df.columns, drift_report, ctx)
+        ),
     )
     return _WriteOutcome(
         df=output,
@@ -2052,6 +2067,7 @@ def _write_standard(
         )
         ctx.target_handle.refresh()
 
+    counts = MergeCounts()
     rows_written = write_target(
         spark,
         df,
@@ -2062,10 +2078,15 @@ def _write_standard(
         stamp=ctx.commit_stamp,
         keys_checked=keys_checked,
         layout=ctx.layout,
+        roles=_column_roles(
+            thread, ctx.key_inputs, _whole_columns_unsent(df.columns, drift_report, ctx)
+        ),
+        counts=counts,
     )
     return _WriteOutcome(
         df=df,
         rows_written=rows_written,
+        rows_unchanged=counts.unchanged,
         warp_findings=warp_findings,
         drift_report=drift_report,
         audit_columns_applied=audit_columns_applied,
@@ -2224,6 +2245,8 @@ def _write_exports(
             carries the code: ``R201``, ``R203``, ``R207``, ``C403``) or an
             export aborts on failure.
     """
+    # What a merge changed in the target isn't what an export holds; it counts its own rows.
+    row_count = None if _merge_settings(thread) is not None else written.rows_written
     export_results: list[ExportResult] = []
     for export in resolve_exports(thread.exports or [], audit_ctx):
         with action_span(
@@ -2248,7 +2271,7 @@ def _write_exports(
                 exp = export.model_copy(update={"path": path})
             elif export.path:
                 exp = export.model_copy(update={"path": resolve_fuse_path(export.path, spark)})
-            result = write_export(spark, written.df, exp, row_count=written.rows_written)
+            result = write_export(spark, written.df, exp, row_count=row_count)
             export_results.append(result)
             if export_span is not None:
                 export_span.set_attribute("weevr.export.status", result.status)
@@ -2533,12 +2556,96 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
         dim_soft_delete = dim_builder.build_write_config().soft_delete_column
         if dim_soft_delete:
             managed.append(dim_soft_delete)
-    if thread.load is not None and thread.load.mode == "cdc" and thread.load.cdc is not None:
-        managed += ["_change_type", "_commit_version", "_commit_timestamp"]
-        op_col = resolve_cdc_columns(thread.load.cdc)["operation_column"]
-        if op_col:
-            managed.append(op_col)
-    return managed
+    return managed + _change_columns(thread)
+
+
+def _change_columns(thread: Thread) -> list[str]:
+    """The columns of a change feed that describe the change and aren't written."""
+    if thread.load is None or thread.load.mode != "cdc" or thread.load.cdc is None:
+        return []
+    op_col = resolve_cdc_columns(thread.load.cdc)["operation_column"]
+    metadata = ["_change_type", "_commit_version", "_commit_timestamp"]
+    return [*metadata, op_col] if op_col else metadata
+
+
+def _column_roles(thread: Thread, inputs: KeyInputs, unsent: Collection[str] = ()) -> ColumnRoles:
+    """The columns a merge treats by what they are."""
+    detection = thread.keys.change_detection if thread.keys is not None else None
+    roles = ColumnRoles(
+        audit=tuple(thread.target.audit_columns or ()),
+        kept_audit=thread.target.kept_audit_columns(),
+        change_hash=detection.name if detection is not None else None,
+        unsent=unsent,
+    )
+    write = _merge_settings(thread)
+    if detection is None or thread.keys is None or write is None:
+        return roles
+    # The hash names the output's columns; the mapping can store one under another name.
+    homes = tuple(
+        inputs[name].home if name in inputs else name for name in dict.fromkeys(detection.columns)
+    )
+    if all(rule_for(home, write, roles) is None for home in homes):
+        return roles
+    return replace(roles, stored_hash=StoredHash(detection, thread.keys.hash_encoding, homes))
+
+
+def _merge_settings(thread: Thread) -> WriteConfig | None:
+    """The ``write`` block of a plain or change-feed merge; ``None`` for any other write."""
+    write = thread.write
+    merges = write is not None and write.mode == "merge" and thread.target.dimension is None
+    return write if merges else None
+
+
+def _check_merge(
+    thread: Thread,
+    df: Any,
+    table: StructType | None,
+    resolved_warp: WarpConfig | None,
+    ctx: _WriteContext,
+) -> None:
+    """Stop a merge that can't follow its ``write`` settings, before drift handling saves rows."""
+    from weevr.config.warp import build_effective_warp
+
+    write = _merge_settings(thread)
+    if write is None:
+        return
+    consumed = folded(_change_columns(thread))
+    output = StructType([f for f in df.schema.fields if f.name.lower() not in consumed])
+    added = None
+    if resolved_warp is not None:
+        added = warp_table_schema(build_effective_warp(resolved_warp.columns, [], []))
+    stored = None
+    if thread.target.drift.columns == "add":
+        stored = [name for schema in (output, table, added) if schema for name in schema.names]
+    elif table is None and added is not None:
+        # The warp says which columns a new table gets; drift handling drops the others.
+        own = [*_writer_managed_columns(thread, None), *(thread.target.audit_columns or ())]
+        stored = [*added.names, *own]
+    roles = _column_roles(thread, ctx.key_inputs)
+    check_merge(write, output, table, roles, added=added, stored=stored)
+
+
+def _ruled_columns(thread: Thread, table: StructType | None) -> list[str]:
+    """The table's columns that an update rule of the thread's merge covers."""
+    write = _merge_settings(thread)
+    if write is None or table is None:
+        return []
+    roles = _column_roles(thread, {})
+    return [name for name in table.names if rule_for(name, write, roles) is not None]
+
+
+def _whole_columns_unsent(
+    columns: list[str], drift_report: DriftReport, ctx: _WriteContext
+) -> list[str]:
+    """The columns the output lacked altogether, filled with null or the warp's default.
+
+    A struct that lacks only a field was sent.
+    """
+    names = folded(columns)
+    return [
+        *(name for name in drift_report.missing_columns if name.lower() in names),
+        *ctx.warp_filled,
+    ]
 
 
 def _unsent_columns(columns: list[str], drift_report: DriftReport) -> list[str]:
@@ -2612,8 +2719,8 @@ def _settle_values(
             spark,
             ctx.quarantine_store,
             Rejects(
-                # A CDC window carries a mark of the engine's own.
-                frame=fitted.rejected.drop(CDC_REPLACE_COL),
+                # A CDC window carries marks of the engine's own.
+                frame=fitted.rejected.drop(*CDC_MARKS),
                 kind="type",
                 rows=fitted.rows_rejected,
                 reasons=[QuarantineReason(name=name, rows=n) for name, n in fitted.unfit.items()],
@@ -2705,7 +2812,7 @@ def _shape_for_target(
     target_handle: TargetHandle,
     target_path: str,
     resolved_warp: Any,
-    audit_columns: dict[str, str] | None,
+    audit_columns: Mapping[str, AuditEntry] | None,
     audit_ctx: Any,
     managed_columns: list[str],
     ctx: _WriteContext,
@@ -2741,6 +2848,7 @@ def _shape_for_target(
     if audit_columns and audit_ctx is not None:
         df = inject_audit_columns(df, audit_columns, audit_ctx)
         audit_applied = list(audit_columns)
+    _check_merge(thread, df, table, resolved_warp, ctx)
 
     # Warp enforcement, drift detection, warp-only append
     df, warp_findings, drift_report = _apply_warp_and_drift(
@@ -2865,6 +2973,7 @@ def _apply_warp_and_drift(
             warp=None if resolved_warp is None else [c.name for c in resolved_warp.columns],
         ),
         engine_columns=all_engine,
+        kept_columns=_ruled_columns(thread, table),
     )
     _keep_for_failure(thread, ctx, drift_report.diagnostics)
 
@@ -3227,6 +3336,7 @@ def _build_telemetry(
     watermark_persisted: bool = False,
     watermark_first_run: bool = False,
     cdc_counts: dict[str, int] | None = None,
+    rows_unchanged: int | None = None,
     rows_after_transforms: int = 0,
     resolved_params: dict[str, Any] | None = None,
     audit_columns_applied: list[str] | None = None,
@@ -3280,6 +3390,7 @@ def _build_telemetry(
         hook_results=hook_results or [],
         rows_read=rows_read,
         rows_written=rows_written,
+        rows_unchanged=rows_unchanged,
         rows_quarantined=rows_quarantined,
         rows_after_transforms=rows_after_transforms,
         load_mode=load_mode,

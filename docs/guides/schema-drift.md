@@ -44,7 +44,9 @@ removes a column.
 
 A table column the output **lacks** is written as null in every row the run
 writes, with a warning (`E129`). A merge does this to the rows it updates too, so
-their stored values in that column are replaced. Set `columns: abort` where a
+their stored values in that column are replaced, unless an
+[update rule](../concepts/execution-modes.md#rules-for-single-columns) covers the column:
+then an updated row keeps its value, and only new rows get null. Set `columns: abort` where a
 column that stops arriving should stop the load instead.
 
 The same goes for a field inside a struct, also in an array or a map. It is reported

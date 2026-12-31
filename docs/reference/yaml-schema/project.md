@@ -21,7 +21,7 @@ file marks the project root and how the rest of the tree is organized.
 | `params` | `dict[string, ParamSpec]` | no | `null` | Typed parameter declarations every loom, weave and thread sees. See [Params](../../guides/params.md). |
 | `strict_params` | `bool` | no | `null` | Enforce the params contract project-wide: every `${param.x}` reference declared (`P120`) and every runtime param declared or referenced (`P121`). A document's own `strict_params`, or the load's, overrides it. Unset is lenient. |
 | `connections` | `dict[string, OneLakeConnection]` | no | `null` | Named connections every loom, weave and thread sees. A connection named `default` replaces the session's attached lakehouse. |
-| `audit_templates` | `dict[string, AuditTemplate]` | no | `null` | Named audit column templates every config sees. |
+| `audit_templates` | `dict[string, AuditTemplate]` | no | `null` | Named audit column templates every config sees. An entry is an expression or a block with `expr` and `on_update` ([Keeping the first value](../../guides/audit-templates.md#keeping-the-first-value)). |
 | `defaults` | `dict[string, any]` | no | `null` | Defaults cascaded into every loom, weave and thread. `target.drift` and `target.storage` cascade setting by setting (see [Table Storage](../../guides/table-storage.md#setting-it-for-a-whole-project)). |
 | `lookups` | `dict[string, Lookup]` | no | `null` | Named lookups every config sees. |
 | `column_sets` | `dict[string, ColumnSet]` | no | `null` | Named column sets every config sees. |

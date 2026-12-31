@@ -1,18 +1,26 @@
 """Hashing operations — surrogate key generation and change detection."""
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
+from weevr.delta import quote_identifier
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.dimension import ChangeDetectionGroupConfig, DimensionConfig
 from weevr.model.keys import ChangeDetectionConfig, GeneratedKey, HashEncoding, KeyConfig
 from weevr.operations.key_rendering import render_canonical, render_legacy
-from weevr.operations.key_types import KeyInputs, copied_value, copies_value, read_input
+from weevr.operations.key_types import (
+    InputValue,
+    KeyInputs,
+    copied_value,
+    copies_value,
+    read_input,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -194,6 +202,37 @@ def _compute_change_hash(
     return df.withColumn(config.name, hash_col)
 
 
+@dataclass(frozen=True)
+class StoredHash:
+    """A change-detection hash calculated from a row as the target stores it.
+
+    Attributes:
+        config: The hash's settings.
+        encoding: The key block's ``hash_encoding``.
+        columns: The target columns it is made from, in order.
+    """
+
+    config: ChangeDetectionConfig
+    encoding: HashEncoding
+    columns: tuple[str, ...]
+
+    def of(self, values: Mapping[str, tuple[Column, T.DataType]]) -> Column:
+        """The hash of ``values``: each column's value and type, by folded name."""
+        given = (values[name.lower()] for name in self.columns)
+        reads = [InputValue(value, kind, None, value, kind) for value, kind in given]
+        text = _preimage(reads, self.encoding, mark_unfit=False)
+        return _apply_hash(text, self.config.algorithm, self.config.output)
+
+    def on(self, df: DataFrame) -> DataFrame:
+        """``df`` with the hash calculated again from its columns."""
+        values = {
+            field.name.lower(): (F.col(quote_identifier(field.name)), field.dataType)
+            for field in df.schema
+        }
+        name = next((n for n in df.columns if n.lower() == self.config.name.lower()), None)
+        return df if name is None else df.withColumn(name, self.of(values))
+
+
 def build_key_preimage(
     df: DataFrame,
     columns: list[str],
@@ -225,10 +264,15 @@ def build_key_preimage(
     Returns:
         A string Column expression, never NULL.
     """
+    reads = [read_input(df, column, inputs) for column in columns]
+    return _preimage(reads, encoding, mark_unfit=mark_unfit)
+
+
+def _preimage(reads: Sequence[InputValue], encoding: HashEncoding, *, mark_unfit: bool) -> Column:
+    """The text of :func:`build_key_preimage` for values already read."""
     if encoding == "legacy":
         coerced = []
-        for column in columns:
-            read = read_input(df, column, inputs)
+        for read in reads:
             text = F.coalesce(render_legacy(read.value, read.kind), F.lit(_NULL_SENTINEL))
             if mark_unfit and read.unfit is not None:
                 arrived = render_legacy(read.arrived, read.arrived_kind)
@@ -237,8 +281,7 @@ def build_key_preimage(
             coerced.append(text)
         return F.concat_ws(_KEY_SEPARATOR, *coerced)
     segments = []
-    for column in columns:
-        read = read_input(df, column, inputs)
+    for read in reads:
         segment = F.when(read.value.isNull(), F.lit(_NULL_SEGMENT)).otherwise(
             _with_length(render_canonical(read.value, read.kind))
         )

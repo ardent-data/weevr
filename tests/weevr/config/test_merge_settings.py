@@ -30,6 +30,7 @@ SETTINGS: dict[str, Any] = {
     "soft_delete_value": True,
     "soft_delete_active_value": False,
 }
+UPDATE_SETTINGS: dict[str, Any] = {"update_when": "always", "update_rules": {"never": ["v"]}}
 MERGE = {"mode": "merge", "match_keys": ["id"]}
 DIMENSION = {"business_key": ["id"], "surrogate_key": {"name": "sk", "columns": ["id"]}}
 
@@ -40,9 +41,9 @@ def _line_of(path: Path, text: str) -> int:
 
 
 @pytest.mark.parametrize("mode", [None, "overwrite", "append"])
-@pytest.mark.parametrize("setting", list(SETTINGS))
+@pytest.mark.parametrize("setting", [*SETTINGS, *UPDATE_SETTINGS])
 def test_each_setting_is_rejected_outside_merge_mode(setting: str, mode: str | None) -> None:
-    write = {setting: SETTINGS[setting], **({"mode": mode} if mode else {})}
+    write = {setting: (SETTINGS | UPDATE_SETTINGS)[setting], **({"mode": mode} if mode else {})}
     [found] = merge_setting_diagnostics({"write": write})
     assert (found.code, found.resolved_path) == ("C404", f"/write/{setting}")
     assert found.expected == ("mode: merge",)
@@ -64,15 +65,84 @@ def test_a_default_mode_is_reported_as_one_the_author_did_not_set() -> None:
     "config",
     [
         {"write": {"mode": "merge", **SETTINGS}},
+        {"write": {**MERGE, **UPDATE_SETTINGS}},
         {"write": {"mode": "append"}},
         {"write": None},
         {},
         {"target": {"dimension": DIMENSION}, "write": {"on_no_match_source": "hard_delete"}},
     ],
-    ids=["merge", "no-settings", "null-write", "no-write", "dimension"],
+    ids=["merge", "updates", "no-settings", "null-write", "no-write", "dimension"],
 )
 def test_configs_that_use_every_setting_they_have_pass(config: dict[str, Any]) -> None:
     assert merge_setting_diagnostics(config) == []
+
+
+@pytest.mark.parametrize("setting", list(UPDATE_SETTINGS))
+def test_a_setting_about_updates_needs_a_merge_that_updates(setting: str) -> None:
+    write = {**MERGE, "on_match": "ignore", setting: UPDATE_SETTINGS[setting]}
+    [found] = merge_setting_diagnostics({"write": write})
+    assert (found.code, found.resolved_path) == ("C404", f"/write/{setting}")
+    assert found.expected == ("on_match: update",)
+
+
+def test_a_hash_has_to_be_declared_to_decide() -> None:
+    write = {**MERGE, "update_when": "hash_differs"}
+    [found] = merge_setting_diagnostics({"write": write})
+    assert (found.code, found.resolved_path) == ("C403", "/write/update_when")
+    assert found.expected == ("keys.change_detection",)
+    keys = {"change_detection": {"name": "h", "columns": ["v"]}}
+    assert merge_setting_diagnostics({"write": write, "keys": keys}) == []
+
+
+@pytest.mark.parametrize("setting", list(UPDATE_SETTINGS))
+def test_a_dimension_thread_built_in_code_takes_no_update_setting(setting: str) -> None:
+    config = {
+        "name": "t",
+        "config_version": "2.0",
+        "sources": {"s": {"type": "delta", "alias": "a.b"}},
+        "target": {"alias": "a.c", "dimension": DIMENSION},
+        "write": {setting: UPDATE_SETTINGS[setting]},
+    }
+    [found] = merge_setting_thread_diagnostics(Thread.model_validate(config))
+    assert (found.code, found.resolved_path) == ("C485", f"/write/{setting}")
+
+
+def test_a_thread_built_in_code_needs_the_hash_too() -> None:
+    config = {
+        "name": "t",
+        "config_version": "2.0",
+        "sources": {"s": {"type": "delta", "alias": "a.b"}},
+        "target": {"alias": "a.c"},
+        "write": {**MERGE, "update_when": "hash_differs"},
+    }
+    [found] = merge_setting_thread_diagnostics(Thread.model_validate(config))
+    assert found.code == "C403"
+    keys = {"change_detection": {"name": "h", "columns": ["v"]}}
+    assert merge_setting_thread_diagnostics(Thread.model_validate({**config, "keys": keys})) == []
+
+
+@pytest.mark.parametrize("column", ["ID", "is_deleted", "created_at", "h"])
+def test_a_column_that_weevr_decides_takes_no_rule(column: str) -> None:
+    config = {
+        "write": {
+            **MERGE,
+            "soft_delete_column": "is_deleted",
+            "update_rules": {"never": ["v", column], "ignore_nulls": "*"},
+        },
+        "target": {"audit_columns": {"created_at": "now()"}},
+        "keys": {"change_detection": {"name": "h", "columns": ["v"]}},
+    }
+    [found] = merge_setting_diagnostics(config)
+    assert (found.code, found.resolved_path) == ("C402", "/write/update_rules/never/1")
+
+
+def test_a_rule_error_is_reported_at_its_line(tmp_path: Path) -> None:
+    write = {**MERGE, "update_rules": {"never": ["v"], "max": ["id"]}}
+    write_project(tmp_path)
+    thread = write_named(tmp_path, "a.thread", thread_body("out.a", write=write))
+    [found] = with_code(load_failure(thread).diagnostics, "C402")
+    assert found.pointer == "/write/update_rules/max/0"
+    assert found.line == _line_of(thread, "max:") + 1
 
 
 def test_every_misplaced_setting_is_reported_at_its_line(tmp_path: Path) -> None:
