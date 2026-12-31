@@ -48,6 +48,7 @@ class ColumnRoles:
     Attributes:
         audit: The audit columns. They are written with their row, and a change
             in them alone doesn't update it.
+        kept_audit: The audit columns an update leaves as they are.
         change_hash: The column of the change-detection hash, which
             ``update_when: hash_differs`` compares.
         unsent: Columns the output lacked, which hold null or a warp's default.
@@ -55,6 +56,7 @@ class ColumnRoles:
     """
 
     audit: Collection[str] = ()
+    kept_audit: Collection[str] = ()
     change_hash: str | None = None
     unsent: Collection[str] = ()
 
@@ -204,7 +206,7 @@ def matched_update(
         engine_values: Columns the merge sets itself, by name, such as a
             soft-delete flag; they replace a source column of that name.
         new_row: The source row is a new one that takes the stored row's place,
-            so no update rule applies.
+            so no update rule applies and no audit column is kept.
 
     Returns:
         The update, or ``None`` when no matched row can need one.
@@ -220,6 +222,8 @@ def matched_update(
     differing: list[str] = []
     for name in source.names:
         if name.lower() in not_sent or not (evolve or name.lower() in stored):
+            continue
+        if not new_row and name.lower() in folded(roles.kept_audit):
             continue
         rule = None if new_row else rule_for(name, write, roles)
         if rule == "never" or (rule is not None and name.lower() in folded(roles.unsent)):

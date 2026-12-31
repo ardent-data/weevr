@@ -370,22 +370,22 @@ def _cascade_naming(defaults: Sequence[dict[str, Any]], thread_config: dict[str,
 
 def _extract_audit_templates(
     raw: dict[str, Any] | None,
-) -> dict[str, dict[str, str]] | None:
+) -> dict[str, dict[str, Any]] | None:
     """Extract and flatten user-defined audit templates into name→columns mapping.
 
     The raw audit_templates structure at each level is expected to be a dict of
-    ``{name: {"columns": {col: expr, ...}}}`` or already ``{name: {col: expr}}``.
+    ``{name: {"columns": {col: entry, ...}}}`` or already ``{name: {col: entry}}``.
     Both forms are supported.
 
     Args:
         raw: Raw audit_templates dict from a config level, or None.
 
     Returns:
-        Flattened ``{name: {col: expr}}`` dict, or None if input is empty/None.
+        Flattened ``{name: {col: entry}}`` dict, or None if input is empty/None.
     """
     if not raw:
         return None
-    result: dict[str, dict[str, str]] = {}
+    result: dict[str, dict[str, Any]] = {}
     for name, value in raw.items():
         if isinstance(value, dict) and "columns" in value:
             result[name] = value["columns"]
@@ -405,7 +405,7 @@ def _to_template_refs(val: Any) -> list[str] | None:
     return val if isinstance(val, list) else [val]
 
 
-def _tier_inline_columns(defaults: dict[str, Any] | None) -> dict[str, str]:
+def _tier_inline_columns(defaults: dict[str, Any] | None) -> dict[str, Any]:
     """A tier's inline audit columns: ``defaults.target.audit_columns``."""
     if not defaults:
         return {}

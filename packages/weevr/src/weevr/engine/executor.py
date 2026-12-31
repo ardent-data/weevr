@@ -46,6 +46,7 @@ from weevr.errors.exceptions import (
     StateError,
     WarpEnforcementError,
 )
+from weevr.model.audit import AuditEntry
 from weevr.model.column_set import ColumnSet
 from weevr.model.drift import DriftOutcome
 from weevr.model.load import CdcConfig, LoadConfig
@@ -1020,7 +1021,7 @@ class _WriteContext:
     target_path: str
     target_handle: TargetHandle
     resolved_warp: WarpConfig | None
-    audit_columns: dict[str, str]
+    audit_columns: Mapping[str, AuditEntry]
     audit_ctx: AuditContext | None
     commit_stamp: CommitStamp
     run_timestamp: str
@@ -1768,7 +1769,12 @@ def _validate_and_key(
     # Step 9b — inject SCD columns for versioned dimensions
     dim_builder: DimensionMergeBuilder | None = None
     if dim_config is not None:
-        dim_builder = DimensionMergeBuilder(dim_config, thread.write, audit_columns=audit_col_names)
+        dim_builder = DimensionMergeBuilder(
+            dim_config,
+            thread.write,
+            audit_columns=audit_col_names,
+            kept_audit_columns=thread.target.kept_audit_columns(),
+        )
         df = dim_builder.inject_scd_columns(df, run_timestamp)
 
     # Step 10b — validate fact target schema (if fact mode).
@@ -2562,6 +2568,7 @@ def _column_roles(thread: Thread, unsent: Collection[str] = ()) -> ColumnRoles:
     detection = thread.keys.change_detection if thread.keys is not None else None
     return ColumnRoles(
         audit=tuple(thread.target.audit_columns or ()),
+        kept_audit=thread.target.kept_audit_columns(),
         change_hash=detection.name if detection is not None else None,
         unsent=unsent,
     )
@@ -2774,7 +2781,7 @@ def _shape_for_target(
     target_handle: TargetHandle,
     target_path: str,
     resolved_warp: Any,
-    audit_columns: dict[str, str] | None,
+    audit_columns: Mapping[str, AuditEntry] | None,
     audit_ctx: Any,
     managed_columns: list[str],
     ctx: _WriteContext,

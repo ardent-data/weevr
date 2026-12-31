@@ -67,6 +67,8 @@ class DimensionMergeBuilder:
         audit_columns: Names of the target's audit columns. They are
             engine-managed, so they never count as unassigned overwrite
             columns. Pass the same names used when computing the hashes.
+        kept_audit_columns: The audit columns an update leaves as they are
+            (``on_update: keep``).
     """
 
     def __init__(
@@ -74,11 +76,13 @@ class DimensionMergeBuilder:
         dimension_config: DimensionConfig,
         write_overrides: WriteConfig | None = None,
         audit_columns: set[str] | None = None,
+        kept_audit_columns: Collection[str] = (),
     ) -> None:
         """Initialize the builder with dimension config and optional overrides."""
         self._config = dimension_config
         self._overrides = write_overrides
         self._audit_columns = audit_columns
+        self.kept_audit_columns = frozenset(kept_audit_columns)
 
     @property
     def config(self) -> DimensionConfig:
@@ -795,7 +799,7 @@ def _execute_standard_merge(
     if revived_sql:
         change_cond = f"{change_cond} OR {revived_sql}"
 
-    # Build update set (exclude BK, static, SCD, SK)
+    # Build update set (exclude BK, static, SCD, SK, kept audit columns)
     static_cols = set(builder.get_static_columns())
     scd_col_names = builder.get_scd_column_names()
     sk_col = config.surrogate_key.output_column
@@ -804,7 +808,7 @@ def _execute_standard_merge(
     for col in source_df.columns:
         if col in bk_cols or col in static_cols:
             continue
-        if col in scd_col_names or col == sk_col:
+        if col in scd_col_names or col == sk_col or col in builder.kept_audit_columns:
             continue
         update_set[col] = F.col(f"source.{quote_identifier(col)}")
 

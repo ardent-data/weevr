@@ -828,6 +828,29 @@ class TestAuditTemplateInheritance:
             "_weevr_thread": "${thread.name}",
         }
 
+    def test_a_nearer_tier_replaces_a_whole_audit_entry(self):
+        """An entry's expression and its update rule never come from two tiers."""
+        kept = {"expr": "outer()", "on_update": "keep"}
+        tiers = [
+            CascadeTier("loom", {"target": {"audit_columns": {"a": kept, "b": kept}}}),
+            CascadeTier("weave", {"target": {"audit_columns": {"b": {"expr": "inner()"}}}}),
+        ]
+        thread = {"target": {"alias": "data.out", "audit_columns": {"a": "own()"}}}
+        result = apply_tiers(tiers, thread)
+        assert result["target"]["audit_columns"] == {"a": "own()", "b": {"expr": "inner()"}}
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_a_template_brings_its_blocks_whole(self, nested: bool):
+        """Both template forms carry an entry's update rule to the thread."""
+        kept = {"expr": "now()", "on_update": "keep"}
+        columns = {"created_at": kept, "x_note": kept}
+        templates = {"std": {"columns": columns} if nested else columns}
+        tiers = [
+            CascadeTier("loom", {"target": {"audit_template": "std"}}, audit_templates=templates)
+        ]
+        thread = {"target": {"alias": "data.out", "audit_columns_exclude": ["x_*"]}}
+        assert apply_tiers(tiers, thread)["target"]["audit_columns"] == {"created_at": kept}
+
     def test_audit_template_thread_overrides(self):
         """Thread's own audit_template columns take precedence on key collision."""
         loom_audit_templates: dict[str, Any] = {

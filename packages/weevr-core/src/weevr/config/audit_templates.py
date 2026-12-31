@@ -11,8 +11,9 @@ from __future__ import annotations
 import fnmatch
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ConfigError
@@ -111,14 +112,14 @@ HIERARCHY_CONTEXT_KEYS: frozenset[str] = frozenset(
 
 
 def resolve_audit_columns(
-    loom_audit: dict[str, str] | None,
-    weave_audit: dict[str, str] | None,
-    thread_audit: dict[str, str] | None,
-) -> dict[str, str]:
+    loom_audit: Mapping[str, Any] | None,
+    weave_audit: Mapping[str, Any] | None,
+    thread_audit: Mapping[str, Any] | None,
+) -> dict[str, Any]:
     """Merge audit columns additively: loom -> weave -> thread.
 
     Lower levels extend the column set. Same-named columns at a lower
-    level override the expression from a higher level.
+    level replace the whole entry from a higher level.
 
     Args:
         loom_audit: Audit columns from loom defaults.
@@ -128,7 +129,7 @@ def resolve_audit_columns(
     Returns:
         Merged audit column dict. Empty dict if none defined.
     """
-    merged: dict[str, str] = {}
+    merged: dict[str, Any] = {}
     if loom_audit:
         merged.update(loom_audit)
     if weave_audit:
@@ -139,13 +140,13 @@ def resolve_audit_columns(
 
 
 def apply_audit_exclusions(
-    columns: dict[str, str],
+    columns: Mapping[str, Any],
     exclude_patterns: list[str] | None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Remove audit columns whose names match any of the given glob patterns.
 
     Args:
-        columns: Resolved audit column definitions as ``{name: expression}``.
+        columns: Resolved audit column definitions as ``{name: entry}``.
         exclude_patterns: List of glob patterns (``fnmatch`` syntax). ``None``
             or an empty list is a no-op.
 
@@ -153,10 +154,10 @@ def apply_audit_exclusions(
         Copy of ``columns`` with matching entries removed.
     """
     if not exclude_patterns:
-        return columns
+        return dict(columns)
 
-    result: dict[str, str] = {}
-    for name, expression in columns.items():
+    result: dict[str, Any] = {}
+    for name, entry in columns.items():
         matched = False
         for pattern in exclude_patterns:
             if fnmatch.fnmatch(name, pattern):
@@ -164,15 +165,15 @@ def apply_audit_exclusions(
                 matched = True
                 break
         if not matched:
-            result[name] = expression
+            result[name] = entry
 
     return result
 
 
 def resolve_template_columns(
     template_names: list[str],
-    user_templates: dict[str, dict[str, str]] | None = None,
-) -> dict[str, str]:
+    user_templates: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Resolve template names to merged column definitions.
 
     Looks up each name in user-defined templates first, then built-in
@@ -191,7 +192,7 @@ def resolve_template_columns(
             or built-in presets.
     """
     resolved_user = user_templates or {}
-    merged: dict[str, str] = {}
+    merged: dict[str, Any] = {}
 
     for name in template_names:
         if name in resolved_user:
@@ -218,18 +219,18 @@ def resolve_template_columns(
 
 def merge_audit_columns_with_templates(
     *,
-    loom_templates: dict[str, dict[str, str]] | None = None,
+    loom_templates: Mapping[str, Mapping[str, Any]] | None = None,
     loom_template_refs: list[str] | None = None,
-    loom_inline: dict[str, str] | None = None,
-    weave_templates: dict[str, dict[str, str]] | None = None,
+    loom_inline: Mapping[str, Any] | None = None,
+    weave_templates: Mapping[str, Mapping[str, Any]] | None = None,
     weave_template_refs: list[str] | None = None,
-    weave_inline: dict[str, str] | None = None,
-    thread_templates: dict[str, dict[str, str]] | None = None,
+    weave_inline: Mapping[str, Any] | None = None,
+    thread_templates: Mapping[str, Mapping[str, Any]] | None = None,
     thread_template_refs: list[str] | None = None,
-    thread_inline: dict[str, str] | None = None,
+    thread_inline: Mapping[str, Any] | None = None,
     thread_inherit: bool = True,
     thread_exclude: list[str] | None = None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Merge audit columns from templates, inline definitions, and inheritance.
 
     Resolution order:
@@ -284,9 +285,9 @@ class AuditTier:
         inline: Audit columns the tier defines inline.
     """
 
-    templates: dict[str, dict[str, str]] | None = None
+    templates: Mapping[str, Mapping[str, Any]] | None = None
     template_refs: list[str] | None = None
-    inline: dict[str, str] | None = None
+    inline: Mapping[str, Any] | None = None
 
 
 def merge_tiered_audit_columns(
@@ -295,7 +296,7 @@ def merge_tiered_audit_columns(
     *,
     thread_inherit: bool = True,
     thread_exclude: list[str] | None = None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Merge audit columns down a list of tiers into a thread's.
 
     Template definitions from every tier are available to every tier's refs,
@@ -317,13 +318,13 @@ def merge_tiered_audit_columns(
     Raises:
         ConfigError: A ref names no user-defined or built-in template (``R140``).
     """
-    all_user_templates: dict[str, dict[str, str]] = {}
+    all_user_templates: dict[str, Mapping[str, Any]] = {}
     for tier in (*outer, thread):
         if tier.templates:
             all_user_templates.update(tier.templates)
 
     applied = [*outer, thread] if thread_inherit else [thread]
-    merged: dict[str, str] = {}
+    merged: dict[str, Any] = {}
     for tier in applied:
         if tier.template_refs:
             merged.update(resolve_template_columns(tier.template_refs, all_user_templates))
