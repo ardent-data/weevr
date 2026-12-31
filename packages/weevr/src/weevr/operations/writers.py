@@ -29,7 +29,7 @@ from weevr.operations.batch_keys import (
     require_non_null_keys,
     require_unique_keys,
 )
-from weevr.operations.merge_update import NO_ROLES, ColumnRoles, EngineValue, matched_update
+from weevr.operations.merge_update import NO_ROLES, ColumnRoles, EngineValue, matched_updates
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.safe_cast import CastChecks, check_setting
 from weevr.operations.seeding import execute_seeds
@@ -217,14 +217,16 @@ class MergeCounts:
 def _merge_metrics(handle: TargetHandle, pre_version: int | None) -> dict[str, str] | None:
     """The metrics of the merge that followed ``pre_version``.
 
-    Delta may write no commit for a merge that changes nothing.
+    Delta may write no commit for a merge that changes nothing. Merge commits
+    carry no stamp, so when ours made none and another writer's merge lands before
+    this check, that one's metrics are returned.
 
     Returns:
         The commit's metrics; empty when the merge made no commit, and ``None``
         when its commit can't be told from another writer's.
     """
     # The version comes first: looking for a commit that isn't there logs a warning.
-    if pre_version is not None and handle.current_version() == pre_version:
+    if pre_version is not None and handle.still_at(pre_version):
         return {}
     return handle.commit_metrics_after(pre_version)
 
@@ -317,6 +319,9 @@ def write_target(
     if mode == "merge" and write_config and write_config.match_keys and not keys_checked:
         # Before the batch is written, so a failing batch writes none of its rows.
         require_merge_keys(df, write_config.match_keys, "match key")
+
+    if roles.stored_hash is not None:
+        df = roles.stored_hash.on(df)
 
     try:
         # Every mode counts from its own commit's metrics.
@@ -435,7 +440,7 @@ def _execute_merge(
     """Execute a Delta merge operation against an existing table.
 
     With ``evolve``, new source columns are added to the table. ``update_when``
-    decides which matched rows are updated (:func:`matched_update`).
+    decides which matched rows are updated (:func:`matched_updates`).
     """
     if write_config.match_keys is None:
         raise ExecutionError("merge mode requires 'match_keys' to be set")
@@ -462,14 +467,8 @@ def _execute_merge(
 
     if write_config.on_match == "update":
         stored = delta_table.toDF().schema
-        update = matched_update(
-            df.schema,
-            stored,
-            write_config,
-            roles=roles,
-            evolve=evolve,
-        )
-        if update is not None:
+        updates = matched_updates(df.schema, stored, write_config, roles=roles, evolve=evolve)
+        for update in updates:
             merger = merger.whenMatchedUpdate(condition=update.condition, set=update.values)
             has_when_clause = True
     # on_match == "ignore": no whenMatched clause → matched rows unchanged
@@ -489,7 +488,11 @@ def _execute_merge(
         value = "true" if write_config.soft_delete_value else "false"
         merger = merger.whenNotMatchedBySourceUpdate(
             condition=f"NOT ({flag} <=> {value})",
-            set={write_config.soft_delete_column: F.lit(write_config.soft_delete_value)},
+            set={
+                quote_identifier(write_config.soft_delete_column): F.lit(
+                    write_config.soft_delete_value
+                )
+            },
         )
         has_when_clause = True
     if write_config.on_no_match_source == "hard_delete":
@@ -539,7 +542,13 @@ def _require_non_null_ordering(df: DataFrame, ordering: Column, column_name: str
 
 
 CDC_REPLACE_COL = "__cdc_replace__"
-"""Marks a reduced CDC row that replaces its key: an insert after a delete."""
+"""Marks a reduced CDC row that replaces its key: one inserted after a delete."""
+
+CDC_INSERTED_COL = "__cdc_inserted__"
+"""Marks a reduced CDC row whose key was inserted in the window, after any delete."""
+
+CDC_MARKS = (CDC_REPLACE_COL, CDC_INSERTED_COL)
+"""The columns the engine adds to a reduced change window; none reaches the target."""
 
 
 def _reduce_to_latest_per_key(
@@ -562,9 +571,11 @@ def _reduce_to_latest_per_key(
     A delete followed by an insert is a replacement: the key ends with the
     insert's values. When a delete and an insert share the key's latest
     position (a Delta overwrite emits both at one commit version), the
-    insert wins the tie. A kept insert preceded by a delete anywhere in the
-    window is marked in ``CDC_REPLACE_COL`` so the merge applies it to a
-    held row instead of skipping it; every other row carries ``False``.
+    insert wins the tie. A kept insert, or an update that follows it, is a new
+    row when a delete comes before the insert: it is marked in
+    ``CDC_REPLACE_COL``, so the merge replaces a held row with it.
+    ``CDC_INSERTED_COL`` marks it without a delete too, for a key that
+    an earlier window deleted.
 
     Rows whose ordering and operation all tie are indistinguishable; an
     arbitrary representative is kept. Callers must reject NULL ordering
@@ -577,47 +588,60 @@ def _reduce_to_latest_per_key(
 
     by_key = Window.partitionBy(*match_keys)
     replaces: Column = F.lit(False)
+    inserted: Column = F.lit(False)
     if insert_value is not None and delete_value is not None:
         is_insert = F.col(op_col) == insert_value
-        df = _with_delete_positions(df, by_key, ordering_cols, F.col(op_col) == delete_value)
+        is_delete = F.col(op_col) == delete_value
+        df = _with_delete_positions(df, by_key, ordering_cols, is_delete, is_insert)
         # An insert that shares the key's latest position with a delete
         # outranks every other operation there.
         precedence = F.when(
             is_insert & F.col("__cdc_top_del__"), F.lit(len(op_precedence) + 1)
         ).otherwise(precedence)
-        replaces = is_insert & F.col("__cdc_any_del__")
+        inserted = ~is_delete & F.col("__cdc_new_row__")
+        replaces = inserted & F.col("__cdc_any_del__")
 
     window = by_key.orderBy(*[c.desc() for c in ordering_cols], precedence.desc())
     return (
         df.withColumn("__cdc_rn__", F.row_number().over(window))
         .filter(F.col("__cdc_rn__") == 1)
-        .withColumn(CDC_REPLACE_COL, replaces)
-        .drop("__cdc_rn__", "__cdc_top_del__", "__cdc_any_del__")
+        .withColumn(CDC_REPLACE_COL, F.coalesce(replaces, F.lit(False)))
+        .withColumn(CDC_INSERTED_COL, F.coalesce(inserted, F.lit(False)))
+        .drop("__cdc_rn__", "__cdc_top_del__", "__cdc_any_del__", "__cdc_new_row__")
     )
 
 
 def _with_delete_positions(
-    df: DataFrame, by_key: WindowSpec, ordering_cols: list[Column], is_delete: Column
+    df: DataFrame,
+    by_key: WindowSpec,
+    ordering_cols: list[Column],
+    is_delete: Column,
+    is_insert: Column,
 ) -> DataFrame:
-    """Add per-key flags for where a CDC window's deletes sit.
+    """Add per-key flags for where a CDC window's deletes and inserts sit.
 
     ``__cdc_top_del__`` is true when a delete shares the key's latest
     position (the struct of ``ordering_cols``, compared in order);
-    ``__cdc_any_del__`` is true when the key has any delete in the window.
+    ``__cdc_any_del__`` is true when the key has any delete in the window;
+    ``__cdc_new_row__`` when it has an insert that no later delete undoes.
     """
     position = F.struct(*ordering_cols)
+    last_delete = F.max(F.when(is_delete, position)).over(by_key)
+    last_insert = F.max(F.when(is_insert, position)).over(by_key)
+    new_row = last_insert.isNotNull() & (last_delete.isNull() | (last_insert >= last_delete))
     top_delete = is_delete & (position == F.col("__cdc_top__"))
     return (
         df.withColumn("__cdc_top__", F.max(position).over(by_key))
         .withColumn("__cdc_top_del__", F.max(F.coalesce(top_delete, F.lit(False))).over(by_key))
         .withColumn("__cdc_any_del__", F.max(F.coalesce(is_delete, F.lit(False))).over(by_key))
+        .withColumn("__cdc_new_row__", new_row)
         .drop("__cdc_top__")
     )
 
 
 def _cdc_data_columns(df: DataFrame, op_col: str) -> list[str]:
     """The columns of a CDC frame that reach the target."""
-    meta_cols = {"_change_type", "_commit_version", "_commit_timestamp", op_col, CDC_REPLACE_COL}
+    meta_cols = {"_change_type", "_commit_version", "_commit_timestamp", op_col, *CDC_MARKS}
     return [c for c in df.columns if c not in meta_cols]
 
 
@@ -830,7 +854,8 @@ def execute_cdc_merge(
     values. Any other matched insert, and an unmatched delete, change
     nothing. By default (``update_when``) a row is updated only when that
     changes it, so replaying a window updates none. ``update_rules`` apply to
-    updates; an insert that replaces or restores a row brings a new one.
+    updates; an insert that replaces or restores a row brings a new one, also
+    when an update follows it in the window.
 
     Args:
         spark: Active SparkSession.
@@ -930,9 +955,12 @@ def execute_cdc_merge(
         )
     else:
         # Unordered (insert-only) feeds are not reduced: no row replaces another.
-        df = df.withColumn(CDC_REPLACE_COL, F.lit(False))
+        inserted = F.col(op_col) == insert_val if insert_val else F.lit(False)
+        df = df.withColumns({CDC_REPLACE_COL: F.lit(False), CDC_INSERTED_COL: inserted})
     if settle is not None:
         df = settle(df, F.col(op_col) == delete_val if delete_val else None)
+    if roles.stored_hash is not None:
+        df = roles.stored_hash.on(df)
 
     counts: dict[str, int] = {"inserts": 0, "updates": 0, "deletes": 0}
     if handle is None:
@@ -951,13 +979,13 @@ def execute_cdc_merge(
         # Count operations in a single pass over the (reduced) window. The
         # merge path reports rows changed from its commit metrics; these
         # operation counts are its fallback when the commit can't be read.
-        # A replacement is a matched update; the fallback can't tell a held
-        # key from an unheld one, so it counts every replacement as one.
+        # An insert that replaces is a matched update; the fallback can't tell a
+        # held key from an unheld one, so it counts every such insert as one.
         op_counts: dict[str, int] = {}
         replacements = 0
         for row in df.groupBy(F.col(op_col), F.col(CDC_REPLACE_COL)).count().collect():
             op_counts[row[0]] = op_counts.get(row[0], 0) + row[2]
-            if row[1]:
+            if row[1] and row[0] == insert_val:
                 replacements += row[2]
         if insert_val:
             counts["inserts"] = op_counts.get(insert_val, 0) - replacements
@@ -972,7 +1000,7 @@ def execute_cdc_merge(
             insert_df = df
             if delete_val:
                 insert_df = df.filter(F.col(op_col) != delete_val)
-            first_write_df = insert_df.select(data_cols)
+            first_write_df = insert_df.select([quote_identifier(c) for c in data_cols])
             # Add soft-delete column so the schema includes it from the start.
             if cdc_config.on_delete == "soft_delete" and write_config.soft_delete_column:
                 first_write_df = first_write_df.withColumn(
@@ -987,7 +1015,9 @@ def execute_cdc_merge(
 
         delta_table = resolve_delta_table(spark, target_path)
         merger = delta_table.alias("target").merge(
-            df.select(data_cols + [op_col, CDC_REPLACE_COL]).alias("source"),
+            df.select([quote_identifier(c) for c in (*data_cols, op_col, *CDC_MARKS)]).alias(
+                "source"
+            ),
             merge_condition,
         )
         if evolve:
@@ -1019,8 +1049,8 @@ def execute_cdc_merge(
                 F.lit(active), f"NOT ({flag} <=> {str(active).lower()})"
             )
 
-        update, renewal = (
-            matched_update(
+        updates, renewals = (
+            matched_updates(
                 StructType([df.schema[name] for name in data_cols]),
                 delta_table.toDF().schema,
                 write_config,
@@ -1031,31 +1061,31 @@ def execute_cdc_merge(
             )
             for new_row in (False, True)
         )
-        if renewal is not None:
-            # A replacement (an insert after a delete for the key) overwrites a
-            # held row; it is evaluated before the other matched clauses.
-            merger = merger.whenMatchedUpdate(
-                condition=renewal.when(f"source.{quote_identifier(CDC_REPLACE_COL)}"),
-                set=renewal.values,
-            )
+        # A replacement (a row inserted after a delete for the key) overwrites a
+        # held row; it is evaluated before the other matched clauses.
+        replaced = f"source.{quote_identifier(CDC_REPLACE_COL)}"
+        for renewal in renewals:
+            merger = merger.whenMatchedUpdate(condition=renewal.when(replaced), set=renewal.values)
 
-            # An insert for a soft-deleted key restores the row. Any other matched
-            # insert (a live key) is left unchanged, so replaying a window is a no-op.
-            if soft_col and insert_val:
-                escaped_ins = insert_val.replace("'", "''")
+        # An insert for a soft-deleted key restores the row, also when an update
+        # follows it in the window. Any other matched insert (a live key) is left
+        # unchanged, so replaying a window is a no-op.
+        if soft_col and insert_val:
+            restored = f"source.{quote_identifier(CDC_INSERTED_COL)} AND {soft_deleted_sql}"
+            for renewal in renewals:
                 merger = merger.whenMatchedUpdate(
-                    condition=renewal.when(
-                        f"source.{quoted_op} = '{escaped_ins}' AND {soft_deleted_sql}"
-                    ),
-                    set=renewal.values,
+                    condition=renewal.when(restored), set=renewal.values
                 )
 
-        if update is not None and update_val:
+        if update_val:
             escaped_val = update_val.replace("'", "''")
-            merger = merger.whenMatchedUpdate(
-                condition=update.when(f"source.{quoted_op} = '{escaped_val}'"),
-                set=update.values,
-            )
+            for update in updates:
+                merger = merger.whenMatchedUpdate(
+                    condition=update.when(
+                        f"source.{quoted_op} = '{escaped_val}' AND NOT {replaced}"
+                    ),
+                    set=update.values,
+                )
 
         if delete_val:
             escaped_del = delete_val.replace("'", "''")
@@ -1071,7 +1101,11 @@ def execute_cdc_merge(
                     condition=(
                         f"source.{quoted_op} = '{escaped_del}' AND NOT ({soft_deleted_sql})"
                     ),
-                    set={write_config.soft_delete_column: F.lit(write_config.soft_delete_value)},
+                    set={
+                        quote_identifier(write_config.soft_delete_column): F.lit(
+                            write_config.soft_delete_value
+                        )
+                    },
                 )
 
         # A key the target lacks takes its final state from an insert or an
@@ -1081,14 +1115,14 @@ def execute_cdc_merge(
         upsert_vals = [v for v in (insert_val, update_val) if v]
         if upsert_vals or seeded_first_write:
             insert_set: dict[str, str | Column] = {
-                c: F.col(f"source.{quote_identifier(c)}") for c in data_cols
+                quote_identifier(c): F.col(f"source.{quote_identifier(c)}") for c in data_cols
             }
             # When soft_delete_active_value is set, seed the flag on new rows.
             if (
                 write_config.soft_delete_column
                 and write_config.soft_delete_active_value is not None
             ):
-                insert_set[write_config.soft_delete_column] = F.lit(
+                insert_set[quote_identifier(write_config.soft_delete_column)] = F.lit(
                     write_config.soft_delete_active_value
                 )
             if seeded_first_write:

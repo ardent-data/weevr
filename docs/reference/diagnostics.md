@@ -808,6 +808,14 @@ or a variant; nothing was written. The columns are in `expected`.
 hash, so there is nothing to compare; nothing was written. Add the column to the table, or use
 `columns_differ`. The column is in `expected`.
 
+### E147
+
+`change-hash-input-not-stored` · error · stable
+
+An update rule covers a column of the change-detection hash, so the hash is made from the stored
+row, and the target doesn't store another column of the hash; nothing was written. The columns are
+in `expected`.
+
 ## P1xx — Variables and parameters
 
 ### P101

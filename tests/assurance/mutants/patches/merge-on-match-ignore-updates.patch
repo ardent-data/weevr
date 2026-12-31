@@ -1,13 +1,13 @@
 diff --git a/packages/weevr/src/weevr/operations/writers.py b/packages/weevr/src/weevr/operations/writers.py
-index c0f1b11..502ae35 100755
+index 93caf02..53f5fa2 100755
 --- a/packages/weevr/src/weevr/operations/writers.py
 +++ b/packages/weevr/src/weevr/operations/writers.py
-@@ -460,7 +460,7 @@ def _execute_merge(
+@@ -465,7 +465,7 @@ def _execute_merge(
  
      has_when_clause = False
  
 -    if write_config.on_match == "update":
 +    if write_config.on_match:
          stored = delta_table.toDF().schema
-         update = matched_update(
-             df.schema,
+         updates = matched_updates(df.schema, stored, write_config, roles=roles, evolve=evolve)
+         for update in updates:

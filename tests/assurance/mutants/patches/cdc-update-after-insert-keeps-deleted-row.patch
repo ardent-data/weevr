@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/writers.py b/packages/weevr/src/weevr/operations/writers.py
+index 93caf02..b955b97 100755
+--- a/packages/weevr/src/weevr/operations/writers.py
++++ b/packages/weevr/src/weevr/operations/writers.py
+@@ -599,7 +599,7 @@ def _reduce_to_latest_per_key(
+             is_insert & F.col("__cdc_top_del__"), F.lit(len(op_precedence) + 1)
+         ).otherwise(precedence)
+         inserted = ~is_delete & F.col("__cdc_new_row__")
+-        replaces = inserted & F.col("__cdc_any_del__")
++        replaces = is_insert & F.col("__cdc_any_del__")
+ 
+     window = by_key.orderBy(*[c.desc() for c in ordering_cols], precedence.desc())
+     return (

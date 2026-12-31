@@ -889,7 +889,15 @@ def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
             "storage": target.storage and target.storage.model_dump(exclude_none=True),
         },
     }
+    # The loader rejects a dimension's derived settings before the cascade; a thread built in
+    # code gets the check for the ones that would be ignored without a word.
+    ignored = [
+        found
+        for found in (dimension_override_diagnostics(config) if target.dimension else ())
+        if found.resolved_path in {f"/write/{name}" for name in _UPDATE_WRITE_FIELDS}
+    ]
     return [
+        *ignored,
         *merge_setting_diagnostics(config),
         *rejected_row_diagnostics(config),
         *storage_diagnostics(config),

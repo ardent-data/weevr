@@ -316,6 +316,18 @@ class TargetHandle:
             logger.warning("Could not read current version for '%s'", self.path, exc_info=True)
             return None
 
+    def still_at(self, version: int) -> bool:
+        """Whether the table's latest version is still ``version``.
+
+        A failed read counts as no, and leaves what is known of the version read
+        before the write as it was.
+        """
+        failed = self._version_read_failed
+        try:
+            return self.current_version() == version
+        finally:
+            self._version_read_failed = failed
+
     def commit_metrics_after(
         self, pre_version: int | None, stamp: CommitStamp | None = None
     ) -> dict[str, str] | None:

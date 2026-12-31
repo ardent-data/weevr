@@ -11,6 +11,8 @@ from pyspark.sql import SparkSession
 
 from merge_table import MergeTable
 from weevr.errors.exceptions import ExecutionError
+from weevr.model.keys import KeyConfig
+from weevr.operations.hashing import compute_keys
 
 pytestmark = pytest.mark.spark
 
@@ -160,6 +162,12 @@ class TestChecks:
         if exists:
             assert feed.row() == {"a": "x", "m": {"k": 1}}
 
+    def test_a_column_only_the_warp_adds_needs_an_order_too(self, feed: Feed) -> None:
+        warp = [{"name": "id", "type": "bigint"}, {"name": "m", "type": "map<string,int>"}]
+        with pytest.raises(ExecutionError) as caught:
+            feed.run("id long", (1,), write={"update_rules": {"max": ["m"]}}, warp=warp)
+        assert [(d.code, d.expected) for d in caught.value.diagnostics] == [("E145", ("m",))]
+
     def test_a_rule_may_name_a_column_only_the_table_or_the_output_has(self, feed: Feed) -> None:
         feed.run("id long, a string, old int", (1, "x", 5))
         write = {"update_rules": {"never": ["old"], "max": ["new"]}}
@@ -212,3 +220,162 @@ class TestSparseChanges:
             spark.createDataFrame([row], shape).write.format("delta").save(source)
             changes.table.run_thread(source, load=load, write=write)
         assert changes.row() == {"a": "a", "b": "z", "gone": False}
+
+    @pytest.mark.parametrize("windows", [1, 2, 3])
+    @pytest.mark.parametrize("soft", [False, True], ids=["hard delete", "soft delete"])
+    def test_an_update_after_the_new_insert_does_not_bring_the_old_row_back(
+        self, spark: SparkSession, changes: Feed, soft: bool, windows: int
+    ) -> None:
+        write = {**self.SPARSE, **(self.SOFT if soft else {})}
+        load = {**CDC, "cdc": {**CDC["cdc"], "on_delete": "soft_delete" if soft else "hard_delete"}}
+        delete, insert = (1, "a", "b", "D", 2), (1, None, "n", "I", 3)
+        update = (1, None, "z", "U", 4)
+        later = {
+            1: [[delete, insert, update]],
+            2: [[delete], [insert, update]],
+            3: [[delete], [insert], [update]],
+        }[windows]
+        for number, batch in enumerate([[(1, "a", "b", "I", 1)], *later]):
+            source = str(changes.root / f"window{number}")
+            shape = f"{self.SHAPE}, op string, seq long"
+            spark.createDataFrame(batch, shape).write.format("delta").save(source)
+            changes.table.run_thread(source, load=load, write=write)
+        assert changes.row() == {"a": None, "b": "z", **({"gone": False} if soft else {})}
+
+    def test_an_update_after_a_delete_without_an_insert_follows_the_rules(
+        self, spark: SparkSession, changes: Feed
+    ) -> None:
+        shape = f"{self.SHAPE}, op string, seq long"
+        windows = [[(1, "a", "b", "I", 1)], [(1, "a", "b", "D", 2), (1, None, "z", "U", 3)]]
+        for number, batch in enumerate(windows):
+            source = str(changes.root / f"window{number}")
+            spark.createDataFrame(batch, shape).write.format("delta").save(source)
+            changes.table.run_thread(source, load=CDC, write=self.SPARSE)
+        assert changes.row() == {"a": "a", "b": "z"}
+
+
+class TestChangeHash:
+    """The stored hash describes the row as it is stored, whatever the rules kept."""
+
+    SHAPE = "id long, status string, price int"
+
+    def _blocks(self, encoding: str = "canonical", when: str | None = None, **write: Any) -> Any:
+        detection = {"name": "h", "columns": ["status", "price"]}
+        settings = {"update_rules": {"max": ["price"]}, **write}
+        if when is not None:
+            settings["update_when"] = when
+        return {
+            "keys": {"change_detection": detection, "hash_encoding": encoding},
+            "write": settings,
+        }
+
+    def _audited(self, blocks: Any, run: str) -> Any:
+        return {**blocks, "target": {"audit_columns": {"seen": f"'{run}'"}}}
+
+    def _expected(self, feed: Feed, encoding: str) -> dict[int, str]:
+        """The hash of each stored row, calculated from the table alone."""
+        stored = feed.spark.read.format("delta").load(feed.table.path)
+        config = KeyConfig.model_validate(
+            {**self._blocks(encoding)["keys"], "hash_encoding": encoding}
+        )
+        made = compute_keys(stored.drop("h"), config)
+        return {row["id"]: row["h"] for row in made.select("id", "h").collect()}
+
+    def _check(self, feed: Feed, encoding: str = "canonical") -> None:
+        held = {key: row["h"] for key, row in feed.table.rows().items()}
+        assert held == self._expected(feed, encoding)
+
+    @pytest.mark.parametrize("encoding", ["canonical", "legacy"])
+    @pytest.mark.parametrize("when", ["columns_differ", "hash_differs"])
+    def test_the_hash_follows_the_resulting_row(self, feed: Feed, when: str, encoding: str) -> None:
+        blocks = self._blocks(encoding, when)
+        sent = [("open", 10), ("open", 8), ("open", 11), ("closed", 8), ("closed", 8)]
+        results = [("open", 10, "0"), ("open", 10, "0"), ("open", 11, "2"), ("closed", 11, "3")]
+        results.append(("closed", 11, "3"))
+        for number, (row, result) in enumerate(zip(sent, results, strict=True)):
+            feed.run(self.SHAPE, (1, *row), **self._audited(blocks, str(number)))
+            held = feed.row()
+            if feed.cdc and when == "columns_differ":
+                result = (*result[:2], str(number))  # a change's ordering value is data too
+            assert (held["status"], held["price"], held["seen"]) == result
+            self._check(feed, encoding)
+
+    def test_a_sparse_feed_keeps_a_true_hash(self, feed: Feed) -> None:
+        blocks = self._blocks(update_rules={"ignore_nulls": "*"})
+        feed.run(self.SHAPE, (1, "open", 10), (2, "open", 5), **blocks)
+        feed.run(self.SHAPE, (1, None, 12), (2, None, None), (3, None, 1), **blocks)
+        assert (feed.row(1)["status"], feed.row(1)["price"]) == ("open", 12)
+        self._check(feed)
+
+    @pytest.mark.parametrize("rules", [None, {"max": ["price"]}], ids=["no rules", "rules"])
+    @pytest.mark.parametrize("when", ["columns_differ", "hash_differs"])
+    def test_a_missing_hash_is_filled_in_without_touching_audit_columns(
+        self, spark: SparkSession, tmp_path: Path, when: str, rules: Any
+    ) -> None:
+        feed = Feed(spark, tmp_path, cdc=False)
+        blocks = self._blocks(when=when, update_rules=rules)
+        if rules is None:
+            del blocks["write"]["update_rules"]
+        feed.run(self.SHAPE, (1, "open", 10), (2, "open", 20), **self._audited(blocks, "first"))
+        spark.sql(f"UPDATE delta.`{feed.table.path}` SET h = NULL")
+        result = feed.run(
+            self.SHAPE, (1, "open", 10), (2, "closed", 20), **self._audited(blocks, "second")
+        )
+        assert result.rows_written == 2
+        assert (feed.row(1)["seen"], feed.row(2)["seen"]) == ("first", "second")
+        self._check(feed)
+        again = feed.run(
+            self.SHAPE, (1, "open", 10), (2, "closed", 20), **self._audited(blocks, "third")
+        )
+        assert again.rows_written == 0
+
+    def test_a_default_counts_as_the_stored_value(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        feed = Feed(spark, tmp_path, cdc=False)
+        target = {"columns": {"status": {"type": "string", "default": "none"}}}
+        for price in (10, 12):
+            feed.run(self.SHAPE, (1, None, price), target=target, **self._blocks())
+            assert feed.row()["status"] == "none"
+            self._check(feed)
+
+    def test_a_renamed_column_is_hashed_as_it_is_stored(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        feed = Feed(spark, tmp_path, cdc=False)
+        blocks = self._blocks(update_rules={"max": ["amount"]})
+        target = {
+            "mapping_mode": "explicit",
+            "columns": {name: {} for name in ("id", "status", "h")} | {"amount": {"expr": "price"}},
+        }
+        hashes = []
+        for price in (10, 8, 12):
+            feed.run(self.SHAPE, (1, "open", price), target=target, **blocks)
+            hashes.append((feed.row()["amount"], feed.row()["h"]))
+        assert [amount for amount, _ in hashes] == [10, 10, 12]
+        assert hashes[0] == hashes[1] != hashes[2]
+
+    def test_a_hashed_column_that_is_not_stored_stops_the_thread(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        feed = Feed(spark, tmp_path, cdc=False)
+        target = {"columns": {"status": {"discard": True}}}
+        with pytest.raises(ExecutionError) as caught:
+            feed.run(self.SHAPE, (1, "open", 10), target=target, **self._blocks())
+        [found] = caught.value.diagnostics
+        assert (found.code, found.expected) == ("E147", ("status",))
+        assert not (Path(feed.table.path) / "_delta_log").exists()
+        # Without a rule on a hashed column the hash is the feed's, as before.
+        blocks = self._blocks(update_rules={"never": ["id2"]})
+        del blocks["write"]["update_rules"]
+        feed.run(self.SHAPE, (1, "open", 10), target=target, **blocks)
+        assert feed.row()["price"] == 10
+
+
+class TestColumnNames:
+    @pytest.mark.parametrize("drift", ["discard", "add"])
+    def test_a_name_with_a_dot_merges(self, feed: Feed, drift: str) -> None:
+        target = {"mapping_mode": "explicit", "drift": {"columns": drift}}
+        feed.run("id long, `net.amount` int", (1, 5), target=target)
+        feed.run("id long, `net.amount` int", (1, 7), (2, 1), target=target)
+        assert (feed.row(1), feed.row(2)) == ({"net.amount": 7}, {"net.amount": 1})

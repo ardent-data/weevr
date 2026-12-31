@@ -14,6 +14,7 @@ from weevr.operations.dimension import (
     execute_dimension_merge,
 )
 from weevr.operations.hashing import compute_dimension_keys
+from weevr.operations.target_handle import TargetHandle
 
 
 def _make_dim(**overrides):  # type: ignore[no-untyped-def]
@@ -635,11 +636,17 @@ class TestOverwriteInPlace:
             df = spark.createDataFrame(rows).withColumn("doc", F.expr("parse_json(text)"))
             df = compute_dimension_keys(df.drop("text"), dim)
             return execute_dimension_merge(
-                spark, builder.inject_scd_columns(df, "2026-01-01"), builder, path, "2026-01-01"
+                spark,
+                builder.inject_scd_columns(df, "2026-01-01"),
+                builder,
+                path,
+                "2026-01-01",
+                handle=TargetHandle(spark, path),
             )
 
         run({"C1": '{"a": 1, "b": 1}', "C2": '{"a": 1}'})
-        run({"C1": '{"b": 1, "a": 1}', "C2": '{"a": 2}'})
+        result = run({"C1": '{"b": 1, "a": 1}', "C2": '{"a": 2}'})
+        assert (result.rows_overwritten, result.rows_versioned) == (1, 0)
         stored = spark.read.format("delta").load(path)
         docs = {r[0]: r[1] for r in stored.selectExpr("customer_id", "to_json(doc)").collect()}
         assert docs == {"C1": '{"a":1,"b":1}', "C2": '{"a":2}'}

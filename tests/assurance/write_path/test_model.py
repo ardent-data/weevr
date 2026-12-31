@@ -359,3 +359,30 @@ def test_a_returning_change_is_a_new_row_as_an_insert_and_an_update_as_an_update
     [updated] = cdc(deleted, [{"k": "a", "v": None, "op": "U", "ts": 3}], options, run=3)
     assert (inserted["v"], inserted["created_by"], inserted["gone"]) == (None, 3, None)
     assert (updated["v"], updated["created_by"], updated["gone"]) == (1, 1, None)
+
+
+def test_a_change_the_rules_discard_leaves_the_hash_and_the_row() -> None:
+    # execution-modes.md § When a matched row is updated: the resulting row is judged.
+    updates = UpdateOptions(rules={"max": "*"}, hashed=("v",), audited=True, when="hash_differs")
+    options = replace(UPSERT, updates=updates)
+    target = merge(None, [{"k": "a", "v": 10}], options, run=1)
+    assert merge(target, [{"k": "a", "v": 8}], options, run=2) == target
+    [higher] = merge(target, [{"k": "a", "v": 11}], options, run=2)
+    assert (higher["v"], higher["updated_by"]) == (11, 2)
+
+
+@pytest.mark.parametrize("soft", [False, True])
+def test_an_update_after_a_new_insert_does_not_bring_the_old_row_back(soft: bool) -> None:
+    options = CdcOptions(KEYS, updates=UpdateOptions(rules={"ignore_nulls": "*"}))
+    if soft:
+        options = replace(options, on_delete="soft_delete", soft_delete_column="gone")
+    first = cdc(None, [{"k": "a", "v": 1, "w": 1, "op": "I", "ts": 1}], options)
+    window = [
+        {"k": "a", "v": 1, "w": 1, "op": "D", "ts": 2},
+        {"k": "a", "v": None, "w": 2, "op": "I", "ts": 3},
+        {"k": "a", "v": None, "w": 3, "op": "U", "ts": 4},
+    ]
+    [row] = cdc(first, window, options)
+    assert (row["v"], row["w"]) == (None, 3)
+    deleted = cdc(first, window[:1], options)
+    assert cdc(deleted, window[1:], options) == [row]

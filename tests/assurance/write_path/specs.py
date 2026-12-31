@@ -131,8 +131,18 @@ SCD2 = Spec(
 
 # CDC steps name a window's change rows for one key (``changes.classify``); what may follow
 # depends on whether the key is live upstream, deleted, or never held.
-_LIVE_NEXT = ("quiet", "update", "twice", "delete", "replace", "replace_tie", "tie", "stale_insert")
-_GONE_NEXT = ("quiet_gone", "revive", "revive_update")
+_LIVE_NEXT = (
+    "quiet",
+    "update",
+    "twice",
+    "delete",
+    "replace",
+    "replace_tie",
+    "replace_update",
+    "tie",
+    "stale_insert",
+)
+_GONE_NEXT = ("quiet_gone", "revive", "revive_update", "revive_twice")
 CDC_STEPS: dict[str, tuple[str, ...]] = {
     "absent": ("absent", "insert", "update_new", "delete_new"),
     "delete_new": ("absent", "insert", "update_new"),
@@ -145,9 +155,11 @@ CDC_STEPS: dict[str, tuple[str, ...]] = {
             "twice",
             "replace",
             "replace_tie",
+            "replace_update",
             "stale_insert",
             "revive",
             "revive_update",
+            "revive_twice",
             "replay_live",
         )
     },

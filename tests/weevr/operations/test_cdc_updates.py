@@ -91,6 +91,13 @@ class TestSoftDelete:
         self._apply(flagged, _changes(spark, "('U', 0, 1, 'z')"), active)
         assert flagged.rows()[1] == {"v": "z", "ts": 0, "loaded_at": 2, "gone": active}
 
+    def test_a_live_row_flagged_false_stays_so_without_an_active_value(
+        self, spark: SparkSession, flagged: MergeTable, active: bool | None
+    ) -> None:
+        spark.sql(f"UPDATE delta.`{flagged.path}` SET gone = false WHERE id = 1")
+        self._apply(flagged, _changes(spark, "('U', 0, 1, 'z')"), active)
+        assert (flagged.rows()[1]["v"], flagged.rows()[1]["gone"]) == ("z", False)
+
     def test_a_replayed_delete_and_return_changes_nothing(
         self, spark: SparkSession, flagged: MergeTable, active: bool | None
     ) -> None:

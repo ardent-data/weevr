@@ -1,13 +1,13 @@
 diff --git a/packages/weevr/src/weevr/operations/merge_update.py b/packages/weevr/src/weevr/operations/merge_update.py
-index fe9007d..f49e887 100644
+index fa3cd44..c478fd7 100755
 --- a/packages/weevr/src/weevr/operations/merge_update.py
 +++ b/packages/weevr/src/weevr/operations/merge_update.py
-@@ -252,7 +252,7 @@ def matched_update(
-         ]
-     if not differing:
-         return None
--    return MatchedUpdate(values, " OR ".join(f"({differs})" for differs in differing))
-+    return MatchedUpdate(values, None)
- 
- 
- def _by_rule(
+@@ -277,7 +277,7 @@ def matched_updates(
+         conditions = [*flagged, ~unhashed & refreshed.differs, *by_columns]
+     else:
+         conditions = [*changed, *flagged]
+-    updates = [MatchedUpdate(quoted, _any(conditions))] if conditions else []
++    updates = [MatchedUpdate(quoted, None)] if conditions else []
+     if refreshed is not None:
+         key = quote_identifier(refreshed.column)
+         updates.append(MatchedUpdate({key: quoted[key]}, refreshed.differs))

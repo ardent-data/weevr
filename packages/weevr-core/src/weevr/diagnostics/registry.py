@@ -872,7 +872,7 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "models on the table would stop refreshing and keep their old rows. Set "
         "`target.allow_variant: true` to allow it. The columns are in `expected`.",
     ),
-    # E144–E146 — merges that update rows by rule (`write.update_when`, `write.update_rules`)
+    # E144–E147 — merges that update rows by rule (`write.update_when`, `write.update_rules`)
     _platform(
         "E144",
         "update-rule-column-missing",
@@ -891,6 +891,13 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "`write.update_when` is `hash_differs`, and the target table has no column for the "
         "change-detection hash, so there is nothing to compare; nothing was written. Add the "
         "column to the table, or use `columns_differ`. The column is in `expected`.",
+    ),
+    _platform(
+        "E147",
+        "change-hash-input-not-stored",
+        "An update rule covers a column of the change-detection hash, so the hash is made from the "
+        "stored row, and the target doesn't store another column of the hash; nothing was "
+        "written. The columns are in `expected`.",
     ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(

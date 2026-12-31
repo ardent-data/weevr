@@ -94,6 +94,19 @@ def test_a_hash_has_to_be_declared_to_decide() -> None:
     assert merge_setting_diagnostics({"write": write, "keys": keys}) == []
 
 
+@pytest.mark.parametrize("setting", list(UPDATE_SETTINGS))
+def test_a_dimension_thread_built_in_code_takes_no_update_setting(setting: str) -> None:
+    config = {
+        "name": "t",
+        "config_version": "2.0",
+        "sources": {"s": {"type": "delta", "alias": "a.b"}},
+        "target": {"alias": "a.c", "dimension": DIMENSION},
+        "write": {setting: UPDATE_SETTINGS[setting]},
+    }
+    [found] = merge_setting_thread_diagnostics(Thread.model_validate(config))
+    assert (found.code, found.resolved_path) == ("C485", f"/write/{setting}")
+
+
 def test_a_thread_built_in_code_needs_the_hash_too() -> None:
     config = {
         "name": "t",

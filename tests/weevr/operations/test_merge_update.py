@@ -227,7 +227,7 @@ class TestCounts:
         assert counts == MergeCounts(written=0, unchanged=None if deletion_vectors else 2)
         assert "Commit metrics" not in caplog.text
 
-    def test_changed_and_unchangedbatch_of(self, spark: SparkSession, table: MergeTable) -> None:
+    def test_changed_and_unchanged_rows(self, spark: SparkSession, table: MergeTable) -> None:
         counts = table.merge(batch_of(spark, "(1, 'a')", "(2, 'z')", "(4, 'd')", "(5, 'e')"))
         assert counts == MergeCounts(written=3, unchanged=1)
 
@@ -339,7 +339,7 @@ def test_a_thread_reports_what_changed_and_an_export_what_it_holds(
     assert not [d for d in result.telemetry.diagnostics if d.code == "E119"]
 
 
-def test_a_thread_reports_its_unchangedbatch_of(
+def test_a_thread_reports_its_unchanged_rows(
     spark: SparkSession, table: MergeTable, tmp_path: Any
 ) -> None:
     source = str(tmp_path / "source")

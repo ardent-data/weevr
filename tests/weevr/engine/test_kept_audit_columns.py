@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 
+from merge_table import MergeTable, batch_of
 from weevr.engine.executor import execute_thread
 from weevr.model.thread import Thread
 
@@ -149,6 +151,19 @@ def test_a_row_inserted_after_its_delete_gets_a_new_value(audited: Audited, soft
     audited.run((1, "a", "x"), op="D")
     audited.run((1, "a", "x"), op="I")
     assert audited.rows() == {(1, "a", "x", "t 3", "run 3")}
+
+
+def test_a_replacement_by_the_same_values_leaves_the_row(
+    spark: SparkSession, tmp_delta_path
+) -> None:
+    """As an upstream overwrite sends it: a delete and an insert in one window."""
+    first = batch_of(spark, "(1, 'a')").withColumn("ts", F.lit(0))
+    table = MergeTable(spark, tmp_delta_path("t"), first)
+    window = spark.sql(
+        "SELECT * FROM VALUES ('D', 0, 1, 'a'), ('I', 0, 1, 'a') AS t(op, ts, id, v)"
+    )
+    table.apply(window.withColumn("loaded_at", F.lit(2)))
+    assert table.rows()[1]["loaded_at"] == 1
 
 
 @pytest.mark.parametrize("audited", ["merge", "type-1"], indirect=True)

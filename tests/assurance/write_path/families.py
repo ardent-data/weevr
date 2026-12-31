@@ -235,6 +235,13 @@ RULES: dict[str, dict[str, tuple[str, ...] | str]] = {
     "only": {"set_once": ("v",), "ignore_nulls": "*"},
 }
 CHANGE_HASH = "row_hash"
+HASHES = {
+    # The plain columns aren't listed, so a change in them alone isn't loaded.
+    ("all", "hash_differs"): ("v_max", "v_ignore_nulls"),
+    # Every hashed column has a rule: the hash must not make a discarded change count.
+    ("only", "columns_differ"): ("v", "w"),
+}
+"""What the change hash covers, by rules and ``update_when``; no hash otherwise."""
 
 
 def update_options(config: Mapping[str, Any]) -> UpdateOptions:
@@ -243,8 +250,7 @@ def update_options(config: Mapping[str, Any]) -> UpdateOptions:
     return UpdateOptions(
         when=when,
         rules=RULES[config["rules"]],
-        # ``w`` isn't listed, so a change in it alone isn't loaded.
-        hashed=("v",) if when == "hash_differs" else (),
+        hashed=HASHES.get((config["rules"], when), ()),
         audited=True,
     )
 

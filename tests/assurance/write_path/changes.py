@@ -42,6 +42,8 @@ AFTER: dict[str, str] = {
     "replay_live": LIVE,
     "revive": LIVE,
     "revive_update": LIVE,
+    "replace_update": LIVE,
+    "revive_twice": LIVE,
     "delete": GONE,
     "tie": GONE,
     "replay_gone": GONE,
@@ -66,7 +68,7 @@ def schema(ordering: str) -> StructType:
 
 
 def stamp(window: int, position: int, ordering: str) -> dt.datetime | str:
-    """The ordering value of a position (1 or 2) in window ``window`` (from 1)."""
+    """The ordering value of a position (from 1) in window ``window`` (from 1)."""
     value = BASE + dt.timedelta(days=window, minutes=position)
     return value if ordering == "timestamp" else value.strftime(PYTHON_FORMAT)
 
@@ -95,6 +97,14 @@ def classify(state: str, rows: Sequence[Mapping[str, Any]], previous: Sequence[M
             (GONE, UPDATE): "revive_update",
             (GONE, DELETE): "delete_gone",
         }[(state, op)]
+    in_order = [op for op, _ in sorted(ops, key=lambda item: (item[1], item[0]))]
+    if len({at for _, at in ops}) == len(ops):
+        if state == LIVE and in_order == [DELETE, INSERT, UPDATE]:
+            return "replace_update"
+        if state == GONE and in_order == [INSERT, UPDATE]:
+            return "revive_twice"
+    if len(ops) > 2:
+        return f"unknown({''.join(in_order)})"
     (first, at_first), (second, at_second) = sorted(ops, key=lambda item: (item[1], item[0]))
     same = at_first == at_second
     pair = {first, second}
@@ -198,6 +208,10 @@ def _rows(
         return [change(DELETE, last, 1), change(INSERT, fresh(), 2)]
     if step == "replace_tie":
         return [change(DELETE, last, 1), change(INSERT, fresh(), 1)]
+    if step == "replace_update":
+        return [change(DELETE, last, 1), change(INSERT, fresh(), 2), change(UPDATE, fresh(), 3)]
+    if step == "revive_twice":
+        return [change(INSERT, fresh(), 1), change(UPDATE, fresh(), 2)]
     if step == "tie":
         return [change(UPDATE, fresh(), 1), change(DELETE, last, 1)]
     raise ValueError(f"unknown CDC step {step!r}")

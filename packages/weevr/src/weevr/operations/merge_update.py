@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from functools import reduce
+from operator import or_
 
 from pyspark.sql import Column
 from pyspark.sql import functions as F
@@ -21,6 +23,7 @@ from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.write import UpdateRule, WriteConfig
 from weevr.operations.drift import folded
+from weevr.operations.hashing import StoredHash
 from weevr.operations.null_safe import same_sql, stored_sql
 
 
@@ -29,16 +32,17 @@ class MatchedUpdate:
     """The update of a merge's matched rows.
 
     Attributes:
-        values: The new value of each column, over the ``source`` and ``target`` aliases.
-        condition: SQL that is true for a row to update; ``None`` updates every one.
+        values: The new value of each column, by quoted name, over the ``source``
+            and ``target`` aliases.
+        condition: True for a row to update; ``None`` updates every one.
     """
 
     values: dict[str, str | Column]
-    condition: str | None
+    condition: Column | None
 
-    def when(self, case: str) -> str:
+    def when(self, case: str) -> Column:
         """The condition for a row that is also in ``case``, a SQL condition."""
-        return case if self.condition is None else f"({case}) AND ({self.condition})"
+        return F.expr(case) if self.condition is None else F.expr(case) & self.condition
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,8 @@ class ColumnRoles:
         kept_audit: The audit columns an update leaves as they are.
         change_hash: The column of the change-detection hash, which
             ``update_when: hash_differs`` compares.
+        stored_hash: Set when an update rule covers a column the hash is made from:
+            the hash is then calculated from the resulting row.
         unsent: Columns the output lacked, which hold null or a warp's default.
             One with an update rule keeps its stored value.
     """
@@ -58,6 +64,7 @@ class ColumnRoles:
     audit: Collection[str] = ()
     kept_audit: Collection[str] = ()
     change_hash: str | None = None
+    stored_hash: StoredHash | None = None
     unsent: Collection[str] = ()
 
 
@@ -98,7 +105,8 @@ def check_merge(
     target: StructType | None,
     roles: ColumnRoles,
     *,
-    added: Collection[str] = (),
+    added: StructType | None = None,
+    evolve: bool = False,
 ) -> None:
     """Stop before anything is written when a merge can't follow ``write``.
 
@@ -108,14 +116,16 @@ def check_merge(
         target: The target table's schema, or ``None`` before it exists.
         roles: The columns with a role of their own.
         added: Columns that the write adds to the output, such as a warp's.
+        evolve: Whether the merge adds new columns to the table.
 
     Raises:
         ExecutionError: ``E144`` when a rule names a column that neither the
             output nor the table has, ``E145`` when ``max`` or ``min`` is given
-            a column whose type has no order, and ``E146`` when a change hash
-            decides and the table has no column for it.
+            a column whose type has no order, ``E146`` when a change hash
+            decides and the table has no column for it, and ``E147`` when a rule
+            covers a column of the hash and the table doesn't store another.
     """
-    tables = [schema for schema in (output, target) if schema is not None]
+    tables = [schema for schema in (output, target, added) if schema is not None]
     kinds: dict[str, list[DataType]] = {}
     for field in (field for schema in tables for field in schema.fields):
         kinds.setdefault(field.name.lower(), []).append(field.dataType)
@@ -125,8 +135,7 @@ def check_merge(
         if columns != "*"
         for column in columns
     ]
-    known = {*kinds, *folded(added)}
-    if unknown := [column for _, column in named if column.lower() not in known]:
+    if unknown := [column for _, column in named if column.lower() not in kinds]:
         # A misspelled name would switch its rule off without a word.
         raise _stopped(
             "E144",
@@ -154,6 +163,16 @@ def check_merge(
             f"{', '.join(unordered)} can't be (a map, a variant, or a column that holds one)",
             unordered,
         )
+    if roles.stored_hash is not None:
+        held = folded(kinds) if target is None or evolve else folded(target.names)
+        if absent := [name for name in roles.stored_hash.columns if name.lower() not in held]:
+            raise _stopped(
+                "E147",
+                f"an update rule covers a column of the change hash, so the hash is made from the "
+                f"stored row, but the target doesn't store {', '.join(absent)}. Take them out of "
+                f"keys.change_detection, or the hashed columns out of write.update_rules",
+                absent,
+            )
     change_hash = roles.change_hash
     if write.update_when != "hash_differs" or change_hash is None or target is None:
         return
@@ -180,7 +199,7 @@ def _has_order(kind: DataType) -> bool:
     return not isinstance(kind, MapType | VariantType | CalendarIntervalType)
 
 
-def matched_update(
+def matched_updates(
     source: StructType,
     target: StructType,
     write: WriteConfig,
@@ -189,13 +208,16 @@ def matched_update(
     evolve: bool = False,
     engine_values: Mapping[str, EngineValue] | None = None,
     new_row: bool = False,
-) -> MatchedUpdate | None:
-    """The update ``write`` asks for on rows whose match keys are in the target.
+) -> list[MatchedUpdate]:
+    """The updates ``write`` asks for on rows whose match keys are in the target.
+
+    A row takes the first update whose condition it meets: the one for a changed
+    row, then one that only brings its change hash up to date.
 
     A match key is never written, since it is the same on both sides. A column
     the target lacks is written only when the merge adds it (``evolve``), and
-    its stored value counts as null. Audit columns are written with their row
-    but never make it differ.
+    its stored value counts as null. Audit columns and the change hash are written
+    with their row but never make it a changed one.
 
     Args:
         source: The schema of the merge's source.
@@ -209,67 +231,119 @@ def matched_update(
             so no update rule applies and no audit column is kept.
 
     Returns:
-        The update, or ``None`` when no matched row can need one.
+        The updates, in order; empty when no matched row can need one.
     """
     stored = folded(target.names)
     decided = engine_values or {}
     not_sent = folded([*(write.match_keys or ()), *decided])
-    audit = folded(roles.audit)
-    flag = folded([write.soft_delete_column] if write.soft_delete_column else [])
-    by_hash = write.update_when == "hash_differs"
+    kept = folded(roles.kept_audit) if not new_row else set()
+    unsent = folded(roles.unsent)
 
-    values: dict[str, str | Column] = {}
-    differing: list[str] = []
+    values: dict[str, Column] = {}
+    changes: dict[str, Column] = {}
     for name in source.names:
-        if name.lower() in not_sent or not (evolve or name.lower() in stored):
-            continue
-        if not new_row and name.lower() in folded(roles.kept_audit):
+        if name.lower() in not_sent | kept or not (evolve or name.lower() in stored):
             continue
         rule = None if new_row else rule_for(name, write, roles)
-        if rule == "never" or (rule is not None and name.lower() in folded(roles.unsent)):
+        if rule == "never" or (rule is not None and name.lower() in unsent):
             continue
         if name.lower() in stored:
-            values[name], differs = _by_rule(name, rule, source, target)
+            values[name], changes[name] = _by_rule(name, rule, source, target)
         else:
             # A merge can't read a column it is only now adding to the table.
             values[name] = F.col(f"source.{quote_identifier(name)}")
-            differs = f"source.{quote_identifier(name)} IS NOT NULL"
-        if name.lower() not in audit and (not by_hash or name.lower() in flag):
-            differing.append(differs)
-    for name, engine in decided.items():
-        values[name] = engine.value
-        differing.append(engine.differs)
-
+            changes[name] = values[name].isNotNull()
+    refreshed = _change_hash(values, source, target, roles)
+    if refreshed is not None:
+        values[refreshed.column] = refreshed.value
+    values |= {name: engine.value for name, engine in decided.items()}
+    quoted: dict[str, str | Column] = {
+        quote_identifier(name): value for name, value in values.items()
+    }
     if write.update_when == "always":
-        return MatchedUpdate(values, None) if values else None
-    if by_hash:
-        if roles.change_hash is None:
+        return [MatchedUpdate(quoted, None)] if quoted else []
+
+    passive = folded([*roles.audit, *([roles.change_hash] if roles.change_hash else [])])
+    changed = [change for name, change in changes.items() if name.lower() not in passive]
+    flag = (write.soft_delete_column or "").lower()
+    flagged = [change for name, change in changes.items() if name.lower() == flag]
+    flagged += [F.expr(engine.differs) for engine in decided.values()]
+    if write.update_when == "hash_differs":
+        if refreshed is None or roles.change_hash is None:
             raise ExecutionError("update_when 'hash_differs' needs the change hash's column")
-        # A row that never got a hash can't be known to be unchanged.
-        differing += [
-            f"NOT ({same_sql(roles.change_hash, source, target)})",
-            f"target.{quote_identifier(roles.change_hash)} IS NULL",
-        ]
-    if not differing:
+        unhashed = F.col(f"target.{quote_identifier(roles.change_hash)}").isNull()
+        # A row that never got a hash is judged by its columns.
+        by_columns = [unhashed & _any(changed)] if changed else []
+        conditions = [*flagged, ~unhashed & refreshed.differs, *by_columns]
+    else:
+        conditions = [*changed, *flagged]
+    updates = [MatchedUpdate(quoted, _any(conditions))] if conditions else []
+    if refreshed is not None:
+        key = quote_identifier(refreshed.column)
+        updates.append(MatchedUpdate({key: quoted[key]}, refreshed.differs))
+    return updates
+
+
+def _any(conditions: Collection[Column]) -> Column:
+    """True when one of ``conditions``, none of which is ever null, is."""
+    return reduce(or_, conditions)
+
+
+@dataclass(frozen=True)
+class _ChangeHash:
+    """The change hash's column, its value after an update, and whether that is another one."""
+
+    column: str
+    value: Column
+    differs: Column
+
+
+def _change_hash(
+    values: Mapping[str, Column], source: StructType, target: StructType, roles: ColumnRoles
+) -> _ChangeHash | None:
+    """The change hash after the update.
+
+    Returns:
+        ``None`` when the update doesn't write a change hash.
+    """
+    name = next((n for n in values if n.lower() == (roles.change_hash or "").lower()), None)
+    if name is None:
         return None
-    return MatchedUpdate(values, " OR ".join(f"({differs})" for differs in differing))
+    value = values[name]
+    if roles.stored_hash is not None:
+        sent = {field.name.lower(): field.dataType for field in source}
+        held = {field.name.lower(): field for field in target}
+        written = {column.lower(): result for column, result in values.items()}
+        row: dict[str, tuple[Column, DataType]] = {}
+        for column in folded(roles.stored_hash.columns):
+            kind = held[column].dataType if column in held else sent[column]
+            if column in written:
+                row[column] = (written[column], kind)
+            elif column in held:
+                row[column] = (F.col(f"target.{quote_identifier(held[column].name)}"), kind)
+            else:
+                row[column] = (F.lit(None).cast(kind), kind)
+        value = roles.stored_hash.of(row)
+    if name.lower() not in folded(target.names):
+        return _ChangeHash(name, value, value.isNotNull())
+    return _ChangeHash(name, value, ~value.eqNullSafe(F.col(f"target.{quote_identifier(name)}")))
 
 
 def _by_rule(
     column: str, rule: UpdateRule | None, source: StructType, target: StructType
-) -> tuple[Column, str]:
-    """A column's value after an update by ``rule``, and SQL for whether that is a change."""
+) -> tuple[Column, Column]:
+    """A column's value after an update by ``rule``, and whether that is another one."""
     new, old = f"source.{quote_identifier(column)}", stored_sql(column, source, target)
     if rule == "set_once":
-        return F.expr(f"coalesce({old}, {new})"), f"{old} IS NULL AND {new} IS NOT NULL"
+        return F.expr(f"coalesce({old}, {new})"), F.expr(f"{old} IS NULL AND {new} IS NOT NULL")
     if rule in ("max", "min"):
         # Neither greatest nor least returns a null while the other value isn't one.
         pick, wins = ("greatest", ">") if rule == "max" else ("least", "<")
         return (
             F.expr(f"{pick}({old}, {new})"),
-            f"{new} IS NOT NULL AND ({old} IS NULL OR {new} {wins} {old})",
+            F.expr(f"{new} IS NOT NULL AND ({old} IS NULL OR {new} {wins} {old})"),
         )
     changed = f"NOT ({same_sql(column, source, target)})"
     if rule == "ignore_nulls":
-        return F.expr(f"coalesce({new}, {old})"), f"{new} IS NOT NULL AND {changed}"
-    return F.col(new), changed
+        return F.expr(f"coalesce({new}, {old})"), F.expr(f"{new} IS NOT NULL AND {changed}")
+    return F.col(new), F.expr(changed)

@@ -24,7 +24,7 @@ Rows = list[Row]
 CREATED_BY, UPDATED_BY = "created_by", "updated_by"
 """Audit columns that name a run: the first is kept, the second moves with its row."""
 HASHED = "#hashed"
-"""Hidden in the model's rows: the source values the stored change hash was made from."""
+"""Hidden in the model's rows: the stored values the change hash was made from."""
 
 
 @dataclass(frozen=True)
@@ -82,6 +82,9 @@ class UpdateOptions:
             if name not in own
         }
         flags = [name for name in fixed if name in after]
+        if self.hashed:
+            # § When a matched row is updated: the hash is that of the row as it is stored.
+            fresh[HASHED] = tuple(after[name] for name in self.hashed)
         differs = {
             "always": True,
             "hash_differs": fresh.get(HASHED) != old.get(HASHED)
@@ -550,7 +553,11 @@ def cdc(
         # key", and only that change is applied.
         resolved = _resolved(changes)
         op, change = resolved[-1]
-        deleted_before = any(earlier == "D" for earlier, _ in resolved[:-1])
+        ops = [name for name, _ in resolved]
+        since_delete = ops[len(ops) - ops[::-1].index("D") :] if "D" in ops else ops
+        # § CDC: a row inserted after a delete is a new one, "also when an update follows".
+        inserted = "I" in since_delete
+        deleted_before = "D" in ops[:-1] and inserted
         at = next((i for i, row in enumerate(rows) if _match(row, key, options)), None)
         held = rows[at] if at is not None else None
         live = held is not None and not (flag and held.get(flag) == options.soft_delete_value)
@@ -573,7 +580,7 @@ def cdc(
         if at is None or held is None:
             # § CDC: an insert or update for a key not held inserts.
             rows.append(options.updates.new_row(written, run))
-        elif op == "I":
+        elif inserted and (deleted_before or not live):
             # § CDC: "An insert after a delete, or for a soft-deleted key, is a new row. It
             # takes every value from the source, whatever the rules".
             rows[at] = options.updates.new_row(written, run)

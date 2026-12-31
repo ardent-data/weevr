@@ -1212,6 +1212,16 @@
       "docs_anchor": "e146"
     },
     {
+      "code": "E147",
+      "name": "change-hash-input-not-stored",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "An update rule covers a column of the change-detection hash, so the hash is made from the stored row, and the target doesn't store another column of the hash; nothing was written. The columns are in `expected`.",
+      "docs_anchor": "e147"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

@@ -86,7 +86,7 @@ from weevr.operations.fact import (
     sentinel_check_failed,
     validate_fact_schema,
 )
-from weevr.operations.hashing import compute_dimension_keys, compute_keys
+from weevr.operations.hashing import StoredHash, compute_dimension_keys, compute_keys
 from weevr.operations.key_types import (
     KeyInput,
     KeyInputs,
@@ -143,9 +143,10 @@ from weevr.operations.warp import (
     check_warp_defaults,
     enforce_warp,
     pre_initialize_table,
+    warp_table_schema,
 )
 from weevr.operations.writers import (
-    CDC_REPLACE_COL,
+    CDC_MARKS,
     MergeCounts,
     apply_target_mapping,
     check_cdc_operations,
@@ -1961,7 +1962,7 @@ def _write_cdc(
     # Warp enforcement, drift detection, warp-only append
     engine_col_names = audit_columns_applied + _writer_managed_columns(thread, None)
     table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
-    _check_merge(thread, df, table, ctx.resolved_warp)
+    _check_merge(thread, df, table, ctx.resolved_warp, ctx)
     df, warp_findings, drift_report = _apply_warp_and_drift(
         spark, df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
     )
@@ -2013,7 +2014,9 @@ def _write_cdc(
         settle=settle,
         layout=ctx.layout,
         stamp=ctx.commit_stamp,
-        roles=_column_roles(thread, _whole_columns_unsent(df.columns, drift_report, ctx)),
+        roles=_column_roles(
+            thread, ctx.key_inputs, _whole_columns_unsent(df.columns, drift_report, ctx)
+        ),
     )
     return _WriteOutcome(
         df=output,
@@ -2075,7 +2078,9 @@ def _write_standard(
         stamp=ctx.commit_stamp,
         keys_checked=keys_checked,
         layout=ctx.layout,
-        roles=_column_roles(thread, _whole_columns_unsent(df.columns, drift_report, ctx)),
+        roles=_column_roles(
+            thread, ctx.key_inputs, _whole_columns_unsent(df.columns, drift_report, ctx)
+        ),
         counts=counts,
     )
     return _WriteOutcome(
@@ -2563,15 +2568,25 @@ def _change_columns(thread: Thread) -> list[str]:
     return [*metadata, op_col] if op_col else metadata
 
 
-def _column_roles(thread: Thread, unsent: Collection[str] = ()) -> ColumnRoles:
+def _column_roles(thread: Thread, inputs: KeyInputs, unsent: Collection[str] = ()) -> ColumnRoles:
     """The columns a merge treats by what they are."""
     detection = thread.keys.change_detection if thread.keys is not None else None
-    return ColumnRoles(
+    roles = ColumnRoles(
         audit=tuple(thread.target.audit_columns or ()),
         kept_audit=thread.target.kept_audit_columns(),
         change_hash=detection.name if detection is not None else None,
         unsent=unsent,
     )
+    write = _merge_settings(thread)
+    if detection is None or thread.keys is None or write is None:
+        return roles
+    # The hash names the output's columns; the mapping can store one under another name.
+    homes = tuple(
+        inputs[name].home if name in inputs else name for name in dict.fromkeys(detection.columns)
+    )
+    if all(rule_for(home, write, roles) is None for home in homes):
+        return roles
+    return replace(roles, stored_hash=StoredHash(detection, thread.keys.hash_encoding, homes))
 
 
 def _merge_settings(thread: Thread) -> WriteConfig | None:
@@ -2582,16 +2597,31 @@ def _merge_settings(thread: Thread) -> WriteConfig | None:
 
 
 def _check_merge(
-    thread: Thread, df: Any, table: StructType | None, resolved_warp: WarpConfig | None
+    thread: Thread,
+    df: Any,
+    table: StructType | None,
+    resolved_warp: WarpConfig | None,
+    ctx: _WriteContext,
 ) -> None:
     """Stop a merge that can't follow its ``write`` settings, before drift handling saves rows."""
+    from weevr.config.warp import build_effective_warp
+
     write = _merge_settings(thread)
     if write is None:
         return
     consumed = folded(_change_columns(thread))
     output = StructType([f for f in df.schema.fields if f.name.lower() not in consumed])
-    added = [column.name for column in resolved_warp.columns] if resolved_warp is not None else []
-    check_merge(write, output, table, _column_roles(thread), added=added)
+    added = None
+    if resolved_warp is not None:
+        added = warp_table_schema(build_effective_warp(resolved_warp.columns, [], []))
+    check_merge(
+        write,
+        output,
+        table,
+        _column_roles(thread, ctx.key_inputs),
+        added=added,
+        evolve=thread.target.drift.columns == "add",
+    )
 
 
 def _ruled_columns(thread: Thread, table: StructType | None) -> list[str]:
@@ -2599,7 +2629,7 @@ def _ruled_columns(thread: Thread, table: StructType | None) -> list[str]:
     write = _merge_settings(thread)
     if write is None or table is None:
         return []
-    roles = _column_roles(thread)
+    roles = _column_roles(thread, {})
     return [name for name in table.names if rule_for(name, write, roles) is not None]
 
 
@@ -2688,8 +2718,8 @@ def _settle_values(
             spark,
             ctx.quarantine_store,
             Rejects(
-                # A CDC window carries a mark of the engine's own.
-                frame=fitted.rejected.drop(CDC_REPLACE_COL),
+                # A CDC window carries marks of the engine's own.
+                frame=fitted.rejected.drop(*CDC_MARKS),
                 kind="type",
                 rows=fitted.rows_rejected,
                 reasons=[QuarantineReason(name=name, rows=n) for name, n in fitted.unfit.items()],
@@ -2817,7 +2847,7 @@ def _shape_for_target(
     if audit_columns and audit_ctx is not None:
         df = inject_audit_columns(df, audit_columns, audit_ctx)
         audit_applied = list(audit_columns)
-    _check_merge(thread, df, table, resolved_warp)
+    _check_merge(thread, df, table, resolved_warp, ctx)
 
     # Warp enforcement, drift detection, warp-only append
     df, warp_findings, drift_report = _apply_warp_and_drift(
