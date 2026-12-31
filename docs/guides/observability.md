@@ -687,8 +687,15 @@ every v1 field to its new home.
   itself fails), `rows_written` is `None` — unknown, never a false
   zero — and an `E119` warning naming the thread and target is
   recorded on the thread's node (`diagnostics`) and listed in
-  `RunResult.warnings`. Merge-based paths (dimensions, CDC, merge
-  write mode) retain direct counts.
+  `RunResult.warnings`.
+  For a merge or a CDC load, `rows_written` is the number of rows inserted,
+  updated and deleted, from the merge's own commit: 0 when nothing changed. A
+  merge commit has no stamp, so a plain merge reports `None` when another writer
+  commits right after it. A dimension reports its input rows. An export
+  counts the rows it writes itself.
+- **rows_unchanged** -- Matched rows a merge left as they were. `None` when it
+  isn't known: for other writes, CDC loads and dimensions, for a merge that
+  ignores matched or new rows, and for one that made no commit.
 - **validation_results** -- Per-rule pass/fail counts and severity.
   A failed thread's node has none; the Run Store's
   [check history](#check-history) does

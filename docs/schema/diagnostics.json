@@ -1038,7 +1038,7 @@
       "severity": "warning",
       "stability": "stable",
       "removed_in": null,
-      "summary": "Target columns the output lacks were written as null.",
+      "summary": "Target columns the output lacks were written as null, or, with an update rule, kept in the rows a merge updated.",
       "docs_anchor": "e129"
     },
     {

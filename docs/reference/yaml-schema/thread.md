@@ -1030,7 +1030,7 @@ Defines where the thread writes its output.
 | `mapping_mode` | `string` | no | `"auto"` | Column mapping: `"auto"` or `"explicit"`. `"auto"` passes every column to a new table and keeps an existing table's columns; `drift.columns: add` adds new ones. |
 | `columns` | `dict[string, ColumnMapping]` | no | `null` | Per-column mapping specifications |
 | `partition_by` | `list[string]` | no | `null` | Partition columns for the output table |
-| `audit_columns` | `dict[string, string]` | no | `null` | Audit column definitions as name-expression pairs |
+| `audit_columns` | `dict[string, string or AuditColumn]` | no | `null` | Audit columns: each name with its expression, or with a block of `expr` and `on_update` (`"update"` or `"keep"`). See [Keeping the first value](../../guides/audit-templates.md#keeping-the-first-value). |
 | `audit_template` | `string or list[string]` | no | `null` | Named template(s) to apply. Resolved from `audit_templates` at any level or from built-in presets (`fabric`, `minimal`). See [Audit Templates guide](../../guides/audit-templates.md). |
 | `audit_template_inherit` | `bool` | no | `true` | When `false`, suppresses any `audit_template` inherited from parent levels. Direct `audit_template` on this target still applies. |
 | `audit_columns_exclude` | `list[string]` | no | `null` | Column names or glob patterns to exclude from the resolved template set. |
@@ -1174,7 +1174,8 @@ unless it sets `name`; `columns` defaults to `business_key`.
 
 !!! note "write/keys interaction"
     When `dimension:` is present, `write.match_keys`,
-    `write.on_match`, `write.mode`, `keys.business_key`,
+    `write.on_match`, `write.update_when`, `write.update_rules`,
+    `write.mode`, `keys.business_key`,
     `keys.surrogate_key`, `keys.change_detection`,
     `keys.additional_keys`, and `keys.hash_encoding` are
     forbidden — the engine derives these from the dimension
@@ -1256,6 +1257,8 @@ Controls how data is written to the target.
 | `on_match` | `string` | no | `"update"` | Merge behavior when a match is found: `"update"` or `"ignore"` |
 | `on_no_match_target` | `string` | no | `"insert"` | Merge behavior for new source rows: `"insert"` or `"ignore"` |
 | `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"hard_delete"`, `"soft_delete"`, `"ignore"`. `"hard_delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. Neither can be combined with [validation rules that quarantine](../../how-to/add-validation-rules.md#not-with-deletes). |
+| `update_when` | `string` | no | `"columns_differ"` | When a matched row is updated: `"columns_differ"`, `"hash_differs"` (needs `keys.change_detection`) or `"always"`. See [When a matched row is updated](../../concepts/execution-modes.md#when-a-matched-row-is-updated). |
+| `update_rules` | `UpdateRules` | no | `null` | Columns of an updated row that don't take the new value, by rule: `never`, `set_once`, `max`, `min`, `ignore_nulls`. Each is a list of columns; one can be `"*"`. See [Rules for single columns](../../concepts/execution-modes.md#rules-for-single-columns). |
 | `soft_delete_column` | `string` | no | `null` | Column to flag soft deletes. Required when `on_no_match_source` is `"soft_delete"`. |
 | `soft_delete_value` | `bool` | no | `true` | Value written to the soft delete column when a row is soft-deleted. |
 | `soft_delete_active_value` | `bool` | no | `null` | Value written to the soft delete column for active rows (matched updates and new inserts). When omitted, those rows receive `null`. |
@@ -1263,7 +1266,8 @@ Controls how data is written to the target.
 Every key but `mode` applies to `mode: merge` only. Setting one without it fails
 the load with [C404](../diagnostics.md#c404). A dimension target always merges: it
 takes `on_no_match_target`, `on_no_match_source` and the `soft_delete_*` keys
-without a `mode`, and rejects `mode`, `match_keys` and `on_match`.
+without a `mode`, and rejects `mode`, `match_keys`, `on_match`, `update_when` and
+`update_rules`. The last two also need `on_match: update`.
 
 ```yaml
 write:

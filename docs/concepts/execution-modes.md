@@ -248,10 +248,80 @@ for each match outcome is independently configurable
 | `on_no_match_target` | `insert`, `ignore` | `insert` |
 | `on_no_match_source` | `hard_delete`, `soft_delete`, `ignore` | `ignore` |
 
-`match_keys`, the settings above and the `soft_delete_*` settings only apply to
-a merge. `mode` defaults to `overwrite`, so a thread that sets one of them
-without `mode: merge` would replace its target; it fails when its config loads,
-with [C404](../reference/diagnostics.md#c404).
+`match_keys`, the settings above, `update_when`, `update_rules` and the
+`soft_delete_*` settings only apply to a merge. `mode` defaults to `overwrite`, so a
+thread that sets one of them without `mode: merge` would replace its target; it
+fails when its config loads, with [C404](../reference/diagnostics.md#c404).
+
+#### When a matched row is updated
+
+A merge leaves a matched row alone when nothing in it would change. The row isn't
+rewritten, its audit columns stay as they are, and it doesn't appear in the change data
+feed. `update_when` decides what counts as a change:
+
+| `update_when` | A matched row is updated when |
+|---|---|
+| `columns_differ` (default) | a column other than an audit column would get another value |
+| `hash_differs` | its [`keys.change_detection`](../reference/yaml-schema/thread.md#keys) hash differs from the stored one, or the stored one is null |
+| `always` | always |
+
+- Two nulls are the same. Maps, structs and variants are compared by their content.
+- A soft-deleted row that is in the source again is updated even when its values are the same,
+  which clears its flag.
+- A column whose expression gives another value on every run, such as `current_timestamp()` in
+  a `derive` step, makes every row change. Make it an [audit column](../guides/audit-templates.md).
+- `hash_differs` doesn't see a change in a column the hash doesn't list: that change is **not
+  loaded**, and nothing reports it. Use it to ignore a noisy column on purpose. The table must
+  have the hash column, or the thread stops with [`E146`](../reference/diagnostics.md#e146).
+- Comparing columns takes time. On a wide table where most rows change on every run, `always`
+  is faster.
+
+Without deletion vectors, Delta still rewrites the files that hold matched rows, though no row in
+them changes. See [Table Storage](../guides/table-storage.md#deletion-vectors-and-merges).
+
+A thread's own `write:` block replaces one inherited from `defaults:` whole, so an
+`update_when` in a loom's defaults doesn't reach a thread that has a `write:` block.
+
+#### Rules for single columns
+
+By default an updated row takes every new value. `update_rules` lists the columns that
+don't:
+
+```yaml
+write:
+  mode: merge
+  match_keys: [order_id]
+  update_rules:
+    never: [original_price]
+    set_once: [shipped_at, delivered_at]
+    max: [last_activity_at]
+    ignore_nulls: "*"
+```
+
+| Rule | What an updated row gets |
+|---|---|
+| none | the new value |
+| `never` | its stored value |
+| `set_once` | its stored value, or the new one while the stored one is null |
+| `max`, `min` | the greater or the smaller of the two; a null never wins |
+| `ignore_nulls` | the new value, or its stored one when the new one is null |
+
+- Rules act on rows the merge updates. An inserted row takes every value from the source.
+- `"*"` stands for the columns no other rule names. It leaves out match keys, audit columns, the
+  soft-delete column and the change-detection hash, which can't be named in a rule either. One
+  rule at most can use it.
+- `ignore_nulls` **can't clear a value**: a null always means "not sent". Leave a column that has
+  to become null out of the rule.
+- A column that the output doesn't have at all keeps its stored value under any rule, even when a
+  warp gives it a default. Without a rule it is written as null, or as that default.
+- A rule that names a column neither the output nor the table has stops the thread
+  ([`E144`](../reference/diagnostics.md#e144)), and so does `max` or `min` on a type without an
+  order, such as a map ([`E145`](../reference/diagnostics.md#e145)).
+
+Dimension targets take neither setting. Their
+[change-detection groups](../guides/dimension-modeling.md) decide.
+
+#### Soft deletes
 
 For soft deletes, specify the marker column and value:
 
@@ -519,7 +589,21 @@ leaves it as it is ([guarantee](../reference/guarantees.md#cdc-soft-deleted-key-
 The run's insert, update, and delete counts are the target rows the merge
 changed: a row brought back from a soft delete counts as an update, and a
 delete for a key the target doesn't hold, or for a row already soft-deleted,
-counts nothing.
+counts nothing. Neither does an update or a replacement that leaves the row's values as
+they are ([`update_when`](#when-a-matched-row-is-updated)). The ordering column is one of
+those values, so a change event with a later timestamp updates its row even when
+nothing else is different.
+
+[Update rules](#rules-for-single-columns) apply to updates. For a feed that sends only the
+columns that changed, and null for the others, use `ignore_nulls: "*"`. Two things to
+know about such a feed:
+
+- An insert after a delete, or for a soft-deleted key, is a new row. It takes every value from
+  the source, whatever the rules, and it doesn't matter whether both changes come in one
+  window. An *update* of a soft-deleted key follows the rules and clears the flag.
+- When one key changes more than once in a window, only its latest change is applied. The
+  columns that an earlier change in the same window sent are lost, so combine a key's changes in a
+  step before the write.
 
 A change row whose ordering value is NULL (or unparseable under
 `watermark_format`) fails the merge with a clear error: a change that

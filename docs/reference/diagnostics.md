@@ -687,7 +687,8 @@ Output columns the target table doesn't have were left out of the load.
 
 `drift-columns-missing` · warning · stable
 
-Target columns the output lacks were written as null.
+Target columns the output lacks were written as null, or, with an update rule, kept in the rows a
+merge updated.
 
 ### E130
 

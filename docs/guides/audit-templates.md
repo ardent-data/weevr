@@ -114,6 +114,33 @@ Because a template with a `columns` key is read as the nested form, a flat
 template cannot define an audit column named `columns`. Use the nested form
 for that column.
 
+### Keeping the first value
+
+An audit column is evaluated again whenever its row is updated. To keep the value the row
+was first written with, write the entry as a block with `on_update: keep`:
+
+```yaml
+audit_templates:
+  standard:
+    created_at: {expr: "current_timestamp()", on_update: keep}
+    updated_at: "current_timestamp()"
+```
+
+| `on_update` | When a row is updated |
+|---|---|
+| `update` (default) | The expression is evaluated again |
+| `keep` | The stored value stays |
+
+- The block works in templates and in inline `audit_columns`, for merges, change feeds and
+  dimensions. A new version of a dimension member is a new row with its own values.
+- An audit column never causes an update. `updated_at` moves only when something else in the row
+  does (see [When a matched row is updated](../concepts/execution-modes.md#when-a-matched-row-is-updated)).
+- A row that a change feed deletes and inserts again is a new row, so `created_at` starts again.
+  So does every row of an `overwrite`, which replaces the table.
+- A `keep` column added to an existing table is null for the rows that exist, since weevr doesn't
+  know when they were written.
+- An entry from a nearer tier replaces the whole entry, `on_update` included.
+
 ### Applying a template to a thread
 
 Reference a template by name in `target.audit_template`:

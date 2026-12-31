@@ -776,7 +776,8 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
     _platform_warning(
         "E129",
         "drift-columns-missing",
-        "Target columns the output lacks were written as null.",
+        "Target columns the output lacks were written as null, or, with an update rule, kept in "
+        "the rows a merge updated.",
     ),
     _platform_warning(
         "E130",
