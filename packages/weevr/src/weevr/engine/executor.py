@@ -2062,6 +2062,7 @@ def _write_standard(
         stamp=ctx.commit_stamp,
         keys_checked=keys_checked,
         layout=ctx.layout,
+        audit_columns=audit_columns_applied,
     )
     return _WriteOutcome(
         df=df,

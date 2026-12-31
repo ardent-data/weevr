@@ -30,6 +30,7 @@ SETTINGS: dict[str, Any] = {
     "soft_delete_value": True,
     "soft_delete_active_value": False,
 }
+UPDATE_SETTINGS: dict[str, Any] = {"update_when": "always"}
 MERGE = {"mode": "merge", "match_keys": ["id"]}
 DIMENSION = {"business_key": ["id"], "surrogate_key": {"name": "sk", "columns": ["id"]}}
 
@@ -40,9 +41,9 @@ def _line_of(path: Path, text: str) -> int:
 
 
 @pytest.mark.parametrize("mode", [None, "overwrite", "append"])
-@pytest.mark.parametrize("setting", list(SETTINGS))
+@pytest.mark.parametrize("setting", [*SETTINGS, *UPDATE_SETTINGS])
 def test_each_setting_is_rejected_outside_merge_mode(setting: str, mode: str | None) -> None:
-    write = {setting: SETTINGS[setting], **({"mode": mode} if mode else {})}
+    write = {setting: (SETTINGS | UPDATE_SETTINGS)[setting], **({"mode": mode} if mode else {})}
     [found] = merge_setting_diagnostics({"write": write})
     assert (found.code, found.resolved_path) == ("C404", f"/write/{setting}")
     assert found.expected == ("mode: merge",)
@@ -64,15 +65,24 @@ def test_a_default_mode_is_reported_as_one_the_author_did_not_set() -> None:
     "config",
     [
         {"write": {"mode": "merge", **SETTINGS}},
+        {"write": {**MERGE, **UPDATE_SETTINGS}},
         {"write": {"mode": "append"}},
         {"write": None},
         {},
         {"target": {"dimension": DIMENSION}, "write": {"on_no_match_source": "hard_delete"}},
     ],
-    ids=["merge", "no-settings", "null-write", "no-write", "dimension"],
+    ids=["merge", "updates", "no-settings", "null-write", "no-write", "dimension"],
 )
 def test_configs_that_use_every_setting_they_have_pass(config: dict[str, Any]) -> None:
     assert merge_setting_diagnostics(config) == []
+
+
+@pytest.mark.parametrize("setting", list(UPDATE_SETTINGS))
+def test_a_setting_about_updates_needs_a_merge_that_updates(setting: str) -> None:
+    write = {**MERGE, "on_match": "ignore", setting: UPDATE_SETTINGS[setting]}
+    [found] = merge_setting_diagnostics({"write": write})
+    assert (found.code, found.resolved_path) == ("C404", f"/write/{setting}")
+    assert found.expected == ("on_match: update",)
 
 
 def test_every_misplaced_setting_is_reported_at_its_line(tmp_path: Path) -> None:

@@ -538,6 +538,7 @@ def incremental_diagnostics(thread: Thread, authored: dict[str, Any] | None = No
 _MERGE_ONLY_WRITE_FIELDS = (
     "match_keys",
     "on_match",
+    "update_when",
     "on_no_match_target",
     "on_no_match_source",
     "soft_delete_column",
@@ -545,12 +546,16 @@ _MERGE_ONLY_WRITE_FIELDS = (
     "soft_delete_active_value",
 )
 
+#: ``write`` settings about updated rows, which ``on_match: ignore`` leaves none of
+_UPDATE_WRITE_FIELDS = ("update_when",)
+
 
 def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
     """Check that merge-only ``write`` settings come with ``mode: merge`` (``C404``).
 
     Another mode ignores them, and ``mode`` defaults to ``overwrite``: a thread
-    that lists match keys but not the mode would replace its target. Dimension
+    that lists match keys but not the mode would replace its target. Settings about
+    updated rows also need a merge that updates them. Dimension
     targets are exempt: they always merge (``C486`` rejects a ``mode`` there).
 
     Args:
@@ -566,7 +571,19 @@ def merge_setting_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]
         return []
     mode = write.get("mode")
     if mode == "merge":
-        return []
+        if write.get("on_match") != "ignore":
+            return []
+        return [
+            diagnostic(
+                "C404",
+                f"write.{field} only applies to rows a merge updates, but on_match is 'ignore'; "
+                f"set on_match: update, or remove {field}",
+                resolved_path=f"/write/{field}",
+                expected=["on_match: update"],
+            )
+            for field in _UPDATE_WRITE_FIELDS
+            if field in write
+        ]
     if mode is None:
         reason = "mode is not set, so it defaults to 'overwrite', which replaces the target"
     else:
@@ -829,7 +846,7 @@ def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
 # ---------------------------------------------------------------------------
 
 #: write fields that the engine derives automatically from the dimension block
-_DIMENSION_FORBIDDEN_WRITE_FIELDS = ("match_keys", "on_match")
+_DIMENSION_FORBIDDEN_WRITE_FIELDS = ("match_keys", "on_match", "update_when")
 
 #: keys fields declared inside the dimension block; forbidden at top level
 _DIMENSION_FORBIDDEN_KEYS_FIELDS = (
@@ -848,7 +865,8 @@ def dimension_override_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
 
     Rules (only applied when ``target.dimension`` is present):
 
-    - ``write.match_keys`` and ``write.on_match`` → ``C485`` (engine derives them)
+    - ``write.match_keys``, ``write.on_match`` and ``write.update_when`` → ``C485``
+      (engine derives them)
     - ``write.mode`` → ``C486`` (dimension targets always merge)
     - ``keys.business_key``, ``keys.surrogate_key``, ``keys.change_detection``,
       ``keys.additional_keys`` and ``keys.hash_encoding`` → ``C487`` (declared

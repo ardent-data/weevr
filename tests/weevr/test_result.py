@@ -911,6 +911,36 @@ class TestExplain:
         )
         assert result.explain() == ""
 
+    @pytest.mark.parametrize(
+        ("write", "line"),
+        [
+            ({}, "write: update_when=columns_differ (default)"),
+            ({"update_when": "always"}, "write: update_when=always (declared)"),
+            ({"on_match": "ignore"}, None),
+        ],
+    )
+    def test_explain_says_when_a_merge_updates_a_row(
+        self, write: dict[str, str], line: str | None
+    ) -> None:
+        thread = Thread.model_validate(
+            {
+                "name": "a",
+                "config_version": "2.0",
+                "sources": {"s": {"type": "delta", "alias": "x.y"}},
+                "target": {"alias": "x.z"},
+                "write": {"mode": "merge", "match_keys": ["id"], **write},
+            }
+        )
+        result = RunResult(
+            status="success",
+            mode=ExecutionMode.PLAN,
+            config_type="thread",
+            config_name="a",
+            thread_models={"a": thread},
+        )
+        found = [text.strip() for text in result.explain().splitlines() if "write:" in text]
+        assert found == ([line] if line else [])
+
     def test_explain_execution_order(self) -> None:
         plan = self._make_plan()
         result = self._make_result([plan])

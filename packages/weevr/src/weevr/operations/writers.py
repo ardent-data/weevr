@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -28,6 +28,7 @@ from weevr.operations.batch_keys import (
     require_non_null_keys,
     require_unique_keys,
 )
+from weevr.operations.merge_update import matched_update
 from weevr.operations.readers import typed_watermark_col
 from weevr.operations.safe_cast import CastChecks, check_setting
 from weevr.operations.seeding import execute_seeds
@@ -208,6 +209,7 @@ def write_target(
     stamp: CommitStamp | None = None,
     keys_checked: bool = False,
     layout: TableLayout | None = None,
+    audit_columns: Collection[str] = (),
 ) -> int | None:
     """Write a DataFrame to a Delta table.
 
@@ -229,6 +231,8 @@ def write_target(
             (per-write userMetadata is not honored there).
         keys_checked: The caller already ran the merge key checks on ``df``.
         layout: What a new table is created with; ``target``'s own by default.
+        audit_columns: The names of the audit columns in ``df``. A merge doesn't
+            update a row for a change in them alone.
 
     Returns:
         Number of rows written (input rows for merge), or ``None`` when a
@@ -329,7 +333,9 @@ def write_target(
                 raise ExecutionError("merge mode requires a write_config with match_keys")
             if write_config.match_keys is None:
                 raise ExecutionError("merge mode requires 'match_keys' to be set")
-            _execute_merge(spark, df, write_config, target_path, evolve=evolve)
+            _execute_merge(
+                spark, df, write_config, target_path, evolve=evolve, audit_columns=audit_columns
+            )
 
         if row_count == -1:
             # Single-pass write: the commit's own numOutputRows — found by
@@ -366,10 +372,12 @@ def _execute_merge(
     write_config: WriteConfig,
     target_path: str,
     evolve: bool = False,
+    audit_columns: Collection[str] = (),
 ) -> None:
     """Execute a Delta merge operation against an existing table.
 
-    With ``evolve``, new source columns are added to the table.
+    With ``evolve``, new source columns are added to the table. ``update_when``
+    decides which matched rows are updated (:func:`matched_update`).
     """
     if write_config.match_keys is None:
         raise ExecutionError("merge mode requires 'match_keys' to be set")
@@ -379,7 +387,7 @@ def _execute_merge(
     )
     delta_table = resolve_delta_table(spark, target_path)
 
-    # Add soft-delete column to source so updateAll/insertAll can resolve it.
+    # Add soft-delete column to source so the update and insertAll can resolve it.
     # Matched rows and new inserts receive soft_delete_active_value (null when not set).
     # Unmatched target rows are handled by whenNotMatchedBySourceUpdate.
     if write_config.soft_delete_column and write_config.soft_delete_column not in df.columns:
@@ -395,8 +403,13 @@ def _execute_merge(
     has_when_clause = False
 
     if write_config.on_match == "update":
-        merger = merger.whenMatchedUpdateAll()
-        has_when_clause = True
+        stored = delta_table.toDF().schema
+        update = matched_update(
+            df.schema, stored, write_config, audit_columns=audit_columns, evolve=evolve
+        )
+        if update is not None:
+            merger = merger.whenMatchedUpdate(condition=update.condition, set=update.values)
+            has_when_clause = True
     # on_match == "ignore": no whenMatched clause → matched rows unchanged
 
     if write_config.on_no_match_target == "insert":
@@ -409,8 +422,12 @@ def _execute_merge(
             raise ExecutionError(
                 "on_no_match_source='soft_delete' requires 'soft_delete_column' on WriteConfig"
             )
+        # A row that is already flagged is left as it is.
+        flag = f"target.{quote_identifier(write_config.soft_delete_column)}"
+        value = "true" if write_config.soft_delete_value else "false"
         merger = merger.whenNotMatchedBySourceUpdate(
-            set={write_config.soft_delete_column: F.lit(write_config.soft_delete_value)}
+            condition=f"NOT ({flag} <=> {value})",
+            set={write_config.soft_delete_column: F.lit(write_config.soft_delete_value)},
         )
         has_when_clause = True
     if write_config.on_no_match_source == "hard_delete":

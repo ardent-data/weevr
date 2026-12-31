@@ -30,6 +30,13 @@ class WriteConfig(FrozenBase):
         default="update",
         description="Action for matched rows in merge mode.",
     )
+    update_when: Literal["columns_differ", "always"] = Field(
+        default="columns_differ",
+        description=(
+            "When a merge updates a matched row. 'columns_differ' updates it when a column "
+            "other than an audit column would change; 'always' updates every matched row."
+        ),
+    )
     on_no_match_target: Literal["insert", "ignore"] = Field(
         default="insert",
         description="Action for source rows with no target match in merge mode.",

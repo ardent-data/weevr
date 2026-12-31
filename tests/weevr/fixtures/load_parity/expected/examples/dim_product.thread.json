@@ -115,7 +115,8 @@
       "on_no_match_target": "insert",
       "soft_delete_active_value": null,
       "soft_delete_column": null,
-      "soft_delete_value": true
+      "soft_delete_value": true,
+      "update_when": "columns_differ"
     }
   },
   "threads": {},

@@ -11,7 +11,7 @@ from pyspark.sql import SparkSession
 from documents import loom_body, weave_body, write_document, write_named
 from resolving import load_at
 from weevr.config import load_config, load_resolved
-from weevr.config.validation import validate_dimension_overrides
+from weevr.config.validation import dimension_override_diagnostics, validate_dimension_overrides
 from weevr.context import Context
 from weevr.errors import ConfigError
 
@@ -53,6 +53,13 @@ class TestValidateDimensionOverrides:
     # ------------------------------------------------------------------
     # write.on_match
     # ------------------------------------------------------------------
+
+    def test_dimension_with_write_update_when_errors(self):
+        """A dimension's change detection decides when a row is updated."""
+        config = self._base_config()
+        config["write"] = {"update_when": "always"}
+        [found] = dimension_override_diagnostics(config)
+        assert (found.code, found.resolved_path) == ("C485", "/write/update_when")
 
     def test_dimension_with_write_on_match_errors(self):
         """dimension + write.on_match must raise an error."""

@@ -347,6 +347,8 @@ class RunResult:
         if tpl_ref:
             label = f"{thread_name} ({tpl_ref})"
         lines.append(f"  {label}: {detail}")
+        if (write := self._explain_write(thread)) is not None:
+            lines.append(f"    {write}")
         if (drift := self._explain_drift(thread_name, thread)) is not None:
             lines.append(f"    {drift}")
         if (storage := self._explain_storage(thread_name, thread)) is not None:
@@ -376,6 +378,15 @@ class RunResult:
                     f"      {cte_name} \u2190 {cte_from}  {cte_count} {cte_label}{type_str}"
                 )
         return lines
+
+    def _explain_write(self, thread: Thread) -> str | None:
+        """When a merge updates a matched row, and whether the config says so."""
+        write = getattr(thread, "write", None)
+        dimension = getattr(getattr(thread, "target", None), "dimension", None)
+        if write is None or write.mode != "merge" or write.on_match != "update" or dimension:
+            return None
+        source = "declared" if "update_when" in write.model_fields_set else "default"
+        return f"write: update_when={write.update_when} ({source})"
 
     def _explain_drift(self, name: str, thread: Thread) -> str | None:
         """The thread's drift settings in force, each with where it was declared."""
