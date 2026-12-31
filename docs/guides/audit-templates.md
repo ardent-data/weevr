@@ -137,8 +137,8 @@ audit_templates:
   does (see [When a matched row is updated](../concepts/execution-modes.md#when-a-matched-row-is-updated)).
 - A row that a change feed deletes and inserts again is a new row, so `created_at` starts again.
   One exception: when both changes come in one window and the values are the ones already stored, as
-  after an upstream overwrite, the row isn't touched. An `overwrite` target starts every row
-  again, since it replaces the table.
+  after an upstream overwrite, the row isn't touched, unless `update_when` is `always`.
+- An `overwrite` target starts every row again, since it replaces the table.
 - A `keep` column added to an existing table is null for the rows that exist, since weevr doesn't
   know when they were written.
 - An entry from a nearer tier replaces the whole entry, `on_update` included.

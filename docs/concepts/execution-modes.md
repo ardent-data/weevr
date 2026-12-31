@@ -262,7 +262,7 @@ feed. `update_when` decides what counts as a change:
 | `update_when` | A matched row is updated when |
 |---|---|
 | `columns_differ` (default) | a column other than an audit column would get another value |
-| `hash_differs` | its [`keys.change_detection`](../reference/yaml-schema/thread.md#keys) hash would get another value. A row whose stored hash is null is judged by its columns |
+| `hash_differs` | its [`keys.change_detection`](../reference/yaml-schema/thread.md#keys) hash and a column other than an audit column would get another value |
 | `always` | always |
 
 - Two nulls are the same. Maps, structs and variants are compared by their content.
@@ -270,7 +270,8 @@ feed. `update_when` decides what counts as a change:
   which clears its flag.
 - The stored hash always describes the row as it is stored. If only the hash is missing or out of
   date, for example because the hash column is new, the merge brings it up to date and leaves the
-  audit columns as they are.
+  audit columns as they are. (Two values that count as equal can still differ as text, such as maps
+  with their entries in another order. The hash is then that of the source's text.)
 - A column whose expression gives another value on every run, such as `current_timestamp()` in
   a `derive` step, makes every row change. Make it an [audit column](../guides/audit-templates.md).
 - `hash_differs` doesn't see a change in a column the hash doesn't list: that change is **not
@@ -322,7 +323,9 @@ write:
 - When a rule covers a column of the `keys.change_detection` hash, the hash is made from the
   resulting row and not from the source's values. The table then has to store every column of the
   hash, or the thread stops with [`E147`](../reference/diagnostics.md#e147). Other generated keys are
-  still made from the source's values, so don't put a rule on a column they are made from.
+  still made from the source's values, so don't put a rule on a column they are made from. The same
+  goes for a hashed column that `target.columns` stores under another name with a cast or an
+  expression: the hash is made from the source's column, so don't put a rule on the target's.
 - A rule that names a column neither the output nor the table has stops the thread
   ([`E144`](../reference/diagnostics.md#e144)), and so does `max` or `min` on a type without an
   order, such as a map ([`E145`](../reference/diagnostics.md#e145)).
