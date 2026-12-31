@@ -38,6 +38,57 @@ def same_sql(column: str, source: StructType, target: StructType) -> str:
     return f"{_common(f'source.{name}', left, both)} <=> {_common(f'target.{name}', right, both)}"
 
 
+def stored_sql(column: str, source: StructType, target: StructType) -> str:
+    """``target.<column>`` in the type of ``source.<column>``, so one can stand in for the other.
+
+    Only the shape changes: a struct has the source's fields in its order, and
+    one that the table lacks is null.
+
+    Args:
+        column: The column; matched without regard to case.
+        source: The schema of the merge's source.
+        target: The target table's schema.
+
+    Returns:
+        An expression over the ``target`` alias.
+    """
+    kind, shape = _type_of(column, target), _type_of(column, source)
+    return _shaped(f"target.{quote_identifier(column)}", kind, shape)
+
+
+def _shaped(value: str, kind: DataType, shape: DataType, depth: int = 0) -> str:
+    """``value``, of type ``kind``, with the struct fields of ``shape`` at every depth."""
+    if kind.simpleString().lower() == shape.simpleString().lower():
+        return value
+    item = f"x{depth}"
+    if isinstance(kind, ArrayType) and isinstance(shape, ArrayType):
+        return (
+            f"transform({value}, {item} -> "
+            f"{_shaped(item, kind.elementType, shape.elementType, depth + 1)})"
+        )
+    if isinstance(kind, MapType) and isinstance(shape, MapType):
+        key = _shaped(f"{item}.key", kind.keyType, shape.keyType, depth + 1)
+        entry = _shaped(f"{item}.value", kind.valueType, shape.valueType, depth + 1)
+        pairs = f"transform(map_entries({value}), {item} -> struct({key}, {entry}))"
+        return f"map_from_entries({pairs})"
+    if isinstance(kind, StructType) and isinstance(shape, StructType):
+        mine = {field.name.lower(): field for field in kind.fields}
+        parts = []
+        for field in shape.fields:
+            own = mine.get(field.name.lower())
+            part = (
+                f"CAST(NULL AS {field.dataType.simpleString()})"
+                if own is None
+                else _shaped(
+                    f"{value}.{quote_identifier(own.name)}", own.dataType, field.dataType, depth
+                )
+            )
+            name = field.name.replace("\\", "\\\\").replace("'", "\\'")
+            parts.append(f"'{name}', {part}")
+        return f"IF({value} IS NULL, NULL, named_struct({', '.join(parts)}))"
+    return value
+
+
 def _type_of(column: str, schema: StructType) -> DataType:
     return next(f.dataType for f in schema.fields if f.name.lower() == column.lower())
 

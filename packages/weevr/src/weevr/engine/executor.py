@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -98,7 +98,7 @@ from weevr.operations.key_types import (
     source_column,
     with_key_inputs,
 )
-from weevr.operations.merge_update import ColumnRoles, check_merge
+from weevr.operations.merge_update import ColumnRoles, check_merge, rule_for
 from weevr.operations.naming import normalize_columns
 from weevr.operations.pipeline import LookupMeta, ObservationRegistry, run_pipeline
 from weevr.operations.pipeline._observations import (
@@ -1955,7 +1955,7 @@ def _write_cdc(
     # Warp enforcement, drift detection, warp-only append
     engine_col_names = audit_columns_applied + _writer_managed_columns(thread, None)
     table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
-    _check_merge(thread, table)
+    _check_merge(thread, df, table, ctx.resolved_warp)
     df, warp_findings, drift_report = _apply_warp_and_drift(
         spark, df, ctx.resolved_warp, thread, engine_col_names, ctx, table=table
     )
@@ -2007,7 +2007,7 @@ def _write_cdc(
         settle=settle,
         layout=ctx.layout,
         stamp=ctx.commit_stamp,
-        roles=_column_roles(thread),
+        roles=_column_roles(thread, _whole_columns_unsent(df.columns, drift_report, ctx)),
     )
     return _WriteOutcome(
         df=output,
@@ -2069,7 +2069,7 @@ def _write_standard(
         stamp=ctx.commit_stamp,
         keys_checked=keys_checked,
         layout=ctx.layout,
-        roles=_column_roles(thread),
+        roles=_column_roles(thread, _whole_columns_unsent(df.columns, drift_report, ctx)),
         counts=counts,
     )
     return _WriteOutcome(
@@ -2235,8 +2235,7 @@ def _write_exports(
             export aborts on failure.
     """
     # What a merge changed in the target isn't what an export holds; it counts its own rows.
-    merges = thread.target.dimension is None and thread.write and thread.write.mode == "merge"
-    row_count = None if merges else written.rows_written
+    row_count = None if _merge_settings(thread) is not None else written.rows_written
     export_results: list[ExportResult] = []
     for export in resolve_exports(thread.exports or [], audit_ctx):
         with action_span(
@@ -2546,28 +2545,69 @@ def _writer_managed_columns(thread: Thread, dim_builder: Any) -> list[str]:
         dim_soft_delete = dim_builder.build_write_config().soft_delete_column
         if dim_soft_delete:
             managed.append(dim_soft_delete)
-    if thread.load is not None and thread.load.mode == "cdc" and thread.load.cdc is not None:
-        managed += ["_change_type", "_commit_version", "_commit_timestamp"]
-        op_col = resolve_cdc_columns(thread.load.cdc)["operation_column"]
-        if op_col:
-            managed.append(op_col)
-    return managed
+    return managed + _change_columns(thread)
 
 
-def _column_roles(thread: Thread) -> ColumnRoles:
+def _change_columns(thread: Thread) -> list[str]:
+    """The columns of a change feed that describe the change and aren't written."""
+    if thread.load is None or thread.load.mode != "cdc" or thread.load.cdc is None:
+        return []
+    op_col = resolve_cdc_columns(thread.load.cdc)["operation_column"]
+    metadata = ["_change_type", "_commit_version", "_commit_timestamp"]
+    return [*metadata, op_col] if op_col else metadata
+
+
+def _column_roles(thread: Thread, unsent: Collection[str] = ()) -> ColumnRoles:
     """The columns a merge treats by what they are."""
     detection = thread.keys.change_detection if thread.keys is not None else None
     return ColumnRoles(
         audit=tuple(thread.target.audit_columns or ()),
         change_hash=detection.name if detection is not None else None,
+        unsent=unsent,
     )
 
 
-def _check_merge(thread: Thread, table: StructType | None) -> None:
-    """Stop a merge that can't follow its ``write`` settings, before drift handling saves rows."""
+def _merge_settings(thread: Thread) -> WriteConfig | None:
+    """The ``write`` block of a plain or change-feed merge; ``None`` for any other write."""
     write = thread.write
-    if write is not None and write.mode == "merge" and thread.target.dimension is None:
-        check_merge(write, table, _column_roles(thread))
+    merges = write is not None and write.mode == "merge" and thread.target.dimension is None
+    return write if merges else None
+
+
+def _check_merge(
+    thread: Thread, df: Any, table: StructType | None, resolved_warp: WarpConfig | None
+) -> None:
+    """Stop a merge that can't follow its ``write`` settings, before drift handling saves rows."""
+    write = _merge_settings(thread)
+    if write is None:
+        return
+    consumed = folded(_change_columns(thread))
+    output = StructType([f for f in df.schema.fields if f.name.lower() not in consumed])
+    added = [column.name for column in resolved_warp.columns] if resolved_warp is not None else []
+    check_merge(write, output, table, _column_roles(thread), added=added)
+
+
+def _ruled_columns(thread: Thread, table: StructType | None) -> list[str]:
+    """The table's columns that an update rule of the thread's merge covers."""
+    write = _merge_settings(thread)
+    if write is None or table is None:
+        return []
+    roles = _column_roles(thread)
+    return [name for name in table.names if rule_for(name, write, roles) is not None]
+
+
+def _whole_columns_unsent(
+    columns: list[str], drift_report: DriftReport, ctx: _WriteContext
+) -> list[str]:
+    """The columns the output lacked altogether, filled with null or the warp's default.
+
+    A struct that lacks only a field was sent.
+    """
+    names = folded(columns)
+    return [
+        *(name for name in drift_report.missing_columns if name.lower() in names),
+        *ctx.warp_filled,
+    ]
 
 
 def _unsent_columns(columns: list[str], drift_report: DriftReport) -> list[str]:
@@ -2770,7 +2810,7 @@ def _shape_for_target(
     if audit_columns and audit_ctx is not None:
         df = inject_audit_columns(df, audit_columns, audit_ctx)
         audit_applied = list(audit_columns)
-    _check_merge(thread, table)
+    _check_merge(thread, df, table, resolved_warp)
 
     # Warp enforcement, drift detection, warp-only append
     df, warp_findings, drift_report = _apply_warp_and_drift(
@@ -2895,6 +2935,7 @@ def _apply_warp_and_drift(
             warp=None if resolved_warp is None else [c.name for c in resolved_warp.columns],
         ),
         engine_columns=all_engine,
+        kept_columns=_ruled_columns(thread, table),
     )
     _keep_for_failure(thread, ctx, drift_report.diagnostics)
 

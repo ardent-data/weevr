@@ -785,6 +785,20 @@ A thread would add the first variant column to an existing table. In Fabric, Dir
 the table would stop refreshing and keep their old rows. Set `target.allow_variant: true` to allow
 it. The columns are in `expected`.
 
+### E144
+
+`update-rule-column-missing` · error · stable
+
+`write.update_rules` names a column that neither the output nor the target table has, so the rule
+would do nothing; nothing was written. The columns are in `expected`.
+
+### E145
+
+`update-rule-needs-order` · error · stable
+
+A `max` or `min` rule of `write.update_rules` is on a column whose type has no order, such as a map
+or a variant; nothing was written. The columns are in `expected`.
+
 ### E146
 
 `change-hash-not-stored` · error · stable

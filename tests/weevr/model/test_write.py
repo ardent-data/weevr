@@ -3,7 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
-from weevr.model.write import WriteConfig
+from weevr.diagnostics.pydantic import from_validation_error
+from weevr.model.write import UpdateRules, WriteConfig
 
 
 class TestWriteConfig:
@@ -101,3 +102,35 @@ class TestWriteConfig:
         restored = WriteConfig.model_validate(w.model_dump())
         assert restored == w
         assert restored.soft_delete_active_value is True
+
+
+class TestUpdateRules:
+    """Test which rule a column gets, and rules that can't be read."""
+
+    def test_a_named_column_goes_before_the_star(self):
+        rules = UpdateRules.model_validate({"never": ["Price"], "ignore_nulls": "*"})
+        assert rules.rule_of("price") == "never"
+        assert rules.rule_of("other") == "ignore_nulls"
+        assert UpdateRules(max=["a"]).rule_of("other") is None
+
+    @pytest.mark.parametrize(
+        ("rules", "code"),
+        [
+            ({}, "C401"),
+            ({"never": None}, "C401"),
+            ({"never": []}, "C401"),
+            ({"never": ["a"], "max": ["A"]}, "C444"),
+            ({"never": ["a", "a"]}, "C444"),
+            ({"never": "*", "ignore_nulls": "*"}, "C402"),
+            ({"never": ["a", "*"]}, "C402"),
+        ],
+    )
+    def test_rules_that_say_nothing_or_two_things(self, rules, code):
+        with pytest.raises(ValidationError) as caught:
+            UpdateRules.model_validate(rules)
+        assert [d.code for d in from_validation_error(caught.value, rules)] == [code]
+
+    @pytest.mark.parametrize("rules", [{"sum": ["a"]}, {"never": "a"}])
+    def test_an_unknown_rule_or_a_bare_name_is_rejected(self, rules):
+        with pytest.raises(ValidationError):
+            UpdateRules.model_validate(rules)

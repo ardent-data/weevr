@@ -5292,6 +5292,114 @@
       "title": "UnpivotStep",
       "type": "object"
     },
+    "UpdateRules": {
+      "additionalProperties": false,
+      "description": "How a merge changes single columns of the rows it updates, by rule.",
+      "properties": {
+        "never": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Columns that keep their stored value.",
+          "title": "Never"
+        },
+        "set_once": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Columns that take a new value only while the stored one is null.",
+          "title": "Set Once"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Columns that keep the greater value; a null never wins.",
+          "title": "Max"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Columns that keep the smaller value; a null never wins.",
+          "title": "Min"
+        },
+        "ignore_nulls": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Columns that keep their stored value when the new one is null, so a null can't clear a value. '*' stands for every column no other rule names, except match keys, audit columns, the soft-delete column and the change-detection hash. One rule at most may use it.",
+          "title": "Ignore Nulls"
+        }
+      },
+      "title": "UpdateRules",
+      "type": "object"
+    },
     "ValidationRule": {
       "description": "A pre-write data quality rule evaluated as a Spark SQL expression.\n\n``on_failure`` decides what happens to the rows that fail; ``severity``\nonly says how the failure is reported.",
       "properties": {
@@ -5659,6 +5767,18 @@
           ],
           "title": "Update When",
           "type": "string"
+        },
+        "update_rules": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UpdateRules"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How a merge changes single columns of the rows it updates: each rule lists its columns. A column without a rule takes the new value."
         },
         "on_no_match_target": {
           "default": "insert",

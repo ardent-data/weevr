@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -11,10 +12,8 @@ from pyspark.sql import functions as F
 
 from merge_table import MergeTable, batch_of
 from spark_helpers import dataframe_class
-from weevr.engine.executor import execute_thread
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.target import Target
-from weevr.model.thread import Thread
 from weevr.model.write import WriteConfig
 from weevr.operations import writers
 from weevr.operations.writers import MergeCounts, write_target
@@ -103,6 +102,116 @@ class TestColumnsTheTableLacks:
         table.merge(batch)
         assert table.updated() == 1
         assert table.rows()[1]["v"] == "z"
+
+
+VALUES = (None, 1, 2)
+RESULTS: dict[str, Callable[[int | None, int | None], int | None]] = {
+    "plain": lambda old, new: new,
+    "never": lambda old, new: old,
+    "set_once": lambda old, new: new if old is None else old,
+    "max": lambda old, new: max((v for v in (old, new) if v is not None), default=None),
+    "min": lambda old, new: min((v for v in (old, new) if v is not None), default=None),
+    "ignore_nulls": lambda old, new: old if new is None else new,
+}
+
+
+class TestUpdateRules:
+    PAIRS = dict(enumerate(itertools.product(VALUES, VALUES)))
+    """Every stored and new value, by row."""
+
+    @pytest.mark.parametrize("rule", list(RESULTS))
+    @pytest.mark.parametrize("kind", ["int", "string", "date", "struct<a: int>"])
+    def test_each_rule_on_every_pair_of_values(
+        self, spark: SparkSession, tmp_delta_path, rule: str, kind: str
+    ) -> None:
+        make = {
+            "string": "string(v)",
+            "date": "date_add(DATE '2026-01-01', v)",
+            "struct<a: int>": "IF(v IS NULL, NULL, named_struct('a', v))",
+        }.get(kind, "v")
+        read = {
+            "string": "int(v)",
+            "date": "date_diff(v, DATE '2026-01-01')",
+            "struct<a: int>": "v.a",
+        }.get(kind, "v")
+
+        def side(at: int, run: int) -> DataFrame:
+            rows = [(row, pair[at], run) for row, pair in self.PAIRS.items()]
+            df = spark.createDataFrame(rows, "id long, v int, loaded_at int")
+            return df.withColumn("v", F.expr(make))
+
+        table = MergeTable(spark, tmp_delta_path("pairs"), side(0, 1))
+        rules: dict[str, Any] = {} if rule == "plain" else {"update_rules": {rule: ["v"]}}
+        table.merge(side(1, 2), **rules)
+
+        stored = spark.read.format("delta").load(table.path).selectExpr("id", read, "loaded_at")
+        found = {row[0]: (row[1], row[2]) for row in stored.collect()}
+        expected = {}
+        for row, (old, new) in self.PAIRS.items():
+            result = RESULTS[rule](old, new)
+            expected[row] = (result, 1 if result == old else 2)
+        assert found == expected
+
+    def test_a_new_row_takes_every_value(self, spark: SparkSession, table: MergeTable) -> None:
+        table.merge(batch_of(spark, "(8, 'x')", run=2), update_rules={"never": ["v"]})
+        assert table.rows()[8] == {"v": "x", "loaded_at": 2}
+
+    def test_the_star_covers_the_columns_without_a_rule(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        def side(**columns: str) -> DataFrame:
+            return spark.sql("SELECT 1 AS id").withColumns(
+                {name: F.expr(sql) for name, sql in columns.items()}
+            )
+
+        first = side(a="'a'", b="'b'", h="'1'", loaded_at="1", gone="true")
+        table = MergeTable(spark, tmp_delta_path("star"), first)
+        null = "CAST(NULL AS STRING)"
+        table.merge(
+            side(a=null, b="'z'", h=null, loaded_at="CAST(NULL AS INT)"),
+            change_hash="h",
+            soft_delete_column="gone",
+            update_rules={"never": ["B"], "ignore_nulls": "*"},
+        )
+        assert table.rows()[1] == {
+            "a": "a",
+            "b": "b",
+            "h": None,
+            "loaded_at": None,
+            "gone": None,
+        }
+
+    def test_rules_decide_values_when_the_row_is_updated_anyway(
+        self, spark: SparkSession, table: MergeTable
+    ) -> None:
+        rules = {"set_once": ["v"]}
+        table.merge(batch_of(spark, "(1, 'z')", run=2), update_when="always", update_rules=rules)
+        assert table.rows()[1] == {"v": "a", "loaded_at": 2}
+
+    def test_a_column_new_to_the_table(self, spark: SparkSession, table: MergeTable) -> None:
+        batch = batch_of(spark, "(1, 'a')", "(2, 'b')", run=2)
+        rules = {"max": ["m"], "never": ["n"], "ignore_nulls": "*"}
+        columns = {"m": F.expr("if(id = 1, 5, NULL)"), "n": F.lit(7)}
+        table.merge(batch.withColumns(columns), drift="add", update_rules=rules)
+        rows = table.rows()
+        assert (rows[1]["m"], rows[1]["n"], rows[1]["loaded_at"]) == (5, None, 2)
+        assert (rows[2]["m"], rows[2]["n"], rows[2]["loaded_at"]) == (None, None, 1)
+
+    def test_maps_and_variants_take_rules_that_need_no_order(
+        self, spark: SparkSession, tmp_delta_path
+    ) -> None:
+        def side(number: str) -> DataFrame:
+            return spark.sql(
+                f"SELECT 1 AS id, n, IF(n IS NULL, NULL, map('k', n)) AS m, "
+                f"parse_json(string(n)) AS j FROM VALUES (CAST({number} AS INT)) AS t(n)"
+            )
+
+        table = MergeTable(spark, tmp_delta_path("nested"), side("1"))
+        table.merge(side("NULL"), update_rules={"ignore_nulls": "*"})
+        assert table.version == 0
+        table.merge(side("2"), update_rules={"set_once": ["m"], "ignore_nulls": ["j"]})
+        row = table.rows()[1]
+        assert (row["m"], row["j"].toPython()) == ({"k": 1}, 2)
 
 
 class TestCounts:
@@ -197,28 +306,13 @@ class TestSoftDelete:
         assert table.updated() == 2
 
 
-def _run_thread(spark: SparkSession, table: MergeTable, source: str, **blocks: Any) -> Any:
-    """Run a thread that merges the table at ``source`` into ``table``."""
-    target = {"path": table.path, **blocks.pop("target", {})}
-    write = {"mode": "merge", "match_keys": ["id"], **blocks.pop("write", {})}
-    config = {
-        "name": "t",
-        "config_version": "2.0",
-        "sources": {"s": {"type": "delta", "alias": source}},
-        "target": target,
-        "write": write,
-        **blocks,
-    }
-    return execute_thread(spark, Thread.model_validate(config))
-
-
 def test_a_threads_audit_columns_do_not_make_a_row_differ(
     spark: SparkSession, table: MergeTable, tmp_delta_path
 ) -> None:
     source = tmp_delta_path("source")
     batch = batch_of(spark, "(1, 'a')", "(2, 'z')").drop("loaded_at")
     batch.write.format("delta").save(source)
-    _run_thread(spark, table, source, target={"audit_columns": {"loaded_at": "7"}})
+    table.run_thread(source, target={"audit_columns": {"loaded_at": "7"}})
     assert {key: row["loaded_at"] for key, row in table.rows().items()} == {1: 1, 2: 7, 3: 1}
 
 
@@ -231,13 +325,12 @@ def test_a_thread_reports_what_changed_and_an_export_what_it_holds(
     if cdc:
         batch = batch.withColumn("op", F.lit("I"))
     batch.write.format("delta").save(source)
-    load = {"mode": "cdc", "cdc": {"operation_column": "op", "insert_value": "I"}}
-    result = _run_thread(
-        spark,
-        table,
+    feed = {"mode": "cdc", "cdc": {"operation_column": "op", "insert_value": "I"}}
+    blocks: dict[str, Any] = {"load": feed} if cdc else {}
+    result = table.run_thread(
         source,
         exports=[{"name": "copy", "type": "parquet", "path": exported}],
-        **({"load": load} if cdc else {}),
+        **blocks,
     )
     assert result.rows_written == 0
     assert result.telemetry.rows_unchanged is None
@@ -251,7 +344,7 @@ def test_a_thread_reports_its_unchangedbatch_of(
 ) -> None:
     source = str(tmp_path / "source")
     batch_of(spark, "(1, 'a')", "(2, 'z')").write.format("delta").save(source)
-    result = _run_thread(spark, table, source)
+    result = table.run_thread(source)
     assert (result.rows_written, result.telemetry.rows_unchanged) == (1, 1)
 
 
@@ -280,8 +373,8 @@ class TestDeclaredHash:
             source = str(tmp_path / f"source{number}")
             df.write.format("delta").save(source)
             found = MergeTable.at(spark, str(tmp_path / table))
-            load = {"load": self.LOAD} if cdc else {}
-            _run_thread(spark, found, source, **load, **blocks)
+            load: dict[str, Any] = {"load": self.LOAD} if cdc else {}
+            found.run_thread(source, **load, **blocks)
             return found
 
         return run

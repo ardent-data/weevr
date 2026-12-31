@@ -30,7 +30,7 @@ SETTINGS: dict[str, Any] = {
     "soft_delete_value": True,
     "soft_delete_active_value": False,
 }
-UPDATE_SETTINGS: dict[str, Any] = {"update_when": "always"}
+UPDATE_SETTINGS: dict[str, Any] = {"update_when": "always", "update_rules": {"never": ["v"]}}
 MERGE = {"mode": "merge", "match_keys": ["id"]}
 DIMENSION = {"business_key": ["id"], "surrogate_key": {"name": "sk", "columns": ["id"]}}
 
@@ -106,6 +106,30 @@ def test_a_thread_built_in_code_needs_the_hash_too() -> None:
     assert found.code == "C403"
     keys = {"change_detection": {"name": "h", "columns": ["v"]}}
     assert merge_setting_thread_diagnostics(Thread.model_validate({**config, "keys": keys})) == []
+
+
+@pytest.mark.parametrize("column", ["ID", "is_deleted", "created_at", "h"])
+def test_a_column_that_weevr_decides_takes_no_rule(column: str) -> None:
+    config = {
+        "write": {
+            **MERGE,
+            "soft_delete_column": "is_deleted",
+            "update_rules": {"never": ["v", column], "ignore_nulls": "*"},
+        },
+        "target": {"audit_columns": {"created_at": "now()"}},
+        "keys": {"change_detection": {"name": "h", "columns": ["v"]}},
+    }
+    [found] = merge_setting_diagnostics(config)
+    assert (found.code, found.resolved_path) == ("C402", "/write/update_rules/never/1")
+
+
+def test_a_rule_error_is_reported_at_its_line(tmp_path: Path) -> None:
+    write = {**MERGE, "update_rules": {"never": ["v"], "max": ["id"]}}
+    write_project(tmp_path)
+    thread = write_named(tmp_path, "a.thread", thread_body("out.a", write=write))
+    [found] = with_code(load_failure(thread).diagnostics, "C402")
+    assert found.pointer == "/write/update_rules/max/0"
+    assert found.line == _line_of(thread, "max:") + 1
 
 
 def test_every_misplaced_setting_is_reported_at_its_line(tmp_path: Path) -> None:

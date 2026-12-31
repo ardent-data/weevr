@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
+from weevr.engine.executor import execute_thread
+from weevr.engine.result import ThreadResult
 from weevr.model.load import CdcConfig, LoadConfig
 from weevr.model.target import Target
+from weevr.model.thread import Thread
+from weevr.model.warp import WarpBinding, WarpConfig
 from weevr.model.write import WriteConfig
 from weevr.operations.merge_update import ColumnRoles
 from weevr.operations.writers import MergeCounts, execute_cdc_merge, write_target
@@ -91,6 +96,32 @@ class MergeTable:
             evolve=drift == "add",
             roles=ColumnRoles(audit=AUDIT),
         )
+
+    def run_thread(
+        self, source: str, *, warp: list[dict[str, Any]] | None = None, **blocks: Any
+    ) -> ThreadResult:
+        """Run a thread that merges the Delta table at ``source`` into this one.
+
+        ``blocks`` are the thread's own; ``warp`` lists the target's warp columns.
+        """
+        target = {"path": self.path, **blocks.pop("target", {})}
+        write = {"mode": "merge", "match_keys": ["id"], **blocks.pop("write", {})}
+        body = {
+            "name": "t",
+            "config_version": "2.0",
+            "sources": {"s": {"type": "delta", "alias": source}},
+            "target": target,
+            "write": write,
+            **blocks,
+        }
+        thread = Thread.model_validate(body)
+        if warp is not None:
+            columns = WarpConfig.model_validate({"config_version": "2.0", "columns": warp})
+            folder = str(Path(source).parent)
+            thread.bind_warp(
+                WarpBinding(warp=columns, warp_file=None, thread_dir=folder, writable=True)
+            )
+        return execute_thread(self.spark, thread)
 
     @property
     def version(self) -> int:

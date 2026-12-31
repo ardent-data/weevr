@@ -397,6 +397,7 @@
           "soft_delete_active_value": null,
           "soft_delete_column": null,
           "soft_delete_value": true,
+          "update_rules": null,
           "update_when": "columns_differ"
         }
       },
@@ -505,6 +506,7 @@
           "soft_delete_active_value": null,
           "soft_delete_column": null,
           "soft_delete_value": true,
+          "update_rules": null,
           "update_when": "columns_differ"
         }
       },
@@ -605,6 +607,7 @@
           "soft_delete_active_value": null,
           "soft_delete_column": null,
           "soft_delete_value": true,
+          "update_rules": null,
           "update_when": "columns_differ"
         }
       },
@@ -705,6 +708,7 @@
           "soft_delete_active_value": null,
           "soft_delete_column": null,
           "soft_delete_value": true,
+          "update_rules": null,
           "update_when": "columns_differ"
         }
       }

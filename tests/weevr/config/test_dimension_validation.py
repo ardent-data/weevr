@@ -54,6 +54,13 @@ class TestValidateDimensionOverrides:
     # write.on_match
     # ------------------------------------------------------------------
 
+    def test_dimension_with_write_update_rules_errors(self):
+        """A dimension's groups decide what happens to each column."""
+        config = self._base_config()
+        config["write"] = {"update_rules": {"never": ["name"]}}
+        [found] = dimension_override_diagnostics(config)
+        assert (found.code, found.resolved_path) == ("C485", "/write/update_rules")
+
     def test_dimension_with_write_update_when_errors(self):
         """A dimension's change detection decides when a row is updated."""
         config = self._base_config()

@@ -871,7 +871,19 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "models on the table would stop refreshing and keep their old rows. Set "
         "`target.allow_variant: true` to allow it. The columns are in `expected`.",
     ),
-    # E146 — merges that update rows by rule (`write.update_when`, `write.update_rules`)
+    # E144–E146 — merges that update rows by rule (`write.update_when`, `write.update_rules`)
+    _platform(
+        "E144",
+        "update-rule-column-missing",
+        "`write.update_rules` names a column that neither the output nor the target table has, so "
+        "the rule would do nothing; nothing was written. The columns are in `expected`.",
+    ),
+    _platform(
+        "E145",
+        "update-rule-needs-order",
+        "A `max` or `min` rule of `write.update_rules` is on a column whose type has no order, "
+        "such as a map or a variant; nothing was written. The columns are in `expected`.",
+    ),
     _platform(
         "E146",
         "change-hash-not-stored",

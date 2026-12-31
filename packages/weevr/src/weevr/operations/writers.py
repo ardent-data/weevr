@@ -828,8 +828,9 @@ def execute_cdc_merge(
     by an insert for one key — in the same commit, as a Delta overwrite
     emits them, or later in the window — replaces the row with the insert's
     values. Any other matched insert, and an unmatched delete, change
-    nothing. ``update_when`` decides which of the rows to update are, so a
-    replayed window updates none by default.
+    nothing. By default (``update_when``) a row is updated only when that
+    changes it, so replaying a window updates none. ``update_rules`` apply to
+    updates; an insert that replaces or restores a row brings a new one.
 
     Args:
         spark: Active SparkSession.
@@ -1018,20 +1019,24 @@ def execute_cdc_merge(
                 F.lit(active), f"NOT ({flag} <=> {str(active).lower()})"
             )
 
-        update = matched_update(
-            StructType([df.schema[name] for name in data_cols]),
-            delta_table.toDF().schema,
-            write_config,
-            roles=roles,
-            evolve=evolve,
-            engine_values=flags,
+        update, renewal = (
+            matched_update(
+                StructType([df.schema[name] for name in data_cols]),
+                delta_table.toDF().schema,
+                write_config,
+                roles=roles,
+                evolve=evolve,
+                engine_values=flags,
+                new_row=new_row,
+            )
+            for new_row in (False, True)
         )
-        if update is not None:
+        if renewal is not None:
             # A replacement (an insert after a delete for the key) overwrites a
             # held row; it is evaluated before the other matched clauses.
             merger = merger.whenMatchedUpdate(
-                condition=update.when(f"source.{quote_identifier(CDC_REPLACE_COL)}"),
-                set=update.values,
+                condition=renewal.when(f"source.{quote_identifier(CDC_REPLACE_COL)}"),
+                set=renewal.values,
             )
 
             # An insert for a soft-deleted key restores the row. Any other matched
@@ -1039,18 +1044,18 @@ def execute_cdc_merge(
             if soft_col and insert_val:
                 escaped_ins = insert_val.replace("'", "''")
                 merger = merger.whenMatchedUpdate(
-                    condition=update.when(
+                    condition=renewal.when(
                         f"source.{quoted_op} = '{escaped_ins}' AND {soft_deleted_sql}"
                     ),
-                    set=update.values,
+                    set=renewal.values,
                 )
 
-            if update_val:
-                escaped_val = update_val.replace("'", "''")
-                merger = merger.whenMatchedUpdate(
-                    condition=update.when(f"source.{quoted_op} = '{escaped_val}'"),
-                    set=update.values,
-                )
+        if update is not None and update_val:
+            escaped_val = update_val.replace("'", "''")
+            merger = merger.whenMatchedUpdate(
+                condition=update.when(f"source.{quoted_op} = '{escaped_val}'"),
+                set=update.values,
+            )
 
         if delete_val:
             escaped_del = delete_val.replace("'", "''")

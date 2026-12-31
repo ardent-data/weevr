@@ -1182,6 +1182,26 @@
       "docs_anchor": "e143"
     },
     {
+      "code": "E144",
+      "name": "update-rule-column-missing",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "`write.update_rules` names a column that neither the output nor the target table has, so the rule would do nothing; nothing was written. The columns are in `expected`.",
+      "docs_anchor": "e144"
+    },
+    {
+      "code": "E145",
+      "name": "update-rule-needs-order",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "A `max` or `min` rule of `write.update_rules` is on a column whose type has no order, such as a map or a variant; nothing was written. The columns are in `expected`.",
+      "docs_anchor": "e145"
+    },
+    {
       "code": "E146",
       "name": "change-hash-not-stored",
       "category": "platform",
