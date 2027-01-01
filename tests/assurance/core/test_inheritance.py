@@ -104,6 +104,8 @@ TEMPLATES = st.dictionaries(
 CONNECTIONS = st.dictionaries(
     st.sampled_from(["k1", "k2"]), st.fixed_dictionaries({"ws": SMALL}), max_size=2
 )
+# ``write`` takes its own settings only; the cascade doesn't look at their values.
+WRITES = VALUES.map(lambda value: {"match_keys": value})
 
 
 @st.composite
@@ -111,7 +113,7 @@ def tier_defaults(draw: st.DrawFn) -> dict[str, Any] | None:
     block: dict[str, Any] = {}
     for key in ("write", "execution", "tags"):
         if draw(st.booleans()):
-            block[key] = draw(VALUES)
+            block[key] = draw(WRITES if key == "write" else VALUES)
     if draw(st.booleans()):
         block["naming"] = draw(NAMING)
     if draw(st.booleans()):
@@ -170,7 +172,7 @@ def threads(draw: st.DrawFn) -> dict[str, Any]:
     thread: dict[str, Any] = {"target": target}
     for key in ("write", "execution"):
         if draw(st.booleans()):
-            thread[key] = draw(VALUES)
+            thread[key] = draw(WRITES if key == "write" else VALUES)
     if draw(st.booleans()):
         thread["exports"] = draw(EXPORTS)
     if draw(st.booleans()):

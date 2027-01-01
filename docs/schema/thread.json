@@ -5765,6 +5765,7 @@
       "type": "object"
     },
     "WriteConfig": {
+      "additionalProperties": false,
       "description": "Write mode and merge parameters for a thread target.\n\nCross-field validation:\n- ``mode == \"merge\"`` requires ``match_keys`` to be set.\n- ``on_no_match_source == \"soft_delete\"`` requires ``soft_delete_column`` to be set.",
       "properties": {
         "mode": {

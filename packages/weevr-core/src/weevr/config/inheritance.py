@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from weevr.config.audit_templates import AuditTier, merge_tiered_audit_columns
 from weevr.config.param_provenance import ParamTier, RegistryDeclaration
@@ -15,6 +15,7 @@ from weevr.diagnostics.positions import json_pointer
 from weevr.errors import InheritanceError
 from weevr.model.storage import property_key
 from weevr.model.target import Target
+from weevr.model.write import WriteConfig
 
 logger = logging.getLogger(__name__)
 
@@ -273,9 +274,9 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
     """Reject ``defaults`` keys the cascade merges but no schema has typed yet.
 
     ``defaults`` is free-form until the cascade copies it into each thread,
-    so a wrong shape here would otherwise surface as a builtin error. A key
-    ``target`` doesn't have would never reach a thread, so it is rejected here
-    (``C110``) rather than ignored.
+    so a wrong shape here would otherwise surface as a builtin error. A key that
+    ``target`` or ``write`` doesn't have might never reach a thread, so it is
+    rejected here (``C110``) rather than ignored.
 
     Raises:
         InheritanceError: Naming the scope and the key.
@@ -303,7 +304,7 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
         target = defaults["target"]
         if not isinstance(target, dict):
             fail("target", "a mapping", target, ("target",))
-        _reject_unknown_target_keys(target, scope)
+        _reject_unknown_keys("target", target, Target, scope)
         columns = target.get("audit_columns")
         if columns is not None and not isinstance(columns, dict):
             fail("target.audit_columns", "a mapping", columns, ("target", "audit_columns"))
@@ -317,6 +318,11 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
         if properties is not None and not isinstance(properties, dict):
             at = ("target", "storage", "properties")
             fail("target.storage.properties", "a mapping", properties, at)
+    write = defaults.get("write")
+    if write is not None:
+        if not isinstance(write, dict):
+            fail("write", "a mapping", write, ("write",))
+        _reject_unknown_keys("write", write, WriteConfig, scope)
     if "exports" in defaults:
         exports = defaults["exports"]
         if not isinstance(exports, list):
@@ -326,25 +332,27 @@ def check_defaults_shape(defaults: dict[str, Any] | None, scope: str) -> None:
                 fail("exports[]", "a mapping", export, ("exports", index))
 
 
-def _reject_unknown_target_keys(target: dict[str, Any], scope: str) -> None:
-    """Raise ``C110`` for each key of a ``defaults.target`` block that no target has."""
-    fields = Target.model_fields
+def _reject_unknown_keys(
+    name: str, block: dict[str, Any], model: type[BaseModel], scope: str
+) -> None:
+    """Raise ``C110`` for each key of ``defaults.<name>`` that its model doesn't have."""
+    fields = model.model_fields
     known = {*fields, *(info.alias for info in fields.values() if info.alias)}
-    unknown = [key for key in target if key not in known]
+    unknown = [key for key in block if key not in known]
     if not unknown:
         return
     found = [
         diagnostic(
             "C110",
-            f"{scope} defaults.target has no setting '{key}'",
-            pointer=json_pointer(("defaults", "target", key)),
+            f"{scope} defaults.{name} has no setting '{key}'",
+            pointer=json_pointer(("defaults", name, key)),
             origin=__name__,
         )
         for key in unknown
     ]
     raise InheritanceError(
         "; ".join(d.message for d in found),
-        config_key=f"defaults.target.{unknown[0]}",
+        config_key=f"defaults.{name}.{unknown[0]}",
         diagnostics=found,
     )
 

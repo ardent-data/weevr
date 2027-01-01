@@ -97,6 +97,8 @@ class WriteConfig(FrozenBase):
     - ``on_no_match_source == "soft_delete"`` requires ``soft_delete_column`` to be set.
     """
 
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     mode: Literal["overwrite", "append", "merge"] = Field(
         default="overwrite",
         description="Write mode: overwrite, append, or merge (upsert).",
