@@ -1898,8 +1898,11 @@ def _write_dimension(
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
     # Seed phase (before merge)
+    seeding = seed_config is not None or dim_config.seed_system_members
+    unsent = _whole_columns_unsent(df.columns, drift_report, ctx)
+    owned = _owned_rows(spark, thread, df, ctx, unsent, seeding=seeding)
     keys_checked = False
-    if seed_config is not None or dim_config.seed_system_members:
+    if seeding:
         all_seed_rows: list[dict[str, Any]] = []
         if seed_config is not None:
             all_seed_rows.extend(seed_config.rows)
@@ -1938,6 +1941,7 @@ def _write_dimension(
         keys_checked=keys_checked,
         missing_columns=[*_unsent_columns(df.columns, drift_report), *ctx.warp_filled],
         layout=ctx.layout,
+        owned=owned,
     )
     # Input-rows semantic. Quarantine-free merges need no new
     # action: transforms after the eager rows_after_transforms

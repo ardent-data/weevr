@@ -208,8 +208,9 @@ class WriteConfig(FrozenBase):
     scope: WriteScope | None = Field(
         default=None,
         description=(
-            "The part of the target this run owns. An overwrite replaces only those rows; without "
-            "a scope it replaces the whole table. Can't be set in 'defaults'."
+            "The part of the target this run owns. An overwrite replaces only those rows, and "
+            "on_no_match_source acts only on them; without a scope both act on the whole table. "
+            "Can't be set in 'defaults'."
         ),
     )
 

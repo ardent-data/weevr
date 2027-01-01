@@ -345,6 +345,10 @@ def _contains_param_reference(obj: Any) -> bool:
     return False
 
 
+#: ``write.on_no_match_source`` values that act on rows the batch lacks
+_DELETES = ("hard_delete", "soft_delete")
+
+
 def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
     """Check incremental processing cross-cutting constraints, as coded diagnostics.
 
@@ -365,7 +369,8 @@ def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
       (warning ``C484``).
     - ``write.on_no_match_source: hard_delete`` or ``soft_delete`` acts on every
       target row missing from the batch, so it needs ``load.mode: full``
-      (``C488``).
+      (``C488``). With a ``write.scope`` it may also be ``incremental_parameter``,
+      whose batch can hold all of a part of the target.
 
     Args:
         thread_config: The resolved thread config dict.
@@ -451,13 +456,19 @@ def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
         )
 
     on_no_match_source = write.get("on_no_match_source", "ignore")
-    if mode != "full" and on_no_match_source in ("hard_delete", "soft_delete"):
+    scoped = mode == "incremental_parameter" and write.get("scope")
+    if mode != "full" and on_no_match_source in _DELETES and not scoped:
+        others = (
+            "set load.mode: full, limit the delete with write.scope"
+            if mode == "incremental_parameter"
+            else "set load.mode: full"
+        )
         found.append(
             diagnostic(
                 "C488",
                 f"write.on_no_match_source: {on_no_match_source} acts on every target row "
                 f"missing from the batch, so it is only safe with load.mode: full "
-                f"(got load.mode: {mode}); set load.mode: full, or on_no_match_source: ignore",
+                f"(got load.mode: {mode}); {others}, or on_no_match_source: ignore",
                 resolved_path="/write/on_no_match_source",
                 expected=["ignore"],
             )
@@ -697,13 +708,16 @@ def write_scope_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
                 expected=["columns", "where"],
             )
         )
-    elif mode != "overwrite":
+    elif mode != "overwrite" and not (
+        mode == "merge" and write.get("on_no_match_source") in _DELETES
+    ):
         found.append(
             diagnostic(
                 "C404",
-                f"write.scope limits an overwrite, but this thread's mode is '{mode}'; remove it",
+                f"write.scope limits what an overwrite replaces or on_no_match_source deletes, and "
+                f"this {'dimension' if dimension else mode} does neither; remove it",
                 resolved_path="/write/scope",
-                expected=["mode: overwrite"],
+                expected=["mode: overwrite", "on_no_match_source: hard_delete | soft_delete"],
             )
         )
     return found
@@ -725,7 +739,7 @@ def rejected_row_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
     """
     write = thread_config.get("write")
     deleting = write.get("on_no_match_source") if isinstance(write, dict) else None
-    if deleting not in ("hard_delete", "soft_delete"):
+    if deleting not in _DELETES:
         return []
     return [
         *_drift_reject_diagnostics(thread_config.get("target"), deleting),
@@ -939,6 +953,9 @@ def own_setting_diagnostics(tiers: Sequence[CascadeTier]) -> list[Diagnostic]:
 def write_scope_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
     """Run :func:`write_scope_diagnostics` on a hydrated thread.
 
+    A scope of ``None`` is no scope here: a thread rebuilt from its own dump has one.
+    Only a config file's empty ``scope:`` is a mistake.
+
     Args:
         thread: The hydrated thread.
 
@@ -947,7 +964,7 @@ def write_scope_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
     """
     write = thread.write
     config = {
-        "write": None if write is None else write.model_dump(exclude_unset=True),
+        "write": None if write is None else write.model_dump(exclude_none=True),
         "target": {"dimension": thread.target.dimension},
     }
     return write_scope_diagnostics(config)

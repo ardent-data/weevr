@@ -238,9 +238,171 @@ class TestRefused:
         monkeypatch.undo()
         assert table.rows() == BASE
 
-    @pytest.mark.parametrize("write", [{"scope": None}, {"mode": "append", "scope": WHERE_A}])
-    def test_a_thread_built_in_code(self, table: Table, write: dict[str, Any]) -> None:
+    def test_a_thread_built_in_code(self, table: Table) -> None:
         with pytest.raises(ExecutionError) as caught:
-            table.run((9, "a", 2), write=write)
-        assert _code(caught) in ("C403", "C404")
+            table.run((9, "a", 2), scope=WHERE_A, write={"mode": "append"})
+        assert _code(caught) == "C404"
         assert table.rows() == BASE
+
+
+MERGE = {"mode": "merge", "match_keys": ["id"]}
+HARD = {**MERGE, "on_no_match_source": "hard_delete"}
+SOFT = {**MERGE, "on_no_match_source": "soft_delete", "soft_delete_column": "gone"}
+
+
+class TestMergeDeletes:
+    @pytest.mark.parametrize("scope", [WHERE_A, BY_P], ids=["where", "columns"])
+    def test_only_rows_in_the_scope_are_removed(
+        self, any_table: Table, scope: dict[str, Any]
+    ) -> None:
+        for _ in range(2):
+            any_table.run((1, "a", 2), (9, "a", 1), scope=scope, write=HARD)
+            assert any_table.rows() == [(1, "a", 2), (3, "b", 1), (4, None, 1), (9, "a", 1)]
+
+    @pytest.mark.parametrize("scope", [WHERE_A, BY_P], ids=["where", "columns"])
+    def test_only_rows_in_the_scope_are_flagged(
+        self, spark: SparkSession, tmp_path: Path, scope: dict[str, Any]
+    ) -> None:
+        made = Table(spark, tmp_path, {"storage": {"deletion_vectors": True}})
+        made.run(*BASE, write=SOFT)
+        made.run((1, "a", 1), scope=scope, write=SOFT)
+        flags = {row[0]: row[3] for row in made.rows()}
+        assert flags == {1: None, 2: True, 3: None, 4: None}
+        version = made.version
+        made.run((1, "a", 1), scope=scope, write=SOFT)
+        assert made.version == version
+
+    def test_an_or_in_the_condition_stays_together(
+        self, spark: SparkSession, tmp_path: Path
+    ) -> None:
+        # Without brackets, rows that are flagged already would be flagged again
+        made = Table(spark, tmp_path, {"storage": {"deletion_vectors": True}})
+        made.run(*BASE, write=SOFT)
+        scope = {"where": "p = 'a' OR p = 'b'"}
+        made.run((1, "a", 1), scope=scope, write=SOFT)
+        version = made.version
+        made.run((1, "a", 1), scope=scope, write=SOFT)
+        assert made.version == version
+
+    def test_an_empty_batch(self, table: Table) -> None:
+        table.run(scope=BY_P, write=HARD)
+        assert table.rows() == BASE
+        table.run(scope=WHERE_A, write=HARD)
+        assert table.rows() == [(3, "b", 1), (4, None, 1)]
+
+    def test_a_row_that_moves_into_the_scope(self, table: Table) -> None:
+        table.run((1, "a", 1), (3, "a", 1), scope=BY_P, write=HARD)
+        assert table.rows() == [(1, "a", 1), (3, "a", 1), (4, None, 1)]
+
+    @pytest.mark.parametrize("seeds", [False, True], ids=["no seeds", "seeds"])
+    def test_a_row_outside_is_refused(self, table: Table, seeds: bool) -> None:
+        # Keys are checked before seeds, which must not stand in for this check
+        version = table.version
+        target = TestRefused.SEED if seeds else {}
+        with pytest.raises(ExecutionError) as caught:
+            table.run((1, "a", 2), (3, "b", 2), scope=WHERE_A, write=HARD, target=target)
+        assert _code(caught) == "E148"
+        assert (table.rows(), table.version) == (BASE, version)
+
+    def test_a_load_by_parameter(self, table: Table) -> None:
+        load = {"mode": "incremental_parameter"}
+        table.run((1, "a", 2), scope=WHERE_A, write=HARD, load=load)
+        assert table.rows() == [(1, "a", 2), (3, "b", 1), (4, None, 1)]
+        with pytest.raises(ExecutionError) as caught:
+            table.run((1, "a", 2), write=HARD, load=load)
+        assert _code(caught) == "C488"
+
+
+PEOPLE = "t string, id int, v string"
+MEMBERS = [("x", 1, "one"), ("x", 2, "two"), ("y", 1, "one"), ("y", 2, "two")]
+BY_T = {"columns": ["t"]}
+WHERE_X = {"where": "t = 'x'"}
+
+
+@pytest.fixture(params=[False, True], ids=["type 1", "history"])
+def people(request: pytest.FixtureRequest, spark: SparkSession, tmp_path: Path) -> Table:
+    dimension = {
+        "business_key": ["t", "id"],
+        "surrogate_key": {"name": "sk", "columns": ["t", "id"]},
+        "track_history": request.param,
+    }
+    made = Table(spark, tmp_path, {"dimension": dimension})
+    return made
+
+
+class TestDimensionDeletes:
+    DELETE = {"on_no_match_source": "hard_delete"}
+    FLAG = {"on_no_match_source": "soft_delete", "soft_delete_column": "gone"}
+
+    def _run(self, people: Table, *rows: tuple[Any, ...], scope: Any, write: dict) -> None:
+        body = {"write": {**write, **({"scope": scope} if scope else {})}}
+        source = str(people.root / f"source{next(people.runs)}")
+        people.spark.createDataFrame(list(rows), PEOPLE).write.format("delta").save(source)
+        thread = {
+            "name": "t",
+            "config_version": "2.0",
+            "sources": {"s": {"type": "delta", "alias": source}},
+            "target": people.target,
+            **body,
+        }
+        execute_thread(people.spark, Thread.model_validate(thread))
+
+    def _members(self, people: Table, columns: str) -> list[tuple[Any, ...]]:
+        df = people.spark.read.format("delta").load(people.path)
+        return sorted((tuple(r) for r in df.select(*columns.split()).collect()), key=str)
+
+    @pytest.mark.parametrize("scope", [WHERE_X, BY_T], ids=["where", "columns"])
+    def test_only_members_in_the_scope_are_removed(self, people: Table, scope: dict) -> None:
+        self._run(people, *MEMBERS, scope=None, write=self.DELETE)
+        self._run(people, ("x", 1, "one"), scope=scope, write=self.DELETE)
+        assert self._members(people, "t id") == [("x", 1), ("y", 1), ("y", 2)]
+
+    @pytest.mark.parametrize("scope", [WHERE_X, BY_T], ids=["where", "columns"])
+    def test_only_members_in_the_scope_are_flagged(self, people: Table, scope: dict) -> None:
+        self._run(people, *MEMBERS, scope=None, write=self.FLAG)
+        self._run(people, ("x", 1, "one"), scope=scope, write=self.FLAG)
+        flagged = [row[:2] for row in self._members(people, "t id gone") if row[2]]
+        assert flagged == [("x", 2)]
+
+    def test_an_empty_batch(self, people: Table) -> None:
+        self._run(people, *MEMBERS, scope=None, write=self.DELETE)
+        self._run(people, scope=BY_T, write=self.DELETE)
+        assert len(self._members(people, "t id")) == 4
+        self._run(people, scope=WHERE_X, write=self.DELETE)
+        assert self._members(people, "t id") == [("y", 1), ("y", 2)]
+
+    @pytest.mark.parametrize("people", [True], ids=["history"], indirect=True)
+    def test_closed_versions_stay(self, people: Table) -> None:
+        self._run(people, *MEMBERS, scope=None, write=self.DELETE)
+        self._run(people, ("x", 2, "changed"), *MEMBERS[2:], scope=None, write=self.FLAG)
+        before = [r for r in self._members(people, "t id v _is_current") if not r[3]]
+        assert before
+        # Without brackets, the second half of this condition would reach closed versions
+        scope = {"where": "t = 'y' OR t = 'x'"}
+        self._run(people, ("y", 1, "one"), scope=scope, write=self.DELETE)
+        after = self._members(people, "t id v _is_current")
+        assert [r for r in after if not r[3]] == before
+        assert [r[:2] for r in after if r[3]] == [("y", 1)]
+
+    def test_system_members_stay(self, people: Table) -> None:
+        people.target["dimension"]["seed_system_members"] = True
+        scope = {"where": "t IS NOT NULL OR t IS NULL"}
+        self._run(people, *MEMBERS, scope=scope, write=self.DELETE)
+        seeded = len(self._members(people, "t id"))
+        assert seeded > 4
+        self._run(people, ("x", 1, "one"), scope=scope, write=self.DELETE)
+        assert len(self._members(people, "t id")) == seeded - 3
+
+    def test_a_refused_batch_leaves_no_members(self, people: Table) -> None:
+        people.target["dimension"]["seed_system_members"] = True
+        with pytest.raises(ExecutionError) as caught:
+            self._run(people, *MEMBERS, scope=WHERE_X, write=self.DELETE)
+        assert _code(caught) == "E148"
+        assert not DeltaTable.isDeltaTable(people.spark, people.path)
+
+    def test_a_refused_batch_changes_nothing(self, people: Table) -> None:
+        self._run(people, *MEMBERS, scope=None, write=self.DELETE)
+        version = people.version
+        with pytest.raises(ExecutionError) as caught:
+            self._run(people, ("y", 1, "new"), scope=WHERE_X, write=self.DELETE)
+        assert (_code(caught), people.version) == ("E148", version)

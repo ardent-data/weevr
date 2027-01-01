@@ -342,9 +342,9 @@ def write_target(
         if owned is None:
             table = existing_target_schema(spark, target_path, handle)
             owned = owned_rows(spark, df, scope, table)
-        if not target_exists or not delta_checks_rows(spark):
+        if not target_exists or mode == "merge" or not delta_checks_rows(spark):
             owned = require_rows_inside(df, owned)
-        if owned.none and target_exists:
+        if owned.none and target_exists and mode == "overwrite":
             return 0
 
     try:
@@ -421,6 +421,7 @@ def write_target(
                 target_path,
                 evolve=evolve,
                 roles=roles,
+                owned=owned,
             )
             merged = _count_merge(_merge_metrics(handle, pre_version), write_config)
 
@@ -469,11 +470,13 @@ def _execute_merge(
     target_path: str,
     evolve: bool = False,
     roles: ColumnRoles = NO_ROLES,
+    owned: OwnedRows | None = None,
 ) -> None:
     """Execute a Delta merge operation against an existing table.
 
     With ``evolve``, new source columns are added to the table. ``update_when``
-    decides which matched rows are updated (:func:`matched_updates`).
+    decides which matched rows are updated (:func:`matched_updates`). Rows with no
+    source match are deleted or flagged only among ``owned``, when given.
     """
     if write_config.match_keys is None:
         raise ExecutionError("merge mode requires 'match_keys' to be set")
@@ -511,6 +514,7 @@ def _execute_merge(
         has_when_clause = True
     # on_no_match_target == "ignore": no insert clause → new source rows discarded
 
+    within = [] if owned is None else [owned.condition]
     if write_config.on_no_match_source == "soft_delete":
         if not write_config.soft_delete_column:
             raise ExecutionError(
@@ -520,7 +524,7 @@ def _execute_merge(
         flag = f"target.{quote_identifier(write_config.soft_delete_column)}"
         value = "true" if write_config.soft_delete_value else "false"
         merger = merger.whenNotMatchedBySourceUpdate(
-            condition=f"NOT ({flag} <=> {value})",
+            condition=" AND ".join([f"NOT ({flag} <=> {value})", *within]),
             set={
                 quote_identifier(write_config.soft_delete_column): F.lit(
                     write_config.soft_delete_value
@@ -529,7 +533,7 @@ def _execute_merge(
         )
         has_when_clause = True
     if write_config.on_no_match_source == "hard_delete":
-        merger = merger.whenNotMatchedBySourceDelete()
+        merger = merger.whenNotMatchedBySourceDelete(condition=owned and owned.condition)
         has_when_clause = True
     # on_no_match_source == "ignore": no delete clause → unmatched target rows kept
 
