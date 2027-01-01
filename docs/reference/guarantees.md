@@ -32,8 +32,10 @@ row or seed row is written.
 
 `on_no_match_source: hard_delete` or `soft_delete` acts on every target row missing
 from the batch, so it is only allowed with `load.mode: full` (or no `load`
-block). A thread that combines it with an incremental or CDC load fails when
-its config loads, with [C488](diagnostics.md#c488), before any data is read.
+block). With a `write.scope`, which limits it to a part of the table,
+`incremental_parameter` is allowed too. A thread that combines it with any other
+load fails when its config loads, with [C488](diagnostics.md#c488), before any
+data is read.
 
 ### Each merge outcome follows its own option {#merge-options-decide-each-outcome}
 
@@ -56,13 +58,29 @@ table with deletion vectors, the rerun makes no commit. With
 `update_when: always`, matched rows are updated on every run, to the same
 values, and audit columns move.
 
+### Scoped deletes stay inside the scope {#merge-scoped-deletes-stay-inside}
+
+`merge.scoped-deletes-stay-inside`
+
+With `write.scope`, `on_no_match_source` acts only on rows in the scope, in a
+merge and in a dimension. A batch with a row outside `scope.where` fails with
+[E148](diagnostics.md#e148) before anything is written.
+
 ### Overwrite replaces the target {#overwrite-replaces-the-target}
 
 `overwrite.replaces-the-target`
 
-`write.mode: overwrite` replaces the whole target with the run's rows; no row
-from before the run remains. Rerunning with the same inputs produces the same
-business data.
+Without a `write.scope`, `write.mode: overwrite` replaces the whole target with
+the run's rows; no row from before the run remains. Rerunning with the same
+inputs produces the same business data.
+
+### A scoped overwrite replaces only its rows {#overwrite-scope-replaces-only-its-rows}
+
+`overwrite.scope-replaces-only-its-rows`
+
+With `write.scope`, an overwrite replaces the rows in the scope and leaves every
+other row as it was. A batch with a row outside `scope.where` fails with
+[E148](diagnostics.md#e148) before anything is written.
 
 ### Incremental reruns don't re-read processed rows {#watermark-reruns-do-not-duplicate}
 

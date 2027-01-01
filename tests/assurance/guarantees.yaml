@@ -23,9 +23,15 @@ entries:
   - name: merge.rerun-changes-nothing
     kind: guarantee
     anchor: merge-rerun-changes-nothing
+  - name: merge.scoped-deletes-stay-inside
+    kind: guarantee
+    anchor: merge-scoped-deletes-stay-inside
   - name: overwrite.replaces-the-target
     kind: guarantee
     anchor: overwrite-replaces-the-target
+  - name: overwrite.scope-replaces-only-its-rows
+    kind: guarantee
+    anchor: overwrite-scope-replaces-only-its-rows
   - name: watermark.reruns-do-not-duplicate
     kind: guarantee
     anchor: watermark-reruns-do-not-duplicate

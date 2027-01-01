@@ -120,3 +120,28 @@ mutants:
     guarantee: validation.error-rows-quarantined
     risk_class: data-integrity
     provenance: concern-directed
+  - id: scope-dropped-from-a-merges-delete
+    patch: patches/scope-dropped-from-a-merges-delete.patch
+    guarantee: merge.scoped-deletes-stay-inside
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: scope-dropped-from-a-dimensions-delete
+    patch: patches/scope-dropped-from-a-dimensions-delete.patch
+    guarantee: merge.scoped-deletes-stay-inside
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: scope-null-value-compared-by-equality
+    patch: patches/scope-null-value-compared-by-equality.patch
+    guarantee: overwrite.scope-replaces-only-its-rows
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: scope-rows-outside-not-checked
+    patch: patches/scope-rows-outside-not-checked.patch
+    guarantee: merge.scoped-deletes-stay-inside
+    risk_class: data-integrity
+    provenance: concern-directed
+  - id: scope-condition-without-brackets
+    patch: patches/scope-condition-without-brackets.patch
+    guarantee: merge.scoped-deletes-stay-inside
+    risk_class: data-integrity
+    provenance: concern-directed

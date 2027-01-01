@@ -7,7 +7,7 @@ a rule. Where the engine is known to differ, the rule applies the entry from
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -484,6 +484,39 @@ def scd2(
             kept.append({**row, flag: options.soft_delete_value})
         # delete removes the current row only; closed history stays.
     return kept + inserted
+
+
+def overwrite(target: Rows | None, batch: Sequence[Mapping[str, Any]]) -> Rows:
+    """The target after an overwrite: the batch (execution-modes.md § Overwrite)."""
+    return [dict(row) for row in batch]
+
+
+def scoped(
+    step: Callable[[Rows | None, Sequence[Mapping[str, Any]]], Rows],
+    target: Rows | None,
+    batch: Sequence[Mapping[str, Any]],
+    inside: Callable[[Mapping[str, Any]], bool],
+    key: str,
+) -> Rows:
+    """The target after a write that owns only the rows ``inside`` its scope.
+
+    execution-modes.md § Limit a write to a part of the table: a row outside the scope
+    stays as it was, unless a merge has its key in the batch. ``step`` is the write's rule
+    for a whole table. A dimension's closed versions go with their key's current row.
+
+    Args:
+        step: The target after the write without a scope.
+        target: The target before it; None before the first write.
+        batch: The run's batch.
+        inside: Whether a target row is in the scope.
+        key: The column that holds a row's key.
+    """
+    if target is None:
+        return step(None, batch)
+    sent = {row[key] for row in batch}
+    owned = {row[key] for row in target if row.get(IS_CURRENT, True) and inside(row)}
+    left = [row for row in target if row[key] not in sent | owned]
+    return left + step([row for row in target if row[key] in sent | owned], batch)
 
 
 OPERATION, ORDERING = "op", "ts"

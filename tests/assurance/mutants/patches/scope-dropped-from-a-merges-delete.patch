@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/writers.py b/packages/weevr/src/weevr/operations/writers.py
+index 632132c..1dfde68 100755
+--- a/packages/weevr/src/weevr/operations/writers.py
++++ b/packages/weevr/src/weevr/operations/writers.py
+@@ -545,7 +545,7 @@ def _execute_merge(
+         )
+         has_when_clause = True
+     if write_config.on_no_match_source == "hard_delete":
+-        merger = merger.whenNotMatchedBySourceDelete(condition=owned and owned.condition)
++        merger = merger.whenNotMatchedBySourceDelete()
+         has_when_clause = True
+     # on_no_match_source == "ignore": no delete clause → unmatched target rows kept
+ 

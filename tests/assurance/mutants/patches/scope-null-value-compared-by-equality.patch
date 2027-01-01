@@ -1,0 +1,11 @@
+diff --git a/packages/weevr/src/weevr/operations/write_scope.py b/packages/weevr/src/weevr/operations/write_scope.py
+index 2b28059..62569d5 100755
+--- a/packages/weevr/src/weevr/operations/write_scope.py
++++ b/packages/weevr/src/weevr/operations/write_scope.py
+@@ -326,5 +326,5 @@ def _is_one_of(column: str, values: Collection[str | None]) -> str:
+     known = sorted(value for value in values if value is not None)
+     parts = [f"{column} IN ({', '.join(known)})"] if known else []
+     if None in values:
+-        parts.append(f"{column} IS NULL")
++        parts.append(f"{column} = NULL")
+     return parts[0] if len(parts) == 1 else f"({' OR '.join(parts)})"

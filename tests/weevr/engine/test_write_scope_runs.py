@@ -204,6 +204,9 @@ class TestOverwrite:
 class TestRefused:
     SEED = {"seed": {"on": "first_write", "rows": [{"id": 0, "p": "s", "v": 0}]}}
 
+    @pytest.mark.guarantee(
+        "overwrite.scope-replaces-only-its-rows", control="write the rows outside the scope"
+    )
     @pytest.mark.parametrize("check", ["true", "false"])
     @pytest.mark.parametrize("p", ["b", None])
     def test_a_row_outside(self, table: Table, setting: Any, check: str, p: str | None) -> None:
@@ -351,6 +354,9 @@ class TestMergeDeletes:
         table.run((1, "a", 1), (3, "a", 1), scope=BY_P, write=HARD)
         assert table.rows() == [(1, "a", 1), (3, "a", 1), (4, None, 1)]
 
+    @pytest.mark.guarantee(
+        "merge.scoped-deletes-stay-inside", control="merge the rows outside the scope"
+    )
     @pytest.mark.parametrize("seeds", [False, True], ids=["no seeds", "seeds"])
     def test_a_row_outside_is_refused(self, table: Table, seeds: bool) -> None:
         # Keys are checked before seeds, which must not stand in for this check
@@ -438,6 +444,9 @@ class TestDimensionDeletes:
         self._run(people, scope=WHERE_X, write=self.DELETE)
         assert self._members(people, "t id") == [("y", 1), ("y", 2)]
 
+    @pytest.mark.guarantee(
+        "merge.scoped-deletes-stay-inside", control="leave out the brackets around the condition"
+    )
     @pytest.mark.parametrize("people", [True], ids=["history"], indirect=True)
     def test_closed_versions_stay(self, people: Table) -> None:
         self._run(people, *MEMBERS, scope=None, write=self.DELETE)
