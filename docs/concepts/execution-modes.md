@@ -382,10 +382,10 @@ the same target state
 ### Limit a write to a part of the table
 
 `write.scope` says which rows of the target a run owns. An `overwrite` replaces
-only those rows, and `on_no_match_source` deletes or flags only those. Every
-other row stays as it was
-([overwrite guarantee](../reference/guarantees.md#overwrite-scope-replaces-only-its-rows),
-[delete guarantee](../reference/guarantees.md#merge-scoped-deletes-stay-inside)).
+only those rows
+([guarantee](../reference/guarantees.md#overwrite-scope-replaces-only-its-rows)),
+and `on_no_match_source` deletes or flags only those
+([guarantee](../reference/guarantees.md#merge-scoped-deletes-stay-inside)).
 
 ```yaml
 # Reload one month
@@ -423,6 +423,13 @@ A scope has one of two forms. They differ in what an empty batch does:
 | A batch row outside | The thread stops with [`E148`](../reference/diagnostics.md#e148) before it writes | Can't happen |
 | Cost | A merge, and a first write, checks the batch once | The batch is read once more, for its values |
 
+!!! warning "A merge still matches by key in the whole table"
+
+    A scope limits what a merge or a dimension *removes*, not what it matches. A row outside the
+    scope whose key is in the batch is updated like any other. When keys are only unique within
+    a part, such as an order number per tenant, put the scope's columns in `match_keys` (or
+    `business_key`), as in the example above.
+
 Use `where` when you know the part before the run. Use `columns` when the batch
 decides, as in a backfill.
 
@@ -433,8 +440,10 @@ decides, as in a backfill.
     that didn't change, and weevr can't tell. Filter on the same columns as the
     scope: to reload the months that changed, pass the months.
 
-- **Loads.** A scope works with `load.mode: full` and `incremental_parameter`. Watermark and
-  CDC loads hold only changes, so they fail when the config loads, with or without a scope.
+- **Writes.** A scope needs an overwrite, or a merge or dimension whose `on_no_match_source`
+  deletes or flags rows. Anywhere else it would do nothing, and fails the load.
+- **Loads.** A scope works with `load.mode: full` and `incremental_parameter`. A watermark or
+  CDC load holds only changes, so a thread that has both fails the load.
 - **Columns.** A scope names the target's columns, after any renaming, and the output has to
   have them. `columns` takes text, whole numbers, decimals, booleans, dates and timestamps, and
   up to 1,000 combinations of values.
