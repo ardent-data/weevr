@@ -33,6 +33,7 @@ from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.write import WriteScope
 from weevr.operations.target_handle import TargetHandle
+from weevr.operations.type_fit import conformed, same_type
 
 MAX_VALUES = 1000
 """The most combinations of values a ``columns`` scope may have.
@@ -182,12 +183,17 @@ def require_rows_inside(df: DataFrame, owned: OwnedRows) -> OwnedRows:
 
 
 def _as_stored(df: DataFrame, table: StructType | None) -> DataFrame:
-    """``df`` with each column in the type the target stores it as."""
+    """``df`` with each column in the type the target stores it as.
+
+    Nested fields are matched by name, and those the table lacks are kept.
+    """
     stored = {} if table is None else {f.name.lower(): f.dataType for f in table.fields}
     retyped = {
-        field.name: F.col(quote_identifier(field.name)).try_cast(stored[field.name.lower()])
+        field.name: conformed(
+            F.col(quote_identifier(field.name)), field.dataType, kind, attempt=True
+        )
         for field in df.schema.fields
-        if stored.get(field.name.lower(), field.dataType) != field.dataType
+        if (kind := stored.get(field.name.lower())) and not same_type(field.dataType, kind)
     }
     return df.withColumns(retyped) if retyped else df
 

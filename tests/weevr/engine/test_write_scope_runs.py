@@ -387,6 +387,25 @@ class TestMergeDeletes:
         assert _code(caught) == "E148"
         assert (table.rows(), table.version) == (BASE, version)
 
+    @pytest.mark.parametrize(
+        ("fields", "value"),
+        [("b: int", (7,)), ("b: int, a: int", (7, 5)), ("a: int, b: int, c: int", (5, 7, 9))],
+        ids=["lost", "reordered", "gained"],
+    )
+    def test_a_struct_of_another_shape(
+        self, spark: SparkSession, tmp_path: Path, fields: str, value: tuple[int, ...]
+    ) -> None:
+        made = Table(spark, tmp_path, {})
+        made.run(
+            (1, "a", (5, 6)), (2, "a", (5, 6)), shape="id int, p string, s struct<a: int, b: int>"
+        )
+        scope = {"where": "p = 'a' AND s.b < 8"}
+        drift = {"drift": {"columns": "add"}}
+        shape = f"id int, p string, s struct<{fields}>"
+        made.run((1, "a", value), scope=scope, write=HARD, shape=shape, target=drift)
+        [(key, _, stored)] = made.rows()
+        assert (key, stored["b"]) == (1, 7)
+
     def test_a_load_by_parameter(self, table: Table) -> None:
         load = {"mode": "incremental_parameter"}
         table.run((1, "a", 2), scope=WHERE_A, write=HARD, load=load)
