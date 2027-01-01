@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/dimension.py b/packages/weevr/src/weevr/operations/dimension.py
+index 58668fb..a49c4b7 100755
+--- a/packages/weevr/src/weevr/operations/dimension.py
++++ b/packages/weevr/src/weevr/operations/dimension.py
+@@ -948,7 +948,7 @@ def _apply_not_matched_by_source(
+     conditions: list[str] = []
+     if scope_condition:
+         conditions.append(scope_condition)
+-    if owned is not None:
++    if owned is not None and owned.none:
+         conditions.append(owned.condition)
+     if system_member_sks:
+         # Compare as strings: the SK column is a hex string under the default

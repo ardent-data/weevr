@@ -1,0 +1,158 @@
+{
+  "config_name": "fact_account_snapshot",
+  "config_type": "thread",
+  "execution_order": [],
+  "model": {
+    "assertions": null,
+    "audit_templates": null,
+    "cache": null,
+    "column_sets": null,
+    "config_version": "2.0",
+    "connections": null,
+    "defaults": null,
+    "execution": null,
+    "exports": null,
+    "keys": null,
+    "kind": "thread",
+    "load": {
+      "cdc": null,
+      "mode": "incremental_parameter",
+      "watermark_column": null,
+      "watermark_format": null,
+      "watermark_inclusive": false,
+      "watermark_store": null,
+      "watermark_type": null
+    },
+    "lookups": null,
+    "name": "fact_account_snapshot",
+    "on_failure": "abort_weave",
+    "params": {
+      "period": {
+        "default": "2027-01",
+        "description": "Month to reload",
+        "name": "period",
+        "required": true,
+        "type": "string"
+      }
+    },
+    "post_steps": null,
+    "pre_steps": [
+      {
+        "check": "expression",
+        "expr": "(SELECT count(*) FROM raw.account_balances WHERE period = '2027-01') > 0",
+        "message": null,
+        "name": "period_has_rows",
+        "on_failure": "abort",
+        "severity": null,
+        "type": "quality_gate"
+      }
+    ],
+    "qualified_key": "fact_account_snapshot.thread",
+    "sources": {
+      "balances": {
+        "alias": "raw.account_balances",
+        "column": null,
+        "connection": null,
+        "dedup": null,
+        "end": null,
+        "lookup": null,
+        "options": {},
+        "path": null,
+        "schema_override": null,
+        "start": null,
+        "step": null,
+        "table": null,
+        "type": "delta"
+      }
+    },
+    "steps": [
+      {
+        "filter": {
+          "expr": "period = '2027-01'"
+        }
+      },
+      {
+        "select": {
+          "columns": [
+            "period",
+            "account_id",
+            "balance"
+          ]
+        }
+      }
+    ],
+    "strict_params": null,
+    "tags": null,
+    "target": {
+      "alias": "curated.fact_account_snapshot",
+      "allow_variant": false,
+      "audit_columns": null,
+      "audit_columns_exclude": null,
+      "audit_template": null,
+      "audit_template_inherit": true,
+      "columns": null,
+      "connection": null,
+      "dimension": null,
+      "drift": {
+        "columns": "discard",
+        "data_type": "abort",
+        "tables": "create"
+      },
+      "fact": null,
+      "mapping_mode": "auto",
+      "naming": null,
+      "on_warp_violation": "warn",
+      "partition_by": null,
+      "path": null,
+      "schema_override": null,
+      "seed": null,
+      "storage": {
+        "auto_compact": null,
+        "cluster_by": [
+          "period"
+        ],
+        "deletion_vectors": null,
+        "optimize_write": null,
+        "properties": null,
+        "reconcile": false,
+        "v_order": null
+      },
+      "table": null,
+      "warp": null,
+      "warp_init": false,
+      "warp_mode": null
+    },
+    "telemetry": null,
+    "template_ref": null,
+    "validations": null,
+    "variables": null,
+    "with_": null,
+    "write": {
+      "match_keys": null,
+      "mode": "overwrite",
+      "on_match": "update",
+      "on_no_match_source": "ignore",
+      "on_no_match_target": "insert",
+      "scope": {
+        "columns": null,
+        "where": "period = '2027-01'"
+      },
+      "soft_delete_active_value": null,
+      "soft_delete_column": null,
+      "soft_delete_value": true,
+      "update_rules": null,
+      "update_when": "columns_differ"
+    }
+  },
+  "threads": {},
+  "tree": {
+    "children": [],
+    "effective": {},
+    "entry": null,
+    "kind": "thread",
+    "name": "fact_account_snapshot",
+    "source_ref": "<root>/fact_account_snapshot.thread"
+  },
+  "warnings": [],
+  "weaves": {}
+}

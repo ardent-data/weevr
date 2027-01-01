@@ -27,6 +27,7 @@ from weevr.operations.hashing import resolve_unassigned_columns
 from weevr.operations.null_safe import same_sql
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
+from weevr.operations.write_scope import OwnedRows, owned_rows_of, require_rows_inside
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,8 @@ class DimensionMergeResult:
             to the engine's own commit (unknown, never a false 0).
         rows_unchanged: Matched rows with no hash change.
         rows_deleted: Rows deleted or soft-deleted (unmatched by source).
+        counted: Whether the counts come from the merge's own commit; without it
+            the zeros of a merge mean "not known".
     """
 
     rows_versioned: int = 0
@@ -50,6 +53,7 @@ class DimensionMergeResult:
     rows_inserted: int | None = 0
     rows_unchanged: int = 0
     rows_deleted: int = 0
+    counted: bool = False
 
 
 class DimensionMergeBuilder:
@@ -94,8 +98,8 @@ class DimensionMergeBuilder:
 
         The engine always uses merge mode with business key as match keys.
         User overrides for ``on_no_match_source``, ``on_no_match_target``,
-        ``soft_delete_column``, ``soft_delete_value``, and
-        ``soft_delete_active_value`` are applied.
+        ``soft_delete_column``, ``soft_delete_value``,
+        ``soft_delete_active_value`` and ``scope`` are applied.
 
         Returns:
             WriteConfig configured for dimension merge semantics.
@@ -105,6 +109,7 @@ class DimensionMergeBuilder:
         soft_delete_column = None
         soft_delete_value = True
         soft_delete_active_value = None
+        scope = None
 
         if self._overrides:
             on_no_match_target = self._overrides.on_no_match_target
@@ -112,6 +117,7 @@ class DimensionMergeBuilder:
             soft_delete_column = self._overrides.soft_delete_column
             soft_delete_value = self._overrides.soft_delete_value
             soft_delete_active_value = self._overrides.soft_delete_active_value
+            scope = self._overrides.scope
 
         return WriteConfig(
             mode="merge",
@@ -122,6 +128,7 @@ class DimensionMergeBuilder:
             soft_delete_column=soft_delete_column,
             soft_delete_value=soft_delete_value,
             soft_delete_active_value=soft_delete_active_value,
+            scope=scope,
         )
 
     def inject_scd_columns(
@@ -297,6 +304,7 @@ def execute_dimension_merge(
     keys_checked: bool = False,
     missing_columns: Collection[str] = (),
     layout: TableLayout | None = None,
+    owned: OwnedRows | None = None,
 ) -> DimensionMergeResult:
     """Execute the staged dimension merge against a Delta target.
 
@@ -335,14 +343,18 @@ def execute_dimension_merge(
             versioned merge writes that value to rows that stay current and to
             new versions, never to a closed version or the one this merge closes.
         layout: What a new table is created with.
+        owned: The rows that the overrides' ``scope`` names, when the caller
+            already worked them out; worked out here otherwise, which for a
+            ``columns`` scope reads ``source_df`` once more, so persist it first.
 
     Returns:
         DimensionMergeResult with row-level metrics.
 
     Raises:
         ExecutionError: When the batch has a null in a business key column or
-            holds a business key more than once, or lacks a column
-            ``previous_columns`` tracks; nothing is written.
+            holds a business key more than once, lacks a column
+            ``previous_columns`` tracks, or doesn't fit the overrides' ``scope``;
+            nothing is written.
     """
     config = builder.config
     result = DimensionMergeResult()
@@ -356,6 +368,10 @@ def execute_dimension_merge(
 
     if handle is None:
         handle = TargetHandle(spark, target_path)
+    if (scope := builder.build_write_config().scope) is not None:
+        if owned is None:
+            owned = owned_rows_of(spark, source_df, scope, handle)
+        owned = require_rows_inside(source_df, owned)
     # Before either merge reads the target or notes its version, so the
     # merge's counts stay attributed to its own commit.
     source_df = add_previous_columns(spark, source_df, config, target_path, handle)
@@ -391,10 +407,18 @@ def execute_dimension_merge(
             handle=handle,
             evolve=evolve,
             missing_columns=missing_columns,
+            owned=owned,
         )
 
     return _execute_standard_merge(
-        spark, source_df, builder, target_path, run_timestamp, handle=handle, evolve=evolve
+        spark,
+        source_df,
+        builder,
+        target_path,
+        run_timestamp,
+        handle=handle,
+        evolve=evolve,
+        owned=owned,
     )
 
 
@@ -597,6 +621,7 @@ def _execute_versioned_merge(
     handle: TargetHandle | None = None,
     evolve: bool = False,
     missing_columns: Collection[str] = (),
+    owned: OwnedRows | None = None,
 ) -> DimensionMergeResult:
     """SCD Type 2 staged merge: pre-join to identify changes, then MERGE.
 
@@ -741,6 +766,7 @@ def _execute_versioned_merge(
             merger,
             builder,
             scope_condition=f"target.{quote_identifier(scd.is_current)} = true",
+            owned=owned,
         )
 
         pre_version = handle.current_version() if handle is not None else None
@@ -766,6 +792,7 @@ def _execute_standard_merge(
     run_timestamp: str,
     handle: TargetHandle | None = None,
     evolve: bool = False,
+    owned: OwnedRows | None = None,
 ) -> DimensionMergeResult:
     """Standard merge for non-versioned dimensions (Type 1)."""
     config = builder.config
@@ -837,7 +864,7 @@ def _execute_standard_merge(
         merger = merger.whenMatchedUpdate(condition=change_cond, set=update_set)
 
     merger = merger.whenNotMatchedInsertAll()
-    merger = _apply_not_matched_by_source(merger, builder)
+    merger = _apply_not_matched_by_source(merger, builder, owned=owned)
     pre_version = handle.current_version() if handle is not None else None
     merger.execute()
     if handle is not None:
@@ -891,6 +918,7 @@ def _populate_merge_result(
         result.rows_overwritten = matched_updated
         result.rows_inserted = inserted
     result.rows_deleted = deleted + nmbs_updated
+    result.counted = True
     return result
 
 
@@ -898,6 +926,7 @@ def _apply_not_matched_by_source(
     merger: Any,  # DeltaMergeBuilder — avoid import
     builder: DimensionMergeBuilder,
     scope_condition: str | None = None,
+    owned: OwnedRows | None = None,
 ) -> Any:
     """Apply on_no_match_source clauses with system member exclusion.
 
@@ -910,6 +939,7 @@ def _apply_not_matched_by_source(
         scope_condition: Extra SQL predicate ANDed onto the clause condition.
             The versioned path passes an ``is_current`` scope; the standard
             path (one row per entity, no history to protect) passes none.
+        owned: The rows that ``write.scope`` names; the others are left alone.
     """
     write_config = builder.build_write_config()
     sk_col = builder.config.surrogate_key.output_column
@@ -918,6 +948,8 @@ def _apply_not_matched_by_source(
     conditions: list[str] = []
     if scope_condition:
         conditions.append(scope_condition)
+    if owned is not None:
+        conditions.append(owned.condition)
     if system_member_sks:
         # Compare as strings: the SK column is a hex string under the default
         # sha256 algorithm (seeds store system-member SKs as "-1"/"-2" there),

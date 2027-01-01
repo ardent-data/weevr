@@ -21,6 +21,7 @@ Runs per family under ``ci``:
   rerun check (3): 34 runs, ~73 s.
 - scd2: ``SCD2``'s pairwise array, 10 sequences, and a rerun check: 46 runs, ~168 s.
 - cdc: ``CDC``'s pairwise array; every lane a full key (CDC rejects null keys): 27 runs, ~125 s.
+- scope (``test_scope.py``): four kinds of write by two forms, 5 runs each: 40 runs.
 - delta-cdf: ``DELTA_CDF``'s pairwise array, 4 runs plus 1 for an empty first run.
 
 ``milestone`` repeats each array with ``FILLS["milestone"]`` value fills; ``campaign`` draws

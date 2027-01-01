@@ -373,12 +373,23 @@ Write mode and merge behavior for the target.
 | `match_keys` | `list[str]` | `None` | Merge match keys (required for `merge` mode); a batch that repeats a key fails before the write |
 | `on_match` | `"update" \| "ignore"` | `"update"` | Action when source row matches target |
 | `on_no_match_target` | `"insert" \| "ignore"` | `"insert"` | Action for new source rows |
-| `on_no_match_source` | `"hard_delete" \| "soft_delete" \| "ignore"` | `"ignore"` | Action for missing source rows. `hard_delete` and `soft_delete` need `load.mode: full` and [no rule that quarantines](../how-to/add-validation-rules.md#not-with-deletes) |
+| `on_no_match_source` | `"hard_delete" \| "soft_delete" \| "ignore"` | `"ignore"` | Action for missing source rows. `hard_delete` and `soft_delete` need `load.mode: full`, or `incremental_parameter` with a `scope`, and [no rule that quarantines](../how-to/add-validation-rules.md#not-with-deletes) |
 | `update_when` | `"columns_differ" \| "hash_differs" \| "always"` | `"columns_differ"` | When a matched row is updated: a column other than an audit column would change, the `keys.change_detection` hash differs, or always. See [When a matched row is updated](../concepts/execution-modes.md#when-a-matched-row-is-updated) |
 | `update_rules` | `UpdateRules` | `None` | How single columns of an updated row change |
 | `soft_delete_column` | `str` | `None` | Column for soft delete flag (required for `soft_delete`) |
 | `soft_delete_value` | `bool` | `True` | Value written to the soft delete column when a row is soft-deleted |
 | `soft_delete_active_value` | `bool` | `None` | Value written to the soft delete column for active (non-deleted) rows |
+| `scope` | `WriteScope` | `None` | The part of the target the run owns. Set on a thread, not in `defaults` |
+
+### WriteScope
+
+What an overwrite replaces, or `on_no_match_source` acts on. Exactly one field is set. See
+[Limit a write to a part of the table](../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `columns` | `list[str]` | `None` | The rows that hold one of the batch's combinations of these columns' values |
+| `where` | `str` | `None` | The rows that meet this Spark SQL condition; every batch row has to meet it |
 
 ### UpdateRules
 

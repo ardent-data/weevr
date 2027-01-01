@@ -15,6 +15,13 @@ class TestWriteConfig:
         w = WriteConfig()
         assert w.mode == "overwrite"
 
+    def test_an_unknown_key_is_rejected(self):
+        """A misspelled setting fails instead of being ignored."""
+        with pytest.raises(ValidationError) as caught:
+            WriteConfig.model_validate({"mode": "overwrite", "match_key": ["id"]})
+        [found] = from_validation_error(caught.value, {"match_key": ["id"]})
+        assert found.code == "C110"
+
     def test_append_mode(self):
         """Append mode is valid."""
         w = WriteConfig(mode="append")

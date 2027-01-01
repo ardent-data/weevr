@@ -74,14 +74,15 @@ from weevr.config.validation import (
     execution_scope_diagnostics,
     in_thread,
     incremental_thread_diagnostics,
-    inherited_clustering_diagnostics,
     merge_setting_diagnostics,
+    own_setting_diagnostics,
     partition_diagnostics,
     rejected_row_diagnostics,
     render_diagnostics,
     storage_diagnostics,
     telemetry_scope_diagnostics,
     trace_composition_diagnostics,
+    write_scope_diagnostics,
 )
 from weevr.config.warp import discover_warp, find_warp, variant_warp_diagnostics
 from weevr.diagnostics import Diagnostic, diagnostic
@@ -1172,14 +1173,15 @@ def check_target_settings(
     if config_type == "thread":
         owners = [(resolved.get("name") or location.stem, tiers, declarations)]
     every_tier = [tier for _, inherited, _ in owners for tier in inherited]
-    clustering = inherited_clustering_diagnostics(every_tier)
-    if clustering:
-        file = clustering[0].file or str(location)
-        raise_or_record(fill_lines(clustering, file), file=file)
+    misplaced = own_setting_diagnostics(every_tier)
+    if misplaced:
+        file = misplaced[0].file or str(location)
+        raise_or_record(fill_lines(misplaced, file), file=file)
     threads = _thread_dicts(config_type, resolved, children, str(location))
     for (thread, thread_file, at), (name, inherited, declared) in zip(threads, owners, strict=True):
         problems = [
             *merge_setting_diagnostics(thread),
+            *write_scope_diagnostics(thread),
             *rejected_row_diagnostics(thread),
             *storage_diagnostics(thread, declared.get(POLICIES_BLOCK)),
         ]

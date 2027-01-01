@@ -35,6 +35,14 @@ from weevr.operations.safe_cast import CastChecks, check_setting
 from weevr.operations.seeding import execute_seeds
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
+from weevr.operations.write_scope import (
+    OwnedRows,
+    delta_checks_rows,
+    is_outside_error,
+    owned_rows_of,
+    require_rows_inside,
+    rows_outside,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -202,16 +210,23 @@ def existing_target_columns(
 
 @dataclass
 class MergeCounts:
-    """What a merge did to the rows, filled in by :func:`write_target`.
+    """What a write did to the rows, filled in by :func:`write_target`.
+
+    An overwrite with a scope fills in ``removed`` alone.
 
     Attributes:
         written: Rows inserted, updated and deleted; ``None`` when unknown.
         unchanged: Matched rows left as they were; ``None`` when unknown, which
             includes a merge that made no commit.
+        removed: Rows the source no longer has that were deleted or flagged, or the
+            rows an overwrite's scope held before; ``None`` when unknown.
+        skipped: Whether nothing was written, the table's schema included.
     """
 
     written: int | None = None
     unchanged: int | None = None
+    removed: int | None = None
+    skipped: bool = False
 
 
 def _merge_metrics(handle: TargetHandle, pre_version: int | None) -> dict[str, str] | None:
@@ -234,7 +249,7 @@ def _merge_metrics(handle: TargetHandle, pre_version: int | None) -> dict[str, s
 def _count_merge(metrics: dict[str, str] | None, write_config: WriteConfig) -> MergeCounts:
     """Count a plain merge's rows from its commit (:func:`_merge_metrics`)."""
     if metrics == {}:
-        return MergeCounts(written=0)
+        return MergeCounts(written=0, removed=0)
     if metrics is None or "numTargetRowsUpdated" not in metrics:
         return MergeCounts()
     counted = {name: int(n) for name, n in metrics.items() if n.isdigit()}
@@ -249,7 +264,9 @@ def _count_merge(metrics: dict[str, str] | None, write_config: WriteConfig) -> M
     ):
         # Every source row was inserted, updated its row, or left it as it was.
         unchanged = max(source - inserted - matched, 0)
-    return MergeCounts(written=inserted + updated + deleted, unchanged=unchanged)
+    flagged = counted.get("numTargetRowsNotMatchedBySourceUpdated")
+    removed = None if flagged is None else deleted + flagged
+    return MergeCounts(inserted + updated + deleted, unchanged, removed)
 
 
 def write_target(
@@ -264,6 +281,7 @@ def write_target(
     layout: TableLayout | None = None,
     roles: ColumnRoles = NO_ROLES,
     counts: MergeCounts | None = None,
+    owned: OwnedRows | None = None,
 ) -> int | None:
     """Write a DataFrame to a Delta table.
 
@@ -287,7 +305,10 @@ def write_target(
         layout: What a new table is created with; ``target``'s own by default.
         roles: The columns of ``df`` a merge treats by what they are, such as
             its audit columns.
-        counts: Filled in with a merge's counts, when given.
+        counts: Filled in with what a merge or a scoped overwrite did, when given.
+        owned: The rows that ``write_config.scope`` names, when the caller already
+            worked them out; worked out here otherwise, which for a ``columns`` scope
+            reads ``df`` once more, so persist it first.
 
     Returns:
         Number of rows written (for a merge, the rows it inserted, updated
@@ -295,8 +316,9 @@ def write_target(
         be attributed to the engine's own commit — unknown, never a false 0.
 
     Raises:
-        ExecutionError: If a merge batch has a null or repeated match key (nothing
-            is written), or the write operation fails.
+        ExecutionError: If a merge batch has a null or repeated match key, or the
+            batch or the table doesn't fit ``write_config.scope`` (nothing is
+            written), or the write operation fails.
     """
     mode = write_config.mode if write_config else "overwrite"
     # New columns are added to the table by this write only
@@ -306,10 +328,12 @@ def write_target(
     if handle is None:
         handle = TargetHandle(spark, target_path)
     target_exists = handle.exists()
-    if not target_exists and mode in ("append", "merge") and handle.exists_uncertain():
+    scope = write_config.scope if write_config else None
+    keeps_rows = mode in ("append", "merge") or scope is not None
+    if not target_exists and keeps_rows and handle.exists_uncertain():
         # A failed probe is not a confirmed absence — the first-write
-        # branch would overwrite a target that may exist. Overwrite mode
-        # is exempt: destructive by contract.
+        # branch would overwrite a target that may exist. An overwrite without
+        # a scope is exempt: it replaces the whole table by contract.
         raise ExecutionError(
             f"Cannot {mode} to '{target_path}': the existence probe failed, so "
             f"the target may already exist and the first-write path would "
@@ -322,6 +346,16 @@ def write_target(
 
     if roles.stored_hash is not None:
         df = roles.stored_hash.on(df)
+
+    if scope is not None:
+        if owned is None:
+            owned = owned_rows_of(spark, df, scope, handle)
+        if not target_exists or mode == "merge" or not delta_checks_rows(spark):
+            owned = require_rows_inside(df, owned)
+        if owned.none and target_exists and mode == "overwrite":
+            if counts is not None:
+                counts.removed, counts.skipped = 0, True
+            return 0
 
     try:
         # Every mode counts from its own commit's metrics.
@@ -356,7 +390,9 @@ def write_target(
 
         elif mode == "overwrite":
             writer = df.write.format("delta").mode("overwrite")
-            if handle.is_clustered():
+            if owned is not None:
+                writer = writer.option("replaceWhere", owned.condition)
+            elif handle.is_clustered():
                 # A plain overwrite drops the clustering; replacing every row keeps it.
                 writer = writer.option("replaceWhere", "true")
             if evolve:
@@ -395,6 +431,7 @@ def write_target(
                 target_path,
                 evolve=evolve,
                 roles=roles,
+                owned=owned,
             )
             merged = _count_merge(_merge_metrics(handle, pre_version), write_config)
 
@@ -403,6 +440,7 @@ def write_target(
             row_count = merged.written
             if counts is not None:
                 counts.written, counts.unchanged = merged.written, merged.unchanged
+                counts.removed = merged.removed
         else:
             # Single-pass write: the commit's own numOutputRows — found by
             # its stamp when one was written, version-guarded otherwise.
@@ -412,7 +450,14 @@ def write_target(
                 else first_metrics
             )
             if metrics is not None and "numOutputRows" in metrics:
-                row_count = int(metrics["numOutputRows"])
+                # Rows outside a scope that were copied to new files weren't written.
+                copied = int(metrics.get("numCopiedRows", 0)) if owned is not None else 0
+                row_count = int(metrics["numOutputRows"]) - copied
+                if counts is not None and owned is not None and "numDeletedRows" in metrics:
+                    counts.removed = int(metrics["numDeletedRows"])
+            elif metrics is not None and owned is not None:
+                # An empty batch only removes rows, and its commit counts no output.
+                row_count = 0
         if row_count is None:
             logger.warning(
                 "Rows-written count unavailable for '%s'; reporting unknown", target_path
@@ -423,6 +468,8 @@ def write_target(
     except ExecutionError:
         raise
     except Exception as exc:
+        if owned is not None and owned.scope.where is not None and is_outside_error(exc):
+            raise rows_outside(cause=exc) from exc
         raise ExecutionError(
             f"Failed to write to '{target_path}' (mode={mode})",
             cause=exc,
@@ -436,11 +483,13 @@ def _execute_merge(
     target_path: str,
     evolve: bool = False,
     roles: ColumnRoles = NO_ROLES,
+    owned: OwnedRows | None = None,
 ) -> None:
     """Execute a Delta merge operation against an existing table.
 
     With ``evolve``, new source columns are added to the table. ``update_when``
-    decides which matched rows are updated (:func:`matched_updates`).
+    decides which matched rows are updated (:func:`matched_updates`). Rows with no
+    source match are deleted or flagged only among ``owned``, when given.
     """
     if write_config.match_keys is None:
         raise ExecutionError("merge mode requires 'match_keys' to be set")
@@ -478,6 +527,7 @@ def _execute_merge(
         has_when_clause = True
     # on_no_match_target == "ignore": no insert clause → new source rows discarded
 
+    within = [] if owned is None else [owned.condition]
     if write_config.on_no_match_source == "soft_delete":
         if not write_config.soft_delete_column:
             raise ExecutionError(
@@ -487,7 +537,7 @@ def _execute_merge(
         flag = f"target.{quote_identifier(write_config.soft_delete_column)}"
         value = "true" if write_config.soft_delete_value else "false"
         merger = merger.whenNotMatchedBySourceUpdate(
-            condition=f"NOT ({flag} <=> {value})",
+            condition=" AND ".join([f"NOT ({flag} <=> {value})", *within]),
             set={
                 quote_identifier(write_config.soft_delete_column): F.lit(
                     write_config.soft_delete_value
@@ -496,7 +546,7 @@ def _execute_merge(
         )
         has_when_clause = True
     if write_config.on_no_match_source == "hard_delete":
-        merger = merger.whenNotMatchedBySourceDelete()
+        merger = merger.whenNotMatchedBySourceDelete(condition=owned and owned.condition)
         has_when_clause = True
     # on_no_match_source == "ignore": no delete clause → unmatched target rows kept
 

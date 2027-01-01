@@ -88,6 +88,9 @@ Each write mode has different rerun characteristics:
 entirely, so rerunning produces identical business data regardless of
 how many times the thread executes
 ([guarantee](../reference/guarantees.md#overwrite-replaces-the-target)).
+With a [`scope`](execution-modes.md#limit-a-write-to-a-part-of-the-table) the same
+holds for the part of the table the run owns, so a period can be reloaded as often
+as needed.
 
 **Append** is not idempotent. Each run inserts rows, and a rerun inserts
 them again. To prevent duplicates, pair append with an incremental load

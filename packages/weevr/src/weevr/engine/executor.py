@@ -145,6 +145,7 @@ from weevr.operations.warp import (
     pre_initialize_table,
     warp_table_schema,
 )
+from weevr.operations.write_scope import OwnedRows, owned_rows_of, require_rows_inside
 from weevr.operations.writers import (
     CDC_MARKS,
     MergeCounts,
@@ -705,10 +706,15 @@ def execute_thread(
                 written = write_route()
                 if write_span is not None and written.rows_written is not None:
                     write_span.set_attribute("weevr.rows.written", written.rows_written)
+                if write_span is not None:
+                    for name, value in written.scope_attributes.items():
+                        write_span.set_attribute(name, value)
             # A route that raises after its own commit leaves an added column unreported;
             # the next run finds it in the table.
-            if written.drift_report is not None and (
-                added := record_added_columns(written.drift_report)
+            if (
+                written.drift_report is not None
+                and not written.skipped
+                and (added := record_added_columns(written.drift_report))
             ):
                 _keep_for_failure(thread, write_ctx, [added])
 
@@ -1066,6 +1072,10 @@ class _WriteOutcome:
     output_sample: list[dict[str, Any]] | None
     cdc_counts: dict[str, int] | None = None
     rows_unchanged: int | None = None
+    # Span attributes of the write's scope.
+    scope_attributes: Mapping[str, str | int] = field(default_factory=dict)
+    # Whether the write was left out, so that the table is as it was.
+    skipped: bool = False
 
 
 def _prepare_thread_resources(
@@ -1800,12 +1810,13 @@ def _validate_and_key(
 def _capture_output(
     df: Any, thread: Thread, ctx: _WriteContext
 ) -> tuple[Any, list[tuple[str, str]], list[dict[str, Any]] | None]:
-    """Persist the write-ready frame for exports and capture its schema and sample.
+    """Persist the write-ready frame when it is read twice, and capture its schema and sample.
 
     Exports reuse one compute of the working DataFrame: the persist anchors
     after warp/drift, before the route-specific write — the point common to
     all routes (the CDC route deliberately skips target mapping, so mapping
-    is not a valid anchor). Routes call this before their merge key check and
+    is not a valid anchor). A ``columns`` scope reads the frame for its values, which
+    have to be those of the rows written. Routes call this before their merge key check and
     seeds, so the rows checked are the rows written. Released in
     ``execute_thread``'s finally.
 
@@ -1813,7 +1824,8 @@ def _capture_output(
         The (possibly persisted) frame, its output schema, and the optional
         10-row sample.
     """
-    if thread.exports:
+    scope = thread.write.scope if thread.write is not None else None
+    if thread.exports or (scope is not None and scope.columns is not None):
         df = df.persist(StorageLevel.MEMORY_AND_DISK)
         ctx.cleanup.working_frame = df
     output_schema = [(name, str(dtype)) for name, dtype in df.dtypes]
@@ -1824,6 +1836,26 @@ def _capture_output(
         except Exception as exc:
             ctx.diagnostics.append(_capture_failed(thread, "output sample", exc))
     return df, output_schema, output_sample
+
+
+def _owned_rows(
+    spark: SparkSession,
+    thread: Thread,
+    df: Any,
+    ctx: _WriteContext,
+    unsent: Collection[str],
+    *,
+    seeding: bool,
+) -> OwnedRows | None:
+    """The target rows the thread's ``write.scope`` names; ``None`` without a scope.
+
+    With ``seeding``, the batch is checked against the scope now, so that a batch
+    that is refused leaves no seed rows behind.
+    """
+    if thread.write is None or thread.write.scope is None:
+        return None
+    owned = owned_rows_of(spark, df, thread.write.scope, ctx.target_handle, unsent=unsent)
+    return require_rows_inside(df, owned) if seeding else owned
 
 
 def _capture_failed(thread: Thread, what: str, exc: Exception) -> Diagnostic:
@@ -1874,8 +1906,11 @@ def _write_dimension(
     df, output_schema, output_sample = _capture_output(df, thread, ctx)
 
     # Seed phase (before merge)
+    seeding = seed_config is not None or dim_config.seed_system_members
+    unsent = _whole_columns_unsent(df.columns, drift_report, ctx)
+    owned = _owned_rows(spark, thread, df, ctx, unsent, seeding=seeding)
     keys_checked = False
-    if seed_config is not None or dim_config.seed_system_members:
+    if seeding:
         all_seed_rows: list[dict[str, Any]] = []
         if seed_config is not None:
             all_seed_rows.extend(seed_config.rows)
@@ -1914,6 +1949,7 @@ def _write_dimension(
         keys_checked=keys_checked,
         missing_columns=[*_unsent_columns(df.columns, drift_report), *ctx.warp_filled],
         layout=ctx.layout,
+        owned=owned,
     )
     # Input-rows semantic. Quarantine-free merges need no new
     # action: transforms after the eager rows_after_transforms
@@ -1938,6 +1974,9 @@ def _write_dimension(
         audit_columns_applied=audit_columns_applied,
         output_schema=output_schema,
         output_sample=output_sample,
+        scope_attributes={}
+        if owned is None
+        else owned.attributes(merge_result.rows_deleted if merge_result.counted else None),
     )
 
 
@@ -2050,6 +2089,8 @@ def _write_standard(
 
     # General seed phase (non-dimension)
     seed_config = thread.target.seed
+    unsent = _whole_columns_unsent(df.columns, drift_report, ctx)
+    owned = _owned_rows(spark, thread, df, ctx, unsent, seeding=seed_config is not None)
     keys_checked = False
     if seed_config is not None:
         if thread.write is not None and thread.write.mode == "merge" and thread.write.match_keys:
@@ -2078,15 +2119,16 @@ def _write_standard(
         stamp=ctx.commit_stamp,
         keys_checked=keys_checked,
         layout=ctx.layout,
-        roles=_column_roles(
-            thread, ctx.key_inputs, _whole_columns_unsent(df.columns, drift_report, ctx)
-        ),
+        roles=_column_roles(thread, ctx.key_inputs, unsent),
         counts=counts,
+        owned=owned,
     )
     return _WriteOutcome(
         df=df,
         rows_written=rows_written,
         rows_unchanged=counts.unchanged,
+        scope_attributes={} if owned is None else owned.attributes(counts.removed),
+        skipped=counts.skipped,
         warp_findings=warp_findings,
         drift_report=drift_report,
         audit_columns_applied=audit_columns_applied,
@@ -2136,7 +2178,7 @@ def _run_post_write_checks(
             found = [sentinel_check_failed(exc)]
 
     # Auto-generate warp after successful write (all paths)
-    if thread.target.warp_mode == "auto":
+    if thread.target.warp_mode == "auto" and not written.skipped:
         destination = _auto_warp_destination(thread, target_path)
         if destination is not None:
             with action_span(collector, "check:auto_warp", parent_span_id):
@@ -3430,7 +3472,7 @@ def _build_telemetry(
 
 
 def _reject_unused_merge_settings(thread: Thread) -> None:
-    """Raise for merge-only write settings on a thread that doesn't merge.
+    """Raise for write settings that the thread's write would ignore.
 
     The load rejects them; this covers a thread built in code, whose write
     would otherwise ignore them and could replace the target.
@@ -3438,9 +3480,12 @@ def _reject_unused_merge_settings(thread: Thread) -> None:
     Raises:
         ExecutionError: Naming the thread and every such setting.
     """
-    from weevr.config.validation import merge_setting_thread_diagnostics
+    from weevr.config.validation import (
+        merge_setting_thread_diagnostics,
+        write_scope_thread_diagnostics,
+    )
 
-    errors = merge_setting_thread_diagnostics(thread)
+    errors = [*merge_setting_thread_diagnostics(thread), *write_scope_thread_diagnostics(thread)]
     if errors:
         raise ExecutionError(
             "; ".join(d.message for d in errors), thread_name=thread.name, diagnostics=errors

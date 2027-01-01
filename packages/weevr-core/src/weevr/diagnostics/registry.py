@@ -899,6 +899,33 @@ _ENTRIES: tuple[RegistryEntry, ...] = (
         "stored row, and the target doesn't store another column of the hash; nothing was "
         "written. The columns are in `expected`.",
     ),
+    # E148–E151 — writes limited to a part of the target (`write.scope`)
+    _platform(
+        "E148",
+        "row-outside-write-scope",
+        "The batch has rows that don't meet `write.scope.where`, or for which it is null; nothing "
+        "was written. Make the source filter and the scope agree.",
+    ),
+    _platform(
+        "E149",
+        "write-scope-not-usable",
+        "`write.scope` can't be applied: it names a column that the output or the target table "
+        "lacks, or `where` isn't a true-or-false condition on the target's own columns (no "
+        "subquery, no table prefix); nothing was written.",
+    ),
+    _platform(
+        "E150",
+        "write-scope-column-type",
+        "`write.scope.columns` has a column whose type can't be a scope, such as a double or a "
+        "struct, or whose values don't fit the type the target stores; nothing was written. The "
+        "columns are in `expected`.",
+    ),
+    _platform(
+        "E151",
+        "write-scope-too-many-values",
+        "The batch has more combinations of `write.scope.columns` values than a scope may have; "
+        "nothing was written. Use fewer or coarser columns, or `where`.",
+    ),
     # Q1xx — quality gates; each carries its gate's severity unless the gate stopped the run
     _data(
         "Q101",

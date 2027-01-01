@@ -6,10 +6,11 @@ from collections import Counter
 from collections.abc import Iterator
 from typing import Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from weevr.diagnostics.rules import rule_error
 from weevr.model.base import FrozenBase
+from weevr.model.types import SparkExpr
 
 UpdateRule = Literal["never", "set_once", "max", "min", "ignore_nulls"]
 """How a merge changes one column of a row it updates."""
@@ -89,6 +90,54 @@ class UpdateRules(FrozenBase):
         return star
 
 
+class WriteScope(FrozenBase):
+    """The part of the target that one run owns. Exactly one of the two is set."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    columns: list[str] | None = Field(
+        default=None,
+        description=(
+            "Columns whose values in the batch are the scope: the target rows that hold one of "
+            "the batch's combinations of values. An empty batch owns no rows."
+        ),
+    )
+    where: SparkExpr | None = Field(
+        default=None,
+        description=(
+            "Spark SQL condition on the target's columns; the rows that meet it are the scope, "
+            "whatever the batch holds. Every row of the batch has to meet it."
+        ),
+    )
+
+    @field_validator("columns")
+    @classmethod
+    def _columns_are_named_once(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return value
+        if not value or not all(name.strip() for name in value):
+            raise rule_error("C401", "write.scope.columns needs at least one column name")
+        repeated = sorted(n for n, count in Counter(map(str.lower, value)).items() if count > 1)
+        if repeated:
+            raise rule_error("C444", f"write.scope.columns repeats {', '.join(repeated)}")
+        return value
+
+    @field_validator("where")
+    @classmethod
+    def _where_says_something(cls, value: SparkExpr | None) -> SparkExpr | None:
+        if value is not None and not value.strip():
+            raise rule_error("C401", "write.scope.where is empty")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_one_form(self) -> WriteScope:
+        if self.columns is None and self.where is None:
+            raise rule_error("C403", "write.scope needs 'columns' or 'where'")
+        if self.columns is not None and self.where is not None:
+            raise rule_error("C402", "write.scope takes 'columns' or 'where', not both")
+        return self
+
+
 class WriteConfig(FrozenBase):
     """Write mode and merge parameters for a thread target.
 
@@ -96,6 +145,8 @@ class WriteConfig(FrozenBase):
     - ``mode == "merge"`` requires ``match_keys`` to be set.
     - ``on_no_match_source == "soft_delete"`` requires ``soft_delete_column`` to be set.
     """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     mode: Literal["overwrite", "append", "merge"] = Field(
         default="overwrite",
@@ -152,6 +203,14 @@ class WriteConfig(FrozenBase):
         description=(
             "Value written to the soft delete column for active rows (matched updates "
             "and new inserts). When None (the default), those rows receive null."
+        ),
+    )
+    scope: WriteScope | None = Field(
+        default=None,
+        description=(
+            "The part of the target this run owns. An overwrite replaces only those rows, and "
+            "on_no_match_source acts only on them; without a scope both act on the whole table. "
+            "Can't be set in 'defaults'."
         ),
     )
 

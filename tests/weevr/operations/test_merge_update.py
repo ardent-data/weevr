@@ -226,23 +226,23 @@ class TestCounts:
         table = MergeTable(spark, path, first, deletion_vectors=deletion_vectors)
         counts = table.merge(first)
         # Without a commit there are no metrics to say how many rows were looked at.
-        assert counts == MergeCounts(written=0, unchanged=None if deletion_vectors else 2)
+        assert counts == MergeCounts(0, None if deletion_vectors else 2, removed=0)
         assert "Commit metrics" not in caplog.text
 
     def test_changed_and_unchanged_rows(self, spark: SparkSession, table: MergeTable) -> None:
         counts = table.merge(batch_of(spark, "(1, 'a')", "(2, 'z')", "(4, 'd')", "(5, 'e')"))
-        assert counts == MergeCounts(written=3, unchanged=1)
+        assert counts == MergeCounts(written=3, unchanged=1, removed=0)
 
     def test_deleted_rows_are_written(self, spark: SparkSession, table: MergeTable) -> None:
         counts = table.merge(batch_of(spark, "(1, 'a')"), on_no_match_source="hard_delete")
-        assert counts == MergeCounts(written=2, unchanged=1)
+        assert counts == MergeCounts(written=2, unchanged=1, removed=2)
 
     @pytest.mark.parametrize("ignored", ["on_match", "on_no_match_target"])
     def test_ignored_rows_leave_the_unchanged_ones_unknown(
         self, spark: SparkSession, table: MergeTable, ignored: str
     ) -> None:
         counts = table.merge(batch_of(spark, "(1, 'z')", "(4, 'd')"), **{ignored: "ignore"})
-        assert counts == MergeCounts(written=1, unchanged=None)
+        assert counts == MergeCounts(written=1, unchanged=None, removed=0)
 
     def test_a_commit_of_another_writer_leaves_the_counts_unknown(
         self, spark: SparkSession, table: MergeTable, monkeypatch: pytest.MonkeyPatch
@@ -254,7 +254,7 @@ class TestCounts:
             batch_of(spark, "(9, 'x')").write.format("delta").mode("append").save(table.path)
 
         monkeypatch.setattr(writers, "_execute_merge", interleaved)
-        assert table.merge(batch_of(spark, "(1, 'z')")) == MergeCounts(written=None, unchanged=None)
+        assert table.merge(batch_of(spark, "(1, 'z')")) == MergeCounts()
 
     def test_a_failed_version_read_after_the_merge_leaves_its_counts(
         self, spark: SparkSession, table: MergeTable, monkeypatch: pytest.MonkeyPatch
@@ -275,7 +275,7 @@ class TestCounts:
 
         monkeypatch.setattr(writers, "_execute_merge", merge)
         monkeypatch.setattr(TargetHandle, "current_version", version)
-        assert table.merge(batch_of(spark, "(1, 'z')")) == MergeCounts(written=1, unchanged=0)
+        assert table.merge(batch_of(spark, "(1, 'z')")) == MergeCounts(1, 0, removed=0)
 
     def test_the_input_is_not_counted(
         self, spark: SparkSession, table: MergeTable, monkeypatch: pytest.MonkeyPatch

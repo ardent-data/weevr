@@ -524,7 +524,7 @@ them (loom, weave or thread); each tree node keeps its spans in its
 | `cte:<name>` | A `with:` sub-pipeline is counted | `weevr.cte.from`, `weevr.cte.step_count`, `weevr.cte.row_count` |
 | `hook:<phase>:<type>[:<name>]` | A pre or post hook step | `weevr.hook.phase`, `weevr.hook.step_type`, `weevr.hook.step_index`, `weevr.hook.step_name` |
 | `validation` | Validation rules are evaluated, and the rows they reject are kept in the Run Store | `weevr.validation.rule_count`, `weevr.rows.quarantined` |
-| `write` | The target write or merge (standard, dimension or CDC) | `weevr.write.mode`, `weevr.write.route`, `weevr.rows.written` |
+| `write` | The target write or merge (standard, dimension or CDC) | `weevr.write.mode`, `weevr.write.route`, `weevr.rows.written`; with a `write.scope` also `weevr.write.scope.form`, `.columns`, `.values` and `.rows_removed` (rows replaced, deleted or flagged; absent when Delta doesn't say; a dimension counts members that were flagged before again on each run) |
 | `export:<name>` | An export is written | `weevr.export.name`, `weevr.export.type`, `weevr.export.status` |
 
 Attributes are names, enums and counts — never paths, expressions,

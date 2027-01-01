@@ -14,6 +14,7 @@ one is a valid, current config.
 |------|-------------|
 | `dim_customer.thread` | Minimal thread: read a Delta source, select columns, write to Delta. |
 | `fact_order_summary.thread` | Thread with multiple pipeline steps: filter, derive, select, cast. |
+| `fact_account_snapshot.thread` | Periodic snapshot: one period reloaded per run with `write.scope`. |
 | `dim_product.thread` | Thread that merges into a Delta target using match keys. |
 | `fact_transactions.thread` | Thread with watermark-based incremental loading. |
 | `dim_calendar.thread` | Generated date dimension with calendar attributes. |

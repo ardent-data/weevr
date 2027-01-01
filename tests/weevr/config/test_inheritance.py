@@ -34,8 +34,8 @@ class TestCascade:
         result = cascade(parent, child)
         # Child's write dict entirely replaces parent's
         assert result["write"] == {"mode": "merge"}
-        assert "format" not in result["write"]
-        assert "partition" not in result["write"]
+        assert "match_keys" not in result["write"]
+        assert "on_match" not in result["write"]
 
     def test_inheritance_from_parent(self):
         """Keys in parent but not in child should be inherited."""
@@ -228,14 +228,14 @@ class TestApplyInheritance:
 
     def test_dict_replacement_in_cascade(self):
         """Dicts should replace entirely at each cascade level."""
-        loom = {"write": {"mode": "overwrite", "format": "delta", "partition": "date"}}
-        weave = {"write": {"mode": "merge", "format": "parquet"}}
+        loom = {"write": {"mode": "merge", "match_keys": ["id"], "on_match": "ignore"}}
+        weave = {"write": {"mode": "merge", "match_keys": ["key"]}}
         thread = {"write": {"mode": "append"}}
         result = apply_tiers([CascadeTier("loom", loom), CascadeTier("weave", weave)], thread)
         # Thread's write dict entirely replaces earlier levels
         assert result["write"] == {"mode": "append"}
-        assert "format" not in result["write"]
-        assert "partition" not in result["write"]
+        assert "match_keys" not in result["write"]
+        assert "on_match" not in result["write"]
 
 
 class TestNamingInheritance:
@@ -505,7 +505,7 @@ class TestAuditColumnsInheritance:
     def test_standard_dicts_still_replace(self):
         """Non-audit dict keys still use standard replace semantics (regression)."""
         loom: dict[str, Any] = {
-            "write": {"mode": "overwrite", "format": "delta"},
+            "write": {"mode": "overwrite", "on_match": "ignore"},
             "target": {"audit_columns": {"_loaded_at": "current_timestamp()"}},
         }
         weave: dict[str, Any] = {
@@ -515,7 +515,7 @@ class TestAuditColumnsInheritance:
         result = apply_tiers([CascadeTier("loom", loom), CascadeTier("weave", weave)], thread)
         # write dict replaced entirely (standard behavior)
         assert result["write"] == {"mode": "merge"}
-        assert "format" not in result["write"]
+        assert "on_match" not in result["write"]
         # audit_columns still present (additive)
         assert result["target"]["audit_columns"] == {"_loaded_at": "current_timestamp()"}
 

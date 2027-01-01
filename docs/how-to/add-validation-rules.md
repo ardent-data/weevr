@@ -173,7 +173,9 @@ delete or flag the good row already stored for it. Choose one:
 - `on_no_match_source: ignore`: failing rows are quarantined, and rows that leave the source stay
   in the target.
 
-A rule that sets no `on_failure` quarantines, so it counts too.
+A rule that sets no `on_failure` quarantines, so it counts too. A
+[`write.scope`](../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table) doesn't
+change this: the quarantined row's key is in the scope.
 
 ## Step 3 -- Look at quarantined rows and load them again
 

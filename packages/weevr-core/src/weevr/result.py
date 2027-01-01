@@ -380,13 +380,25 @@ class RunResult:
         return lines
 
     def _explain_write(self, thread: Thread) -> str | None:
+        """The thread's scope, and when its merge updates a matched row."""
+        write = getattr(thread, "write", None)
+        scope = getattr(write, "scope", None)
+        parts = []
+        if scope is not None:
+            named = f"where {scope.where}" if scope.columns is None else setting_text(scope.columns)
+            parts.append(f"scope={named}")
+        if (updates := self._explain_updates(thread)) is not None:
+            parts.append(updates)
+        return f"write: {', '.join(parts)}" if parts else None
+
+    def _explain_updates(self, thread: Thread) -> str | None:
         """When a merge updates a matched row, and whether the config says so."""
         write = getattr(thread, "write", None)
         dimension = getattr(getattr(thread, "target", None), "dimension", None)
         if write is None or write.mode != "merge" or write.on_match != "update" or dimension:
             return None
         source = "declared" if "update_when" in write.model_fields_set else "default"
-        return f"write: update_when={write.update_when} ({source})"
+        return f"update_when={write.update_when} ({source})"
 
     def _explain_drift(self, name: str, thread: Thread) -> str | None:
         """The thread's drift settings in force, each with where it was declared."""

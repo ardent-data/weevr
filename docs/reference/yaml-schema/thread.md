@@ -1256,18 +1256,21 @@ Controls how data is written to the target.
 | `match_keys` | `list[string]` | no | `null` | Match keys for merge mode. Required when `mode` is `"merge"`. Each batch must hold each key once, with no null in it, or the run fails before the write. |
 | `on_match` | `string` | no | `"update"` | Merge behavior when a match is found: `"update"` or `"ignore"` |
 | `on_no_match_target` | `string` | no | `"insert"` | Merge behavior for new source rows: `"insert"` or `"ignore"` |
-| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"hard_delete"`, `"soft_delete"`, `"ignore"`. `"hard_delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block); other load modes fail at config load. Neither can be combined with [validation rules that quarantine](../../how-to/add-validation-rules.md#not-with-deletes). |
+| `on_no_match_source` | `string` | no | `"ignore"` | Merge behavior for missing source rows: `"hard_delete"`, `"soft_delete"`, `"ignore"`. `"hard_delete"` and `"soft_delete"` require `load.mode: full` (or no `load` block), or `incremental_parameter` with a `scope`; other load modes fail at config load. Neither can be combined with [validation rules that quarantine](../../how-to/add-validation-rules.md#not-with-deletes). |
 | `update_when` | `string` | no | `"columns_differ"` | When a matched row is updated: `"columns_differ"`, `"hash_differs"` (needs `keys.change_detection`) or `"always"`. See [When a matched row is updated](../../concepts/execution-modes.md#when-a-matched-row-is-updated). |
 | `update_rules` | `UpdateRules` | no | `null` | Columns of an updated row that don't take the new value, by rule: `never`, `set_once`, `max`, `min`, `ignore_nulls`. Each is a list of columns; one can be `"*"`. See [Rules for single columns](../../concepts/execution-modes.md#rules-for-single-columns). |
 | `soft_delete_column` | `string` | no | `null` | Column to flag soft deletes. Required when `on_no_match_source` is `"soft_delete"`. |
 | `soft_delete_value` | `bool` | no | `true` | Value written to the soft delete column when a row is soft-deleted. |
 | `soft_delete_active_value` | `bool` | no | `null` | Value written to the soft delete column for active rows (matched updates and new inserts). When omitted, those rows receive `null`. |
+| `scope` | `WriteScope` | no | `null` | The part of the target the run owns: `columns` (a list) or `where` (a Spark SQL condition), not both. An overwrite replaces only those rows, and `on_no_match_source` acts only on them. Can't be set in `defaults`. See [Limit a write to a part of the table](../../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table). |
 
-Every key but `mode` applies to `mode: merge` only. Setting one without it fails
+Every key but `mode` and `scope` applies to `mode: merge` only. Setting one without it fails
 the load with [C404](../diagnostics.md#c404). A dimension target always merges: it
-takes `on_no_match_target`, `on_no_match_source` and the `soft_delete_*` keys
+takes `on_no_match_target`, `on_no_match_source`, `scope` and the `soft_delete_*` keys
 without a `mode`, and rejects `mode`, `match_keys`, `on_match`, `update_when` and
-`update_rules`. The last two also need `on_match: update`.
+`update_rules`. The last two also need `on_match: update`. `scope` needs an overwrite, or
+a merge or dimension whose `on_no_match_source` deletes. An unknown key under `write` fails
+the load with [C110](../diagnostics.md#c110).
 
 ```yaml
 write:

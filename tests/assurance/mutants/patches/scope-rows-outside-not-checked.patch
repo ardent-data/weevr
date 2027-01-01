@@ -1,0 +1,13 @@
+diff --git a/packages/weevr/src/weevr/operations/write_scope.py b/packages/weevr/src/weevr/operations/write_scope.py
+index 1b00e4c..66af0f0 100755
+--- a/packages/weevr/src/weevr/operations/write_scope.py
++++ b/packages/weevr/src/weevr/operations/write_scope.py
+@@ -176,7 +176,7 @@ def require_rows_inside(df: DataFrame, owned: OwnedRows) -> OwnedRows:
+         .agg(F.count(F.lit(1)).alias("n"))
+         .collect()[0]["n"]
+     )
+-    if outside:
++    if outside < 0:
+         raise rows_outside(outside)
+     return replace(owned, checked=True)
+ 

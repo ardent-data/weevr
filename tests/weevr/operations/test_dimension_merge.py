@@ -2020,3 +2020,26 @@ class TestSystemMemberGuardWithNullKeys:
 
         remaining = {r["customer_id"] for r in spark.read.format("delta").load(path).collect()}
         assert remaining == {"__unknown__", "C9"}
+
+
+@pytest.mark.spark
+@pytest.mark.parametrize("track_history", [False, True])
+@pytest.mark.parametrize("scope", [{"where": "customer_id < 3"}, {"columns": ["region"]}])
+def test_a_direct_merge_keeps_to_its_scope(
+    spark: SparkSession, tmp_delta_path, track_history: bool, scope: dict
+) -> None:
+    path = tmp_delta_path("dim_scope")
+    dim = _make_dim(track_history=track_history)
+    rows = [
+        {"customer_id": 1, "region": "a", "name": "one"},
+        {"customer_id": 2, "region": "a", "name": "two"},
+        {"customer_id": 3, "region": "b", "name": "three"},
+    ]
+    overrides = _write_overrides(on_no_match_source="hard_delete", scope=scope)
+    builder = DimensionMergeBuilder(dim, write_overrides=overrides)
+    first = DimensionMergeBuilder(dim)
+    execute_dimension_merge(spark, _prepare_source(spark, rows, dim), first, path, "2026-01-01")
+    batch = _prepare_source(spark, rows[:1], dim, "2026-01-02")
+    execute_dimension_merge(spark, batch, builder, path, "2026-01-02")
+    kept = spark.read.format("delta").load(path).select("customer_id").collect()
+    assert sorted(row[0] for row in kept) == [1, 3]

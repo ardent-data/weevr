@@ -1222,6 +1222,46 @@
       "docs_anchor": "e147"
     },
     {
+      "code": "E148",
+      "name": "row-outside-write-scope",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The batch has rows that don't meet `write.scope.where`, or for which it is null; nothing was written. Make the source filter and the scope agree.",
+      "docs_anchor": "e148"
+    },
+    {
+      "code": "E149",
+      "name": "write-scope-not-usable",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "`write.scope` can't be applied: it names a column that the output or the target table lacks, or `where` isn't a true-or-false condition on the target's own columns (no subquery, no table prefix); nothing was written.",
+      "docs_anchor": "e149"
+    },
+    {
+      "code": "E150",
+      "name": "write-scope-column-type",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "`write.scope.columns` has a column whose type can't be a scope, such as a double or a struct, or whose values don't fit the type the target stores; nothing was written. The columns are in `expected`.",
+      "docs_anchor": "e150"
+    },
+    {
+      "code": "E151",
+      "name": "write-scope-too-many-values",
+      "category": "platform",
+      "severity": "error",
+      "stability": "stable",
+      "removed_in": null,
+      "summary": "The batch has more combinations of `write.scope.columns` values than a scope may have; nothing was written. Use fewer or coarser columns, or `where`.",
+      "docs_anchor": "e151"
+    },
+    {
       "code": "P101",
       "name": "missing-required-parameter",
       "category": "config",

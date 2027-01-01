@@ -546,6 +546,26 @@
       "tier": 1,
       "type": "string",
       "description": "How the write was carried out."
+    },
+    "weevr.write.scope.columns": {
+      "tier": 1,
+      "type": "string",
+      "description": "Comma-joined columns of a columns scope."
+    },
+    "weevr.write.scope.form": {
+      "tier": 1,
+      "type": "string",
+      "description": "Form of the write's scope: columns or where."
+    },
+    "weevr.write.scope.rows_removed": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Rows of the scope the write replaced, deleted or flagged; absent when unknown."
+    },
+    "weevr.write.scope.values": {
+      "tier": 1,
+      "type": "integer",
+      "description": "Combinations of values a columns scope took from the batch."
     }
   }
 }
