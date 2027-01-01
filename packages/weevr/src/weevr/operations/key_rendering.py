@@ -22,6 +22,13 @@ from pyspark.sql.types import (
     VarcharType,
 )
 
+_PLAIN_CAST_SCALE = 6
+"""The most decimal places with which a decimal's cast to string is always plain text.
+
+Scientific notation starts below 0.000001. ``format_number`` writes plain text at any scale,
+but Fabric's native engine can't run it and leaves most of the query to Spark.
+"""
+
 
 def render_legacy(value: Column, data_type: DataType) -> Column:
     """Render a column's values as 1.x did: ``cast(string)``, with ANSI mode off.
@@ -29,11 +36,11 @@ def render_legacy(value: Column, data_type: DataType) -> Column:
     1.x ran on Spark 3.5, whose sessions default to ANSI mode off. A decimal cast to
     string then follows Java's ``BigDecimal.toString``, which switches to scientific
     notation for small values (``-1E-10``, ``0E-10``); with ANSI on, Spark 4 casts to
-    plain text instead. Decimals are therefore rendered explicitly, so legacy keys keep
-    the values 1.x stored whatever the session's ANSI mode. Other types cast the same
-    way in both modes.
+    plain text instead. Decimals with enough places for that are therefore rendered
+    explicitly, so legacy keys keep the values 1.x stored whatever the session's ANSI
+    mode. Other types cast the same way in both modes.
     """
-    if isinstance(data_type, DecimalType) and data_type.scale > 0:
+    if isinstance(data_type, DecimalType) and data_type.scale > _PLAIN_CAST_SCALE:
         return _java_decimal_text(value, data_type.scale)
     return value.cast("string")
 
@@ -90,6 +97,10 @@ def render_canonical(value: Column, data_type: DataType) -> Column:
     if isinstance(data_type, TimestampType):
         return F.unix_micros(value).cast("string")
     if isinstance(data_type, DecimalType):
+        if data_type.scale == 0:
+            return value.cast("string")
+        if data_type.scale <= _PLAIN_CAST_SCALE:
+            return F.rtrim(F.rtrim(value.cast("string"), F.lit("0")), F.lit("."))
         # format_number at the column's own scale is exact and always plain;
         # cast(string) switches to scientific notation (``-1E-10``, ``0E-10``)
         # when ANSI mode is off, which a session can flip.

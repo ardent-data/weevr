@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 from collections.abc import Callable
 from typing import Any
@@ -437,6 +438,27 @@ class TestDeclaredHash:
         assert all(row["h"] is not None for row in table.rows().values())
         run(*rows, keys=self.KEYS, write=self.WRITE)
         assert table.updated() == 0
+
+
+def test_a_legacy_hash_of_a_decimal_with_more_places_in_the_table(
+    spark: SparkSession, tmp_delta_path
+) -> None:
+    """The hash calculated from the stored row has the text of the table's type."""
+    path, source = tmp_delta_path("t"), tmp_delta_path("s")
+    spark.sql("SELECT 1 AS id, CAST(7 AS DECIMAL(18, 4)) AS v, 'old' AS h").write.format(
+        "delta"
+    ).save(path)
+    spark.sql("SELECT 1 AS id, CAST('1.50' AS DECIMAL(10, 2)) AS v").write.format("delta").save(
+        source
+    )
+    table = MergeTable.at(spark, path)
+    hashed = {"name": "h", "columns": ["v"], "algorithm": "sha256"}
+    table.run_thread(
+        source,
+        keys={"hash_encoding": "legacy", "change_detection": hashed},
+        write={"update_rules": {"ignore_nulls": ["v"]}},
+    )
+    assert table.rows()[1]["h"] == hashlib.sha256(b"1.5000").hexdigest()
 
 
 @pytest.mark.parametrize("returning", ["(3, NULL)", "(3, 'c')"])

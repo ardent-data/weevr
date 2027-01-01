@@ -1,8 +1,12 @@
 """Tests for hashing operations — surrogate key and change detection."""
 
+from decimal import Decimal
+from typing import Any
+
 import pytest
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql import types as T
 from pyspark.sql.types import IntegerType, LongType, StringType, StructField, StructType
 
 from weevr.errors.exceptions import ExecutionError
@@ -15,6 +19,7 @@ from weevr.operations.hashing import (
     compute_named_group_hashes,
     resolve_auto_columns,
 )
+from weevr.operations.key_rendering import render_canonical, render_legacy
 
 
 @pytest.fixture()
@@ -561,7 +566,6 @@ class TestHashEncoding:
 
     def test_engine_renders_each_type_like_the_model(self, spark: SparkSession) -> None:
         from datetime import UTC, date, datetime
-        from decimal import Decimal
 
         from assurance.core import key_encoding_model as model
         from weevr.operations.hashing import build_key_preimage
@@ -606,6 +610,66 @@ _DECIMALS = [
     ("0.0000000000000000000000000000000000001", 37),
     ("42", 0),
 ]
+
+
+_SMALL_SCALES = [(18, 2), (18, 0), (10, 4), (5, 1), (6, 6), (38, 3), (38, 6)]
+
+
+def _decimals(precision: int, scale: int) -> list[Decimal | None]:
+    """Values of a decimal type that its text could get wrong, both extremes among them."""
+    most, one = 10**precision - 1, 10**scale
+    units = [0, 1, 10, 25, 100, one, one * 10, one // 2, most, most - 9, 10 ** (precision - 1)]
+    fitting = [unit for unit in units if unit <= most]
+    signed = [*fitting, *(-unit for unit in fitting)]
+    return [None, *(Decimal((int(u < 0), tuple(map(int, str(abs(u)))), -scale)) for u in signed)]
+
+
+@pytest.mark.spark
+class TestDecimalTextAtSmallScales:
+    """Decimals with up to six decimal places, against the text Python writes for them."""
+
+    @pytest.mark.parametrize("ansi", ["false", "true"])
+    @pytest.mark.parametrize("encoding", ["canonical", "legacy"])
+    @pytest.mark.parametrize(("precision", "scale"), _SMALL_SCALES)
+    def test_text(
+        self, spark: SparkSession, precision: int, scale: int, encoding: str, ansi: str
+    ) -> None:
+        kind = T.DecimalType(precision, scale)
+        values = _decimals(precision, scale)
+        df = spark.createDataFrame([(v,) for v in values], T.StructType([T.StructField("v", kind)]))
+
+        def text(value: Decimal | None) -> str | None:
+            if value is None:
+                return None
+            plain = f"{value if value else abs(value):f}"
+            if encoding == "canonical" and "." in plain:
+                plain = plain.rstrip("0").rstrip(".")
+            return plain
+
+        before = spark.conf.get("spark.sql.ansi.enabled")
+        assert before is not None
+        try:
+            spark.conf.set("spark.sql.ansi.enabled", ansi)
+            render = render_canonical if encoding == "canonical" else render_legacy
+            got = [row[0] for row in df.select(render(F.col("v"), kind)).collect()]
+        finally:
+            spark.conf.set("spark.sql.ansi.enabled", before)
+        assert got == [text(value) for value in values]
+
+    @pytest.mark.parametrize("render", [render_canonical, render_legacy])
+    @pytest.mark.parametrize(("scale", "native"), [(0, True), (2, True), (6, True), (7, False)])
+    def test_the_native_engine_can_write_it(
+        self, spark: SparkSession, render: Any, scale: int, native: bool
+    ) -> None:
+        # format_number is what makes Fabric's native engine leave a hash to Spark.
+        kind = T.DecimalType(38, scale)
+        df = (
+            spark.range(1)
+            .select(F.col("id").cast(kind).alias("v"))
+            .select(render(F.col("v"), kind))
+        )
+        plan = df._jdf.queryExecution().analyzed().toString()  # type: ignore[operator]
+        assert ("format_number" not in plan) == native
 
 
 @pytest.mark.spark
