@@ -283,7 +283,8 @@ feed. `update_when` decides what counts as a change:
   depends on the table and the capacity, so measure yours before you switch.
 
 Without deletion vectors, open-source Delta rewrites the files that hold matched rows even when no
-row in them changes. See [Table Storage](../guides/table-storage.md#deletion-vectors-and-merges).
+row in them changes; Fabric Runtime 2.0 made no commit when tested. See
+[Table Storage](../guides/table-storage.md#deletion-vectors-and-merges).
 
 A thread's own `write:` block replaces one inherited from `defaults:` whole, so an
 `update_when` in a loom's defaults doesn't reach a thread that has a `write:` block.
