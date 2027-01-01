@@ -656,6 +656,18 @@ class TestDecimalTextAtSmallScales:
             spark.conf.set("spark.sql.ansi.enabled", before)
         assert got == [text(value) for value in values]
 
+    @pytest.mark.parametrize("value", ["100", "CAST('1.50' AS DECIMAL(10, 2))"])
+    @pytest.mark.parametrize("render", [render_canonical, render_legacy])
+    @pytest.mark.parametrize("scale", [4, 7])
+    def test_a_value_of_another_type_is_written_as_the_declared_one(
+        self, spark: SparkSession, render: Any, scale: int, value: str
+    ) -> None:
+        kind = T.DecimalType(18, scale)
+        df = spark.sql(f"SELECT {value} AS v, CAST({value} AS DECIMAL(18, {scale})) AS declared")
+        row = df.select(render(F.col("v"), kind), render(F.col("declared"), kind)).first()
+        assert row is not None
+        assert row[0] == row[1]
+
     @pytest.mark.parametrize("render", [render_canonical, render_legacy])
     @pytest.mark.parametrize(("scale", "native"), [(0, True), (2, True), (6, True), (7, False)])
     def test_the_native_engine_can_write_it(

@@ -40,14 +40,25 @@ def render_legacy(value: Column, data_type: DataType) -> Column:
     explicitly, so legacy keys keep the values 1.x stored whatever the session's ANSI
     mode. Other types cast the same way in both modes.
     """
-    if isinstance(data_type, DecimalType) and data_type.scale > _PLAIN_CAST_SCALE:
-        return _java_decimal_text(value, data_type.scale)
+    if isinstance(data_type, DecimalType):
+        if data_type.scale > _PLAIN_CAST_SCALE:
+            return _java_decimal_text(value, data_type.scale)
+        return _plain_cast(value, data_type)
     return value.cast("string")
 
 
 def _plain_decimal_text(value: Column, scale: int) -> Column:
     """A decimal's exact value in plain notation, with all ``scale`` fractional digits."""
     return F.regexp_replace(F.format_number(value, scale), ",", "")
+
+
+def _plain_cast(value: Column, data_type: DecimalType) -> Column:
+    """A decimal's text with all its decimal places, for at most ``_PLAIN_CAST_SCALE``.
+
+    The first cast does nothing to a value that has the declared type already. Without
+    it, one of another type would be written with its own number of places.
+    """
+    return value.cast(data_type).cast("string")
 
 
 def _java_decimal_text(value: Column, scale: int) -> Column:
@@ -98,9 +109,9 @@ def render_canonical(value: Column, data_type: DataType) -> Column:
         return F.unix_micros(value).cast("string")
     if isinstance(data_type, DecimalType):
         if data_type.scale == 0:
-            return value.cast("string")
+            return _plain_cast(value, data_type)
         if data_type.scale <= _PLAIN_CAST_SCALE:
-            return F.rtrim(F.rtrim(value.cast("string"), F.lit("0")), F.lit("."))
+            return F.rtrim(F.rtrim(_plain_cast(value, data_type), F.lit("0")), F.lit("."))
         # format_number at the column's own scale is exact and always plain;
         # cast(string) switches to scientific notation (``-1E-10``, ``0E-10``)
         # when ANSI mode is off, which a session can flip.

@@ -21,6 +21,7 @@ SAFE = {
     ("operations/hashing.py", "_apply_hash"): "text of a number or hex digest",
     ("operations/hashing.py", "_with_length"): "text of a length",
     ("operations/key_rendering.py", "_java_decimal_text"): "text of an exponent",
+    ("operations/key_rendering.py", "_plain_cast"): "a decimal of that type, and its text",
     (
         "operations/key_rendering.py",
         "render_canonical",
