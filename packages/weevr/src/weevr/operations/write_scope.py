@@ -34,7 +34,12 @@ from weevr.errors.exceptions import ExecutionError
 from weevr.model.write import WriteScope
 
 MAX_VALUES = 1000
-"""The most combinations of values a ``columns`` scope may have."""
+"""The most combinations of values a ``columns`` scope may have.
+
+On Fabric, an overwrite of 500,000 rows in a table of 10 million took 3.5 s with a ``where``
+scope. With values of one column it took 4.3 s for 1,000 and 6 s for 5,000; with pairs that
+share no list, the worst case, 9 to 16 s for 1,000 and 24 to 77 s for 5,000.
+"""
 
 _TYPES = (
     StringType,
