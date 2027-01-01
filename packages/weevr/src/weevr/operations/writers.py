@@ -39,7 +39,7 @@ from weevr.operations.write_scope import (
     OwnedRows,
     delta_checks_rows,
     is_outside_error,
-    owned_rows,
+    owned_rows_of,
     require_rows_inside,
     rows_outside,
 )
@@ -220,11 +220,13 @@ class MergeCounts:
             includes a merge that made no commit.
         removed: Rows the source no longer has that were deleted or flagged, or the
             rows an overwrite's scope held before; ``None`` when unknown.
+        skipped: Whether nothing was written, the table's schema included.
     """
 
     written: int | None = None
     unchanged: int | None = None
     removed: int | None = None
+    skipped: bool = False
 
 
 def _merge_metrics(handle: TargetHandle, pre_version: int | None) -> dict[str, str] | None:
@@ -347,13 +349,12 @@ def write_target(
 
     if scope is not None:
         if owned is None:
-            table = existing_target_schema(spark, target_path, handle)
-            owned = owned_rows(spark, df, scope, table)
+            owned = owned_rows_of(spark, df, scope, handle)
         if not target_exists or mode == "merge" or not delta_checks_rows(spark):
             owned = require_rows_inside(df, owned)
         if owned.none and target_exists and mode == "overwrite":
             if counts is not None:
-                counts.removed = 0
+                counts.removed, counts.skipped = 0, True
             return 0
 
     try:
@@ -467,7 +468,7 @@ def write_target(
     except ExecutionError:
         raise
     except Exception as exc:
-        if owned is not None and is_outside_error(exc):
+        if owned is not None and owned.scope.where is not None and is_outside_error(exc):
             raise rows_outside(cause=exc) from exc
         raise ExecutionError(
             f"Failed to write to '{target_path}' (mode={mode})",

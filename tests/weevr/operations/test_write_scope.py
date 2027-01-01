@@ -190,6 +190,20 @@ def test_a_word_in_quotes_is_no_subquery(spark: SparkSession) -> None:
     assert require_rows_inside(batch, owned).checked
 
 
+def test_a_condition_is_judged_on_the_stored_value(spark: SparkSession) -> None:
+    batch = spark.createDataFrame([(10,)], "a int")
+    table = _schema("a string")
+    # 10 is more than 9, but the text '10' that is stored is not more than '9'
+    for where, inside in (("a > '9'", False), ("a < '9'", True)):
+        owned = owned_rows(spark, batch, WriteScope.model_validate({"where": where}), table)
+        if inside:
+            assert require_rows_inside(batch, owned).checked
+        else:
+            with pytest.raises(ExecutionError) as caught:
+                require_rows_inside(batch, owned)
+            assert _code(caught) == "E148"
+
+
 def test_a_null_condition_is_outside(spark: SparkSession) -> None:
     batch = spark.createDataFrame([(1,), (None,), (2,)], "a int")
     owned = owned_rows(spark, batch, WriteScope.model_validate({"where": "a = 1"}), None)

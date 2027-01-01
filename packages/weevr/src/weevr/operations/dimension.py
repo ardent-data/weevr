@@ -27,7 +27,7 @@ from weevr.operations.hashing import resolve_unassigned_columns
 from weevr.operations.null_safe import same_sql
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
-from weevr.operations.write_scope import OwnedRows, owned_rows, require_rows_inside
+from weevr.operations.write_scope import OwnedRows, owned_rows_of, require_rows_inside
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +344,8 @@ def execute_dimension_merge(
             new versions, never to a closed version or the one this merge closes.
         layout: What a new table is created with.
         owned: The rows that the overrides' ``scope`` names, when the caller
-            already worked them out; worked out here otherwise.
+            already worked them out; worked out here otherwise, which for a
+            ``columns`` scope reads ``source_df`` once more, so persist it first.
 
     Returns:
         DimensionMergeResult with row-level metrics.
@@ -369,8 +370,7 @@ def execute_dimension_merge(
         handle = TargetHandle(spark, target_path)
     if (scope := builder.build_write_config().scope) is not None:
         if owned is None:
-            table = read_delta(spark, target_path).schema if handle.exists() else None
-            owned = owned_rows(spark, source_df, scope, table)
+            owned = owned_rows_of(spark, source_df, scope, handle)
         owned = require_rows_inside(source_df, owned)
     # Before either merge reads the target or notes its version, so the
     # merge's counts stay attributed to its own commit.

@@ -195,11 +195,26 @@ class TestOverwrite:
 
             monkeypatch.setattr(executor, name, call)
 
-        spy("owned_rows")
+        spy("owned_rows_of")
         spy("write_target")
         table.run((9, "a", 2), scope=BY_P)
-        assert frames["owned_rows"] is frames["write_target"]
+        assert frames["owned_rows_of"] is frames["write_target"]
         assert not frames["write_target"].is_cached
+
+    def test_a_batch_that_differs_each_time_it_is_read(self, table: Table) -> None:
+        # A second reading would give other values than those taken for the scope
+        steps = [{"derive": {"columns": {"p": "reflect('java.util.UUID', 'randomUUID')"}}}]
+        table.run((8, "x", 2), (9, "x", 2), scope=BY_P, steps=steps)
+        assert [row[0] for row in table.rows()] == [1, 2, 3, 4, 8, 9]
+
+    def test_an_empty_batch_adds_no_column(self, table: Table) -> None:
+        drift = {"drift": {"columns": "add"}}
+        shape = f"{SHAPE}, extra string"
+        result = table.run(scope=BY_P, shape=shape, target=drift)
+        assert "E133" not in {d.code for d in result.telemetry.diagnostics}
+        assert table.rows() == BASE
+        result = table.run((9, "a", 2, "n"), scope=BY_P, shape=shape, target=drift)
+        assert "E133" in {d.code for d in result.telemetry.diagnostics}
 
     def test_without_a_scope_everything_is_replaced(self, any_table: Table) -> None:
         any_table.run((9, "a", 2))

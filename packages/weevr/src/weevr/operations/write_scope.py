@@ -28,10 +28,11 @@ from pyspark.sql.types import (
     TimestampType,
 )
 
-from weevr.delta import quote_identifier
+from weevr.delta import quote_identifier, read_delta
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.write import WriteScope
+from weevr.operations.target_handle import TargetHandle
 
 MAX_VALUES = 1000
 """The most combinations of values a ``columns`` scope may have.
@@ -69,12 +70,14 @@ class OwnedRows:
         scope: The scope it was made from.
         values: How many combinations of values a ``columns`` scope has.
         checked: Whether the batch is known to have no row outside.
+        table: The target's schema when it exists: a row is judged as it is stored.
     """
 
     condition: str
     scope: WriteScope
     values: int | None = None
     checked: bool = False
+    table: StructType | None = None
 
     @property
     def none(self) -> bool:
@@ -96,6 +99,19 @@ class OwnedRows:
             "rows_removed": removed,
         }
         return {f"weevr.write.scope.{k}": v for k, v in found.items() if v is not None}
+
+
+def owned_rows_of(
+    spark: SparkSession,
+    df: DataFrame,
+    scope: WriteScope,
+    handle: TargetHandle,
+    *,
+    unsent: Collection[str] = (),
+) -> OwnedRows:
+    """:func:`owned_rows` for the table of ``handle``, which may not exist yet."""
+    table = read_delta(spark, handle.path).schema if handle.exists() else None
+    return owned_rows(spark, df, scope, table, unsent=unsent)
 
 
 def owned_rows(
@@ -131,7 +147,7 @@ def owned_rows(
         for schema in schemas:
             _require_condition(spark, scope.where, schema)
         # On lines of its own, so a comment at its end can't take the bracket with it.
-        return OwnedRows(f"(\n{scope.where}\n)", scope)
+        return OwnedRows(f"(\n{scope.where}\n)", scope, table=table)
     return _values_of(df, scope, schemas)
 
 
@@ -154,10 +170,26 @@ def require_rows_inside(df: DataFrame, owned: OwnedRows) -> OwnedRows:
     if owned.checked:
         return owned
     inside = F.coalesce(F.expr(owned.condition), F.lit(False))
-    outside = df.filter(~inside).agg(F.count(F.lit(1)).alias("n")).collect()[0]["n"]
+    outside = (
+        _as_stored(df, owned.table)
+        .filter(~inside)
+        .agg(F.count(F.lit(1)).alias("n"))
+        .collect()[0]["n"]
+    )
     if outside:
         raise rows_outside(outside)
     return replace(owned, checked=True)
+
+
+def _as_stored(df: DataFrame, table: StructType | None) -> DataFrame:
+    """``df`` with each column in the type the target stores it as."""
+    stored = {} if table is None else {f.name.lower(): f.dataType for f in table.fields}
+    retyped = {
+        field.name: F.col(quote_identifier(field.name)).try_cast(stored[field.name.lower()])
+        for field in df.schema.fields
+        if stored.get(field.name.lower(), field.dataType) != field.dataType
+    }
+    return df.withColumns(retyped) if retyped else df
 
 
 def rows_outside(count: int | None = None, cause: Exception | None = None) -> ExecutionError:

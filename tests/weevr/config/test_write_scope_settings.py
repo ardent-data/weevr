@@ -161,6 +161,7 @@ def test_other_loads_take_no_delete(
     write = {**MERGE, **DELETES[0], **({"scope": scope} if scope else {})}
     found = load_failure(_thread(tmp_path, write, load=load, **READS_A_PARAM)).diagnostics
     assert [d.code for d in found] == ["C488"]
+    assert ("write.scope doesn't change that" in found[0].message) == (scope is not None)
 
 
 def test_a_quarantining_rule_takes_no_scoped_delete(tmp_path: Path) -> None:

@@ -463,6 +463,8 @@ def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
             if mode == "incremental_parameter"
             else "set load.mode: full"
         )
+        if write.get("scope"):
+            others = f"write.scope doesn't change that; {others}"
         found.append(
             diagnostic(
                 "C488",

@@ -145,7 +145,7 @@ from weevr.operations.warp import (
     pre_initialize_table,
     warp_table_schema,
 )
-from weevr.operations.write_scope import OwnedRows, owned_rows, require_rows_inside
+from weevr.operations.write_scope import OwnedRows, owned_rows_of, require_rows_inside
 from weevr.operations.writers import (
     CDC_MARKS,
     MergeCounts,
@@ -711,8 +711,10 @@ def execute_thread(
                         write_span.set_attribute(name, value)
             # A route that raises after its own commit leaves an added column unreported;
             # the next run finds it in the table.
-            if written.drift_report is not None and (
-                added := record_added_columns(written.drift_report)
+            if (
+                written.drift_report is not None
+                and not written.skipped
+                and (added := record_added_columns(written.drift_report))
             ):
                 _keep_for_failure(thread, write_ctx, [added])
 
@@ -1072,6 +1074,8 @@ class _WriteOutcome:
     rows_unchanged: int | None = None
     # Span attributes of the write's scope.
     scope_attributes: Mapping[str, str | int] = field(default_factory=dict)
+    # Whether the write was left out, so that the table is as it was.
+    skipped: bool = False
 
 
 def _prepare_thread_resources(
@@ -1850,8 +1854,7 @@ def _owned_rows(
     """
     if thread.write is None or thread.write.scope is None:
         return None
-    table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
-    owned = owned_rows(spark, df, thread.write.scope, table, unsent=unsent)
+    owned = owned_rows_of(spark, df, thread.write.scope, ctx.target_handle, unsent=unsent)
     return require_rows_inside(df, owned) if seeding else owned
 
 
@@ -2125,6 +2128,7 @@ def _write_standard(
         rows_written=rows_written,
         rows_unchanged=counts.unchanged,
         scope_attributes={} if owned is None else owned.attributes(counts.removed),
+        skipped=counts.skipped,
         warp_findings=warp_findings,
         drift_report=drift_report,
         audit_columns_applied=audit_columns_applied,
@@ -2174,7 +2178,7 @@ def _run_post_write_checks(
             found = [sentinel_check_failed(exc)]
 
     # Auto-generate warp after successful write (all paths)
-    if thread.target.warp_mode == "auto":
+    if thread.target.warp_mode == "auto" and not written.skipped:
         destination = _auto_warp_destination(thread, target_path)
         if destination is not None:
             with action_span(collector, "check:auto_warp", parent_span_id):

@@ -1,13 +1,13 @@
 diff --git a/packages/weevr/src/weevr/operations/write_scope.py b/packages/weevr/src/weevr/operations/write_scope.py
-index 2b28059..a3fcbdc 100755
+index 1b00e4c..08cd19f 100755
 --- a/packages/weevr/src/weevr/operations/write_scope.py
 +++ b/packages/weevr/src/weevr/operations/write_scope.py
-@@ -126,7 +126,7 @@ def owned_rows(
+@@ -147,7 +147,7 @@ def owned_rows(
          for schema in schemas:
              _require_condition(spark, scope.where, schema)
          # On lines of its own, so a comment at its end can't take the bracket with it.
--        return OwnedRows(f"(\n{scope.where}\n)", scope)
-+        return OwnedRows(scope.where, scope)
+-        return OwnedRows(f"(\n{scope.where}\n)", scope, table=table)
++        return OwnedRows(scope.where, scope, table=table)
      return _values_of(df, scope, schemas)
  
  

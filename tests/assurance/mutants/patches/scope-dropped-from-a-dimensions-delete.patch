@@ -1,5 +1,5 @@
 diff --git a/packages/weevr/src/weevr/operations/dimension.py b/packages/weevr/src/weevr/operations/dimension.py
-index 2173bea..91e54e9 100755
+index 58668fb..a49c4b7 100755
 --- a/packages/weevr/src/weevr/operations/dimension.py
 +++ b/packages/weevr/src/weevr/operations/dimension.py
 @@ -948,7 +948,7 @@ def _apply_not_matched_by_source(
