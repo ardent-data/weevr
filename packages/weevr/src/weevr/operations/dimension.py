@@ -44,6 +44,8 @@ class DimensionMergeResult:
             to the engine's own commit (unknown, never a false 0).
         rows_unchanged: Matched rows with no hash change.
         rows_deleted: Rows deleted or soft-deleted (unmatched by source).
+        counted: Whether the counts come from the merge's own commit; without it
+            the zeros of a merge mean "not known".
     """
 
     rows_versioned: int = 0
@@ -51,6 +53,7 @@ class DimensionMergeResult:
     rows_inserted: int | None = 0
     rows_unchanged: int = 0
     rows_deleted: int = 0
+    counted: bool = False
 
 
 class DimensionMergeBuilder:
@@ -915,6 +918,7 @@ def _populate_merge_result(
         result.rows_overwritten = matched_updated
         result.rows_inserted = inserted
     result.rows_deleted = deleted + nmbs_updated
+    result.counted = True
     return result
 
 

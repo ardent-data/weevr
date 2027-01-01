@@ -102,6 +102,18 @@ SPAN_ATTRIBUTES: tuple[AttributeSpec, ...] = (
     _span("weevr.validation.rule_count", "integer", "Validation rules evaluated."),
     _span("weevr.write.mode", "string", "Write mode: overwrite, append or merge."),
     _span("weevr.write.route", "string", "How the write was carried out."),
+    _span("weevr.write.scope.form", "string", "Form of the write's scope: columns or where."),
+    _span("weevr.write.scope.columns", "string", "Comma-joined columns of a columns scope."),
+    _span(
+        "weevr.write.scope.values",
+        "integer",
+        "Combinations of values a columns scope took from the batch.",
+    ),
+    _span(
+        "weevr.write.scope.rows_removed",
+        "integer",
+        "Rows of the scope the write replaced, deleted or flagged; absent when unknown.",
+    ),
     _span("weevr.export.name", "string", "Name of the export."),
     _span("weevr.export.type", "string", "Export format."),
     _span("weevr.export.status", "string", "Outcome of the export."),

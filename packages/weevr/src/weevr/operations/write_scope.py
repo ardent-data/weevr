@@ -76,6 +76,22 @@ class OwnedRows:
         """Whether the run owns no rows: a ``columns`` scope and an empty batch."""
         return self.values == 0
 
+    def attributes(self, removed: int | None) -> dict[str, str | int]:
+        """What telemetry says about the scope: its shape and counts, no value from a row.
+
+        Args:
+            removed: How many of the owned rows the write replaced, deleted or
+                flagged; ``None`` when unknown.
+        """
+        columns = self.scope.columns
+        found = {
+            "form": "where" if columns is None else "columns",
+            "columns": None if columns is None else ",".join(columns),
+            "values": self.values,
+            "rows_removed": removed,
+        }
+        return {f"weevr.write.scope.{k}": v for k, v in found.items() if v is not None}
+
 
 def owned_rows(
     spark: SparkSession,

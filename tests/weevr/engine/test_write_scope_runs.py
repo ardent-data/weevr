@@ -13,8 +13,12 @@ from pyspark.sql import DataFrame, SparkSession
 from weevr.engine import executor
 from weevr.engine.executor import execute_thread
 from weevr.errors.exceptions import ExecutionError
+from weevr.model.target import Target
 from weevr.model.thread import Thread
+from weevr.model.write import WriteConfig
 from weevr.operations.target_handle import TargetHandle
+from weevr.operations.writers import MergeCounts, write_target
+from weevr.telemetry.collector import SpanCollector
 
 pytestmark = pytest.mark.spark
 
@@ -56,7 +60,15 @@ class Table:
             "write": write,
             **blocks,
         }
-        return execute_thread(self.spark, Thread.model_validate(body))
+        self.collector = SpanCollector("t" * 32)
+        thread = Thread.model_validate(body)
+        return execute_thread(self.spark, thread, collector=self.collector)
+
+    def scope_attributes(self) -> dict[str, Any]:
+        """What the last run's ``write`` span says about its scope, by short name."""
+        [span] = [s for s in self.collector.get_spans() if s.name == "write"]
+        prefix = "weevr.write.scope."
+        return {k.removeprefix(prefix): v for k, v in span.attributes.items() if prefix in k}
 
     def rows(self) -> list[tuple[Any, ...]]:
         rows = self.spark.read.format("delta").load(self.path).collect()
@@ -250,6 +262,51 @@ HARD = {**MERGE, "on_no_match_source": "hard_delete"}
 SOFT = {**MERGE, "on_no_match_source": "soft_delete", "soft_delete_column": "gone"}
 
 
+class TestTelemetry:
+    COLUMNS = {"form": "columns", "columns": "p", "values": 2}
+
+    def test_an_overwrite_says_what_it_replaced(self, table: Table) -> None:
+        assert table.scope_attributes() == {}
+        table.run((8, "a", 1), (9, None, 1), scope=BY_P)
+        assert table.scope_attributes() == {**self.COLUMNS, "rows_removed": 3}
+        table.run((8, "a", 1), scope=WHERE_A)
+        assert table.scope_attributes() == {"form": "where", "rows_removed": 1}
+
+    def test_an_emptied_range_says_how_many_rows_it_held(self, table: Table) -> None:
+        table.run(scope=WHERE_A)
+        assert table.scope_attributes() == {"form": "where", "rows_removed": 2}
+
+    def test_a_commit_without_counts(self, table: Table, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Delta can leave every count out of a commit that only empties a range
+        monkeypatch.setattr(TargetHandle, "commit_metrics_after", lambda *_, **__: {})
+        counts = MergeCounts()
+        written = write_target(
+            table.spark,
+            table.spark.createDataFrame([], SHAPE),
+            Target(path=table.path),
+            WriteConfig.model_validate({"scope": WHERE_A}),
+            table.path,
+            counts=counts,
+        )
+        assert (written, counts.removed) == (0, None)
+        assert table.rows() == [(3, "b", 1), (4, None, 1)]
+
+    def test_an_empty_batch_removes_nothing(self, table: Table) -> None:
+        table.run(scope=BY_P)
+        nothing = {"form": "columns", "columns": "p", "values": 0, "rows_removed": 0}
+        assert table.scope_attributes() == nothing
+
+    @pytest.mark.parametrize("write", ["hard", "soft"])
+    def test_a_merge_says_what_it_removed(
+        self, spark: SparkSession, tmp_path: Path, write: str
+    ) -> None:
+        made = Table(spark, tmp_path, {})
+        settings = HARD if write == "hard" else SOFT
+        made.run(*BASE, write=settings)
+        made.run((1, "a", 1), (4, None, 1), scope=BY_P, write=settings)
+        assert made.scope_attributes() == {**self.COLUMNS, "rows_removed": 1}
+
+
 class TestMergeDeletes:
     @pytest.mark.parametrize("scope", [WHERE_A, BY_P], ids=["where", "columns"])
     def test_only_rows_in_the_scope_are_removed(
@@ -334,6 +391,14 @@ class TestDimensionDeletes:
     DELETE = {"on_no_match_source": "hard_delete"}
     FLAG = {"on_no_match_source": "soft_delete", "soft_delete_column": "gone"}
 
+    def test_an_unknown_count_is_left_out(
+        self, people: Table, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._run(people, *MEMBERS, scope=None, write=self.DELETE)
+        monkeypatch.setattr(TargetHandle, "commit_metrics_after", lambda *_, **__: None)
+        self._run(people, ("x", 1, "one"), scope=WHERE_X, write=self.DELETE)
+        assert people.scope_attributes() == {"form": "where"}
+
     def _run(self, people: Table, *rows: tuple[Any, ...], scope: Any, write: dict) -> None:
         body = {"write": {**write, **({"scope": scope} if scope else {})}}
         source = str(people.root / f"source{next(people.runs)}")
@@ -345,7 +410,8 @@ class TestDimensionDeletes:
             "target": people.target,
             **body,
         }
-        execute_thread(people.spark, Thread.model_validate(thread))
+        people.collector = SpanCollector("t" * 32)
+        execute_thread(people.spark, Thread.model_validate(thread), collector=people.collector)
 
     def _members(self, people: Table, columns: str) -> list[tuple[Any, ...]]:
         df = people.spark.read.format("delta").load(people.path)
@@ -356,6 +422,7 @@ class TestDimensionDeletes:
         self._run(people, *MEMBERS, scope=None, write=self.DELETE)
         self._run(people, ("x", 1, "one"), scope=scope, write=self.DELETE)
         assert self._members(people, "t id") == [("x", 1), ("y", 1), ("y", 2)]
+        assert people.scope_attributes()["rows_removed"] == 1
 
     @pytest.mark.parametrize("scope", [WHERE_X, BY_T], ids=["where", "columns"])
     def test_only_members_in_the_scope_are_flagged(self, people: Table, scope: dict) -> None:

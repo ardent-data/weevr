@@ -706,6 +706,9 @@ def execute_thread(
                 written = write_route()
                 if write_span is not None and written.rows_written is not None:
                     write_span.set_attribute("weevr.rows.written", written.rows_written)
+                if write_span is not None:
+                    for name, value in written.scope_attributes.items():
+                        write_span.set_attribute(name, value)
             # A route that raises after its own commit leaves an added column unreported;
             # the next run finds it in the table.
             if written.drift_report is not None and (
@@ -1067,6 +1070,8 @@ class _WriteOutcome:
     output_sample: list[dict[str, Any]] | None
     cdc_counts: dict[str, int] | None = None
     rows_unchanged: int | None = None
+    # Span attributes of the write's scope.
+    scope_attributes: Mapping[str, str | int] = field(default_factory=dict)
 
 
 def _prepare_thread_resources(
@@ -1966,6 +1971,9 @@ def _write_dimension(
         audit_columns_applied=audit_columns_applied,
         output_schema=output_schema,
         output_sample=output_sample,
+        scope_attributes={}
+        if owned is None
+        else owned.attributes(merge_result.rows_deleted if merge_result.counted else None),
     )
 
 
@@ -2116,6 +2124,7 @@ def _write_standard(
         df=df,
         rows_written=rows_written,
         rows_unchanged=counts.unchanged,
+        scope_attributes={} if owned is None else owned.attributes(counts.removed),
         warp_findings=warp_findings,
         drift_report=drift_report,
         audit_columns_applied=audit_columns_applied,

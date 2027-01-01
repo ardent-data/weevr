@@ -210,16 +210,21 @@ def existing_target_columns(
 
 @dataclass
 class MergeCounts:
-    """What a merge did to the rows, filled in by :func:`write_target`.
+    """What a write did to the rows, filled in by :func:`write_target`.
+
+    An overwrite with a scope fills in ``removed`` alone.
 
     Attributes:
         written: Rows inserted, updated and deleted; ``None`` when unknown.
         unchanged: Matched rows left as they were; ``None`` when unknown, which
             includes a merge that made no commit.
+        removed: Rows the source no longer has that were deleted or flagged, or the
+            rows an overwrite's scope held before; ``None`` when unknown.
     """
 
     written: int | None = None
     unchanged: int | None = None
+    removed: int | None = None
 
 
 def _merge_metrics(handle: TargetHandle, pre_version: int | None) -> dict[str, str] | None:
@@ -242,7 +247,7 @@ def _merge_metrics(handle: TargetHandle, pre_version: int | None) -> dict[str, s
 def _count_merge(metrics: dict[str, str] | None, write_config: WriteConfig) -> MergeCounts:
     """Count a plain merge's rows from its commit (:func:`_merge_metrics`)."""
     if metrics == {}:
-        return MergeCounts(written=0)
+        return MergeCounts(written=0, removed=0)
     if metrics is None or "numTargetRowsUpdated" not in metrics:
         return MergeCounts()
     counted = {name: int(n) for name, n in metrics.items() if n.isdigit()}
@@ -257,7 +262,9 @@ def _count_merge(metrics: dict[str, str] | None, write_config: WriteConfig) -> M
     ):
         # Every source row was inserted, updated its row, or left it as it was.
         unchanged = max(source - inserted - matched, 0)
-    return MergeCounts(written=inserted + updated + deleted, unchanged=unchanged)
+    flagged = counted.get("numTargetRowsNotMatchedBySourceUpdated")
+    removed = None if flagged is None else deleted + flagged
+    return MergeCounts(inserted + updated + deleted, unchanged, removed)
 
 
 def write_target(
@@ -296,7 +303,7 @@ def write_target(
         layout: What a new table is created with; ``target``'s own by default.
         roles: The columns of ``df`` a merge treats by what they are, such as
             its audit columns.
-        counts: Filled in with a merge's counts, when given.
+        counts: Filled in with what a merge or a scoped overwrite did, when given.
         owned: The rows that ``write_config.scope`` names, when the caller already
             worked them out; worked out here otherwise, which for a ``columns`` scope
             reads ``df`` once more, so persist it first.
@@ -345,6 +352,8 @@ def write_target(
         if not target_exists or mode == "merge" or not delta_checks_rows(spark):
             owned = require_rows_inside(df, owned)
         if owned.none and target_exists and mode == "overwrite":
+            if counts is not None:
+                counts.removed = 0
             return 0
 
     try:
@@ -430,6 +439,7 @@ def write_target(
             row_count = merged.written
             if counts is not None:
                 counts.written, counts.unchanged = merged.written, merged.unchanged
+                counts.removed = merged.removed
         else:
             # Single-pass write: the commit's own numOutputRows — found by
             # its stamp when one was written, version-guarded otherwise.
@@ -442,6 +452,8 @@ def write_target(
                 # Rows outside a scope that were copied to new files weren't written.
                 copied = int(metrics.get("numCopiedRows", 0)) if owned is not None else 0
                 row_count = int(metrics["numOutputRows"]) - copied
+                if counts is not None and owned is not None and "numDeletedRows" in metrics:
+                    counts.removed = int(metrics["numDeletedRows"])
             elif metrics is not None and owned is not None:
                 # An empty batch only removes rows, and its commit counts no output.
                 row_count = 0
