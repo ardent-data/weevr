@@ -35,6 +35,14 @@ from weevr.operations.safe_cast import CastChecks, check_setting
 from weevr.operations.seeding import execute_seeds
 from weevr.operations.table_storage import TableLayout, create_table
 from weevr.operations.target_handle import CommitStamp, TargetHandle
+from weevr.operations.write_scope import (
+    OwnedRows,
+    delta_checks_rows,
+    is_outside_error,
+    owned_rows,
+    require_rows_inside,
+    rows_outside,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +272,7 @@ def write_target(
     layout: TableLayout | None = None,
     roles: ColumnRoles = NO_ROLES,
     counts: MergeCounts | None = None,
+    owned: OwnedRows | None = None,
 ) -> int | None:
     """Write a DataFrame to a Delta table.
 
@@ -288,6 +297,9 @@ def write_target(
         roles: The columns of ``df`` a merge treats by what they are, such as
             its audit columns.
         counts: Filled in with a merge's counts, when given.
+        owned: The rows that ``write_config.scope`` names, when the caller already
+            worked them out; worked out here otherwise, which for a ``columns`` scope
+            reads ``df`` once more, so persist it first.
 
     Returns:
         Number of rows written (for a merge, the rows it inserted, updated
@@ -295,8 +307,9 @@ def write_target(
         be attributed to the engine's own commit — unknown, never a false 0.
 
     Raises:
-        ExecutionError: If a merge batch has a null or repeated match key (nothing
-            is written), or the write operation fails.
+        ExecutionError: If a merge batch has a null or repeated match key, or the
+            batch or the table doesn't fit ``write_config.scope`` (nothing is
+            written), or the write operation fails.
     """
     mode = write_config.mode if write_config else "overwrite"
     # New columns are added to the table by this write only
@@ -306,10 +319,12 @@ def write_target(
     if handle is None:
         handle = TargetHandle(spark, target_path)
     target_exists = handle.exists()
-    if not target_exists and mode in ("append", "merge") and handle.exists_uncertain():
+    scope = write_config.scope if write_config else None
+    keeps_rows = mode in ("append", "merge") or scope is not None
+    if not target_exists and keeps_rows and handle.exists_uncertain():
         # A failed probe is not a confirmed absence — the first-write
-        # branch would overwrite a target that may exist. Overwrite mode
-        # is exempt: destructive by contract.
+        # branch would overwrite a target that may exist. An overwrite without
+        # a scope is exempt: it replaces the whole table by contract.
         raise ExecutionError(
             f"Cannot {mode} to '{target_path}': the existence probe failed, so "
             f"the target may already exist and the first-write path would "
@@ -322,6 +337,15 @@ def write_target(
 
     if roles.stored_hash is not None:
         df = roles.stored_hash.on(df)
+
+    if scope is not None:
+        if owned is None:
+            table = existing_target_schema(spark, target_path, handle)
+            owned = owned_rows(spark, df, scope, table)
+        if not target_exists or not delta_checks_rows(spark):
+            owned = require_rows_inside(df, owned)
+        if owned.none and target_exists:
+            return 0
 
     try:
         # Every mode counts from its own commit's metrics.
@@ -356,7 +380,9 @@ def write_target(
 
         elif mode == "overwrite":
             writer = df.write.format("delta").mode("overwrite")
-            if handle.is_clustered():
+            if owned is not None:
+                writer = writer.option("replaceWhere", owned.condition)
+            elif handle.is_clustered():
                 # A plain overwrite drops the clustering; replacing every row keeps it.
                 writer = writer.option("replaceWhere", "true")
             if evolve:
@@ -412,7 +438,12 @@ def write_target(
                 else first_metrics
             )
             if metrics is not None and "numOutputRows" in metrics:
-                row_count = int(metrics["numOutputRows"])
+                # Rows outside a scope that were copied to new files weren't written.
+                copied = int(metrics.get("numCopiedRows", 0)) if owned is not None else 0
+                row_count = int(metrics["numOutputRows"]) - copied
+            elif metrics is not None and owned is not None:
+                # An empty batch only removes rows, and its commit counts no output.
+                row_count = 0
         if row_count is None:
             logger.warning(
                 "Rows-written count unavailable for '%s'; reporting unknown", target_path
@@ -423,6 +454,8 @@ def write_target(
     except ExecutionError:
         raise
     except Exception as exc:
+        if owned is not None and is_outside_error(exc):
+            raise rows_outside(cause=exc) from exc
         raise ExecutionError(
             f"Failed to write to '{target_path}' (mode={mode})",
             cause=exc,

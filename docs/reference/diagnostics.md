@@ -816,6 +816,36 @@ An update rule covers a column of the change-detection hash, so the hash is made
 row, and the target doesn't store another column of the hash; nothing was written. The columns are
 in `expected`.
 
+### E148
+
+`row-outside-write-scope` · error · stable
+
+The batch has rows that don't meet `write.scope.where`, or for which it is null; nothing was
+written. Make the source filter and the scope agree.
+
+### E149
+
+`write-scope-not-usable` · error · stable
+
+`write.scope` can't be applied: it names a column that the output or the target table lacks, or
+`where` isn't a true-or-false condition on the target's own columns (no subquery, no table prefix);
+nothing was written.
+
+### E150
+
+`write-scope-column-type` · error · stable
+
+`write.scope.columns` has a column whose type can't be a scope, such as a double or a struct, or
+whose values don't fit the type the target stores; nothing was written. The columns are in
+`expected`.
+
+### E151
+
+`write-scope-too-many-values` · error · stable
+
+The batch has more combinations of `write.scope.columns` values than a scope may have; nothing was
+written. Use fewer or coarser columns, or `where`.
+
 ## P1xx — Variables and parameters
 
 ### P101

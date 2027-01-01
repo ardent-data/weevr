@@ -428,6 +428,8 @@ def incremental_config_diagnostics(thread_config: dict[str, Any]) -> list[Diagno
 
     if mode == "incremental_watermark" and write_mode == "overwrite":
         provenance = "" if "mode" in write else " (the default)"
+        if write.get("scope"):
+            provenance += "; write.scope doesn't change that, since the batch holds only new rows"
         found.append(
             diagnostic(
                 "C482",
@@ -491,6 +493,7 @@ def _incremental_input(thread: Thread, authored: dict[str, Any] | None) -> dict[
         config["write"] = {
             "mode": thread.write.mode,
             "on_no_match_source": thread.write.on_no_match_source,
+            "scope": thread.write.scope and thread.write.scope.model_dump(exclude_none=True),
         }
     written = authored or {}
     config["steps"] = written.get("steps", [])
@@ -652,6 +655,58 @@ def _decided_column_diagnostics(thread_config: dict[str, Any]) -> list[Diagnosti
         for index, column in enumerate(columns)
         if isinstance(column, str) and column.lower() in roles
     ]
+
+
+def write_scope_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
+    """Check that a ``write.scope`` limits something, and that none is lost.
+
+    Without its scope an overwrite replaces the whole table, so a scope written as
+    null (``C403``) or beside ``write`` instead of in it (``C110``) is an error.
+
+    Args:
+        thread_config: The resolved, cascaded thread config dict.
+
+    Returns:
+        The diagnostics, each at the scope. Also ``C404`` for a write that
+        replaces and deletes nothing.
+    """
+    found: list[Diagnostic] = []
+    if "scope" in thread_config:
+        found.append(
+            diagnostic(
+                "C110",
+                "a thread has no setting 'scope'; it belongs under 'write', and without it an "
+                "overwrite replaces the whole table",
+                resolved_path="/scope",
+                expected=["write.scope"],
+            )
+        )
+    write = thread_config.get("write")
+    if not isinstance(write, dict) or "scope" not in write:
+        return found
+    target = thread_config.get("target")
+    dimension = isinstance(target, dict) and target.get("dimension")
+    mode = "merge" if dimension else write.get("mode") or "overwrite"
+    if write["scope"] is None:
+        found.append(
+            diagnostic(
+                "C403",
+                "write.scope is empty, which would leave the whole table in scope; give it "
+                "'columns' or 'where', or remove it",
+                resolved_path="/write/scope",
+                expected=["columns", "where"],
+            )
+        )
+    elif mode != "overwrite":
+        found.append(
+            diagnostic(
+                "C404",
+                f"write.scope limits an overwrite, but this thread's mode is '{mode}'; remove it",
+                resolved_path="/write/scope",
+                expected=["mode: overwrite"],
+            )
+        )
+    return found
 
 
 def rejected_row_diagnostics(thread_config: dict[str, Any]) -> list[Diagnostic]:
@@ -836,10 +891,25 @@ def storage_diagnostics(
     return found
 
 
-def inherited_clustering_diagnostics(tiers: Sequence[CascadeTier]) -> list[Diagnostic]:
-    """Check that no ``defaults:`` block sets ``target.storage.cluster_by`` (``C404``).
+def _inherited_scope(tier: CascadeTier) -> Diagnostic | None:
+    """``defaults.write.scope`` on a tier (``C404``)."""
+    write = (tier.defaults or {}).get("write")
+    if not isinstance(write, dict) or "scope" not in write:
+        return None
+    return diagnostic(
+        "C404",
+        f"{tier.level} defaults.write.scope can't be inherited: a thread with its own write block "
+        f"would lose it and replace the whole table; set it on each thread",
+        file=tier.file,
+        pointer=json_pointer((*tier.at, "defaults", "write", "scope")),
+    )
 
-    It names one table's columns, so it belongs on a thread's own target.
+
+def own_setting_diagnostics(tiers: Sequence[CascadeTier]) -> list[Diagnostic]:
+    """Check that no ``defaults:`` block sets what only a thread can (``C404``).
+
+    ``target.storage.cluster_by`` names one table's columns, so it belongs on a
+    thread's own target. ``write.scope`` would be lost to a thread's own ``write``.
 
     Args:
         tiers: Every enclosing tier of the threads being loaded.
@@ -849,6 +919,8 @@ def inherited_clustering_diagnostics(tiers: Sequence[CascadeTier]) -> list[Diagn
     """
     found: dict[tuple[str | None, str], Diagnostic] = {}
     for tier in tiers:
+        if (scope := _inherited_scope(tier)) is not None:
+            found[tier.file, scope.pointer or ""] = scope
         target = (tier.defaults or {}).get("target")
         storage = target.get("storage") if isinstance(target, dict) else None
         if not isinstance(storage, dict) or storage.get("cluster_by") is None:
@@ -862,6 +934,23 @@ def inherited_clustering_diagnostics(tiers: Sequence[CascadeTier]) -> list[Diagn
             pointer=pointer,
         )
     return list(found.values())
+
+
+def write_scope_thread_diagnostics(thread: Thread) -> list[Diagnostic]:
+    """Run :func:`write_scope_diagnostics` on a hydrated thread.
+
+    Args:
+        thread: The hydrated thread.
+
+    Returns:
+        The diagnostics for the scope the thread was given.
+    """
+    write = thread.write
+    config = {
+        "write": None if write is None else write.model_dump(exclude_unset=True),
+        "target": {"dimension": thread.target.dimension},
+    }
+    return write_scope_diagnostics(config)
 
 
 def merge_setting_thread_diagnostics(thread: Thread) -> list[Diagnostic]:

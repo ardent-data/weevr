@@ -916,6 +916,14 @@ class TestExplain:
         [
             ({}, "write: update_when=columns_differ (default)"),
             ({"update_when": "always"}, "write: update_when=always (declared)"),
+            (
+                {"mode": "overwrite", "match_keys": None, "scope": {"where": "p = 1"}},
+                "write: scope=where p = 1",
+            ),
+            (
+                {"mode": "overwrite", "match_keys": None, "scope": {"columns": ["p", "q"]}},
+                "write: scope=[p, q]",
+            ),
             ({"on_match": "ignore"}, None),
         ],
     )

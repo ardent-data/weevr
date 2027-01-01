@@ -5881,9 +5881,58 @@
             "default": null,
             "description": "Value written to the soft delete column for active rows (matched updates and new inserts). When None (the default), those rows receive null.",
             "title": "Soft Delete Active Value"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WriteScope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The part of the target this run owns. An overwrite replaces only those rows; without a scope it replaces the whole table. Can't be set in 'defaults'."
           }
         },
         "title": "WriteConfig",
+        "type": "object"
+      },
+      "WriteScope": {
+        "additionalProperties": false,
+        "description": "The part of the target that one run owns. Exactly one of the two is set.",
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Columns whose values in the batch are the scope: the target rows that hold one of the batch's combinations of values. An empty batch owns no rows.",
+            "title": "Columns"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Spark SQL condition on the target's columns; the rows that meet it are the scope, whatever the batch holds. Every row of the batch has to meet it.",
+            "title": "Where"
+          }
+        },
+        "title": "WriteScope",
         "type": "object"
       }
     },

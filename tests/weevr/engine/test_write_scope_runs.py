@@ -1,0 +1,246 @@
+"""``write.scope`` in whole threads: a run changes the rows it owns, and no others."""
+
+from __future__ import annotations
+
+import itertools
+from pathlib import Path
+from typing import Any
+
+import pytest
+from delta.tables import DeltaTable
+from pyspark.sql import DataFrame, SparkSession
+
+from weevr.engine import executor
+from weevr.engine.executor import execute_thread
+from weevr.errors.exceptions import ExecutionError
+from weevr.model.thread import Thread
+from weevr.operations.target_handle import TargetHandle
+
+pytestmark = pytest.mark.spark
+
+SHAPE = "id int, p string, v int"
+BASE = [(1, "a", 1), (2, "a", 1), (3, "b", 1), (4, None, 1)]
+LAYOUTS: dict[str, dict[str, Any]] = {
+    "plain": {},
+    "partitioned": {"partition_by": ["p"]},
+    "clustered": {"storage": {"cluster_by": ["p"]}},
+}
+WHERE_A = {"where": "p = 'a'"}
+BY_P = {"columns": ["p"]}
+CHECK = "spark.databricks.delta.replaceWhere.constraintCheck.enabled"
+DYNAMIC = "spark.sql.sources.partitionOverwriteMode"
+
+
+class Table:
+    """A target, and threads that load it; each run's rows replace its source."""
+
+    def __init__(self, spark: SparkSession, root: Path, target: dict[str, Any]) -> None:
+        self.spark, self.root = spark, root
+        self.path = str(root / "target")
+        self.target = {"path": self.path, **target}
+        self.runs = itertools.count(1)
+
+    def run(
+        self, *rows: tuple[Any, ...], scope: Any = None, shape: str = SHAPE, **blocks: Any
+    ) -> Any:
+        source = str(self.root / f"source{next(self.runs)}")
+        self.spark.createDataFrame(list(rows), shape).write.format("delta").save(source)
+        write = {"mode": "overwrite", **blocks.pop("write", {})}
+        if scope is not None:
+            write["scope"] = scope
+        body = {
+            "name": "t",
+            "config_version": "2.0",
+            "sources": {"s": {"type": "delta", "alias": source}},
+            "target": {**self.target, **blocks.pop("target", {})},
+            "write": write,
+            **blocks,
+        }
+        return execute_thread(self.spark, Thread.model_validate(body))
+
+    def rows(self) -> list[tuple[Any, ...]]:
+        rows = self.spark.read.format("delta").load(self.path).collect()
+        return sorted((tuple(row) for row in rows), key=lambda row: row[0])
+
+    @property
+    def version(self) -> int:
+        return DeltaTable.forPath(self.spark, self.path).history(1).collect()[0]["version"]
+
+    def detail(self) -> tuple[list[str], list[str]]:
+        row = self.spark.sql(f"DESCRIBE DETAIL delta.`{self.path}`").collect()[0]
+        return row["clusteringColumns"], row["partitionColumns"]
+
+
+@pytest.fixture()
+def table(spark: SparkSession, tmp_path: Path) -> Table:
+    made = Table(spark, tmp_path, {})
+    made.run(*BASE)
+    return made
+
+
+@pytest.fixture(params=list(LAYOUTS))
+def any_table(request: pytest.FixtureRequest, spark: SparkSession, tmp_path: Path) -> Table:
+    made = Table(spark, tmp_path, LAYOUTS[request.param])
+    made.run(*BASE)
+    return made
+
+
+@pytest.fixture()
+def setting(request: pytest.FixtureRequest, spark: SparkSession) -> Any:
+    """Set a Spark setting for the test, and put its earlier value back."""
+
+    def set_(name: str, value: str) -> None:
+        before = spark.conf.get(name, None)
+        undo = (lambda: spark.conf.unset(name)) if before is None else None
+        request.addfinalizer(undo or (lambda: spark.conf.set(name, str(before))))
+        spark.conf.set(name, value)
+
+    return set_
+
+
+def _code(caught: pytest.ExceptionInfo[ExecutionError]) -> str:
+    return caught.value.diagnostics[0].code
+
+
+class TestOverwrite:
+    @pytest.mark.parametrize("scope", [WHERE_A, BY_P], ids=["where", "columns"])
+    def test_only_the_scope_is_replaced(self, any_table: Table, scope: dict[str, Any]) -> None:
+        layout = any_table.detail()
+        for _ in range(2):
+            result = any_table.run((9, "a", 2), scope=scope)
+            assert any_table.rows() == [(3, "b", 1), (4, None, 1), (9, "a", 2)]
+            assert result.rows_written == 1
+        assert any_table.detail() == layout
+
+    def test_a_null_value_is_a_scope_too(self, table: Table) -> None:
+        table.run((9, None, 2), scope=BY_P)
+        assert table.rows() == [(1, "a", 1), (2, "a", 1), (3, "b", 1), (9, None, 2)]
+
+    def test_a_table_named_by_alias(self, spark: SparkSession, tmp_path: Path) -> None:
+        spark.sql("CREATE SCHEMA IF NOT EXISTS scoped")
+        spark.sql("DROP TABLE IF EXISTS scoped.target")
+        made = Table(spark, tmp_path, {})
+        made.target = {"alias": "scoped.target"}
+        try:
+            made.run(*BASE)
+            made.run((9, "a", 2), scope=WHERE_A)
+            rows = {tuple(row) for row in spark.table("scoped.target").collect()}
+            assert rows == {(3, "b", 1), (4, None, 1), (9, "a", 2)}
+        finally:
+            spark.sql("DROP TABLE IF EXISTS scoped.target")
+
+    def test_an_empty_batch_empties_a_where_scope(self, table: Table) -> None:
+        result = table.run(scope=WHERE_A)
+        assert table.rows() == [(3, "b", 1), (4, None, 1)]
+        assert result.rows_written == 0
+        assert "E119" not in {d.code for d in result.telemetry.diagnostics}
+
+    def test_an_empty_batch_changes_nothing_by_columns(self, table: Table) -> None:
+        version = table.version
+        result = table.run(scope=BY_P)
+        assert (table.rows(), table.version, result.rows_written) == (BASE, version, 0)
+        assert "E119" not in {d.code for d in result.telemetry.diagnostics}
+
+    def test_copied_rows_are_not_counted(self, table: Table) -> None:
+        # All rows in one file, so the rows outside are copied
+        DeltaTable.forPath(table.spark, table.path).optimize().executeCompaction()
+        result = table.run((8, "a", 2), (9, "a", 2), scope=WHERE_A)
+        assert result.rows_written == 2
+
+    def test_a_new_column_is_null_outside(self, table: Table) -> None:
+        drift = {"drift": {"columns": "add"}}
+        table.run((9, "a", 2, "n"), scope=BY_P, shape=f"{SHAPE}, extra string", target=drift)
+        assert table.rows() == [(3, "b", 1, None), (4, None, 1, None), (9, "a", 2, "n")]
+
+    def test_a_dynamic_session_changes_nothing(self, any_table: Table, setting: Any) -> None:
+        setting(DYNAMIC, "dynamic")
+        any_table.run((9, "a", 2), scope=WHERE_A)
+        assert any_table.rows() == [(3, "b", 1), (4, None, 1), (9, "a", 2)]
+
+    def test_a_wrong_scope_can_be_restored(self, table: Table) -> None:
+        version = table.version
+        table.run((9, "b", 2), scope={"where": "p = 'b' OR p = 'a'"})
+        DeltaTable.forPath(table.spark, table.path).restoreToVersion(version)
+        assert table.rows() == BASE
+
+    def test_values_and_rows_come_from_one_evaluation(
+        self, table: Table, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        frames: dict[str, DataFrame] = {}
+
+        def spy(name: str) -> None:
+            real = getattr(executor, name)
+
+            def call(spark: SparkSession, df: DataFrame, *args: Any, **kwargs: Any) -> Any:
+                frames[name] = df
+                assert df.is_cached
+                return real(spark, df, *args, **kwargs)
+
+            monkeypatch.setattr(executor, name, call)
+
+        spy("owned_rows")
+        spy("write_target")
+        table.run((9, "a", 2), scope=BY_P)
+        assert frames["owned_rows"] is frames["write_target"]
+        assert not frames["write_target"].is_cached
+
+    def test_without_a_scope_everything_is_replaced(self, any_table: Table) -> None:
+        any_table.run((9, "a", 2))
+        assert any_table.rows() == [(9, "a", 2)]
+
+
+class TestRefused:
+    SEED = {"seed": {"on": "first_write", "rows": [{"id": 0, "p": "s", "v": 0}]}}
+
+    @pytest.mark.parametrize("check", ["true", "false"])
+    @pytest.mark.parametrize("p", ["b", None])
+    def test_a_row_outside(self, table: Table, setting: Any, check: str, p: str | None) -> None:
+        setting(CHECK, check)
+        version = table.version
+        with pytest.raises(ExecutionError) as caught:
+            table.run((8, "a", 2), (9, p, 2), scope=WHERE_A)
+        assert _code(caught) == "E148"
+        assert (table.rows(), table.version) == (BASE, version)
+
+    @pytest.mark.parametrize("target", [{}, SEED], ids=["first write", "seeds"])
+    def test_a_row_outside_leaves_no_table(
+        self, spark: SparkSession, tmp_path: Path, target: dict[str, Any]
+    ) -> None:
+        made = Table(spark, tmp_path, target)
+        with pytest.raises(ExecutionError) as caught:
+            made.run((9, "b", 2), scope=WHERE_A)
+        assert _code(caught) == "E148"
+        assert not DeltaTable.isDeltaTable(spark, made.path)
+
+    def test_seeds_outside_the_scope_stay(self, spark: SparkSession, tmp_path: Path) -> None:
+        made = Table(spark, tmp_path, self.SEED)
+        made.run((9, "a", 2), scope=WHERE_A)
+        assert made.rows() == [(0, "s", 0), (9, "a", 2)]
+
+    @pytest.mark.parametrize("scope", [BY_P, {"where": "p IS NULL"}], ids=["columns", "where"])
+    def test_a_column_the_output_lacks(self, table: Table, scope: dict[str, Any]) -> None:
+        with pytest.raises(ExecutionError) as caught:
+            table.run((9, 2), scope=scope, shape="id int, v int")
+        assert _code(caught) == "E149"
+        assert table.rows() == BASE
+
+    def test_a_table_that_may_exist(self, table: Table, monkeypatch: pytest.MonkeyPatch) -> None:
+        import weevr.delta
+
+        def broken(*_: Any, **__: Any) -> bool:
+            raise RuntimeError("no answer")
+
+        monkeypatch.setattr(weevr.delta, "probe_delta_table_exists", broken)
+        handle = TargetHandle(table.spark, table.path)
+        assert handle.exists_uncertain()
+        with pytest.raises(ExecutionError, match="existence probe failed"):
+            table.run((9, "a", 2), scope=WHERE_A)
+        monkeypatch.undo()
+        assert table.rows() == BASE
+
+    @pytest.mark.parametrize("write", [{"scope": None}, {"mode": "append", "scope": WHERE_A}])
+    def test_a_thread_built_in_code(self, table: Table, write: dict[str, Any]) -> None:
+        with pytest.raises(ExecutionError) as caught:
+            table.run((9, "a", 2), write=write)
+        assert _code(caught) in ("C403", "C404")
+        assert table.rows() == BASE

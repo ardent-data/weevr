@@ -145,6 +145,7 @@ from weevr.operations.warp import (
     pre_initialize_table,
     warp_table_schema,
 )
+from weevr.operations.write_scope import OwnedRows, owned_rows, require_rows_inside
 from weevr.operations.writers import (
     CDC_MARKS,
     MergeCounts,
@@ -1800,12 +1801,13 @@ def _validate_and_key(
 def _capture_output(
     df: Any, thread: Thread, ctx: _WriteContext
 ) -> tuple[Any, list[tuple[str, str]], list[dict[str, Any]] | None]:
-    """Persist the write-ready frame for exports and capture its schema and sample.
+    """Persist the write-ready frame when it is read twice, and capture its schema and sample.
 
     Exports reuse one compute of the working DataFrame: the persist anchors
     after warp/drift, before the route-specific write — the point common to
     all routes (the CDC route deliberately skips target mapping, so mapping
-    is not a valid anchor). Routes call this before their merge key check and
+    is not a valid anchor). A ``columns`` scope reads the frame for its values, which
+    have to be those of the rows written. Routes call this before their merge key check and
     seeds, so the rows checked are the rows written. Released in
     ``execute_thread``'s finally.
 
@@ -1813,7 +1815,8 @@ def _capture_output(
         The (possibly persisted) frame, its output schema, and the optional
         10-row sample.
     """
-    if thread.exports:
+    scope = thread.write.scope if thread.write is not None else None
+    if thread.exports or (scope is not None and scope.columns is not None):
         df = df.persist(StorageLevel.MEMORY_AND_DISK)
         ctx.cleanup.working_frame = df
     output_schema = [(name, str(dtype)) for name, dtype in df.dtypes]
@@ -1824,6 +1827,27 @@ def _capture_output(
         except Exception as exc:
             ctx.diagnostics.append(_capture_failed(thread, "output sample", exc))
     return df, output_schema, output_sample
+
+
+def _owned_rows(
+    spark: SparkSession,
+    thread: Thread,
+    df: Any,
+    ctx: _WriteContext,
+    unsent: Collection[str],
+    *,
+    seeding: bool,
+) -> OwnedRows | None:
+    """The target rows the thread's ``write.scope`` names; ``None`` without a scope.
+
+    With ``seeding``, the batch is checked against the scope now, so that a batch
+    that is refused leaves no seed rows behind.
+    """
+    if thread.write is None or thread.write.scope is None:
+        return None
+    table = existing_target_schema(spark, ctx.target_path, ctx.target_handle)
+    owned = owned_rows(spark, df, thread.write.scope, table, unsent=unsent)
+    return require_rows_inside(df, owned) if seeding else owned
 
 
 def _capture_failed(thread: Thread, what: str, exc: Exception) -> Diagnostic:
@@ -2050,6 +2074,8 @@ def _write_standard(
 
     # General seed phase (non-dimension)
     seed_config = thread.target.seed
+    unsent = _whole_columns_unsent(df.columns, drift_report, ctx)
+    owned = _owned_rows(spark, thread, df, ctx, unsent, seeding=seed_config is not None)
     keys_checked = False
     if seed_config is not None:
         if thread.write is not None and thread.write.mode == "merge" and thread.write.match_keys:
@@ -2078,10 +2104,9 @@ def _write_standard(
         stamp=ctx.commit_stamp,
         keys_checked=keys_checked,
         layout=ctx.layout,
-        roles=_column_roles(
-            thread, ctx.key_inputs, _whole_columns_unsent(df.columns, drift_report, ctx)
-        ),
+        roles=_column_roles(thread, ctx.key_inputs, unsent),
         counts=counts,
+        owned=owned,
     )
     return _WriteOutcome(
         df=df,
@@ -3430,7 +3455,7 @@ def _build_telemetry(
 
 
 def _reject_unused_merge_settings(thread: Thread) -> None:
-    """Raise for merge-only write settings on a thread that doesn't merge.
+    """Raise for write settings that the thread's write would ignore.
 
     The load rejects them; this covers a thread built in code, whose write
     would otherwise ignore them and could replace the target.
@@ -3438,9 +3463,12 @@ def _reject_unused_merge_settings(thread: Thread) -> None:
     Raises:
         ExecutionError: Naming the thread and every such setting.
     """
-    from weevr.config.validation import merge_setting_thread_diagnostics
+    from weevr.config.validation import (
+        merge_setting_thread_diagnostics,
+        write_scope_thread_diagnostics,
+    )
 
-    errors = merge_setting_thread_diagnostics(thread)
+    errors = [*merge_setting_thread_diagnostics(thread), *write_scope_thread_diagnostics(thread)]
     if errors:
         raise ExecutionError(
             "; ".join(d.message for d in errors), thread_name=thread.name, diagnostics=errors

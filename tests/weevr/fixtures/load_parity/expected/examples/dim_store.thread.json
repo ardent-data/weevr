@@ -161,6 +161,7 @@
       "on_match": "update",
       "on_no_match_source": "ignore",
       "on_no_match_target": "insert",
+      "scope": null,
       "soft_delete_active_value": null,
       "soft_delete_column": null,
       "soft_delete_value": true,
