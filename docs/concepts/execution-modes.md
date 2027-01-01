@@ -200,6 +200,9 @@ want the complete current state. This is the default write mode.
 Overwrite is naturally idempotent -- rerunning the same config with the same
 source data produces the same target state.
 
+To replace only a part of the table, such as one month, give the write a
+[scope](#limit-a-write-to-a-part-of-the-table).
+
 ### Append
 
 Inserts new rows into the target without modifying existing rows.
@@ -364,6 +367,8 @@ or flagged on each run. A thread that combines them fails when its config
 loads with [C488](../reference/diagnostics.md#c488); set `load.mode: full`,
 or `on_no_match_source: ignore`
 ([guarantee](../reference/guarantees.md#merge-delete-needs-a-full-batch)).
+When the batch is the whole of a *part* of the table, such as one tenant, a
+[scope](#limit-a-write-to-a-part-of-the-table) keeps the deletes inside it.
 
 They can't be combined with a validation rule that quarantines rows either: a
 quarantined row would count as gone from the source. That fails the load with
@@ -373,6 +378,77 @@ quarantined row would count as gone from the source. That fails the load with
 Merge is idempotent by match key -- rerunning with the same data produces
 the same target state
 ([guarantee](../reference/guarantees.md#merge-rerun-changes-nothing)).
+
+### Limit a write to a part of the table
+
+`write.scope` says which rows of the target a run owns. An `overwrite` replaces
+only those rows, and `on_no_match_source` deletes or flags only those. Every
+other row stays as it was
+([overwrite guarantee](../reference/guarantees.md#overwrite-scope-replaces-only-its-rows),
+[delete guarantee](../reference/guarantees.md#merge-scoped-deletes-stay-inside)).
+
+```yaml
+# Reload one month
+write:
+  mode: overwrite
+  scope:
+    where: "period = '${param.period}'"
+```
+
+```yaml
+# Reload whichever months the batch holds
+write:
+  mode: overwrite
+  scope:
+    columns: [period]
+```
+
+```yaml
+# One tenant's full extract, merged into a table that tenants share
+write:
+  mode: merge
+  match_keys: [tenant_id, order_id]
+  on_no_match_source: hard_delete
+  scope:
+    columns: [tenant_id]
+```
+
+A scope has one of two forms. They differ in what an empty batch does:
+
+| | `where` | `columns` |
+|---|---|---|
+| The rows owned | Those that meet the condition | Those that hold one of the batch's combinations of values; null is a value too |
+| Empty batch | The rows are removed | Nothing changes |
+| A value that is gone from the source | Its rows are removed | Its rows stay |
+| A batch row outside | The thread stops with [`E148`](../reference/diagnostics.md#e148) before it writes | Can't happen |
+| Cost | A merge, and a first write, checks the batch once | The batch is read once more, for its values |
+
+Use `where` when you know the part before the run. Use `columns` when the batch
+decides, as in a backfill.
+
+!!! warning "The batch has to hold every row of its part"
+
+    What the batch lacks is removed from the scope. A filter that picks *changed
+    rows*, such as `modified_date > '${param.since}'`, loses every row of the period
+    that didn't change, and weevr can't tell. Filter on the same columns as the
+    scope: to reload the months that changed, pass the months.
+
+- **Loads.** A scope works with `load.mode: full` and `incremental_parameter`. Watermark and
+  CDC loads hold only changes, so they fail when the config loads, with or without a scope.
+- **Columns.** A scope names the target's columns, after any renaming, and the output has to
+  have them. `columns` takes text, whole numbers, decimals, booleans, dates and timestamps, and
+  up to 1,000 combinations of values.
+- **`where`** is a Spark SQL condition on the target's own columns, without a table prefix or a
+  subquery. A row for which it is null is outside. Params become part of the SQL text, so take
+  them from callers you trust.
+- **Set it on the thread.** In `defaults` it fails the load: a thread with its own `write` block
+  would lose it, and replace the whole table.
+- **Empty extracts.** With `where`, an extract that is empty by mistake empties the part. A
+  [quality gate](../guides/fact-tables.md#example-periodic-snapshot) before the thread stops that.
+- **Rules that quarantine** still can't be combined with deletes. With an overwrite they can: the
+  stored version of a quarantined row is replaced along with its part.
+- **Layout.** A scope doesn't need a partitioned table. Partitioning or clustering by the
+  scope's columns keeps the write to fewer files.
 
 !!! tip "SCD patterns"
 
@@ -702,6 +778,7 @@ no functional benefit and would defeat file skipping.
 | CDC insert-only feed, one row per key | `cdc` (insert mapping only) | `merge` |
 | CDC via Delta Change Data Feed | `cdc` (`preset: delta_cdf`) | `merge` |
 | Externally bounded batch | `incremental_parameter` | `append` or `merge` |
+| One period or tenant reloaded in full | `incremental_parameter` or `full` | `overwrite` with a `scope` |
 
 ## Next steps
 

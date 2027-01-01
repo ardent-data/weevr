@@ -13,6 +13,13 @@ post-mapping and with audit columns applied. They are declared in the
 weave level, and execute sequentially after the primary write, watermark persistence, and
 post-write assertions.
 
+!!! warning "An export replaces its whole destination"
+    A thread with a
+    [`write.scope`](../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table)
+    changes only a part of its target, but its exports still replace everything at their
+    destination with the run's batch. After a run for January, the export holds January only.
+    Put a run's part in the export's path, or export from the target in a thread of its own.
+
 !!! warning "Aborted exports are not retried"
     Because the watermark is saved before exports run, an export with
     `on_failure: abort` that fails leaves the watermark advanced: the next

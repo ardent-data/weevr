@@ -139,3 +139,53 @@ Each order has one row, which later loads fill in. `set_once` keeps a milestone 
 already set, whether the later row has no date or another one. Use `ignore_nulls`
 instead when a corrected date should replace the stored one. See
 [Rules for single columns](../concepts/execution-modes.md#rules-for-single-columns).
+
+## Example: Periodic Snapshot
+
+One row per account and month, with one month reloaded at a time:
+
+```yaml
+params:
+  period: {name: period, type: string, required: true}
+
+load:
+  mode: incremental_parameter
+
+pre_steps:
+  - type: quality_gate
+    check: expression
+    name: period_has_rows
+    expr: "(SELECT count(*) FROM raw.account_balances WHERE period = '${param.period}') > 0"
+    on_failure: abort
+
+steps:
+  - filter:
+      expr: "period = '${param.period}'"
+
+target:
+  alias: curated.fact_account_snapshot
+  storage:
+    cluster_by: [period]
+
+write:
+  mode: overwrite
+  scope:
+    where: "period = '${param.period}'"
+```
+
+The run replaces the month in one commit and leaves the other months alone. Running it again
+gives the same table. An account that is gone from the source is gone from the month too. The
+whole thread is in `examples/fact_account_snapshot.thread`.
+
+- **The filter and the scope use the same condition.** When they disagree, the thread stops with
+  [`E148`](../reference/diagnostics.md#e148) and writes nothing.
+- **The gate stops an empty extract,** which would otherwise empty the month.
+- **To undo a reload,** restore the version from before it. `DESCRIBE HISTORY` shows each run's
+  condition, and the files have to be there still, so do it before a `VACUUM` removes them:
+
+    ```sql
+    RESTORE TABLE curated.fact_account_snapshot TO VERSION AS OF 41;
+    ```
+
+To reload several months at once, filter on a list and use `scope: {columns: [period]}`. See
+[Limit a write to a part of the table](../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table).

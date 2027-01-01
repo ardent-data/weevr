@@ -1,0 +1,52 @@
+# Periodic Snapshot Fact
+#
+# Demonstrates write.scope: each run reloads one period and leaves the
+# other periods of the table as they are. Running it again for the same
+# period gives the same table.
+
+kind: thread
+config_version: "2.0"
+name: fact_account_snapshot
+
+params:
+  period:
+    name: period
+    type: string
+    description: "Month to reload"
+    default: "2027-01"
+
+sources:
+  balances:
+    type: delta
+    alias: raw.account_balances
+
+load:
+  mode: incremental_parameter
+
+# An extract that is empty by mistake would empty the period
+pre_steps:
+  - type: quality_gate
+    check: expression
+    name: period_has_rows
+    expr: "(SELECT count(*) FROM raw.account_balances WHERE period = '${param.period}') > 0"
+    on_failure: abort
+
+steps:
+  - filter:
+      expr: "period = '${param.period}'"
+
+  - select:
+      columns:
+        - period
+        - account_id
+        - balance
+
+target:
+  alias: curated.fact_account_snapshot
+  storage:
+    cluster_by: [period]
+
+write:
+  mode: overwrite
+  scope:
+    where: "period = '${param.period}'"

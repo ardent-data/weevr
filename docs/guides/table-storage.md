@@ -112,6 +112,11 @@ altered with `reconcile: true`. See [Widening](schema-drift.md#widening).
 A full overwrite keeps the clustering the table has, whatever the target declares. To
 change it, use `reconcile: true` or run the statement from the warning.
 
+An overwrite with a
+[scope](../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table) keeps the
+layout too. It rewrites the files that hold rows of the scope, so cluster or partition
+the table by the scope's columns.
+
 ## Files change with `OPTIMIZE`
 
 Settings affect files written from then on. Existing files keep their layout until

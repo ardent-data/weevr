@@ -695,6 +695,15 @@ because two things read differently afterwards:
 Dimension targets are exempt: they already skipped unchanged rows, and `update_when` fails the
 load there with [`C485`](diagnostics.md#c485).
 
+**Unknown keys under `write`.** v1 ignored a key that `write` doesn't have, such as a
+misspelled `match_keys`. In v2 it fails the load with [`C110`](diagnostics.md#c110), in a
+thread and in `defaults`, and so does a `scope` directly on a thread. Report each one with its
+file. Don't remove it: the author may have believed that it worked.
+
+!!! warning "Remove `write.scope` before going back to an older version"
+    A version without `write.scope` ignores it, and an overwrite then replaces the whole table.
+    Take it out of every thread, or stop those threads, before installing an older version.
+
 ### Quarantined rows
 
 No key changes, but rejected rows go somewhere else. v1 wrote them to

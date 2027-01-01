@@ -480,6 +480,18 @@ members are always excluded from both actions.
 Neither can be combined with a validation rule that quarantines rows; see
 [Not with deletes](../how-to/add-validation-rules.md#not-with-deletes).
 
+When an extract covers only a part of the dimension, such as one tenant, add a
+[scope](../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table), so that the
+members of other tenants are left alone:
+
+```yaml
+write:
+  on_no_match_source: soft_delete
+  soft_delete_column: _is_deleted
+  scope:
+    columns: [tenant_id]
+```
+
 The engine manages the soft-delete column: it creates it on the first
 write (and adds it to a target written without it), sets
 `soft_delete_value` on rows that leave the source, and writes

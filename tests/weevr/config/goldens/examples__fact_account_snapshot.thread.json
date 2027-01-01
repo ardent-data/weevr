@@ -1,0 +1,66 @@
+{
+  "config_name": "fact_account_snapshot",
+  "config_type": "thread",
+  "model": {
+    "config_version": "2.0",
+    "load": {
+      "mode": "incremental_parameter"
+    },
+    "name": "fact_account_snapshot",
+    "params": {
+      "period": {
+        "default": "2027-01",
+        "description": "Month to reload",
+        "name": "period",
+        "type": "string"
+      }
+    },
+    "pre_steps": [
+      {
+        "check": "expression",
+        "expr": "(SELECT count(*) FROM raw.account_balances WHERE period = '2027-01') > 0",
+        "name": "period_has_rows",
+        "on_failure": "abort",
+        "type": "quality_gate"
+      }
+    ],
+    "qualified_key": "fact_account_snapshot.thread",
+    "sources": {
+      "balances": {
+        "alias": "raw.account_balances",
+        "type": "delta"
+      }
+    },
+    "steps": [
+      {
+        "filter": {
+          "expr": "period = '2027-01'"
+        }
+      },
+      {
+        "select": {
+          "columns": [
+            "period",
+            "account_id",
+            "balance"
+          ]
+        }
+      }
+    ],
+    "target": {
+      "alias": "curated.fact_account_snapshot",
+      "storage": {
+        "cluster_by": [
+          "period"
+        ]
+      }
+    },
+    "write": {
+      "scope": {
+        "where": "period = '2027-01'"
+      }
+    }
+  },
+  "threads": {},
+  "weaves": {}
+}

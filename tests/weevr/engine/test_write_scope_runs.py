@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import itertools
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +12,8 @@ import pytest
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
 
+from documents import write_project
+from weevr import Context
 from weevr.engine import executor
 from weevr.engine.executor import execute_thread
 from weevr.errors.exceptions import ExecutionError
@@ -18,6 +22,7 @@ from weevr.model.thread import Thread
 from weevr.model.write import WriteConfig
 from weevr.operations.target_handle import TargetHandle
 from weevr.operations.writers import MergeCounts, write_target
+from weevr.result import RunResult
 from weevr.telemetry.collector import SpanCollector
 
 pytestmark = pytest.mark.spark
@@ -482,3 +487,45 @@ class TestDimensionDeletes:
         with pytest.raises(ExecutionError) as caught:
             self._run(people, ("y", 1, "new"), scope=WHERE_X, write=self.DELETE)
         assert (_code(caught), people.version) == ("E148", version)
+
+
+EXAMPLE = Path(__file__).parents[3] / "examples" / "fact_account_snapshot.thread"
+
+
+@pytest.fixture()
+def snapshot(spark: SparkSession, tmp_path: Path) -> Iterator[Path]:
+    """A project with the periodic snapshot example, and its source table."""
+    spark.sql("CREATE SCHEMA IF NOT EXISTS raw")
+    spark.sql("CREATE SCHEMA IF NOT EXISTS curated")
+    tables = ("raw.account_balances", "curated.fact_account_snapshot")
+    for name in tables:
+        spark.sql(f"DROP TABLE IF EXISTS {name}")
+    rows = [("2027-01", 1, 10), ("2027-01", 2, 20), ("2027-02", 1, 11)]
+    source = spark.createDataFrame(rows, "period string, account_id int, balance int")
+    source.write.format("delta").saveAsTable(tables[0])
+    root = write_project(tmp_path / "project")
+    shutil.copy(EXAMPLE, root)
+    yield root
+    for name in tables:
+        spark.sql(f"DROP TABLE IF EXISTS {name}")
+
+
+def test_the_periodic_snapshot_example(spark: SparkSession, snapshot: Path) -> None:
+    def run(period: str) -> RunResult:
+        return Context(spark, project=snapshot, params={"period": period}).run(EXAMPLE.name)
+
+    def load(period: str) -> list[tuple[Any, ...]]:
+        assert run(period).status == "success"
+        return sorted(tuple(row) for row in spark.table("curated.fact_account_snapshot").collect())
+
+    load("2027-01")
+    both = load("2027-02")
+    assert both == [("2027-01", 1, 10), ("2027-01", 2, 20), ("2027-02", 1, 11)]
+    assert load("2027-01") == both
+    spark.sql("DELETE FROM raw.account_balances WHERE account_id = 2")
+    assert load("2027-01") == [("2027-01", 1, 10), ("2027-02", 1, 11)]
+    # A month without rows is stopped by the gate, or its own rows would be removed
+    spark.sql("DELETE FROM raw.account_balances WHERE period = '2027-02'")
+    stopped = run("2027-02")
+    assert (stopped.status, "Q101" in {d.code for d in stopped.diagnostics}) == ("failure", True)
+    assert spark.table("curated.fact_account_snapshot").count() == 2
