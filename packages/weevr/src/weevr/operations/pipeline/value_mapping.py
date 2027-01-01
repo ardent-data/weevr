@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from functools import reduce
 from typing import Any
 
 import pyspark.sql.functions as F
@@ -12,6 +11,7 @@ from pyspark.sql import types as T
 
 from weevr.diagnostics import Diagnostic, diagnostic
 from weevr.model.pipeline import MapParams
+from weevr.operations.conditions import any_of
 from weevr.operations.mixed_types import alike, one_type, types_of
 from weevr.operations.pipeline._observations import ObservationRegistry
 from weevr.operations.pipeline._result import StepResult
@@ -89,7 +89,7 @@ def apply_map(
     # in the same pipeline don't clobber each other's flags.
     flag_col_name = f"__map_unmapped_{target_col}"
     if params.on_unmapped == "warn":
-        is_mapped = F.coalesce(reduce(lambda a, b: a | b, matches, F.lit(False)), F.lit(False))
+        is_mapped = F.coalesce(any_of(matches), F.lit(False))
 
         flag_expr = F.when(col_ref.isNull(), F.lit(False)).otherwise(~is_mapped)
         df = df.withColumn(flag_col_name, flag_expr)

@@ -6,7 +6,7 @@ index 91476d6..96159ad 100755
          conditions = [*flagged, *by_hash]
      else:
          conditions = [*changed, *flagged]
--    updates = [MatchedUpdate(quoted, _any(conditions))] if conditions else []
+-    updates = [MatchedUpdate(quoted, any_of(conditions))] if conditions else []
 +    updates = [MatchedUpdate(quoted, None)] if conditions else []
      if refreshed is not None:
          key = quote_identifier(refreshed.column)

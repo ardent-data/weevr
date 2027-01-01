@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from functools import reduce
-from operator import or_
 
 from pyspark.sql import Column
 from pyspark.sql import functions as F
@@ -22,6 +20,7 @@ from weevr.delta import quote_identifier
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
 from weevr.model.write import UpdateRule, WriteConfig
+from weevr.operations.conditions import any_of
 from weevr.operations.drift import folded
 from weevr.operations.hashing import StoredHash
 from weevr.operations.null_safe import same_sql, stored_sql
@@ -274,20 +273,15 @@ def matched_updates(
         if refreshed is None:
             raise ExecutionError("update_when 'hash_differs' needs the change hash's column")
         # Another hash for the same data is only missing or outdated.
-        by_hash = [refreshed.differs & _any(changed)] if changed else []
+        by_hash = [refreshed.differs & any_of(changed)] if changed else []
         conditions = [*flagged, *by_hash]
     else:
         conditions = [*changed, *flagged]
-    updates = [MatchedUpdate(quoted, _any(conditions))] if conditions else []
+    updates = [MatchedUpdate(quoted, any_of(conditions))] if conditions else []
     if refreshed is not None:
         key = quote_identifier(refreshed.column)
         updates.append(MatchedUpdate({key: quoted[key]}, refreshed.differs))
     return updates
-
-
-def _any(conditions: Collection[Column]) -> Column:
-    """True when one of ``conditions``, none of which is ever null, is."""
-    return reduce(or_, conditions)
 
 
 @dataclass(frozen=True)
