@@ -481,8 +481,8 @@ Neither can be combined with a validation rule that quarantines rows; see
 [Not with deletes](../how-to/add-validation-rules.md#not-with-deletes).
 
 When an extract covers only a part of the dimension, such as one tenant, add a
-[scope](../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table), so that the
-members of other tenants are left alone:
+[scope](../concepts/execution-modes.md#limit-a-write-to-a-part-of-the-table), so that
+members of other tenants are neither deleted nor flagged:
 
 ```yaml
 write:
