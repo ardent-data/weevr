@@ -91,7 +91,7 @@ jobs:
                 --mutants "$MUTANTS")
           if [ "$FRESH" = "true" ]; then args+=(--fresh); fi
           # pyyaml: match uv.lock (tests/test_workflow_pins.py checks it).
-          uv run --no-project --with pyyaml==6.0.4 \
+          uv run --no-project --with pyyaml==6.0.5 \
             python scripts/evidence.py assurance-plan "${args[@]}" >> "$GITHUB_OUTPUT"
 
   run:
