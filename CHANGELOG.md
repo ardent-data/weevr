@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.0.0-alpha.6](https://github.com/ardent-data/weevr/compare/weevr-v2.0.0-alpha.5...weevr-v2.0.0-alpha.6) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **operations:** limit overwrites and deletes to a declared scope ([#401](https://github.com/ardent-data/weevr/issues/401))
+
+### Features
+
+* **operations:** limit overwrites and deletes to a declared scope ([#401](https://github.com/ardent-data/weevr/issues/401)) ([248f804](https://github.com/ardent-data/weevr/commit/248f804fa7d8e7f93a98b2f5d87412ab4ce79e95))
+
+
+### Bug Fixes
+
+* **operations:** keep wide merges on Fabric's native engine ([#399](https://github.com/ardent-data/weevr/issues/399)) ([7be0ba8](https://github.com/ardent-data/weevr/commit/7be0ba86763b2cd79e7124b1916ee9afa764a030))
+
 ## [2.0.0-alpha.5](https://github.com/ardent-data/weevr/compare/weevr-v2.0.0-alpha.4...weevr-v2.0.0-alpha.5) (2026-12-31)
 
 
