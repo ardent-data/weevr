@@ -130,7 +130,7 @@ What that saves depends on deletion vectors:
 | Deletion vectors | A few rows change | Nothing changes |
 |---|---|---|
 | On (the default in Runtime 2.0) | One small file with those rows | No commit |
-| Off | Every file with a matched row is rewritten | The files are rewritten all the same |
+| Off | Every file with a matched row is rewritten | Open-source Delta rewrites the files all the same; Fabric Runtime 2.0 made no commit when tested |
 
 Turn them on for a table that is merged into, unless a reader can't take them.
 

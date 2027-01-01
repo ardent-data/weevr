@@ -21,8 +21,15 @@ SAFE = {
     ("operations/hashing.py", "_apply_hash"): "text of a number or hex digest",
     ("operations/hashing.py", "_with_length"): "text of a length",
     ("operations/key_rendering.py", "_java_decimal_text"): "text of an exponent",
-    ("operations/key_rendering.py", "render_canonical"): "text; decimals are written out before",
-    ("operations/key_rendering.py", "render_legacy"): "text; decimals are written out before",
+    ("operations/key_rendering.py", "_plain_cast"): "a decimal of that type, and its text",
+    (
+        "operations/key_rendering.py",
+        "render_canonical",
+    ): "text; decimals it could write in scientific form are written out before",
+    (
+        "operations/key_rendering.py",
+        "render_legacy",
+    ): "text; decimals it could write in scientific form are written out before",
     ("operations/pipeline/null_handling.py", "_fill_literal"): "an ISO date from a date value",
     ("operations/readers.py", "build_watermark_filter"): "text the state layer has checked",
     ("operations/readers.py", "_read_cdf_snapshot"): "a commit version",

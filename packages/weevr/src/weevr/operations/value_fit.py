@@ -6,10 +6,8 @@ timestamp with a time of day doesn't fit a date; midnight does.
 
 from __future__ import annotations
 
-import operator
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import reduce
 
 from pyspark.errors import AnalysisException
 from pyspark.sql import Column, DataFrame
@@ -18,6 +16,7 @@ from pyspark.sql import types as T
 
 from weevr.delta import quote_identifier
 from weevr.diagnostics import Diagnostic, diagnostic
+from weevr.operations.conditions import all_of
 from weevr.operations.quarantine import reasons_column
 
 _UNTESTABLE = (T.StructType, T.ArrayType, T.MapType, T.VariantType)
@@ -153,7 +152,7 @@ def reject_unfit_rows(
     names = [quote_identifier(name) for name in df.columns]
     flags = [F.col(_FITS.format(i)) for i in range(len(columns))]
     casts = {c.name: F.when(c.fits(), c.cast()) for c in columns}
-    loaded = tagged.filter(reduce(operator.and_, flags)).withColumns(casts).select(*names)
+    loaded = tagged.filter(all_of(flags)).withColumns(casts).select(*names)
     unfit = {name: n for name, n in counts.items() if n}
     result = FittedRows(loaded, tagged, rows_rejected=rows, rows_unfit=rows, unfit=unfit)
     if not rows:
@@ -162,7 +161,7 @@ def reject_unfit_rows(
         reasons = [
             (~flag, c.name, F.lit(c.mismatch())) for flag, c in zip(flags, columns, strict=True)
         ]
-        kept = tagged.filter(~reduce(operator.and_, flags))
+        kept = tagged.filter(~all_of(flags))
         result.rejected = kept.select(*names, reasons_column(reasons))
         return result
     result.diagnostics.append(_left_out("E132", "were left out of the load", rows, unfit))
@@ -190,7 +189,7 @@ def loadable_rows(
     """The rows :func:`reject_unfit_rows` would load, without counting or caching."""
     flags = _flags(columns, always_load, keys)
     casts = {c.name: F.when(c.fits(), c.cast()) for c in columns}
-    return df.filter(reduce(operator.and_, flags)).withColumns(casts)
+    return df.filter(all_of(flags)).withColumns(casts)
 
 
 def _flags(
@@ -213,7 +212,7 @@ def _tagged(
     flags = [F.col(_FITS.format(i)) for i in range(len(columns))]
     row = tagged.agg(
         *(F.count(F.when(~flag, F.lit(1))).alias(f"n{i}") for i, flag in enumerate(flags)),
-        F.count(F.when(~reduce(operator.and_, flags), F.lit(1))).alias("rows"),
+        F.count(F.when(~all_of(flags), F.lit(1))).alias("rows"),
     ).collect()[0]
     return tagged, {c.name: row[f"n{i}"] for i, c in enumerate(columns)}, row["rows"]
 

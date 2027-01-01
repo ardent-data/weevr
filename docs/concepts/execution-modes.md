@@ -277,11 +277,14 @@ feed. `update_when` decides what counts as a change:
 - `hash_differs` doesn't see a change in a column the hash doesn't list: that change is **not
   loaded**, and nothing reports it. Use it to ignore a noisy column on purpose. The table must
   have the hash column, or the thread stops with [`E146`](../reference/diagnostics.md#e146).
-- Comparing columns takes time. On a wide table where most rows change on every run, `always`
-  is faster.
+- Comparing columns costs little. Merging a million rows of 100 columns on Fabric took about 15%
+  longer than `always` when every row changed, and less time than `always` when none did. A
+  change hash over all 100 columns, and update rules on top of it, added more. The difference
+  depends on the table and the capacity, so measure yours before you switch.
 
-Without deletion vectors, Delta still rewrites the files that hold matched rows, though no row in
-them changes. See [Table Storage](../guides/table-storage.md#deletion-vectors-and-merges).
+Without deletion vectors, open-source Delta rewrites the files that hold matched rows even when no
+row in them changes; Fabric Runtime 2.0 made no commit when tested. See
+[Table Storage](../guides/table-storage.md#deletion-vectors-and-merges).
 
 A thread's own `write:` block replaces one inherited from `defaults:` whole, so an
 `update_when` in a loom's defaults doesn't reach a thread that has a `write:` block.

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import operator
-from functools import reduce
 from typing import Any
 
 from pyspark.sql import Column, DataFrame
@@ -11,6 +9,7 @@ from pyspark.sql import functions as F
 
 from weevr.diagnostics import diagnostic
 from weevr.errors.exceptions import ExecutionError
+from weevr.operations.conditions import all_of
 
 _SAMPLE_SIZE = 3
 _ROWS = "__rows"
@@ -18,7 +17,7 @@ _ROWS = "__rows"
 
 def _all_present(keys: list[str]) -> Column:
     """Condition that every key column is non-null."""
-    return reduce(operator.and_, (F.col(k).isNotNull() for k in keys))
+    return all_of(F.col(k).isNotNull() for k in keys)
 
 
 def require_merge_keys(df: DataFrame, keys: list[str], label: str) -> None:
